@@ -7,13 +7,9 @@ use crate::app::State;
 use crate::strings;
 use crate::theme::StudyPalette;
 
-/// Standard `tabs` fence with two sections: a closed fence with a trailing newline.
-pub const SNIPPET_TABS: &str = "\n\n```tabs\n## 标签一\n- 内容一\n\n## 标签二\n- 内容二\n```\n";
-/// Standard `fold` fence with a non-empty summary line.
-pub const SNIPPET_FOLD: &str = "\n\n```fold\n补充备注…\n```\n";
-/// Standard enhanced code fence with a title and a highlighted line.
-pub const SNIPPET_CODE: &str =
-    "\n\n```rust title=\"demo.rs\" {1}\nfn main() {\n    println!(\"hi\");\n}\n```\n";
+pub use crate::strings::SNIPPET_CODE;
+pub use crate::strings::SNIPPET_FOLD;
+pub use crate::strings::SNIPPET_TABS;
 
 /// One of the fixed slash palette commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

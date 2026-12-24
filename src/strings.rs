@@ -28,6 +28,14 @@ pub const LIB_TITLE: &str = "我的笔记";
 pub const LIB_PATH: &str = "设备 · 我的笔记";
 /// Accessible name of the library header landmark.
 pub const LIB_NAV: &str = "文件库工具栏";
+/// Accessible name of the library's main scroll region.
+pub const LIB_MAIN: &str = "文件库内容";
+/// Accessible name of the folder-gate's main scroll region.
+pub const GATE_MAIN: &str = "文件夹授权";
+/// Accessible name of the preview's main scroll region.
+pub const PREVIEW_MAIN: &str = "文档预览";
+/// Accessible name of the edit screen's main scroll region.
+pub const EDIT_MAIN: &str = "源码编辑";
 /// Name of the folder group that holds files sitting directly in the notes root.
 pub const ROOT_GROUP: &str = "根目录";
 /// Accessible marker on the check dot of the currently open file card.
@@ -84,6 +92,14 @@ pub const PALETTE_IMAGE_NAME: &str = "嵌入图片";
 pub const PALETTE_IMAGE_DESC: &str = "从相册选图或粘贴图片，以内嵌图片写入文档";
 /// Default Markdown alt text for embedded images when the source has no usable file name.
 pub const IMAGE_ALT_DEFAULT: &str = "图片";
+/// Standard `tabs` fence with two sections, inserted by the palette command: a closed fence
+/// with a trailing newline. The headings and list bodies are document sample content.
+pub const SNIPPET_TABS: &str = "\n\n```tabs\n## 标签一\n- 内容一\n\n## 标签二\n- 内容二\n```\n";
+/// Standard `fold` fence with a non-empty summary line, inserted by the palette command.
+pub const SNIPPET_FOLD: &str = "\n\n```fold\n补充备注…\n```\n";
+/// Standard enhanced code fence with a filename title and a highlighted line.
+pub const SNIPPET_CODE: &str =
+    "\n\n```rust title=\"demo.rs\" {1}\nfn main() {\n    println!(\"hi\");\n}\n```\n";
 /// Non-blocking editor error when a chosen/pasted image cannot be decoded or encoded.
 pub const IMAGE_ERROR_INVALID: &str = "无法嵌入图片：文件已损坏或格式不受支持。";
 /// Non-blocking editor error when a valid image cannot be compressed under the size cap.
@@ -125,6 +141,14 @@ pub fn file_meta(size: u64, date: Option<&str>) -> String {
     match date {
         Some(date) => format!("{size} · {date}"),
         None => size,
+    }
+}
+
+/// Accessible name of an enhanced code block: its filename (when given) and language.
+pub fn code_block_label(language: &str, title: Option<&str>) -> String {
+    match title.map(str::trim).filter(|title| !title.is_empty()) {
+        Some(title) => format!("{title} · {language} 代码块"),
+        None => format!("{language} 代码块"),
     }
 }
 

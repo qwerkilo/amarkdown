@@ -113,6 +113,7 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
     let content = col()
         .key("preview-scroll")
         .role("main")
+        .label(strings::PREVIEW_MAIN)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -412,6 +413,10 @@ fn code_block(p: StudyPalette, id: usize, code: &CodeBlock) -> El {
     let card = col()
         .key(format!("code-block-{id}"))
         .role("code")
+        .label(strings::code_block_label(
+            &code.language,
+            code.title.as_deref(),
+        ))
         .w_full()
         .fill(p.code_bg)
         .radius(16.0)

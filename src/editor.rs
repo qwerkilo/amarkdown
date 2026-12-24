@@ -152,6 +152,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
     let mut content = col()
         .key("edit-scroll")
         .role("main")
+        .label(strings::EDIT_MAIN)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -194,7 +195,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
             inset: false,
         })
         .child(
-            text("/")
+            text(strings::EDIT_HINT_SLASH)
                 .key("slash-button-glyph")
                 .font(TextStyle::new(19.0, 500.0).lh(24.0).mono())
                 .color(p.ink),

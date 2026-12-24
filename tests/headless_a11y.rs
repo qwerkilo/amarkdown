@@ -1,0 +1,899 @@
+//! Ticket 11 acceptance tests: accessibility sweep over every surface and state through the
+//! headless Rune app seam. Every interactive control exposes an appropriate role, a non-empty
+//! accessible name and keyboard focus; every heading, landmark, image, status and alert is named.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use amarkdown::app::{Screen, State};
+use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
+use amarkdown::image_picker::FileImagePicker;
+use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+use amarkdown::{app_with_state, strings};
+use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
+
+const WINDOW: (f32, f32) = (390.0, 844.0);
+
+// ---------------------------------------------------------------------------------------------
+// Helpers: launch, temp roots, scripted backends, element queries, a11y audit.
+// ---------------------------------------------------------------------------------------------
+
+fn advance(rt: &mut Runtime<State>, seconds: f64) {
+    let step: f64 = 1.0 / 60.0;
+    let mut remaining = seconds;
+    while remaining > 1e-9 {
+        let dt = step.min(remaining);
+        rt.frame(dt);
+        remaining -= dt;
+    }
+}
+
+fn pump(rt: &mut Runtime<State>) {
+    rt.frame(0.0);
+    advance(rt, 0.4);
+}
+
+fn launch_state(state: State, dark: bool) -> Runtime<State> {
+    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(dark, 2.0));
+    pump(&mut rt);
+    rt
+}
+
+fn launch_local(root: &Path, dark: bool) -> Runtime<State> {
+    launch_state(State::new(root), dark)
+}
+
+fn fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+}
+
+struct TempRoot {
+    path: PathBuf,
+}
+
+impl TempRoot {
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "amarkdown-a11y-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create temp notes root");
+        Self { path }
+    }
+
+    fn file(&self, rel: &str, content: &str) {
+        self.bytes(rel, content.as_bytes());
+    }
+
+    fn bytes(&self, rel: &str, content: &[u8]) {
+        let path = self.path.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dir");
+        }
+        std::fs::write(path, content).expect("write temp file");
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Local-directory backend with a scripted authorization state and optional unreadable subfolder.
+struct GateBackend {
+    dir: LocalDir,
+    state: FolderState,
+    fail_dir: Option<&'static str>,
+}
+
+impl FileProvider for GateBackend {
+    fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
+        if self.fail_dir == Some(dir) {
+            return Err(FileError::Unreadable);
+        }
+        self.dir.list_dir(dir)
+    }
+
+    fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
+        self.dir.read(name)
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        self.dir.write(name, bytes)
+    }
+}
+
+impl RootBackend for GateBackend {
+    fn root_state(&self) -> FolderState {
+        self.state
+    }
+
+    fn local_path(&self) -> Option<&Path> {
+        Some(self.dir.root())
+    }
+}
+
+fn launch_gate(
+    root: &Path,
+    state: FolderState,
+    fail_dir: Option<&'static str>,
+    dark: bool,
+) -> Runtime<State> {
+    let backend = GateBackend {
+        dir: LocalDir::new(root),
+        state,
+        fail_dir,
+    };
+    launch_state(State::with_root(NotesRoot::new(backend)), dark)
+}
+
+fn open_card(rt: &mut Runtime<State>, name: &str) {
+    rt.click_by_role("button", name);
+    pump(rt);
+}
+
+fn tap_key(rt: &mut Runtime<State>, key: &str) {
+    rt.click(key);
+    advance(rt, 0.3);
+}
+
+fn type_text(rt: &mut Runtime<State>, text: &str) {
+    for ch in text.chars() {
+        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
+        rt.frame(0.0);
+    }
+}
+
+fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
+    elements
+        .iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no live element with key {key:?}"))
+}
+
+fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
+    elements
+        .iter()
+        .any(|element| !element.exiting && element.text.as_deref() == Some(exact))
+}
+
+fn name_of(element: &ElementInfo) -> Option<&str> {
+    element
+        .accessible_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            element
+                .label
+                .as_deref()
+                .filter(|label| !label.trim().is_empty())
+        })
+}
+
+/// Audits the live element tree against the accessibility rules the ticket requires:
+/// - every interactive control has an appropriate role, a non-empty accessible name and focus;
+/// - every heading has a readable name and an outline level;
+/// - every landmark, tab strip, tab panel, dialog, alert and status is named;
+/// - every content image has alt text (diagram primitives inside a named figure are exempt).
+fn assert_a11y_clean(rt: &Runtime<State>, scene: &str) {
+    let elements = rt.elements();
+    let mut issues: Vec<String> = Vec::new();
+    let inside_named_figure = |idx: usize| -> bool {
+        let mut current = Some(idx);
+        while let Some(i) = current {
+            let element = &elements[i];
+            if element.role == "figure" && name_of(element).is_some() {
+                return true;
+            }
+            current = element.parent;
+        }
+        false
+    };
+    for (idx, element) in elements.iter().enumerate() {
+        if element.exiting {
+            continue;
+        }
+        let role = element.role;
+        let ident = element
+            .key
+            .clone()
+            .or_else(|| element.text.clone())
+            .unwrap_or_else(|| format!("path={}", element.path));
+        let named = name_of(element).is_some();
+        let interactive = matches!(
+            role,
+            "button"
+                | "tab"
+                | "link"
+                | "checkbox"
+                | "radio"
+                | "switch"
+                | "slider"
+                | "spinbutton"
+                | "combobox"
+                | "listbox"
+                | "option"
+                | "menuitem"
+                | "menuitemcheckbox"
+                | "menuitemradio"
+                | "treeitem"
+        );
+        if interactive && !named {
+            issues.push(format!(
+                "{scene}: interactive role={role} {ident} has no accessible name"
+            ));
+        }
+        if matches!(role, "button" | "tab") && !element.focusable {
+            issues.push(format!(
+                "{scene}: role={role} {ident} is not keyboard focusable"
+            ));
+        }
+        if element.focusable && !element.inert && !named {
+            issues.push(format!(
+                "{scene}: focusable role={role} {ident} has no accessible name"
+            ));
+        }
+        if role == "heading" {
+            if !named {
+                issues.push(format!("{scene}: heading {ident} has no accessible name"));
+            }
+            if element.level.is_none() {
+                issues.push(format!("{scene}: heading {ident} has no outline level"));
+            }
+        }
+        if matches!(
+            role,
+            "navigation"
+                | "main"
+                | "region"
+                | "dialog"
+                | "tablist"
+                | "tabpanel"
+                | "alert"
+                | "status"
+        ) && !named
+        {
+            issues.push(format!(
+                "{scene}: role={role} {ident} has no accessible name"
+            ));
+        }
+        if role == "image" && !inside_named_figure(idx) && !named {
+            issues.push(format!(
+                "{scene}: image {ident} has no alt text / accessible name"
+            ));
+        }
+    }
+    assert!(
+        issues.is_empty(),
+        "accessibility audit failed for {scene} ({} issue(s)):\n{}",
+        issues.len(),
+        issues.join("\n")
+    );
+    let json = rt.accessibility_json();
+    assert!(
+        json.to_string().len() > 2,
+        "{scene}: accessibility tree is not empty"
+    );
+}
+
+fn a11y_has(rt: &Runtime<State>, expected: &str) -> bool {
+    rt.accessibility_json().to_string().contains(expected)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Library: normal, current file, open error, empty, large, root/folder error, onboarding/revoked.
+// ---------------------------------------------------------------------------------------------
+
+fn library_fixture() -> TempRoot {
+    let root = TempRoot::new("library");
+    root.file("发布.md", "# 发布\n\n清单。\n");
+    root.file("旅行/周末.md", "# 周末\n\n周六出发。\n");
+    root.file("旅行/京都.md", "# 京都\n\n周四出发。\n");
+    root.file("空文件夹/.keep", "");
+    root
+}
+
+#[test]
+fn library_states_pass_accessibility_audit_in_both_themes() {
+    for dark in [false, true] {
+        let root = library_fixture();
+        let scene = if dark {
+            "library-dark"
+        } else {
+            "library-light"
+        };
+        let mut rt = launch_local(root.path(), dark);
+
+        assert_a11y_clean(&rt, scene);
+        let header = rt
+            .find_by_role("navigation", strings::LIB_NAV)
+            .unwrap_or_else(|err| panic!("{scene}: library nav: {err}"));
+        assert_eq!(header.key.as_deref(), Some("library-header"));
+        let main = rt
+            .find_by_role("main", strings::LIB_MAIN)
+            .unwrap_or_else(|err| panic!("{scene}: library main landmark: {err}"));
+        assert_eq!(main.key.as_deref(), Some("library-scroll"));
+        let title = rt
+            .find_by_role("heading", strings::LIB_TITLE)
+            .expect("library title heading");
+        assert_eq!(title.level, Some(1));
+        for folder in ["旅行", "空文件夹", strings::ROOT_GROUP] {
+            let heading = rt
+                .find_by_role("heading", folder)
+                .unwrap_or_else(|err| panic!("{scene}: folder heading {folder}: {err}"));
+            assert_eq!(heading.level, Some(2));
+        }
+        for name in ["发布.md", "周末.md", "京都.md"] {
+            let card = rt
+                .find_by_role("button", name)
+                .unwrap_or_else(|err| panic!("{scene}: file card {name}: {err}"));
+            assert!(card.focusable);
+            assert_eq!(card.accessible_name.as_deref(), Some(name));
+        }
+        assert!(rt.find_by_role("button", strings::MORE).is_ok());
+        let folder_count = strings::folder_count(1);
+        for expected in [
+            strings::LIB_TITLE,
+            strings::LIB_PATH,
+            strings::LIB_NAV,
+            strings::LIB_MAIN,
+            strings::ROOT_GROUP,
+            strings::FOLDER_EMPTY,
+            folder_count.as_str(),
+            "周末.md",
+            "京都.md",
+            "发布.md",
+        ] {
+            assert!(
+                a11y_has(&rt, expected),
+                "{scene}: accessibility tree missing {expected:?}"
+            );
+        }
+
+        // Current-file marker and preview are audited, then returning keeps the card marked.
+        open_card(&mut rt, "周末.md");
+        assert_a11y_clean(&rt, &format!("{scene}-preview"));
+        tap_key(&mut rt, "nav-back");
+        let elements = rt.elements();
+        let check = elements
+            .iter()
+            .find(|element| {
+                element.role == "image" && element.label.as_deref() == Some(strings::CURRENT_FILE)
+            })
+            .expect("current-file check marker");
+        assert_eq!(check.role, "image");
+        assert_eq!(check.label.as_deref(), Some(strings::CURRENT_FILE));
+        assert!(check.accessible_name.as_deref() == Some(strings::CURRENT_FILE));
+        assert_a11y_clean(&rt, &format!("{scene}-current-file"));
+        assert!(a11y_has(&rt, strings::CURRENT_FILE));
+
+        // A file removed after listing shows a named alert banner with a named dismiss button.
+        std::fs::remove_file(root.path().join("发布.md")).expect("remove listed file");
+        open_card(&mut rt, "发布.md");
+        let elements = rt.elements();
+        let banner = by_key(&elements, "library-error");
+        assert_eq!(banner.role, "alert");
+        assert!(
+            name_of(banner).is_some_and(|name| name.contains(strings::OPEN_ERROR_TITLE)
+                || name.contains("无法读取「发布.md」")),
+            "open error banner is announced: {:?}",
+            name_of(banner)
+        );
+        assert!(has_text(&elements, strings::OPEN_ERROR_TITLE));
+        let dismiss = rt
+            .find_by_role("button", strings::DISMISS)
+            .expect("dismiss button");
+        assert!(dismiss.focusable);
+        assert_a11y_clean(&rt, &format!("{scene}-open-error"));
+        tap_key(&mut rt, "library-error-dismiss");
+        assert!(rt.find("library-error").is_none());
+        assert_a11y_clean(&rt, &format!("{scene}-after-dismiss"));
+    }
+}
+
+#[test]
+fn library_empty_large_error_and_gate_states_pass_accessibility_audit() {
+    // Empty root.
+    let empty = TempRoot::new("empty");
+    for dark in [false, true] {
+        let scene = if dark {
+            "library-empty-dark"
+        } else {
+            "library-empty-light"
+        };
+        let rt = launch_local(empty.path(), dark);
+        assert_a11y_clean(&rt, scene);
+        let elements = rt.elements();
+        let empty_state = by_key(&elements, "library-empty");
+        assert_eq!(empty_state.role, "status");
+        assert_eq!(
+            empty_state.accessible_name.as_deref(),
+            Some(strings::LIB_EMPTY_TITLE)
+        );
+        assert!(rt.find_by_role("main", strings::LIB_MAIN).is_ok());
+        assert!(a11y_has(&rt, strings::LIB_EMPTY_TITLE));
+        assert!(a11y_has(&rt, strings::LIB_EMPTY_BODY));
+    }
+
+    // Missing notes root -> root error state with a named retry action.
+    let missing = TempRoot::new("missing");
+    let missing_path = missing.path().join("gone");
+    drop(missing);
+    for dark in [false, true] {
+        let scene = if dark {
+            "library-error-dark"
+        } else {
+            "library-error-light"
+        };
+        let rt = launch_local(&missing_path, dark);
+        assert_a11y_clean(&rt, scene);
+        let elements = rt.elements();
+        let error = by_key(&elements, "library-error-state");
+        assert_eq!(error.role, "alert");
+        assert_eq!(
+            error.accessible_name.as_deref(),
+            Some(strings::LIB_ERROR_TITLE)
+        );
+        let retry = rt
+            .find_by_role("button", strings::RETRY)
+            .expect("retry button");
+        assert!(retry.focusable);
+        assert!(a11y_has(&rt, strings::LIB_ERROR_TITLE));
+        assert!(a11y_has(&rt, strings::LIB_ERROR_MISSING));
+    }
+
+    // Unreadable subfolder -> per-folder alert row.
+    let folder_error = TempRoot::new("folder-error");
+    folder_error.file("坏目录/无法读取.md", "# 不可读\n");
+    folder_error.file("正常.md", "# 正常\n");
+    for dark in [false, true] {
+        let scene = if dark {
+            "library-folder-error-dark"
+        } else {
+            "library-folder-error-light"
+        };
+        let rt = launch_gate(
+            folder_error.path(),
+            FolderState::Ready,
+            Some("坏目录"),
+            dark,
+        );
+        assert_a11y_clean(&rt, scene);
+        let elements = rt.elements();
+        let row = by_key(&elements, "folder-empty-坏目录");
+        assert_eq!(row.role, "alert");
+        assert!(
+            row.accessible_name
+                .as_deref()
+                .is_some_and(|name| name.contains("无法读取这个文件夹")),
+            "folder error announced: {:?}",
+            row.accessible_name
+        );
+        assert!(rt.find_by_role("main", strings::LIB_MAIN).is_ok());
+    }
+
+    // Large folder stays bounded and accessible while scrolling.
+    let large = TempRoot::new("large");
+    for index in 0..240 {
+        large.file(
+            &format!("大目录/note-{index:04}.md"),
+            &format!("# 笔记 {index:04}\n\n内容 {index:04}。\n"),
+        );
+    }
+    for dark in [false, true] {
+        let scene = if dark {
+            "library-large-dark"
+        } else {
+            "library-large-light"
+        };
+        let mut rt = launch_local(large.path(), dark);
+        rt.set_wheel_glide(false);
+        let elements = rt.elements();
+        assert!(
+            elements.len() < 700,
+            "{scene}: bounded tree: {}",
+            elements.len()
+        );
+        let cards = elements
+            .iter()
+            .filter(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("file-card-"))
+            })
+            .count();
+        assert!((8..80).contains(&cards), "{scene}: windowed cards {cards}");
+        assert_a11y_clean(&rt, scene);
+        for _ in 0..40 {
+            rt.wheel(195.0, 500.0, -1200.0);
+            rt.frame(1.0 / 60.0);
+        }
+        let offset = rt
+            .scroll_offset_f64("library-scroll")
+            .map(|(_, y)| y)
+            .unwrap_or(0.0);
+        assert!(
+            offset > 3000.0,
+            "{scene}: scrolled the virtual list: {offset}"
+        );
+        assert_a11y_clean(&rt, &format!("{scene}-scrolled"));
+    }
+
+    // First-run onboarding gate and revoked-folder gate.
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let onboard = launch_gate(empty.path(), FolderState::Unselected, None, dark);
+        assert_a11y_clean(&onboard, &format!("onboarding-{theme}"));
+        let elements = onboard.elements();
+        let panel = by_key(&elements, "folder-onboarding");
+        assert_eq!(panel.role, "status");
+        assert_eq!(
+            panel.accessible_name.as_deref(),
+            Some(strings::ONBOARD_TITLE)
+        );
+        assert!(onboard.find_by_role("main", strings::GATE_MAIN).is_ok());
+        let pick = onboard
+            .find_by_role("button", strings::PICK_FOLDER)
+            .expect("pick-folder button");
+        assert!(pick.focusable);
+        assert!(a11y_has(&onboard, strings::ONBOARD_BODY));
+
+        let revoked = launch_gate(empty.path(), FolderState::Revoked, None, dark);
+        assert_a11y_clean(&revoked, &format!("revoked-{theme}"));
+        let elements = revoked.elements();
+        let panel = by_key(&elements, "folder-revoked");
+        assert_eq!(panel.role, "alert");
+        assert_eq!(
+            panel.accessible_name.as_deref(),
+            Some(strings::REVOKED_TITLE)
+        );
+        assert!(revoked.find_by_role("main", strings::GATE_MAIN).is_ok());
+        let reselect = revoked
+            .find_by_role("button", strings::RESELECT_FOLDER)
+            .expect("reselect-folder button");
+        assert!(reselect.focusable);
+        assert!(a11y_has(&revoked, strings::REVOKED_BODY));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Preview: Markdown content, custom blocks, images/missing images, light and dark.
+// ---------------------------------------------------------------------------------------------
+
+fn small_png_data_url() -> String {
+    let (w, h) = (16u32, 12u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            rgba.extend_from_slice(&[
+                (x * 255 / (w - 1)) as u8,
+                (y * 255 / (h - 1)) as u8,
+                120,
+                255,
+            ]);
+        }
+    }
+    let png = rune::image::encode_png_rgba8(w, h, &rgba).expect("encode test PNG");
+    format!(
+        "data:image/png;base64,{}",
+        amarkdown::images::encode_base64(&png)
+    )
+}
+
+#[test]
+fn preview_blocks_images_and_missing_images_pass_accessibility_audit_in_both_themes() {
+    let fixtures = fixtures_dir();
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+
+        // Default preview fixture: headings, list, quote, table, link, code, diagram, embedded,
+        // missing and corrupt images, save status and the edit FAB.
+        let mut rt = launch_local(&fixtures, dark);
+        open_card(&mut rt, "preview.md");
+        assert_a11y_clean(&rt, &format!("preview-{theme}"));
+        assert_eq!(rt.state.screen, Screen::Preview);
+        assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+        assert!(rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok());
+        let edit_fab = rt
+            .find_by_role("button", strings::EDIT)
+            .expect("edit FAB button");
+        assert_eq!(edit_fab.key.as_deref(), Some("edit-fab"));
+        assert!(edit_fab.focusable);
+        let elements = rt.elements();
+        let status = by_key(&elements, "save-status");
+        assert_eq!(status.role, "status");
+        assert_eq!(status.accessible_name.as_deref(), Some(strings::SAVED));
+        for alt in ["营地示意", "丢失的风景", "损坏的图片"] {
+            let image = rt
+                .find_by_role("image", alt)
+                .unwrap_or_else(|err| panic!("{theme}: image {alt}: {err}"));
+            assert_eq!(image.accessible_name.as_deref(), Some(alt));
+        }
+        for expected in [
+            "山间小记",
+            "行程与花费",
+            "Rune 框架",
+            "营地示意",
+            "丢失的风景",
+            "损坏的图片",
+            strings::EDIT,
+            strings::SAVED,
+        ] {
+            assert!(
+                a11y_has(&rt, expected),
+                "{theme}: preview a11y tree missing {expected:?}"
+            );
+        }
+
+        // Content tabs: tablist/tab/tabpanel roles, names, selection and source preservation.
+        tap_key(&mut rt, "nav-back");
+        open_card(&mut rt, "tabs.md");
+        assert_a11y_clean(&rt, &format!("tabs-{theme}"));
+        let source = rt.state.source().to_owned();
+        let has_role_named = |role: &str, name: &str| {
+            rt.elements().iter().any(|element| {
+                !element.exiting
+                    && element.role == role
+                    && element.accessible_name.as_deref() == Some(name)
+            })
+        };
+        assert!(has_role_named("tablist", strings::TABLIST));
+        assert!(has_role_named("tabpanel", strings::TAB_PANEL));
+        for tab in ["装备", "食物", "应急"] {
+            let tab_el = rt
+                .find_by_role("tab", tab)
+                .unwrap_or_else(|err| panic!("{theme}: tab {tab}: {err}"));
+            assert!(tab_el.focusable);
+        }
+        let equipment = rt
+            .find_by_role("tab", "装备")
+            .expect("equipment tab by role+name");
+        assert!(equipment.item_selected, "first tab selected by default");
+        let food = rt
+            .find_by_role("tab", "食物")
+            .expect("food tab by role+name");
+        assert!(!food.item_selected, "second tab not selected by default");
+        rt.click("tabs-tab-0-1");
+        advance(&mut rt, 0.2);
+        assert_a11y_clean(&rt, &format!("tabs-switched-{theme}"));
+        assert!(has_text(&rt.elements(), "面包、鸡蛋"));
+        assert_eq!(rt.state.source(), source, "tab switch never edits source");
+        let food = rt.find_by_role("tab", "食物").expect("food tab");
+        assert!(food.item_selected, "clicked tab is selected");
+        assert!(a11y_has(&rt, strings::TABLIST));
+        assert!(a11y_has(&rt, strings::TAB_PANEL));
+
+        // Fold block: toggle button labelled with its summary and expanded state; expanded body
+        // is a named region.
+        tap_key(&mut rt, "nav-back");
+        open_card(&mut rt, "fold.md");
+        assert_a11y_clean(&rt, &format!("fold-{theme}"));
+        let elements = rt.elements();
+        let toggle = by_key(&elements, "fold-toggle-0").clone();
+        assert_eq!(toggle.role, "button");
+        assert!(toggle.focusable);
+        assert!(name_of(&toggle).is_some(), "fold toggle named by summary");
+        assert_eq!(toggle.expanded, Some(false));
+        assert_eq!(toggle.help.as_deref(), Some(strings::FOLD_TOGGLE_HELP));
+        tap_key(&mut rt, "fold-toggle-0");
+        let elements = rt.elements();
+        let toggle = by_key(&elements, "fold-toggle-0");
+        assert_eq!(toggle.expanded, Some(true));
+        let region = by_key(&elements, "fold-body-0");
+        assert_eq!(region.role, "region");
+        assert_eq!(region.accessible_name.as_deref(), Some(strings::FOLD));
+        assert_a11y_clean(&rt, &format!("fold-expanded-{theme}"));
+
+        // Enhanced code block: role=code card carries a filename + language accessible name and
+        // its language group stays named.
+        tap_key(&mut rt, "nav-back");
+        open_card(&mut rt, "code-block-titled.md");
+        assert_a11y_clean(&rt, &format!("code-{theme}"));
+        let elements = rt.elements();
+        let card = by_key(&elements, "code-block-0");
+        assert_eq!(card.role, "code");
+        assert_eq!(
+            card.accessible_name.as_deref(),
+            Some(strings::code_block_label("rust", Some("safety.rs")).as_str())
+        );
+        let group = by_key(&elements, "code-group-0");
+        assert_eq!(group.role, "group");
+        assert_eq!(group.label.as_deref(), Some("rust"));
+        assert!(a11y_has(&rt, "safety.rs"));
+        assert!(a11y_has(&rt, "rust"));
+    }
+}
+
+#[test]
+fn embedded_external_and_corrupt_images_pass_accessibility_audit_in_both_themes() {
+    let root = TempRoot::new("images");
+    let valid = small_png_data_url();
+    root.file(
+        "images.md",
+        &format!(
+            "# 图片无障碍\n\n![示意图]({valid})\n\n![外链图片](https://example.invalid/never.png)\n\n![坏数据](data:image/png;base64,AAAAAAAA)\n"
+        ),
+    );
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let mut rt = launch_local(root.path(), dark);
+        open_card(&mut rt, "images.md");
+        assert_a11y_clean(&rt, &format!("images-{theme}"));
+        for alt in ["示意图", "外链图片", "坏数据"] {
+            let image = rt
+                .find_by_role("image", alt)
+                .unwrap_or_else(|err| panic!("{theme}: image {alt}: {err}"));
+            assert_eq!(image.accessible_name.as_deref(), Some(alt));
+        }
+        assert!(a11y_has(&rt, "示意图"));
+        assert!(a11y_has(&rt, "外链图片"));
+        assert!(a11y_has(&rt, "坏数据"));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edit screen, slash palette, autosave statuses, failed save and image error banner.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
+    let root = TempRoot::new("edit");
+    root.file("note.md", "# 标题\n\n正文。\n");
+    let corrupt = root.path().join("broken.png");
+    root.bytes("broken.png", b"definitely not an image");
+    let dir = LocalDir::new(root.path());
+    let writable = dir.clone();
+
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let mut state = State::with_root(NotesRoot::local(dir.clone()));
+        state.image_picker = Box::new(FileImagePicker::new(&corrupt));
+        let mut rt = launch_state(state, dark);
+        writable.set_writable(true);
+        open_card(&mut rt, "note.md");
+        tap_key(&mut rt, "edit-fab");
+        assert_eq!(rt.state.screen, Screen::Edit);
+
+        // Edit surface: named top bar, main region, TextArea, status and both FABs.
+        assert_a11y_clean(&rt, &format!("edit-{theme}"));
+        assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+        let main = rt
+            .find_by_role("main", strings::EDIT_MAIN)
+            .unwrap_or_else(|err| panic!("{theme}: edit main: {err}"));
+        assert_eq!(main.key.as_deref(), Some("edit-scroll"));
+        let editor = rt
+            .find_by_role("textbox", strings::EDITOR_LABEL)
+            .expect("labelled source editor");
+        assert!(editor.focusable);
+        assert_eq!(
+            editor.accessible_name.as_deref(),
+            Some(strings::EDITOR_LABEL)
+        );
+        for (key, role, name) in [
+            ("edit-back", "button", strings::BACK),
+            ("edit-more", "button", strings::MORE),
+            ("preview-fab", "button", strings::PREVIEW),
+            ("slash-button", "button", strings::PALETTE_OPEN),
+        ] {
+            let elements = rt.elements();
+            let element = by_key(&elements, key);
+            assert_eq!(element.role, role, "{theme}: {key} role");
+            assert!(
+                name_of(element).is_some_and(|label| !label.is_empty()),
+                "{theme}: {key} accessible name"
+            );
+            assert!(element.focusable, "{theme}: {key} focusable");
+            let _ = name;
+        }
+        let elements = rt.elements();
+        let status = by_key(&elements, "save-status");
+        assert_eq!(status.role, "status");
+        assert_eq!(status.accessible_name.as_deref(), Some(strings::SAVED));
+        assert!(a11y_has(&rt, strings::EDITOR_LABEL));
+        assert!(a11y_has(&rt, strings::EDIT_HINT));
+        assert!(a11y_has(&rt, strings::EDIT_HINT_SLASH));
+
+        // Slash palette: named dialog with four named, described command buttons.
+        tap_key(&mut rt, "slash-button");
+        assert!(rt.state.palette_open);
+        assert_a11y_clean(&rt, &format!("palette-{theme}"));
+        let dialog = rt
+            .find_by_role("dialog", strings::PALETTE_TITLE)
+            .expect("named slash palette dialog");
+        assert_eq!(
+            dialog.accessible_name.as_deref(),
+            Some(strings::PALETTE_TITLE)
+        );
+        for (key, name, help) in [
+            (
+                "palette-item-tabs",
+                strings::PALETTE_TABS_NAME,
+                strings::PALETTE_TABS_DESC,
+            ),
+            (
+                "palette-item-fold",
+                strings::PALETTE_FOLD_NAME,
+                strings::PALETTE_FOLD_DESC,
+            ),
+            (
+                "palette-item-code",
+                strings::PALETTE_CODE_NAME,
+                strings::PALETTE_CODE_DESC,
+            ),
+            (
+                "palette-item-image",
+                strings::PALETTE_IMAGE_NAME,
+                strings::PALETTE_IMAGE_DESC,
+            ),
+        ] {
+            let item = rt
+                .find_by_role("button", name)
+                .unwrap_or_else(|err| panic!("{theme}: palette item {name}: {err}"));
+            assert_eq!(item.key.as_deref(), Some(key));
+            assert!(item.focusable);
+            assert_eq!(item.accessible_name.as_deref(), Some(name));
+            assert_eq!(item.help.as_deref(), Some(help));
+        }
+        rt.key(KeyEvent::from(Key::Escape));
+        advance(&mut rt, 0.2);
+        assert!(!rt.state.palette_open, "Esc closes the palette");
+        assert_a11y_clean(&rt, &format!("palette-closed-{theme}"));
+
+        // Typing shows the named 保存中… status; blocking writes surfaces 保存失败 + named retry.
+        rt.focus_by_role("textbox", strings::EDITOR_LABEL);
+        advance(&mut rt, 0.05);
+        type_text(&mut rt, "更新");
+        let elements = rt.elements();
+        let status = by_key(&elements, "save-status");
+        assert_eq!(status.role, "status");
+        assert_eq!(status.accessible_name.as_deref(), Some(strings::SAVING));
+        assert_a11y_clean(&rt, &format!("edit-saving-{theme}"));
+
+        writable.set_writable(false);
+        advance(&mut rt, 0.8);
+        let elements = rt.elements();
+        let status = by_key(&elements, "save-status");
+        assert_eq!(status.role, "status");
+        assert_eq!(
+            status.accessible_name.as_deref(),
+            Some(strings::SAVE_FAILED)
+        );
+        let retry = rt
+            .find_by_role("button", strings::RETRY_SAVE)
+            .expect("retry save button by role + name");
+        assert!(retry.focusable);
+        assert_a11y_clean(&rt, &format!("edit-failed-{theme}"));
+
+        writable.set_writable(true);
+        tap_key(&mut rt, "save-retry");
+        advance(&mut rt, 0.2);
+        let elements = rt.elements();
+        let status = by_key(&elements, "save-status");
+        assert_eq!(status.accessible_name.as_deref(), Some(strings::SAVED));
+        assert_a11y_clean(&rt, &format!("edit-retried-{theme}"));
+
+        // Corrupt image embed: named alert banner, palette closes, editor stays usable.
+        tap_key(&mut rt, "slash-button");
+        rt.click_by_role("button", strings::PALETTE_IMAGE_NAME);
+        advance(&mut rt, 0.2);
+        let elements = rt.elements();
+        let banner = by_key(&elements, "image-error");
+        assert_eq!(banner.role, "alert");
+        assert_eq!(
+            banner.accessible_name.as_deref(),
+            Some(strings::IMAGE_ERROR_INVALID)
+        );
+        assert!(rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err());
+        assert_a11y_clean(&rt, &format!("edit-image-error-{theme}"));
+        assert!(a11y_has(&rt, strings::IMAGE_ERROR_INVALID));
+    }
+}
