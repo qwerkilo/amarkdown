@@ -1,0 +1,98 @@
+# AMarkdown 设计文档
+
+> 一个 Android 上的 Markdown 编辑器与查看器。架构基线：**Rust + Rune**。产品参考：[AutumnMark](https://github.com/Autumn-one/autumnmark)（桌面端 Markdown 编辑器，MarkText 血统）。Rune 为 [anomalyco/rune](https://github.com/anomalyco/rune)。
+
+## Summary
+
+AMarkdown 是一个 Android Markdown 编辑器与查看器，用 **Rust** 编写、以 **Rune**（anomalyco/rune，原生 GPU 渲染的 Rust UI 框架，支持 Android/iOS/Web/桌面，可 headless 渲染供 agent 验证）作为 UI 层。产品功能参考 AutumnMark 的核心理念：**单文件**嵌入图片（一张笔记 = 一个可移动的 `.md` 文件）、**扩展语法优雅降级**（tabs / fold / 增强代码块都建立在标准 markdown 构造上，其它编辑器打开不破版）。核心是平台无关的 **解析/渲染层**：用 Rune kit 的 **内置 Markdown 组件**（CommonMark + GFM 表格 + 80 语言语法高亮 + 17 种图表）做基座，我们的扩展语法（tabs / fold / 增强代码块）通过 **info-string fence** 接入同一机制。编辑体验为 **TextArea 源码编辑 + 实时渲染预览切换**；文件层走 **SAF（Storage Access Framework）**，由薄 Kotlin shell 持有树 URI、经 **JNI** 把字节交给 Rust。自动保存（防抖 + 后台落盘）、斜杠命令面板、跟随系统主题、默认 zh-CN 界面；CI 用 **headless 渲染**逐文档类型验证。
+
+## Visual direction
+
+**选定样式：变体 C「书房」**（依据 `prototypes/ui/index.html` 的 `?variant=C`，2026-12-24 由用户选定；变体 A「纸页」、B「工坊」落选，保留在同一文件备查）。
+
+- **整体气质**：编辑/书馆感，浅鼠尾草灰画布 + 白色纸面卡片，单一深绿强调色，大号粗体标题（30px / 800），内容信息层级以「主色胶囊 + 卡片」组织。
+- **文档视图（预览）**：悬浮圆形顶栏按钮（返回、更多）；标题下方一行元信息 = 分类胶囊「旅行」+ 副信息 + 自动保存状态；内容标签页渲染为横向可滚动胶囊条（选中 = 主色填充），下方一张白色细边框圆角卡；折叠块是带图标方块的白色圆角卡（点击展开）；图片满宽 20px 圆角；代码块是深墨绿面板，头部为文件名 + `rust` 小标签，高亮行整行底色。
+- **编辑 ↔ 预览**：右下角主色 FAB，带图标+文字（预览页显示「编辑」+ 铅笔；编辑页显示「预览」+ 眼睛）；编辑页源码放在带 `/` 提示条的白色圆角卡片里。
+- **斜杠面板**：编辑页时 FAB 左侧另有一个圆形 `/` 按钮；面板从 FAB 上方（右下）弹出 248px 宽的圆角气泡菜单，四项 = 图标方块 + 名称 + 右侧等宽语法提示（`tabs` / `fold` / `rust` / `image`），点空白处关闭。
+- **文件浏览器**：全屏「我的笔记」页，路径胶囊「设备 · 我的笔记」+ 自动保存状态；按文件夹分组（旅行 / 项目 / 根目录），每项为白色细边框圆角卡：图标方块、文件名、大小等元信息；当前文件卡片用主色边框 + 主色勾选圆点标记。
+- **色板（明 / 暗）**：画布 `#edf0eb` / `#0c120f`，纸面 `#fbfcf9` / `#111914`，正文 `#14201b` / `#e9f1eb`，次要 `#69766f` / `#93a49b`，边线 `#dde4dc` / `#22312a`，强调色 `#0e6b4f` / `#45c092`，强调底 `#e1eee7` / `#173329`，代码底 `#10231c` / `#0a100d`，高亮行 `#1c3d30` / `#17362b`。
+- **字体与形状**：系统无衬线正文（15px / 1.78）；等宽字体用于源码与代码块；圆角 14–20px 与全圆胶囊；图标为 1.8px 线宽矢量；阴影仅用于 FAB、弹出层与抽屉（Elevation 级）。
+- **Rune 可行性**：只用纯色填充、1px 边框、圆角、文字、矢量图标、轻投影、半透明遮罩与按压态；无渐变、毛玻璃、滤镜、仅 hover 效果或 Web 字体。
+- **被否方向**：A「纸页」= 暖纸页 + 衬线正文 + 底部居中分段切换 + 底部弹层斜杠面板；B「工坊」= 紧凑面包屑顶栏 + 下划线标签页 + 可搜索命令面板（Dialog）+ 左侧抽屉文件树 + 底部常驻命令条。
+
+## Terms
+
+- **Rune** — Anomalyco 的原生 GPU 渲染 Rust UI 框架（anomalyco/rune），目标 Android/iOS/Web/桌面。应用的 UI 层。*避免*：rune 脚本语言、rume、Rune Lang。
+- **single-file** — 一张 markdown 笔记把图片嵌入自身，整份笔记是一个可移植文件（AutumnMark 的核心承诺）。*避免*：分离资源、多文件笔记。
+- **graceful degradation** — 扩展语法建立在标准 markdown 构造上，任何其它编辑器都能完整渲染该文件。*避免*：专有语法、破坏性语法。
+- **SAF** — Android Storage Access Framework：用户授权打开一个文件夹并读写其文件，无需原始路径。*避免*：原始文件路径、内部存储。
+- **WYSIWYG** — 所见即所得：直接编辑渲染后的 markdown，而非源码面板。*避免*：源码编辑、纯文本编辑。
+- **built-in Markdown** — Rune kit 的 `Markdown` 组件：渲染 CommonMark + GFM 表格、80 语言语法高亮、17 种图表、`MissingImage` 兜底。*避免*：自写渲染器。
+- **slash command** — 在编辑器中输入 `/` 打开的面板，用于插入一个块或扩展语法（AutumnMark 的 `/tabs`、`/fold`）。*避免*：仅工具栏、仅菜单。
+- **autosave** — 编辑自动写回源文件（防抖，并在应用退后台时），无保存按钮。*避免*：手动保存、保存按钮。
+- **SAF bridge** — 一个持有 SAF 树 URI 的薄 Kotlin shell，经 JNI 把文件字节交给 Rust，让 Android 类型不进入核心。*避免*：核心里的原始路径、核心里的 Android 类型。
+- **info-string fence** — 信息字符串选择特殊渲染的围栏块，例如 ```diff 或某种图表围栏；内置 Markdown 已用它实现 diff 围栏和 17 种图表。*避免*：HTML 注释标记、自定义节点格式。
+- **headless render** — 无设备运行 Rune 应用以渲染 PNG、导出元素树并驱动脚本化输入，使 agent 能验证自己的工作。*避免*：真机检查、手动 QA。
+
+## Why
+
+用户需要一个安卓上能用的 Markdown 编辑器与查看器；可参考 AutumnMark；架构要求使用 Rust + Rune。AutumnMark 是桌面端 Electron 的 MarkText 血统编辑器，卖点是单文件嵌入图片/手绘图形、扩展语法优雅降级；本产品要把这一理念搬到 Android，但用 Rust + Rune（原生 GPU 渲染、可 headless 验证）而非 Electron。
+
+## Locked decisions
+
+以下为**难逆且构成真实权衡**的决策（grill 中 `durable` 项）。每条给出决策、被否选项及落选原因。
+
+- **Q1 编辑模型：源码面板 + 实时渲染预览（切换）。** 否：*实时 WYSIWYG*——需要在窄竖屏上处理光标/选区/输入法，Rune 尚未直接提供；*纯源码*——失去实时预览，体验更差。代价：两种模式需保持同步。
+- **Q2 资源模型：单文件，图片以 data URL 嵌入。** 否：*分离为兄弟文件*——失去单文件可移植性，移动/分享/备份更繁琐；*混合（小图嵌入、大图引用）*——更复杂且仍非完全单文件。代价：文件更大、base64 开销、图片在文本流内。
+- **Q3 扩展语法：核心集（内容 tabs、fold 块、增强代码块）。** 否：*完整集含 Excalidraw 式手绘*——手绘需要画布与格式，Rune 无对应物；*无扩展（纯 CommonMark/GFM）*——失去参考产品的核心价值。代价：自建解析扩展层，手绘延后。
+- **Q4 文档存放：SAF 用户可见文件夹树。** 否：*应用私有存储*——用户不拥有文件、卸载即失；*系统文档选择器单文件*——无文件夹归属，管理笔记库繁琐。代价：SAF URI 贯穿 JNI 边界、权限持久化。
+- **Q5 渲染基座：Rune 内置 Markdown 组件，在其上叠 Q3 扩展。** 否：*pulldown-cmark + 自写映射*——重写 Rune 免费提供的部分；*comrak AST + 自写映射*——更重、同样重写。*说明：此问在 grilling 中因事实修正（Rune 自带 Markdown 组件）被重新打开。* 代价：若组件无节点钩子，自定义语法需一次轻量前后处理。
+- **Q6 Rune 固定方式：钉住 dev 分支的 git rev。** 否：*用 0.0.0-dev.N 快照*——README 与 agent 文档按 git 仓库假定，快照滞后；*vendor 整个仓库*——维护负担。代价：Cargo git 依赖、周期 rev bump。
+- **Q7 平台范围：Android 优先，核心（解析/渲染/文件）保持平台无关。** 否：*Android+iOS 同时*——现在平台工作翻倍；*仅 Android 无抽象*——封死后续。代价：定义一层薄平台 seam。
+- **Q8 预览布局：切换（全屏编辑 ↔ 全屏预览）。** 否：*分屏*——约 360dp 宽屏被挤成两个窄栏；*横竖屏自适应*——两套路径。代价：模式切换、不能同屏可见。
+- **Q9 插入方式：斜杠命令面板。** 否：*仅工具栏按钮*——固定按钮行不随语法扩展；*两者都要*——多余界面元素。代价：额外弹层、需按光标上下文过滤。
+- **Q10 落盘时机：自动保存（防抖 + 退后台落盘）。** 否：*手动保存 + 脏标记*——后台被杀可能丢数据；*草稿 + 显式导出*——两步操作，非移动端预期。代价：写与编辑竞态，需串行化并 reload-safe。
+- **Q12 SAF-Rust 边界：薄 Kotlin shell（Activity 持有 SAF 树 URI，经 JNI 交字节给 Rust）。** 否：*全部文件 IO 在 Kotlin*——把文件逻辑从核心拆走；*Rust 经 SAF 支持 VFS 抽象*——Android 类型进核心，破坏平台无关。代价：定义 JNI 边界、跨启动持久化权限授予。
+- **Q14 图片来源与大小：相册选择 + 粘贴，嵌入前重编码为有上限 JPEG/WebP（约 1–2 MB）。** 否：*任意来源不设上限*——单文件膨胀；*严格 512 KB 上限*——过度有损/局促，且相机需权限流程。代价：有损重编码、偶尔触顶。
+- **Q15 自定义块接入：info-string 围栏（如 ```tabs），与 diff/图表围栏同机制。** 否：*HTML 注释标记*——内置渲染器不渲染、嵌套别扭；*自定义节点格式*——需 fork 内置组件。代价：标记词汇需文档化，tab/fold 主体须容纳于单个围栏块内。
+- **Q16 首页：所选 SAF 文件夹的虚拟化文件树浏览。** 否：*仅最近文件*——隐藏其它文件；*两者都要*——额外导航层。代价：最近文件不直接呈现。
+- **Q17 长文档虚拟化：v1 整篇渲染进滚动容器。** 否：*按可见性虚拟化*——破坏 `markdown::find` 字节映射、复杂度高；*混合缓冲区*——在未测出需要前引入复杂度。代价：超大笔记打开需一次完整布局。
+
+## Routine choices
+
+非难逆、易改的决策。
+
+- **主题：跟随 Android 系统设置**（Q18）。Rune 从 `Kit` 读语义 token，明暗为同一代码路径。
+- **验证方式：每种文档类型的 headless 渲染测试进 CI**（Q19）。Rune headless 可渲染 PNG/导出元素树/驱动输入。
+- **界面语言：默认 zh-CN**（Q20）。英文串仍写好，便于后续跟随 locale。
+
+## Verified facts
+
+经查证而非询问确立：
+
+- **Rune** = anomalyco/rune，原生 GPU 渲染 Rust UI 框架，支持 macOS/Windows/Linux/iOS/Android/Web；**每应用可 headless 运行**（渲染 PNG、导出元素树、脚本化输入），供 agent 验证。
+- **Rune kit 组件**：`TextInput`/`TextArea`（包装 `rune::TextEdit`；多行 `TextArea` 默认回车提交，**文档编辑器须 `.return_inserts_newline(true)`**）；虚拟化 `Tree`/`FileTree`（单链折叠、懒加载分支，5 万节点约 0.4ms）；`Table`（10 万+ 行）；**`Markdown` 组件**（feature `markdown`：CommonMark + GFM 表格、`markdown::find` 字节高亮、`MissingImage` 兜底、diff 围栏、80 语言语法高亮、17 种图表）。
+- **Rune 预发布**：README 要求钉住 `dev` 的 rev（`dev` 从不重写）；亦发布 `0.0.0-dev.N` 快照（`rune-ui` 与配套 crate `rune-ui-highlights`/`rune-ui-headless`/`rune-ui-mermaid`/`rune-ui-kit`）。
+- **Rune kit feature 默认**：`syntax` 与 `studio` 默认开启；`markdown` 为独立 feature。
+- **AutumnMark** = 桌面 Electron 的 MarkText 血统编辑器；单文件嵌入图片/Excalidraw 手绘；扩展语法优雅降级（`/tabs`、`/fold`、`/excalidraw`、增强代码块）。
+
+## Risks
+
+- **Rune 预发布**：API 变动快，rev bump 可能需同步改代码；用 CI headless 渲染兜底。
+- **内置 Markdown 可扩展性未定**：若组件不暴露节点钩子，Q3 自定义语法需前后处理而非节点级扩展（Q15 已按此预留）。
+- **SAF + JNI 复杂度**：树 URI 持久化、跨进程权限、字节边界编解码均易错；薄 Kotlin shell 需保持最小。
+- **单文件膨胀**：data-URL 图片使 `.md` 变大，Q14 重编码上限是主要缓解。
+- **无原生 WYSIWYG**：用户编辑源码而非所见即所得；部分期望 WYSIWYG 的用户可能不满（Q1 已权衡）。
+- **软键盘/输入法**：`TextArea` 与 Android IME、焦点、滚动联动是典型坑位。
+- **长文档**：v1 整篇渲染，超大笔记打开有布局成本（Q17 已接受并计划测量）。
+
+## Deferred
+
+- **嵌入式手绘图形（Excalidraw 式）**：Q3 选核心集而延后；若后续需要，选一个画布/图表方案（Rune kit 有 mermaid 与 17 种图表可参考）后重开。
+- **相机拍照插入**：Q14 选相册+粘贴；如需相机，加权限与采集流程后重开。
+- **iOS/Web 目标**：Q7 选 Android 优先；需要时重开（核心已平台无关）。
+- **其它应用分享/导入入口**：未在 grilling 中讨论；作为后续功能加入，不改变现有决策。
+
+## Open threads
+
+无未决讨论点（Q5 曾因事实修正重开，已由用户重新选择解决）。

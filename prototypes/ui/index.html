@@ -1,0 +1,960 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMarkdown 原型 — 三种样式</title>
+<!--
+Prototype plan:
+Three variants of the AMarkdown document screen (source edit / preview toggle, slash-command
+insert palette, file browser), switchable via ?variant=A|B|C on this throwaway page
+(sub-shape B: the repo has no existing route yet).
+Verdict (2026-12-24): Variant C (书房) chosen; A and B kept here for reference only.
+Visual direction is recorded in docs/amarkdown-design.md.
+
+Rune constraint: every visual here must be expressible with what Rune ships - solid fills,
+1px borders, radius, text, vector glyphs, simple elevation, opacity scrims, plain state
+changes. No gradients, no backdrop blur/glass, no filters, no hover-only affordances, no web fonts.
+
+Run: python3 -m http.server 8791 --bind 127.0.0.1    (then open http://127.0.0.1:8791/)
+Optional: &theme=dark or &theme=light forces a theme; default follows prefers-color-scheme.
+-->
+<style>
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: #d3d0c9;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px 10px 84px;
+  font-family: -apple-system, BlinkMacSystemFont, "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+html[data-theme="dark"] body { background: #1b1d20; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+input, textarea { font: inherit; }
+:root {
+  --sans: -apple-system, BlinkMacSystemFont, "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", "Roboto Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --serif: "Noto Serif SC", "Songti SC", "Source Han Serif SC", Georgia, serif;
+}
+.ic { display: block; flex: none; }
+.phone {
+  position: relative;
+  width: min(412px, 100vw - 20px);
+  height: min(872px, 100vh - 92px);
+  min-height: 540px;
+  border-radius: 30px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .28);
+}
+.scroll { overflow-y: auto; scrollbar-width: none; }
+.scroll::-webkit-scrollbar { display: none; }
+.screen { position: absolute; inset: 0; display: flex; flex-direction: column; }
+
+#switcher {
+  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 100;
+  display: flex; align-items: center; gap: 2px; padding: 5px 6px; border-radius: 999px;
+  background: #101318; color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.35);
+  font-family: var(--sans); font-size: 12.5px; font-weight: 600; user-select: none;
+}
+#switcher button { width: 34px; height: 32px; display: grid; place-items: center; border-radius: 999px; color: #fff; }
+#switcher button:active { background: #2a2f39; }
+#sw-label { min-width: 112px; text-align: center; padding: 0 4px; white-space: nowrap; }
+
+/* ============================================================
+   Variant A - 纸页 (Paper)
+   Reading-first, warm paper surface, minimal chrome, bottom segmented toggle.
+   ============================================================ */
+.vA {
+  --bg: #f1ebdf; --page: #fbf8f1; --ink: #221e17; --muted: #857c6c; --rule: #e3dac9;
+  --accent: #b0492b; --chip: #e9e0cf; --code-bg: #f1eadc; --code-ink: #3a3126; --code-muted: #8a7d69; --code-hl: #ead8bb;
+  --scrim: rgba(34,30,23,.38); --sheet: #fbf8f1; --elev: 0 8px 24px rgba(60,45,20,.16);
+  --ill-sky: #eae0cb; --ill-sun: #d9a441; --ill-hill1: #a9b6a3; --ill-hill2: #8b9b88;
+  --ill-ground: #cdbb95; --ill-tent: #c56b45; --ill-door: #3a2c20; --ill-tree: #64785f;
+  background: var(--bg); color: var(--ink); font-family: var(--serif);
+}
+[data-theme="dark"] .vA {
+  --bg: #14120e; --page: #1b1814; --ink: #ece4d5; --muted: #a19786; --rule: #2e2a22;
+  --accent: #e0805f; --chip: #29251e; --code-bg: #12100d; --code-ink: #e3d9c6; --code-muted: #9a8e79; --code-hl: #3a3021;
+  --scrim: rgba(0,0,0,.55); --sheet: #1b1814; --elev: 0 10px 30px rgba(0,0,0,.5);
+  --ill-sky: #26221c; --ill-sun: #b9863a; --ill-hill1: #36433a; --ill-hill2: #2c382f;
+  --ill-ground: #322b21; --ill-tent: #a4563a; --ill-door: #120e09; --ill-tree: #3d5143;
+}
+.vA .a-top { display: flex; align-items: center; padding: 10px 8px 4px; gap: 2px; flex: none; }
+.vA .a-icon { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; color: var(--ink); flex: none; font-family: var(--sans); }
+.vA .a-icon:active { background: var(--chip); }
+.vA .a-spacer { width: 40px; height: 40px; flex: none; }
+.vA .a-title { flex: 1; min-width: 0; text-align: center; font-family: var(--sans); }
+.vA .a-name { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vA .a-status { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+.vA .a-body { flex: 1; min-height: 0; background: var(--page); margin: 4px 10px 0; border-radius: 22px 22px 0 0; scrollbar-width: none; }
+.vA .a-body::-webkit-scrollbar { display: none; }
+.vA .a-doc { padding: 20px 22px 64px; }
+.vA .a-h1 { font-size: 28px; line-height: 1.25; margin: 6px 0 8px; font-weight: 700; letter-spacing: -0.01em; }
+.vA .a-meta { font-family: var(--sans); font-size: 12px; color: var(--muted); margin-bottom: 20px; }
+.vA .a-p { font-size: 15.5px; line-height: 1.85; margin: 0 0 14px; }
+.vA .a-p strong { font-weight: 700; }
+.vA .a-tabs { margin: 20px 0 18px; }
+.vA .a-tabstrip { display: flex; gap: 22px; border-bottom: 1px solid var(--rule); font-family: var(--sans); }
+.vA .a-tab { padding: 8px 0; font-size: 13.5px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
+.vA .a-tab.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 700; }
+.vA .a-tabpanel { padding-top: 12px; }
+.vA .a-list { list-style: none; margin: 0; padding: 0; font-size: 15px; line-height: 1.95; }
+.vA .a-list li { padding-left: 18px; position: relative; }
+.vA .a-list li::before { content: ""; position: absolute; left: 2px; top: 11px; width: 5px; height: 5px; border-radius: 99px; background: var(--accent); opacity: .85; }
+.vA .a-fold { margin: 16px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.vA .a-foldrow { width: 100%; display: flex; align-items: center; gap: 10px; padding: 11px 2px; font-family: var(--sans); font-size: 13.5px; color: var(--muted); }
+.vA .a-foldrow .ic { color: var(--accent); }
+.vA .a-foldrow .txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vA .a-foldrow.open .txt { color: var(--ink); font-weight: 600; }
+.vA .a-foldbody { padding: 0 2px 14px 28px; font-size: 14.5px; line-height: 1.8; color: var(--ink); }
+.vA .a-figure { margin: 18px 0; }
+.vA .a-img { width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; }
+.vA .a-img svg { width: 100%; height: 100%; display: block; }
+.vA .a-code { margin: 18px 0; border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: var(--code-bg); font-family: var(--mono); }
+.vA .a-codehead { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 11.5px; color: var(--code-muted); border-bottom: 1px solid var(--rule); }
+.vA .a-code pre { margin: 0; padding: 10px 0 12px; font-family: var(--mono); font-size: 12.5px; line-height: 1.75; color: var(--code-ink); overflow-x: auto; }
+.vA .a-line { display: block; padding: 0 12px; white-space: pre; }
+.vA .a-line.hl { background: var(--code-hl); }
+.vA .a-body-edit { display: flex; flex-direction: column; overflow: hidden; }
+.vA .a-editorwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.vA .a-editorhint { flex: none; display: flex; align-items: center; gap: 7px; font-family: var(--sans); font-size: 11px; color: var(--muted); padding: 9px 22px; border-bottom: 1px solid var(--rule); }
+.vA .a-kbd { font-family: var(--mono); font-size: 11px; color: var(--ink); background: var(--chip); border-radius: 5px; padding: 1px 6px; }
+.vA .a-source { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--ink); font-family: var(--mono); font-size: 12.5px; line-height: 1.8; padding: 12px 22px 60px; tab-size: 2; }
+.vA .a-foot { flex: none; height: 76px; display: flex; align-items: center; justify-content: center; font-family: var(--sans); }
+.vA .a-seg { display: flex; background: var(--chip); border-radius: 999px; padding: 3px; gap: 2px; }
+.vA .a-seg button { padding: 9px 22px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: var(--muted); text-align: center; }
+.vA .a-seg button.on { background: var(--page); color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.14); }
+.vA .a-slash { position: absolute; right: 20px; bottom: 88px; width: 48px; height: 48px; border-radius: 999px; background: var(--ink); color: var(--page); font-family: var(--mono); font-size: 22px; display: grid; place-items: center; box-shadow: var(--elev); }
+.vA .a-scrim { position: absolute; inset: 0; z-index: 5; background: var(--scrim); display: flex; }
+.vA .a-sheet { margin-top: auto; width: 100%; background: var(--sheet); border-radius: 22px 22px 0 0; padding: 8px 10px 26px; box-shadow: var(--elev); }
+.vA .a-grab { width: 36px; height: 4px; border-radius: 99px; background: var(--rule); margin: 2px auto 12px; }
+.vA .a-sheettitle { font-family: var(--sans); font-size: 12px; color: var(--muted); padding: 0 10px 6px; }
+.vA .a-pitem { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 10px; border-radius: 14px; }
+.vA .a-pitem:active { background: var(--chip); }
+.vA .a-picon { width: 38px; height: 38px; border-radius: 10px; background: var(--chip); color: var(--accent); display: grid; place-items: center; flex: none; }
+.vA .a-pname { display: block; font-family: var(--sans); font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.vA .a-pdesc { display: block; font-family: var(--sans); font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.vA .a-psyn { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--muted); flex: none; }
+.vA .a-files { position: absolute; inset: 0; z-index: 10; background: var(--bg); display: flex; flex-direction: column; }
+.vA .a-filesbody { flex: 1; overflow-y: auto; padding: 6px 18px 30px; }
+.vA .a-folderrow { display: flex; align-items: center; gap: 8px; padding: 12px 0 6px; font-family: var(--sans); font-size: 14px; font-weight: 700; color: var(--ink); }
+.vA .a-folderrow .ic { color: var(--accent); }
+.vA .a-folderfiles { margin-left: 11px; border-left: 1px solid var(--rule); padding-left: 6px; }
+.vA .a-filerow { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 6px; border-radius: 8px; font-family: var(--sans); font-size: 13.5px; color: var(--ink); }
+.vA .a-filerow .ic { color: var(--muted); }
+.vA .a-filerow.cur { color: var(--accent); font-weight: 700; }
+.vA .a-filerow.cur .ic { color: var(--accent); }
+.vA .a-tag { margin-left: auto; font-size: 10.5px; color: var(--accent); border: 1px solid currentColor; padding: 2px 7px; border-radius: 99px; font-weight: 500; flex: none; }
+
+/* ============================================================
+   Variant B - 工坊 (Workbench)
+   Dense, tool-first: breadcrumb bar, underline tabs, command dialog, status bar, side sheet.
+   ============================================================ */
+.vB {
+  --bg: #f3f4f6; --surface: #ffffff; --ink: #111827; --muted: #6b7280; --rule: #d9dce2;
+  --accent: #2563eb; --accent-soft: #e8efff; --chip: #eef0f4; --code-bg: #f6f7f9; --code-hl: #e3edff;
+  --scrim: rgba(15,23,42,.38); --elev: 0 12px 32px rgba(15,23,42,.18);
+  --ill-sky: #eae0cb; --ill-sun: #d9a441; --ill-hill1: #a9b6a3; --ill-hill2: #8b9b88;
+  --ill-ground: #cdbb95; --ill-tent: #c56b45; --ill-door: #3a2c20; --ill-tree: #64785f;
+  background: var(--surface); color: var(--ink); font-family: var(--sans);
+}
+[data-theme="dark"] .vB {
+  --bg: #0e1116; --surface: #151a21; --ink: #e6eaf0; --muted: #8f99a8; --rule: #262d38;
+  --accent: #6b9bff; --accent-soft: #1b2a47; --chip: #1c232d; --code-bg: #10151c; --code-hl: #18294a;
+  --scrim: rgba(0,0,0,.6); --elev: 0 14px 36px rgba(0,0,0,.5);
+  --ill-sky: #26221c; --ill-sun: #b9863a; --ill-hill1: #36433a; --ill-hill2: #2c382f;
+  --ill-ground: #322b21; --ill-tent: #a4563a; --ill-door: #120e09; --ill-tree: #3d5143;
+}
+.vB .b-bar { height: 48px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 4px; background: var(--surface); border-bottom: 1px solid var(--rule); }
+.vB .b-back { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; color: var(--ink); flex: none; }
+.vB .b-back:active { background: var(--chip); }
+.vB .b-crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.vB .b-crumbs .ic { color: var(--muted); flex: none; }
+.vB .b-crumb { overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; max-width: 92px; }
+.vB .b-crumb.cur { color: var(--ink); font-weight: 600; max-width: 140px; }
+.vB .b-tabs { flex: none; display: flex; height: 38px; background: var(--surface); border-bottom: 1px solid var(--rule); }
+.vB .b-tabs button { flex: 1; text-align: center; font-size: 13px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.vB .b-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+.vB .b-body { flex: 1; min-height: 0; overflow-y: auto; background: var(--surface); padding: 14px 18px 92px; scrollbar-width: none; }
+.vB .b-body::-webkit-scrollbar { display: none; }
+.vB .b-h1 { font-size: 21px; font-weight: 700; margin: 2px 0 4px; letter-spacing: -0.01em; }
+.vB .b-meta { font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+.vB .b-p { font-size: 13.8px; line-height: 1.72; margin: 0 0 12px; }
+.vB .b-box { border: 1px solid var(--rule); border-radius: 8px; margin: 14px 0; overflow: hidden; }
+.vB .b-tabstrip { display: flex; background: var(--chip); border-bottom: 1px solid var(--rule); }
+.vB .b-tab { padding: 8px 12px; font-size: 12.5px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.vB .b-tab.on { color: var(--accent); background: var(--surface); border-bottom-color: var(--accent); }
+.vB .b-tabpanel { padding: 10px 12px; }
+.vB .b-list { margin: 0; padding: 0 0 0 18px; font-size: 13.5px; line-height: 1.85; }
+.vB .b-fold { border: 1px solid var(--rule); border-radius: 8px; margin: 12px 0; overflow: hidden; }
+.vB .b-foldrow { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; color: var(--ink); }
+.vB .b-foldrow .ic { color: var(--muted); }
+.vB .b-foldrow .txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vB .b-foldmeta { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--muted); flex: none; }
+.vB .b-foldbody { padding: 8px 10px 10px 32px; border-top: 1px solid var(--rule); font-size: 13px; line-height: 1.7; color: var(--muted); background: var(--bg); }
+.vB .b-figure { margin: 14px 0; position: relative; }
+.vB .b-img { width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; border: 1px solid var(--rule); }
+.vB .b-img svg { width: 100%; height: 100%; display: block; }
+.vB .b-imgtag { position: absolute; left: 8px; bottom: 8px; font-family: var(--mono); font-size: 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 4px; padding: 3px 6px; }
+.vB .b-code { border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; margin: 14px 0; }
+.vB .b-codehead { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: var(--chip); border-bottom: 1px solid var(--rule); font-family: var(--mono); font-size: 11px; color: var(--ink); }
+.vB .b-lang { color: var(--muted); font-size: 10.5px; }
+.vB .b-code pre { margin: 0; padding: 8px 0; background: var(--code-bg); font-family: var(--mono); font-size: 12px; line-height: 1.65; color: var(--ink); overflow-x: auto; }
+.vB .b-line { display: block; padding: 0 12px; white-space: pre; }
+.vB .b-line.hl { background: var(--code-hl); }
+.vB .b-body-edit { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.vB .b-editorhint { flex: none; display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); padding: 7px 18px; background: var(--bg); border-bottom: 1px solid var(--rule); }
+.vB .b-source { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; resize: none; background: var(--surface); padding: 12px 18px 100px; font-family: var(--mono); font-size: 12.5px; line-height: 1.75; color: var(--ink); tab-size: 2; }
+.vB .b-cmd { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--surface); border-top: 1px solid var(--rule); }
+.vB .b-cmdinput { flex: 1; min-width: 0; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 12.5px; }
+.vB .b-kbd { font-family: var(--mono); font-size: 11px; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 4px; padding: 1px 6px; }
+.vB .b-save { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; flex: none; }
+.vB .b-dot { width: 6px; height: 6px; border-radius: 99px; background: var(--accent); }
+.vB .b-scrim { position: absolute; inset: 0; z-index: 10; background: var(--scrim); padding: 46px 14px 0; display: flex; justify-content: center; align-items: flex-start; }
+.vB .b-dialog { width: 100%; background: var(--surface); border-radius: 12px; box-shadow: var(--elev); overflow: hidden; border: 1px solid var(--rule); }
+.vB .b-search { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--rule); color: var(--muted); }
+.vB .b-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 13.5px; color: var(--ink); }
+.vB .b-search input::placeholder { color: var(--muted); }
+.vB .b-group { font-size: 11px; color: var(--muted); padding: 10px 12px 4px; }
+.vB .b-cmditem { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+.vB .b-cmditem:active { background: var(--chip); }
+.vB .b-cmdicon { width: 28px; height: 28px; border-radius: 6px; background: var(--chip); display: grid; place-items: center; color: var(--muted); flex: none; }
+.vB .b-cmdtext { flex: 1; min-width: 0; }
+.vB .b-cmdname { display: block; font-size: 13.5px; font-weight: 500; color: var(--ink); }
+.vB .b-cmddesc { display: block; font-size: 11px; color: var(--muted); margin-top: 1px; }
+.vB .b-cmdsyn { font-family: var(--mono); font-size: 11px; color: var(--muted); flex: none; }
+.vB .b-dialogfoot { border-top: 1px solid var(--rule); padding: 7px 12px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.vB .b-sidewrap { position: absolute; inset: 0; z-index: 10; background: var(--scrim); display: flex; }
+.vB .b-side { width: 84%; max-width: 340px; height: 100%; background: var(--surface); display: flex; flex-direction: column; box-shadow: var(--elev); }
+.vB .b-sidehead { height: 48px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 14px; border-bottom: 1px solid var(--rule); font-size: 14px; font-weight: 700; }
+.vB .b-sideclose { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--ink); }
+.vB .b-sidebody { flex: 1; overflow-y: auto; padding: 6px 0 12px; }
+.vB .b-folder { display: flex; align-items: center; gap: 6px; padding: 10px 12px 4px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.vB .b-filerow { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 12px 7px 24px; font-size: 13px; color: var(--ink); border-left: 3px solid transparent; }
+.vB .b-filerow .ic { color: var(--muted); }
+.vB .b-filerow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vB .b-filerow .sz { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--muted); flex: none; }
+.vB .b-filerow.cur { background: var(--accent-soft); border-left-color: var(--accent); color: var(--accent); font-weight: 600; }
+.vB .b-filerow.cur .ic { color: var(--accent); }
+.vB .b-sidefoot { border-top: 1px solid var(--rule); padding: 9px 14px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); flex: none; }
+
+/* ============================================================
+   Variant C - 书房 (Studio)
+   Editorial / library-first: big type, pill tabs, accent FAB, popover palette, card list.
+   ============================================================ */
+.vC {
+  --bg: #edf0eb; --page: #fbfcf9; --ink: #14201b; --muted: #69766f; --rule: #dde4dc;
+  --accent: #0e6b4f; --accent-ink: #ffffff; --tint: #e1eee7;
+  --code-bg: #10231c; --code-ink: #e6f1ea; --code-muted: #8fae9f; --code-hl: #1c3d30;
+  --scrim: rgba(10,25,18,.42); --elev: 0 10px 26px rgba(10,30,20,.22);
+  --ill-sky: #eae0cb; --ill-sun: #d9a441; --ill-hill1: #a9b6a3; --ill-hill2: #8b9b88;
+  --ill-ground: #cdbb95; --ill-tent: #c56b45; --ill-door: #3a2c20; --ill-tree: #64785f;
+  background: var(--bg); color: var(--ink); font-family: var(--sans);
+}
+[data-theme="dark"] .vC {
+  --bg: #0c120f; --page: #111914; --ink: #e9f1eb; --muted: #93a49b; --rule: #22312a;
+  --accent: #45c092; --accent-ink: #06150f; --tint: #173329;
+  --code-bg: #0a100d; --code-ink: #dfece3; --code-muted: #7e9588; --code-hl: #17362b;
+  --scrim: rgba(0,0,0,.6); --elev: 0 12px 30px rgba(0,0,0,.5);
+  --ill-sky: #26221c; --ill-sun: #b9863a; --ill-hill1: #36433a; --ill-hill2: #2c382f;
+  --ill-ground: #322b21; --ill-tent: #a4563a; --ill-door: #120e09; --ill-tree: #3d5143;
+}
+.vC .c-round { width: 38px; height: 38px; border-radius: 999px; background: var(--page); border: 1px solid var(--rule); display: grid; place-items: center; color: var(--ink); flex: none; }
+.vC .c-topbar { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; }
+.vC .c-read { flex: 1; min-height: 0; padding: 62px 20px 120px; overflow-y: auto; scrollbar-width: none; }
+.vC .c-read::-webkit-scrollbar { display: none; }
+.vC .c-h1 { font-size: 30px; line-height: 1.2; font-weight: 800; letter-spacing: -0.025em; margin: 6px 0 10px; }
+.vC .c-metarow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+.vC .c-pill { font-size: 11.5px; font-weight: 700; color: var(--accent); background: var(--tint); padding: 4px 10px; border-radius: 999px; }
+.vC .c-metatext { font-size: 12px; color: var(--muted); }
+.vC .c-saved { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.vC .c-saveddot { width: 6px; height: 6px; border-radius: 99px; background: var(--accent); }
+.vC .c-metarow .c-saved { margin-left: auto; }
+.vC .c-p { font-size: 15px; line-height: 1.78; margin: 0 0 14px; }
+.vC .c-tabstrip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; margin: 4px 0 10px; scrollbar-width: none; }
+.vC .c-tabstrip::-webkit-scrollbar { display: none; }
+.vC .c-tab { flex: none; padding: 8px 15px; border-radius: 999px; background: var(--tint); color: var(--accent); font-size: 12.5px; font-weight: 700; }
+.vC .c-tab.on { background: var(--accent); color: var(--accent-ink); }
+.vC .c-panel { background: var(--page); border: 1px solid var(--rule); border-radius: 16px; padding: 12px 16px; margin-bottom: 16px; }
+.vC .c-list { margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.95; }
+.vC .c-list li { position: relative; padding-left: 16px; }
+.vC .c-list li::before { content: ""; position: absolute; left: 2px; top: 11px; width: 5px; height: 5px; border-radius: 99px; background: var(--accent); }
+.vC .c-fold { background: var(--page); border: 1px solid var(--rule); border-radius: 16px; margin: 14px 0; overflow: hidden; }
+.vC .c-foldrow { width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+.vC .c-foldicon { width: 28px; height: 28px; border-radius: 8px; background: var(--tint); color: var(--accent); display: grid; place-items: center; flex: none; }
+.vC .c-foldtxt { font-size: 13.5px; color: var(--ink); flex: 1; min-width: 0; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vC .c-foldrow.open .c-foldtxt { font-weight: 600; }
+.vC .c-foldbody { padding: 0 14px 13px 52px; font-size: 13.5px; line-height: 1.7; color: var(--muted); }
+.vC .c-img { width: 100%; aspect-ratio: 16 / 9; border-radius: 20px; overflow: hidden; margin: 16px 0; display: block; border: 1px solid var(--rule); }
+.vC .c-img svg { width: 100%; height: 100%; display: block; }
+.vC .c-code { background: var(--code-bg); color: var(--code-ink); border-radius: 16px; margin: 16px 0; overflow: hidden; }
+.vC .c-codehead { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 6px; font-family: var(--mono); font-size: 11.5px; color: var(--code-muted); }
+.vC .c-lang { background: var(--code-hl); color: var(--code-ink); border-radius: 6px; padding: 2px 7px; font-size: 10.5px; }
+.vC .c-code pre { margin: 0; padding: 4px 0 12px; font-family: var(--mono); font-size: 12px; line-height: 1.7; overflow-x: auto; }
+.vC .c-line { display: block; padding: 0 14px; white-space: pre; }
+.vC .c-line.hl { background: var(--code-hl); }
+.vC .c-fab { position: absolute; right: 16px; bottom: 20px; z-index: 4; height: 54px; padding: 0 20px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; box-shadow: var(--elev); }
+.vC .c-slashfab { position: absolute; right: 122px; bottom: 24px; z-index: 4; width: 46px; height: 46px; border-radius: 999px; background: var(--page); border: 1px solid var(--rule); color: var(--ink); display: grid; place-items: center; font-family: var(--mono); font-size: 19px; box-shadow: var(--elev); }
+.vC .c-editbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 14px 8px; }
+.vC .c-editinfo { flex: 1; min-width: 0; text-align: center; }
+.vC .c-name { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vC .c-status { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+.vC .c-sourcewrap { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 4px 12px 96px; background: var(--page); border: 1px solid var(--rule); border-radius: 18px; overflow: hidden; }
+.vC .c-sourcehint { flex: none; display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); padding: 9px 14px; border-bottom: 1px solid var(--rule); }
+.vC .c-kbd { font-family: var(--mono); font-size: 11px; color: var(--ink); background: var(--tint); border-radius: 5px; padding: 1px 6px; }
+.vC .c-source { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; resize: none; background: transparent; padding: 10px 14px 30px; font-family: var(--mono); font-size: 12.5px; line-height: 1.8; color: var(--ink); tab-size: 2; }
+.vC .c-popcatcher { position: absolute; inset: 0; z-index: 5; }
+.vC .c-pop { position: absolute; right: 16px; bottom: 86px; z-index: 6; width: 248px; background: var(--page); border: 1px solid var(--rule); border-radius: 18px; box-shadow: var(--elev); padding: 6px; }
+.vC .c-poptitle { font-size: 11px; color: var(--muted); padding: 6px 10px 4px; }
+.vC .c-pitem { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 8px; border-radius: 12px; }
+.vC .c-pitem:active { background: var(--tint); }
+.vC .c-picon { width: 32px; height: 32px; border-radius: 10px; background: var(--tint); color: var(--accent); display: grid; place-items: center; flex: none; }
+.vC .c-pname { font-size: 13.5px; font-weight: 600; color: var(--ink); flex: 1; min-width: 0; }
+.vC .c-psyn { font-family: var(--mono); font-size: 10px; color: var(--muted); flex: none; }
+.vC .c-files { position: absolute; inset: 0; z-index: 10; background: var(--bg); display: flex; flex-direction: column; }
+.vC .c-filesclose { position: absolute; top: 16px; right: 14px; z-index: 2; }
+.vC .c-fileshead { flex: none; padding: 22px 18px 8px; }
+.vC .c-filestitle { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+.vC .c-filesub { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.vC .c-path { font-size: 11.5px; font-weight: 600; color: var(--accent); background: var(--tint); border-radius: 999px; padding: 4px 10px; }
+.vC .c-filesub .c-saved { margin-left: auto; }
+.vC .c-filesbody { flex: 1; overflow-y: auto; padding: 4px 16px 30px; }
+.vC .c-sec { margin-top: 16px; }
+.vC .c-sechead { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.vC .c-sechead .ic { color: var(--accent); }
+.vC .c-cnt { margin-left: auto; font-weight: 500; font-size: 11.5px; color: var(--muted); }
+.vC .c-filerow { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--page); border: 1px solid var(--rule); border-radius: 14px; margin-bottom: 8px; }
+.vC .c-filerow.cur { border-color: var(--accent); }
+.vC .c-ficon { width: 34px; height: 34px; border-radius: 10px; background: var(--tint); color: var(--accent); display: grid; place-items: center; flex: none; }
+.vC .c-ftxt { flex: 1; min-width: 0; }
+.vC .c-fname { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vC .c-fmeta { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.vC .c-check { width: 22px; height: 22px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
+</style>
+</head>
+<body>
+<div class="phone" id="phone"></div>
+<nav id="switcher" aria-label="原型变体切换">
+  <button id="sw-prev" aria-label="上一个变体" title="←">←</button>
+  <span id="sw-label">A · 纸页</span>
+  <button id="sw-next" aria-label="下一个变体" title="→">→</button>
+</nav>
+<script>
+(function () {
+  'use strict';
+
+  var ICONS = {
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    chev: '<path d="M9 6l6 6-6 6"/>',
+    chevdown: '<path d="M6 9l6 6 6-6"/>',
+    dots: '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/>',
+    tabs: '<rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/>',
+    fold: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 10l4 4 4-4"/>',
+    code: '<path d="M8 7l-4 5 4 5M16 7l4 5-4 5"/>',
+    image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-4-6 6"/>',
+    eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+    pencil: '<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 5l3 3"/>',
+    search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    check: '<path d="M5 12l4 4 10-10"/>',
+    slash: '<path d="M15 4l-6 16"/>'
+  };
+  function icon(n, s) {
+    s = s || 20;
+    return '<svg class="ic" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || '') + '</svg>';
+  }
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  var ILL = '<svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+    '<rect width="320" height="180" fill="var(--ill-sky)"/>' +
+    '<circle cx="248" cy="44" r="20" fill="var(--ill-sun)"/>' +
+    '<path d="M0 132 L74 78 L150 132 Z" fill="var(--ill-hill1)"/>' +
+    '<path d="M110 132 L196 62 L286 132 Z" fill="var(--ill-hill2)"/>' +
+    '<rect y="132" width="320" height="48" fill="var(--ill-ground)"/>' +
+    '<path d="M40 140 L52 108 L64 140 Z" fill="var(--ill-tree)"/><rect x="50" y="138" width="4" height="10" fill="var(--ill-door)"/>' +
+    '<path d="M270 142 L284 106 L298 142 Z" fill="var(--ill-tree)"/><rect x="282" y="140" width="4" height="10" fill="var(--ill-door)"/>' +
+    '<path d="M86 140 L128 88 L170 140 Z" fill="var(--ill-tent)"/>' +
+    '<path d="M120 140 L128 128 L136 140 Z" fill="var(--ill-door)"/>' +
+    '<line x1="128" y1="88" x2="128" y2="78" stroke="var(--ill-door)" stroke-width="2" stroke-linecap="round"/>' +
+    '</svg>';
+
+  var CONTENT = {
+    title: '周末露营清单',
+    meta: '周六出发 · 青岚河谷 · 4 人同行',
+    intro: '周四晚出发，营地信号差，<strong>提前标好路线</strong>。',
+    tabs: [
+      { name: '装备', items: ['帐篷 ×1', '睡袋 ×4', '头灯 ×2'] },
+      { name: '食物', items: ['面包、鸡蛋', '水 2L ×3', '气罐 ×1'] },
+      { name: '应急', items: ['急救包', '哨子', '保温毯'] }
+    ],
+    foldHint: '山里夜里只有 8℃，多带一件抓绒…',
+    foldBody: '山里夜里只有 8℃，多带一件抓绒；营地 17:30 后停止入场，晚到请提前电话报备。',
+    codeTitle: 'safety.rs',
+    code: [
+      ['fn main() {', false],
+      ['    let tent = setup();', false],
+      ['    check(&tent);', true],
+      ['}', false]
+    ]
+  };
+
+  var PALETTE = [
+    { k: 'tabs', icon: 'tabs', name: '内容标签', desc: '用标签页收拢多组清单或步骤', syntax: 'tabs' },
+    { k: 'fold', icon: 'fold', name: '折叠块', desc: '默认收起的补充备注，点开看全文', syntax: 'fold' },
+    { k: 'code', icon: 'code', name: '增强代码块', desc: '带文件名与高亮行的围栏代码', syntax: 'rust' },
+    { k: 'image', icon: 'image', name: '嵌入图片', desc: '相册图片写入本文件，随文件带走', syntax: 'image' }
+  ];
+
+  var FOLDERS = [
+    { name: '旅行', files: [['周末露营清单.md', '2.4 KB'], ['京都四日.md', '1.1 KB']] },
+    { name: '项目', files: [['发布清单.md', '3.2 KB'], ['会议纪要.md', '0.9 KB']] },
+    { name: '根目录', files: [['README.md', '0.6 KB']] }
+  ];
+
+  var SOURCE = [
+    '# 周末露营清单',
+    '',
+    '周六出发 · 青岚河谷 · 4 人同行',
+    '',
+    '周四晚出发，营地信号差，**提前标好路线**。',
+    '',
+    '```tabs',
+    '## 装备',
+    '- 帐篷 ×1',
+    '- 睡袋 ×4',
+    '- 头灯 ×2',
+    '',
+    '## 食物',
+    '- 面包、鸡蛋',
+    '- 水 2L ×3',
+    '- 气罐 ×1',
+    '',
+    '## 应急',
+    '- 急救包',
+    '- 哨子',
+    '- 保温毯',
+    '```',
+    '',
+    '```fold',
+    '山里夜里只有 8℃，多带一件抓绒；营地 17:30 后停止入场，晚到请提前电话报备。',
+    '```',
+    '',
+    '![营地示意图](data:image/webp;base64,UklGRh4AAABXRUJQ…约 1.2 MB…)',
+    '',
+    '```rust title="safety.rs" {3}',
+    'fn main() {',
+    '    let tent = setup();',
+    '    check(&tent);',
+    '}',
+    '```'
+  ].join('\n');
+
+  var SNIPPETS = {
+    tabs: '\n\n```tabs\n## 标签一\n- 内容一\n\n## 标签二\n- 内容二\n```\n',
+    fold: '\n\n```fold\n补充备注…\n```\n',
+    code: '\n\n```rust title="demo.rs" {1}\nfn main() {\n    println!("hi");\n}\n```\n',
+    image: '\n\n![新图片](data:image/webp;base64,UklGR…)\n'
+  };
+
+  var state = {
+    variant: 'A',
+    mode: 'preview',
+    overlay: null,
+    palette: false,
+    activeTab: 0,
+    foldOpen: false,
+    docName: '周末露营清单.md',
+    source: SOURCE,
+    caret: SOURCE.length,
+    savedText: '已自动保存',
+    focusEditor: false
+  };
+
+  var ORDER = ['A', 'B', 'C'];
+  var LABELS = { A: 'A · 纸页', B: 'B · 工坊', C: 'C · 书房' };
+
+  var phone = document.getElementById('phone');
+  var swLabel = document.getElementById('sw-label');
+
+  function codeLines(cls) {
+    return CONTENT.code.map(function (pair) {
+      return '<span class="' + cls + (pair[1] ? ' hl' : '') + '">' + esc(pair[0]) + '</span>';
+    }).join('');
+  }
+
+  /* ---------------- Variant A ---------------- */
+  function renderA() {
+    var c = CONTENT, isEdit = state.mode === 'edit';
+    var tabsHTML = c.tabs.map(function (t, i) {
+      return '<button class="a-tab' + (i === state.activeTab ? ' on' : '') + '" data-action="tab" data-tab="' + i + '">' + t.name + '</button>';
+    }).join('');
+    var itemsHTML = c.tabs[state.activeTab].items.map(function (x) { return '<li>' + x + '</li>'; }).join('');
+
+    var body;
+    if (isEdit) {
+      body = '<main class="a-body a-body-edit">' +
+        '<div class="a-editorwrap">' +
+          '<div class="a-editorhint"><span class="a-kbd">/</span> 输入斜杠插入标签页、折叠块或代码块</div>' +
+          '<textarea class="a-source" data-source spellcheck="false" autocomplete="off" autocapitalize="off">' + esc(state.source) + '</textarea>' +
+        '</div>' +
+      '</main>';
+    } else {
+      body = '<main class="a-body scroll">' +
+        '<div class="a-doc">' +
+          '<h1 class="a-h1">' + c.title + '</h1>' +
+          '<div class="a-meta">' + c.meta + '</div>' +
+          '<p class="a-p">' + c.intro + '</p>' +
+          '<div class="a-tabs">' +
+            '<div class="a-tabstrip">' + tabsHTML + '</div>' +
+            '<div class="a-tabpanel"><ul class="a-list">' + itemsHTML + '</ul></div>' +
+          '</div>' +
+          '<div class="a-fold">' +
+            '<button class="a-foldrow' + (state.foldOpen ? ' open' : '') + '" data-action="fold">' +
+              icon(state.foldOpen ? 'chevdown' : 'chev', 18) +
+              '<span class="txt">' + (state.foldOpen ? '折叠块' : esc(c.foldHint)) + '</span>' +
+            '</button>' +
+            (state.foldOpen ? '<div class="a-foldbody">' + c.foldBody + '</div>' : '') +
+          '</div>' +
+          '<div class="a-figure"><div class="a-img">' + ILL + '</div></div>' +
+          '<div class="a-code">' +
+            '<div class="a-codehead">' + icon('file', 14) + '<span>' + c.codeTitle + '</span></div>' +
+            '<pre>' + codeLines('a-line') + '</pre>' +
+          '</div>' +
+        '</div>' +
+      '</main>';
+    }
+
+    var palette = '';
+    if (state.palette) {
+      palette = '<div class="a-scrim" data-action="close-palette">' +
+        '<div class="a-sheet" data-action="noop">' +
+          '<div class="a-grab"></div>' +
+          '<div class="a-sheettitle">插入块</div>' +
+          PALETTE.map(function (p) {
+            return '<button class="a-pitem" data-action="pick" data-kind="' + p.k + '">' +
+              '<span class="a-picon">' + icon(p.icon, 20) + '</span>' +
+              '<span class="a-pmeta"><span class="a-pname">' + p.name + '</span><span class="a-pdesc">' + p.desc + '</span></span>' +
+              '<span class="a-psyn">' + p.syntax + '</span>' +
+            '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>';
+    }
+
+    var files = '';
+    if (state.overlay === 'files') {
+      files = '<div class="a-files">' +
+        '<header class="a-top">' +
+          '<button class="a-icon" data-action="close-files" aria-label="返回">' + icon('back', 20) + '</button>' +
+          '<div class="a-title"><div class="a-name">我的笔记</div></div>' +
+          '<span class="a-spacer"></span>' +
+        '</header>' +
+        '<div class="a-filesbody">' +
+          FOLDERS.map(function (f) {
+            return '<div class="a-folderrow">' + icon('folder', 17) + '<span>' + f.name + '</span></div>' +
+              '<div class="a-folderfiles">' + f.files.map(function (entry) {
+                var n = entry[0], cur = n === state.docName;
+                return '<button class="a-filerow' + (cur ? ' cur' : '') + '" data-action="pick-file" data-file="' + n + '">' +
+                  icon('file', 16) + '<span>' + n + '</span>' + (cur ? '<span class="a-tag">打开中</span>' : '') +
+                '</button>';
+              }).join('') + '</div>';
+          }).join('') +
+        '</div>' +
+      '</div>';
+    }
+
+    var slashbtn = isEdit ? '<button class="a-slash" data-action="open-palette" aria-label="插入块">/</button>' : '';
+
+    return '<section class="screen vA">' +
+      '<header class="a-top">' +
+        '<button class="a-icon" data-action="open-files" aria-label="文件">' + icon('back', 20) + '</button>' +
+        '<div class="a-title"><div class="a-name">' + esc(state.docName) + '</div><div class="a-status" data-saved>' + esc(state.savedText) + '</div></div>' +
+        '<button class="a-icon" aria-label="更多">' + icon('dots', 20) + '</button>' +
+      '</header>' +
+      body +
+      '<footer class="a-foot">' +
+        '<div class="a-seg" role="tablist" aria-label="模式">' +
+          '<button class="' + (isEdit ? 'on' : '') + '" data-action="mode" data-mode="edit">编辑</button>' +
+          '<button class="' + (!isEdit ? 'on' : '') + '" data-action="mode" data-mode="preview">预览</button>' +
+        '</div>' +
+      '</footer>' +
+      slashbtn +
+      palette +
+      files +
+    '</section>';
+  }
+
+  /* ---------------- Variant B ---------------- */
+  function renderB() {
+    var c = CONTENT, isEdit = state.mode === 'edit';
+    var tabsHTML = c.tabs.map(function (t, i) {
+      return '<button class="b-tab' + (i === state.activeTab ? ' on' : '') + '" data-action="tab" data-tab="' + i + '">' + t.name + '</button>';
+    }).join('');
+    var itemsHTML = c.tabs[state.activeTab].items.map(function (x) { return '<li>' + x + '</li>'; }).join('');
+
+    var body;
+    if (isEdit) {
+      body = '<main class="b-body b-body-edit">' +
+        '<div class="b-editorhint">' + icon('slash', 14) + ' 输入 / 打开命令面板</div>' +
+        '<textarea class="b-source" data-source spellcheck="false" autocomplete="off" autocapitalize="off">' + esc(state.source) + '</textarea>' +
+      '</main>';
+    } else {
+      body = '<main class="b-body scroll">' +
+        '<h1 class="b-h1">' + c.title + '</h1>' +
+        '<div class="b-meta">' + c.meta + '</div>' +
+        '<p class="b-p">' + c.intro + '</p>' +
+        '<div class="b-box">' +
+          '<div class="b-tabstrip">' + tabsHTML + '</div>' +
+          '<div class="b-tabpanel"><ul class="b-list">' + itemsHTML + '</ul></div>' +
+        '</div>' +
+        '<div class="b-fold">' +
+          '<button class="b-foldrow" data-action="fold">' +
+            icon(state.foldOpen ? 'chevdown' : 'chev', 16) +
+            '<span class="txt">' + (state.foldOpen ? '折叠块' : esc(c.foldHint)) + '</span>' +
+            '<span class="b-foldmeta">' + (state.foldOpen ? '收起' : '展开') + '</span>' +
+          '</button>' +
+          (state.foldOpen ? '<div class="b-foldbody">' + c.foldBody + '</div>' : '') +
+        '</div>' +
+        '<div class="b-figure"><div class="b-img">' + ILL + '</div><span class="b-imgtag">内嵌 data:image/webp · 1.2 MB</span></div>' +
+        '<div class="b-code">' +
+          '<div class="b-codehead"><span>' + c.codeTitle + '</span><span class="b-lang">rust</span></div>' +
+          '<pre>' + codeLines('b-line') + '</pre>' +
+        '</div>' +
+      '</main>';
+    }
+
+    var dialog = '';
+    if (state.palette) {
+      dialog = '<div class="b-scrim" data-action="close-palette">' +
+        '<div class="b-dialog" data-action="noop">' +
+          '<div class="b-search">' + icon('search', 16) + '<input data-filter placeholder="搜索块命令…" autocomplete="off"></div>' +
+          '<div class="b-group">插入块</div>' +
+          PALETTE.map(function (p) {
+            return '<button class="b-cmditem" data-action="pick" data-kind="' + p.k + '" data-palitem data-text="' + esc(p.name + ' ' + p.desc + ' ' + p.syntax) + '">' +
+              '<span class="b-cmdicon">' + icon(p.icon, 16) + '</span>' +
+              '<span class="b-cmdtext"><span class="b-cmdname">' + p.name + '</span><span class="b-cmddesc">' + p.desc + '</span></span>' +
+              '<span class="b-cmdsyn">' + p.syntax + '</span>' +
+            '</button>';
+          }).join('') +
+          '<div class="b-dialogfoot"><span>选中后插入到光标处</span><span>Esc 关闭</span></div>' +
+        '</div>' +
+      '</div>';
+    }
+
+    var side = '';
+    if (state.overlay === 'files') {
+      side = '<div class="b-sidewrap" data-action="close-files">' +
+        '<aside class="b-side" data-action="noop">' +
+          '<header class="b-sidehead"><span>文件</span><button class="b-sideclose" data-action="close-files" aria-label="关闭">' + icon('x', 18) + '</button></header>' +
+          '<div class="b-sidebody">' +
+            FOLDERS.map(function (f) {
+              return '<div class="b-folder">' + icon('folder', 14) + '<span>' + f.name + '</span></div>' +
+                f.files.map(function (entry) {
+                  var n = entry[0], cur = n === state.docName;
+                  return '<button class="b-filerow' + (cur ? ' cur' : '') + '" data-action="pick-file" data-file="' + n + '">' +
+                    icon('file', 15) + '<span class="name">' + n + '</span><span class="sz">' + entry[1] + '</span>' +
+                  '</button>';
+                }).join('');
+            }).join('') +
+          '</div>' +
+          '<div class="b-sidefoot">SAF · 我的笔记</div>' +
+        '</aside>' +
+      '</div>';
+    }
+
+    return '<section class="screen vB">' +
+      '<header class="b-bar">' +
+        '<button class="b-back" data-action="open-files" aria-label="文件">' + icon('back', 20) + '</button>' +
+        '<div class="b-crumbs">' +
+          '<span class="b-crumb">我的笔记</span>' + icon('chev', 12) +
+          '<span class="b-crumb">旅行</span>' + icon('chev', 12) +
+          '<span class="b-crumb cur">' + esc(state.docName) + '</span>' +
+        '</div>' +
+        '<button class="b-back" aria-label="更多">' + icon('dots', 18) + '</button>' +
+      '</header>' +
+      '<nav class="b-tabs">' +
+        '<button class="' + (isEdit ? 'on' : '') + '" data-action="mode" data-mode="edit">编辑</button>' +
+        '<button class="' + (!isEdit ? 'on' : '') + '" data-action="mode" data-mode="preview">预览</button>' +
+      '</nav>' +
+      body +
+      '<div class="b-cmd">' +
+        '<button class="b-cmdinput" data-action="open-palette"><span class="b-kbd">/</span><span>斜杠命令</span></button>' +
+        '<span class="b-save"><span class="b-dot"></span><span data-saved>' + esc(state.savedText) + '</span></span>' +
+      '</div>' +
+      dialog +
+      side +
+    '</section>';
+  }
+
+  /* ---------------- Variant C ---------------- */
+  function renderC() {
+    var c = CONTENT, isEdit = state.mode === 'edit';
+    var tabsHTML = c.tabs.map(function (t, i) {
+      return '<button class="c-tab' + (i === state.activeTab ? ' on' : '') + '" data-action="tab" data-tab="' + i + '">' + t.name + '</button>';
+    }).join('');
+    var itemsHTML = c.tabs[state.activeTab].items.map(function (x) { return '<li>' + x + '</li>'; }).join('');
+
+    var files = '';
+    if (state.overlay === 'files') {
+      files = '<div class="c-files">' +
+        '<button class="c-round c-filesclose" data-action="close-files" aria-label="关闭">' + icon('x', 18) + '</button>' +
+        '<div class="c-fileshead">' +
+          '<div class="c-filestitle">我的笔记</div>' +
+          '<div class="c-filesub"><span class="c-path">设备 · 我的笔记</span>' +
+            '<span class="c-saved"><span class="c-saveddot"></span><span data-saved>' + esc(state.savedText) + '</span></span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="c-filesbody">' +
+          FOLDERS.map(function (f) {
+            return '<div class="c-sec">' +
+              '<div class="c-sechead">' + icon('folder', 17) + '<span>' + f.name + '</span><span class="c-cnt">' + f.files.length + ' 个文件</span></div>' +
+              f.files.map(function (entry) {
+                var n = entry[0], cur = n === state.docName;
+                return '<button class="c-filerow' + (cur ? ' cur' : '') + '" data-action="pick-file" data-file="' + n + '">' +
+                  '<span class="c-ficon">' + icon('file', 17) + '</span>' +
+                  '<span class="c-ftxt"><span class="c-fname">' + n + '</span><span class="c-fmeta">' + entry[1] + ' · 已自动保存</span></span>' +
+                  (cur ? '<span class="c-check">' + icon('check', 13) + '</span>' : '') +
+                '</button>';
+              }).join('') +
+            '</div>';
+          }).join('') +
+        '</div>' +
+      '</div>';
+    }
+
+    if (isEdit) {
+      var pop = '';
+      if (state.palette) {
+        pop = '<div class="c-popcatcher" data-action="close-palette">' +
+          '<div class="c-pop" data-action="noop">' +
+            '<div class="c-poptitle">插入块</div>' +
+            PALETTE.map(function (p) {
+              return '<button class="c-pitem" data-action="pick" data-kind="' + p.k + '">' +
+                '<span class="c-picon">' + icon(p.icon, 16) + '</span>' +
+                '<span class="c-pname">' + p.name + '</span>' +
+                '<span class="c-psyn">' + p.syntax + '</span>' +
+              '</button>';
+            }).join('') +
+          '</div>' +
+        '</div>';
+      }
+      return '<section class="screen vC">' +
+        '<header class="c-editbar">' +
+          '<button class="c-round" data-action="open-files" aria-label="文件">' + icon('back', 20) + '</button>' +
+          '<div class="c-editinfo"><div class="c-name">' + esc(state.docName) + '</div><div class="c-status" data-saved>' + esc(state.savedText) + '</div></div>' +
+          '<button class="c-round" aria-label="更多">' + icon('dots', 18) + '</button>' +
+        '</header>' +
+        '<div class="c-sourcewrap">' +
+          '<div class="c-sourcehint"><span class="c-kbd">/</span> 输入斜杠插入标签页、折叠块或代码块</div>' +
+          '<textarea class="c-source" data-source spellcheck="false" autocomplete="off" autocapitalize="off">' + esc(state.source) + '</textarea>' +
+        '</div>' +
+        '<button class="c-slashfab" data-action="open-palette" aria-label="插入块">/</button>' +
+        '<button class="c-fab" data-action="mode" data-mode="preview">' + icon('eye', 18) + '<span>预览</span></button>' +
+        pop +
+        files +
+      '</section>';
+    }
+
+    return '<section class="screen vC">' +
+      '<div class="c-topbar">' +
+        '<button class="c-round" data-action="open-files" aria-label="文件">' + icon('back', 20) + '</button>' +
+        '<button class="c-round" aria-label="更多">' + icon('dots', 18) + '</button>' +
+      '</div>' +
+      '<div class="c-read">' +
+        '<h1 class="c-h1">' + c.title + '</h1>' +
+        '<div class="c-metarow"><span class="c-pill">旅行</span><span class="c-metatext">' + c.meta + '</span>' +
+          '<span class="c-saved"><span class="c-saveddot"></span><span data-saved>' + esc(state.savedText) + '</span></span>' +
+        '</div>' +
+        '<p class="c-p">' + c.intro + '</p>' +
+        '<div class="c-tabstrip">' + tabsHTML + '</div>' +
+        '<div class="c-panel"><ul class="c-list">' + itemsHTML + '</ul></div>' +
+        '<div class="c-fold">' +
+          '<button class="c-foldrow' + (state.foldOpen ? ' open' : '') + '" data-action="fold">' +
+            '<span class="c-foldicon">' + icon(state.foldOpen ? 'chevdown' : 'chev', 16) + '</span>' +
+            '<span class="c-foldtxt">' + (state.foldOpen ? '折叠备注' : esc(c.foldHint)) + '</span>' +
+          '</button>' +
+          (state.foldOpen ? '<div class="c-foldbody">' + c.foldBody + '</div>' : '') +
+        '</div>' +
+        '<div class="c-img">' + ILL + '</div>' +
+        '<div class="c-code">' +
+          '<div class="c-codehead"><span>' + c.codeTitle + '</span><span class="c-lang">rust</span></div>' +
+          '<pre>' + codeLines('c-line') + '</pre>' +
+        '</div>' +
+      '</div>' +
+      '<button class="c-fab" data-action="mode" data-mode="edit">' + icon('pencil', 18) + '<span>编辑</span></button>' +
+      files +
+    '</section>';
+  }
+
+  function render() {
+    var views = { A: renderA, B: renderB, C: renderC };
+    phone.innerHTML = views[state.variant]();
+    swLabel.textContent = LABELS[state.variant];
+    if (state.focusEditor) {
+      state.focusEditor = false;
+      var ta = phone.querySelector('textarea[data-source]');
+      if (ta) {
+        ta.focus();
+        var p = Math.min(state.caret == null ? ta.value.length : state.caret, ta.value.length);
+        ta.setSelectionRange(p, p);
+      }
+    }
+  }
+
+  var saveTimer = null;
+  function updateSaved() {
+    phone.querySelectorAll('[data-saved]').forEach(function (el) { el.textContent = state.savedText; });
+  }
+  function markDirty() {
+    state.savedText = '保存中…';
+    updateSaved();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      state.savedText = '已自动保存';
+      updateSaved();
+    }, 650);
+  }
+
+  function insertSnippet(kind) {
+    var snippet = SNIPPETS[kind];
+    if (!snippet) return;
+    var at = Math.min(state.caret == null ? state.source.length : state.caret, state.source.length);
+    state.source = state.source.slice(0, at) + snippet + state.source.slice(at);
+    state.caret = at + snippet.length;
+    state.palette = false;
+    state.mode = 'edit';
+    state.overlay = null;
+    state.focusEditor = true;
+    markDirty();
+    render();
+  }
+
+  phone.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-action]');
+    if (!el) return;
+    var a = el.getAttribute('data-action');
+    switch (a) {
+      case 'noop':
+        return;
+      case 'mode':
+        state.mode = el.getAttribute('data-mode');
+        state.palette = false;
+        render();
+        break;
+      case 'open-files':
+        state.overlay = 'files';
+        state.palette = false;
+        render();
+        break;
+      case 'close-files':
+        state.overlay = null;
+        render();
+        break;
+      case 'tab':
+        state.activeTab = Number(el.getAttribute('data-tab'));
+        render();
+        break;
+      case 'fold':
+        state.foldOpen = !state.foldOpen;
+        render();
+        break;
+      case 'open-palette':
+        var ta = phone.querySelector('textarea[data-source]');
+        state.caret = ta ? ta.selectionStart : state.caret;
+        state.palette = true;
+        render();
+        break;
+      case 'close-palette':
+        state.palette = false;
+        render();
+        break;
+      case 'pick':
+        insertSnippet(el.getAttribute('data-kind'));
+        break;
+      case 'pick-file':
+        state.docName = el.getAttribute('data-file');
+        state.overlay = null;
+        render();
+        break;
+    }
+  });
+
+  phone.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.matches('textarea[data-source]')) {
+      state.source = t.value;
+      if (!e.isComposing && e.inputType === 'insertText' && e.data === '/') {
+        var pos = t.selectionStart;
+        state.source = state.source.slice(0, pos - 1) + state.source.slice(pos);
+        state.caret = pos - 1;
+        state.palette = true;
+        render();
+        return;
+      }
+      markDirty();
+      return;
+    }
+    if (t.matches('input[data-filter]')) {
+      var q = t.value.trim().toLowerCase();
+      phone.querySelectorAll('[data-palitem]').forEach(function (it) {
+        it.style.display = it.getAttribute('data-text').toLowerCase().indexOf(q) >= 0 ? '' : 'none';
+      });
+    }
+  });
+
+  function setVariant(v) {
+    if (ORDER.indexOf(v) < 0) return;
+    state.variant = v;
+    state.palette = false;
+    state.overlay = null;
+    var u = new URL(location.href);
+    u.searchParams.set('variant', v);
+    history.replaceState(null, '', u);
+    render();
+  }
+  function cycle(step) {
+    var i = ORDER.indexOf(state.variant);
+    setVariant(ORDER[(i + step + ORDER.length) % ORDER.length]);
+  }
+
+  document.getElementById('sw-prev').addEventListener('click', function () { cycle(-1); });
+  document.getElementById('sw-next').addEventListener('click', function () { cycle(1); });
+
+  window.addEventListener('keydown', function (e) {
+    var t = e.target;
+    var typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    if (e.key === 'Escape') {
+      if (state.palette) { state.palette = false; render(); return; }
+      if (state.overlay) { state.overlay = null; render(); return; }
+    }
+    if (typing) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); cycle(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); cycle(1); }
+  });
+
+  // theme: URL param wins, otherwise follow the system
+  var params = new URLSearchParams(location.search);
+  var themeParam = params.get('theme');
+  var mq = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme() {
+    var dark = themeParam ? themeParam === 'dark' : mq.matches;
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  }
+  applyTheme();
+  if (mq.addEventListener) {
+    mq.addEventListener('change', function () { if (!themeParam) applyTheme(); });
+  }
+  var initV = params.get('variant');
+  if (initV && ORDER.indexOf(initV) >= 0) state.variant = initV;
+
+  render();
+})();
+</script>
+</body>
+</html>
