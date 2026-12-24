@@ -4,7 +4,7 @@
 
 **Blocked by:** 05 自定义块渲染管道 + 内容标签（tabs）
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `<语言> title="<文件名>" {N}` 的围栏渲染出文件名标题（如 `safety.rs`）、语言小标签（如 `rust`），第 N 行整行高亮。
 - [ ] 行号列表 `{1,3}` 中每一行都整行高亮；省略花括号时没有高亮行。
@@ -13,3 +13,7 @@
 - [ ] 未知语言、畸形 title、畸形/越界行号安全回退（普通围栏代码块或忽略无效行号），不崩溃。
 - [ ] 渲染不修改 `source`。
 - [ ] headless 覆盖：带标题+高亮、仅语言、畸形 info string 三组 fixture 的元素树与 PNG。
+
+## Comments
+
+- Resolved on `integration/amarkdown-v1` (ticket branch merged; code-review fixes in `163b04c`). Final verification: `cargo test --offline` → 130 passed across 18 suites. Device-only Android checks remain unverified in this environment — see `docs/android-saf-manual-verification.md` and `.scratch/amarkdown/reviews/`.

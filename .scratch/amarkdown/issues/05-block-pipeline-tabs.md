@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 文件库与文档导航
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `tabs` 围栏内按 `## 标题` 分节，渲染出对应的横向胶囊标签条与默认第一组的正文。
 - [ ] 点击其它标签，正文区切换为该组内容；组内条目按列表等标准 Markdown 格式显示。
@@ -13,3 +13,7 @@
 - [ ] 未知 info-string 的围栏、畸形或未闭合的 `tabs` 围栏退回为普通围栏代码块显示，不崩溃。
 - [ ] 标准 CommonMark/GFM 文档（无扩展块）的渲染与 01 一致；`source` 内容不被规范化或回写。
 - [ ] headless 覆盖：tabs 文档默认态、切换标签后的状态、畸形围栏文档；断言元素树与 PNG。
+
+## Comments
+
+- Resolved on `integration/amarkdown-v1` (ticket branch merged; code-review fixes in `163b04c`). Final verification: `cargo test --offline` → 130 passed across 18 suites. Device-only Android checks remain unverified in this environment — see `docs/android-saf-manual-verification.md` and `.scratch/amarkdown/reviews/`.
