@@ -7,7 +7,7 @@
 use rune::color::hex;
 use rune::{Color, TextStyle};
 use rune_kit::syntax::SyntaxTheme;
-use rune_kit::{Kit, MarkdownStyle, Radius};
+use rune_kit::{Kit, MarkdownStyle, Radius, TextAreaMetrics};
 
 fn c(hex_color: &str) -> Color {
     hex(hex_color).expect("study palette colour is valid hex")
@@ -114,6 +114,20 @@ pub fn study_kit(dark: bool) -> Kit {
         lg: 18.0,
         xl: 20.0,
     };
+    k
+}
+
+/// Source editor text padding inside the paper card (also reserved in the height budget).
+pub const EDITOR_TEXT_PADDING: f32 = 12.0;
+
+/// 书房 source editor tokens: the Study palette with a monospace `TextArea` metric so the
+/// Markdown source is clearly legible on the paper card.
+pub fn editor_kit(dark: bool) -> Kit {
+    let mut k = study_kit(dark);
+    k.metrics.text_area = Some(TextAreaMetrics {
+        style: TextStyle::new(13.5, 400.0).lh(24.0).mono(),
+        padding: EDITOR_TEXT_PADDING,
+    });
     k
 }
 

@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use rune::AppSpec;
+use rune::TextEdit;
+use rune::Tx;
 
 use crate::files::{FileError, FileProvider, LocalDir};
 use crate::images::ImageStore;
@@ -24,7 +26,61 @@ pub const WINDOW_SIZE: (f32, f32) = (390.0, 844.0);
 pub enum Screen {
     Library,
     Preview,
+    Edit,
 }
+
+/// Autosave state shown next to the document name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveStatus {
+    Saved,
+    Saving,
+    Failed,
+}
+
+impl SaveStatus {
+    /// The zh-CN status copy shown for this state.
+    pub fn label(self) -> &'static str {
+        match self {
+            SaveStatus::Saved => strings::SAVED,
+            SaveStatus::Saving => strings::SAVING,
+            SaveStatus::Failed => strings::SAVE_FAILED,
+        }
+    }
+}
+
+/// Autosave bookkeeping for the open document.
+#[derive(Clone, Debug)]
+pub struct Autosave {
+    pub status: SaveStatus,
+    /// Absolute app-clock time (seconds) when the debounced write is due.
+    pub due: Option<f64>,
+    /// Source known to match disk (loaded or successfully written).
+    pub saved_source: String,
+}
+
+impl Autosave {
+    /// Autosave state for a document just read from disk.
+    pub fn saved(source: String) -> Self {
+        Self {
+            status: SaveStatus::Saved,
+            due: None,
+            saved_source: source,
+        }
+    }
+}
+
+impl Default for Autosave {
+    fn default() -> Self {
+        Self {
+            status: SaveStatus::Saved,
+            due: None,
+            saved_source: String::new(),
+        }
+    }
+}
+
+/// Debounce before an edit is written back to disk (spec: ~600 ms).
+pub const AUTOSAVE_DEBOUNCE: f64 = 0.6;
 
 /// The currently open document: display name, root-relative path and Markdown source.
 #[derive(Clone, Debug)]
@@ -64,6 +120,10 @@ pub struct State {
     pub open_error: Option<OpenError>,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
+    /// App-owned editing model bound to the source `TextArea`.
+    pub editor: TextEdit,
+    /// Autosave status for the open document.
+    pub autosave: Autosave,
 }
 
 impl State {
@@ -78,6 +138,8 @@ impl State {
             library_scroll: 0.0,
             open_error: None,
             images: ImageStore::default(),
+            editor: TextEdit::default(),
+            autosave: Autosave::default(),
         };
         state.reload_library();
         state
@@ -93,8 +155,12 @@ impl State {
     /// Opens a root-relative note in the preview. A missing or unreadable file keeps the library
     /// visible and records a non-blocking banner instead of panicking.
     pub fn open_note(&mut self, rel_path: &str) -> bool {
+        // Flush any pending edits to the previously open document before switching files.
+        self.flush_pending();
         match FileProvider::read_text(&self.root, rel_path) {
             Ok(source) => {
+                self.editor.replace_text(source.clone());
+                self.autosave = Autosave::saved(source.clone());
                 self.doc = Some(Document {
                     name: library::file_name(rel_path).to_owned(),
                     rel_path: rel_path.to_owned(),
@@ -114,10 +180,110 @@ impl State {
         }
     }
 
-    /// Returns from the preview to the library, keeping the open document marked.
+    /// Returns from the document to the library, keeping the open document marked. Pending edits
+    /// are flushed so leaving the document cannot drop them.
     pub fn back_to_library(&mut self) {
+        self.flush_pending();
         self.screen = Screen::Library;
         self.open_error = None;
+    }
+
+    /// Switches the open document from preview to the source editor.
+    pub fn enter_edit(&mut self) {
+        if self.doc.is_some() {
+            self.screen = Screen::Edit;
+        }
+    }
+
+    /// Switches the open document from the source editor back to the rendered preview.
+    pub fn show_preview(&mut self) {
+        if self.doc.is_some() {
+            self.screen = Screen::Preview;
+        }
+    }
+
+    /// Mirrors the editor's text into the open document after a user edit and arms the debounced
+    /// autosave. Rapid edits only push the deadline out; the latest source wins.
+    pub fn on_editor_change(&mut self, tx: &mut Tx) {
+        let text = self.editor.text.clone();
+        let Some(doc) = self.doc.as_mut() else {
+            return;
+        };
+        if doc.source == text {
+            return;
+        }
+        doc.source = text;
+        if doc.source == self.autosave.saved_source {
+            // Reverted to exactly what is on disk: nothing to write.
+            self.autosave.status = SaveStatus::Saved;
+            self.autosave.due = None;
+        } else {
+            self.autosave.status = SaveStatus::Saving;
+            let due = tx.clock() + AUTOSAVE_DEBOUNCE;
+            self.autosave.due = Some(due);
+            tx.wake_at(due);
+        }
+    }
+
+    /// Whether the open document has edits not yet written to disk.
+    pub fn is_dirty(&self) -> bool {
+        self.doc.as_ref().is_some_and(|doc| {
+            doc.source != self.autosave.saved_source || self.autosave.due.is_some()
+        })
+    }
+
+    /// Writes the open document's current source to the provider now (serialized on the UI
+    /// thread; the latest source always wins). Returns whether autosave state changed.
+    pub fn flush_pending(&mut self) -> bool {
+        let Some(doc) = self.doc.as_ref() else {
+            return false;
+        };
+        let snapshot = doc.source.clone();
+        let rel_path = doc.rel_path.clone();
+        let dirty = snapshot != self.autosave.saved_source;
+        let had_work =
+            dirty || self.autosave.due.is_some() || self.autosave.status != SaveStatus::Saved;
+        if !had_work {
+            return false;
+        }
+        self.autosave.due = None;
+        if !dirty {
+            self.autosave.status = SaveStatus::Saved;
+            return true;
+        }
+        match FileProvider::write(&self.root, &rel_path, snapshot.as_bytes()) {
+            Ok(()) => {
+                self.autosave.saved_source = snapshot;
+                self.autosave.status = SaveStatus::Saved;
+            }
+            Err(_) => {
+                // Keep the in-memory source and surface the failure so the user can retry.
+                self.autosave.status = SaveStatus::Failed;
+            }
+        }
+        true
+    }
+
+    /// Poll hook: performs the debounced write once the deadline has passed.
+    pub fn poll_autosave(&mut self, now: f64) -> bool {
+        let Some(due) = self.autosave.due else {
+            return false;
+        };
+        if now + 1e-6 < due {
+            return false;
+        }
+        self.flush_pending()
+    }
+
+    /// Retries a failed save on the next poll (woken immediately).
+    pub fn retry_save(&mut self, tx: &mut Tx) {
+        if self.doc.is_none() || !self.is_dirty() {
+            return;
+        }
+        self.autosave.status = SaveStatus::Saving;
+        let now = tx.clock();
+        self.autosave.due = Some(now);
+        tx.wake_at(now);
     }
 
     /// File name of the open document, if any.
@@ -156,5 +322,39 @@ impl Default for State {
 
 /// The `AppSpec` used by both the windowed/headless binary and the headless test runtime.
 pub fn app_spec() -> AppSpec<State> {
-    AppSpec::new(strings::APP_TITLE, WINDOW_SIZE, State::default, view::view)
+    let mut spec = AppSpec::new(strings::APP_TITLE, WINDOW_SIZE, State::default, view::view);
+    spec.poll = Some(autosave_poll);
+    spec
+}
+
+/// Headless/real app poll hook: fires the debounced autosave write when due.
+pub fn autosave_poll(s: &mut State, now: f64, _tx: &mut Tx) -> bool {
+    s.poll_autosave(now)
+}
+
+/// The app built from [`app_spec`], kept as an [`App`](rune::App) so lifecycle hooks can be
+/// attached.
+pub fn app() -> rune::App<State> {
+    app_with_state(State::default())
+}
+
+/// [`app`] seeded with an explicit state (headless tests point [`State::root`] at a temp dir).
+/// Going to the background, losing focus, or closing flushes pending edits immediately instead
+/// of waiting for the debounce timer.
+pub fn app_with_state(state: State) -> rune::App<State> {
+    rune::App::new(app_spec())
+        .with_state(state)
+        .on_focus(|s: &mut State, focused, _tx| {
+            if !focused {
+                s.flush_pending();
+            }
+        })
+        .on_visibility(|s: &mut State, visible, _tx| {
+            if !visible {
+                s.flush_pending();
+            }
+        })
+        .on_close(|s: &mut State, _tx| {
+            s.flush_pending();
+        })
 }
