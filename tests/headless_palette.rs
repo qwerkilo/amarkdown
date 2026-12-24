@@ -35,7 +35,7 @@ fn typing_slash_opens_palette_without_inserting_slash_and_keeps_caret() {
 
     type_text(&mut rt, "甲");
     let before = "# 标题\n\n正文。甲";
-    assert_eq!(rt.state.source(), before);
+    assert_eq!(rt.state.session.source(), before);
     assert!(
         rt.find_by_role("dialog", "插入块").is_err(),
         "palette stays closed before typing `/`"
@@ -44,7 +44,11 @@ fn typing_slash_opens_palette_without_inserting_slash_and_keeps_caret() {
     // Typing `/` is intercepted before the editor sees it: no slash is inserted, palette opens.
     type_text(&mut rt, "/");
     advance(&mut rt, 0.05);
-    assert_eq!(rt.state.source(), before, "slash must not enter source");
+    assert_eq!(
+        rt.state.session.source(),
+        before,
+        "slash must not enter source"
+    );
     assert_eq!(
         textbox_text(&rt),
         before,
@@ -63,7 +67,7 @@ fn typing_slash_opens_palette_without_inserting_slash_and_keeps_caret() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "Esc closes the palette"
     );
-    assert_eq!(rt.state.source(), before);
+    assert_eq!(rt.state.session.source(), before);
     assert_eq!(textbox_text(&rt), before);
     assert!(
         rt.find_by_role("textbox", "Markdown 源码")
@@ -73,7 +77,7 @@ fn typing_slash_opens_palette_without_inserting_slash_and_keeps_caret() {
     );
     type_text(&mut rt, "乙");
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         format!("{before}乙"),
         "caret did not move when `/` opened the palette"
     );
@@ -145,7 +149,7 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     assert_eq!(rt.state.screen, Screen::Edit);
-    assert_eq!(rt.state.source(), original);
+    assert_eq!(rt.state.session.source(), original);
     assert_eq!(textbox_text(&rt), original);
     let elements = rt.elements();
     let palette = by_key(&elements, "slash-palette-content").clone();
@@ -178,7 +182,7 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
         "outside press closes the palette"
     );
     assert_eq!(rt.state.screen, Screen::Edit);
-    assert_eq!(rt.state.source(), original);
+    assert_eq!(rt.state.session.source(), original);
     assert_eq!(textbox_text(&rt), original);
 
     // Opening via the button and pressing Esc also closes with source untouched.
@@ -190,7 +194,7 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "Esc closes the palette"
     );
-    assert_eq!(rt.state.source(), original);
+    assert_eq!(rt.state.session.source(), original);
     assert_eq!(textbox_text(&rt), original);
     assert!(rt.find_by_role("textbox", "Markdown 源码").is_ok());
 }
@@ -389,7 +393,7 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
         rt.find_by_role("dialog", "插入块").is_ok(),
         "typing / opens the palette"
     );
-    assert_eq!(rt.state.source(), "开头结尾", "slash is not kept");
+    assert_eq!(rt.state.session.source(), "开头结尾", "slash is not kept");
 
     rt.click_by_role("button", "内容标签");
     advance(&mut rt, 0.1);
@@ -400,7 +404,7 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
     assert_eq!(rt.state.screen, Screen::Edit, "stays on edit screen");
     let inserted = format!("开头{TABS_SNIPPET}结尾");
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         inserted,
         "tabs snippet inserted at the caret"
     );
@@ -426,7 +430,7 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
     // Caret ends at the end of the snippet: typing appends right after it, before 结尾.
     type_text(&mut rt, "后续");
     let final_source = format!("开头{TABS_SNIPPET}后续结尾");
-    assert_eq!(rt.state.source(), final_source);
+    assert_eq!(rt.state.session.source(), final_source);
 
     advance(&mut rt, 0.7);
     assert_eq!(
@@ -461,7 +465,7 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
     assert!(rt.find_by_role("dialog", "插入块").is_err());
     assert_eq!(rt.state.screen, Screen::Edit);
     let after_fold = format!("内容{FOLD_SNIPPET}");
-    assert_eq!(rt.state.source(), after_fold);
+    assert_eq!(rt.state.session.source(), after_fold);
     assert_eq!(textbox_text(&rt), after_fold);
     assert!(
         rt.find_by_role("textbox", "Markdown 源码")
@@ -475,7 +479,7 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
     rt.click_by_role("button", "增强代码块");
     advance(&mut rt, 0.1);
     let with_code = format!("内容{FOLD_SNIPPET}{CODE_SNIPPET}");
-    assert_eq!(rt.state.source(), with_code);
+    assert_eq!(rt.state.session.source(), with_code);
     assert_eq!(textbox_text(&rt), with_code);
     assert!(rt.find_by_role("dialog", "插入块").is_err());
     assert!(
@@ -487,7 +491,7 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
     // Typing continues at the end of the code snippet.
     type_text(&mut rt, "完");
     let final_source = format!("{with_code}完");
-    assert_eq!(rt.state.source(), final_source);
+    assert_eq!(rt.state.session.source(), final_source);
     advance(&mut rt, 0.7);
     assert_eq!(root.bytes("note.md"), final_source.as_bytes());
 
@@ -562,7 +566,7 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     rt.click_by_role("button", "折叠块");
     advance(&mut rt, 0.1);
     let source = format!("{original}{TABS_SNIPPET}{FOLD_SNIPPET}");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 
     // Switch to preview: the inserted fences parse into real custom blocks.
     tap(&mut rt, "preview-fab");
@@ -597,7 +601,11 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     assert_eq!(by_key(&elements, "tabs-tab-0-1").fill, color("#0e6b4f"));
     assert!(has_text_containing(&elements, "内容二"));
     assert!(!has_text_containing(&elements, "内容一"));
-    assert_eq!(rt.state.source(), source, "tab switch never edits source");
+    assert_eq!(
+        rt.state.session.source(),
+        source,
+        "tab switch never edits source"
+    );
 
     // The inserted fold block (second custom block) starts collapsed with its summary line.
     let toggle = by_key(&elements, "fold-toggle-1").clone();
@@ -618,7 +626,11 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     let elements = rt.elements();
     assert_eq!(by_key(&elements, "fold-toggle-1").expanded, Some(true));
     assert!(by_key(&elements, "fold-body-1").rect[2] > 0.0);
-    assert_eq!(rt.state.source(), source, "fold toggle never edits source");
+    assert_eq!(
+        rt.state.session.source(),
+        source,
+        "fold toggle never edits source"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -636,17 +648,21 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
     rt.update(|s, _| {
-        s.editor = TextEdit::default();
+        *s.session.editor_mut() = TextEdit::default();
     });
     rt.frame(0.0);
-    assert_eq!(rt.state.source(), "原文");
+    assert_eq!(rt.state.session.source(), "原文");
 
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "内容标签");
     advance(&mut rt, 0.1);
     let appended = format!("原文{TABS_SNIPPET}");
-    assert_eq!(rt.state.source(), appended, "fallback appends at end");
+    assert_eq!(
+        rt.state.session.source(),
+        appended,
+        "fallback appends at end"
+    );
     assert_eq!(textbox_text(&rt), appended);
     assert!(rt.find_by_role("dialog", "插入块").is_err());
     assert!(
@@ -657,7 +673,7 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     );
     type_text(&mut rt, "续");
     let after = format!("{appended}续");
-    assert_eq!(rt.state.source(), after);
+    assert_eq!(rt.state.session.source(), after);
     advance(&mut rt, 0.7);
     assert_eq!(root.bytes("note.md"), after.as_bytes());
     assert!(has_text(&rt.elements(), "已自动保存"));
@@ -670,8 +686,8 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
     rt.update(|s, _| {
-        s.editor.anchor = 99;
-        s.editor.focus = 99;
+        s.session.editor_mut().anchor = 99;
+        s.session.editor_mut().focus = 99;
     });
     rt.frame(0.0);
     tap(&mut rt, "slash-button");
@@ -679,7 +695,7 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     rt.click_by_role("button", "折叠块");
     advance(&mut rt, 0.1);
     let appended = format!("原文{FOLD_SNIPPET}");
-    assert_eq!(rt.state.source(), appended);
+    assert_eq!(rt.state.session.source(), appended);
     assert_eq!(textbox_text(&rt), appended);
     assert!(rt.find_by_role("dialog", "插入块").is_err());
     assert!(
@@ -689,7 +705,7 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     );
     type_text(&mut rt, "续");
     let after = format!("{appended}续");
-    assert_eq!(rt.state.source(), after);
+    assert_eq!(rt.state.session.source(), after);
     advance(&mut rt, 0.7);
     assert_eq!(root.bytes("note.md"), after.as_bytes());
 }
@@ -718,13 +734,13 @@ fn selecting_command_replaces_current_selection_and_caret_follows_snippet() {
     type_text(&mut rt, "/");
     advance(&mut rt, 0.05);
     assert!(rt.find_by_role("dialog", "插入块").is_ok());
-    assert_eq!(rt.state.source(), "abcdef");
+    assert_eq!(rt.state.session.source(), "abcdef");
 
     rt.click_by_role("button", "增强代码块");
     advance(&mut rt, 0.1);
     let expected = format!("abcd{CODE_SNIPPET}");
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         expected,
         "the selected text is replaced by the inserted snippet"
     );
@@ -732,7 +748,7 @@ fn selecting_command_replaces_current_selection_and_caret_follows_snippet() {
     assert!(rt.find_by_role("textbox", "Markdown 源码").unwrap().focused);
     type_text(&mut rt, "完");
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         format!("{expected}完"),
         "caret ends after the inserted snippet"
     );
@@ -755,13 +771,13 @@ fn button_opened_palette_inserts_at_current_caret_without_typing_slash() {
     advance(&mut rt, 0.1);
     let expected = format!("甲{TABS_SNIPPET}乙");
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         expected,
         "button-opened palette inserts at the current caret"
     );
     assert!(rt.find_by_role("textbox", "Markdown 源码").unwrap().focused);
     type_text(&mut rt, "续");
-    assert_eq!(rt.state.source(), format!("甲{TABS_SNIPPET}续乙"));
+    assert_eq!(rt.state.session.source(), format!("甲{TABS_SNIPPET}续乙"));
 }
 
 #[test]
@@ -781,7 +797,7 @@ fn extra_slash_while_open_and_pasted_slash_do_not_break_typing() {
     type_text(&mut rt, "/");
     advance(&mut rt, 0.05);
     assert!(rt.find_by_role("dialog", "插入块").is_ok());
-    assert_eq!(rt.state.source(), "x");
+    assert_eq!(rt.state.session.source(), "x");
     assert_eq!(textbox_text(&rt), "x");
 
     // Esc closes, focus stays in the editor, normal typing continues.
@@ -790,7 +806,7 @@ fn extra_slash_while_open_and_pasted_slash_do_not_break_typing() {
     assert!(rt.find_by_role("dialog", "插入块").is_err());
     assert!(rt.find_by_role("textbox", "Markdown 源码").unwrap().focused);
     type_text(&mut rt, "正常");
-    assert_eq!(rt.state.source(), "x正常");
+    assert_eq!(rt.state.session.source(), "x正常");
 
     // Pasting text that contains `/` inserts it literally and does not trigger the palette.
     rt.paste("a/b");
@@ -801,7 +817,7 @@ fn extra_slash_while_open_and_pasted_slash_do_not_break_typing() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "pasted slash does not open the palette"
     );
-    assert_eq!(rt.state.source(), "x正常a/b");
+    assert_eq!(rt.state.session.source(), "x正常a/b");
     assert_eq!(textbox_text(&rt), "x正常a/b");
 }
 
@@ -821,7 +837,11 @@ fn ime_composition_slash_does_not_open_palette() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "IME preedit slash does not open the palette"
     );
-    assert_eq!(rt.state.source(), "x", "preedit is not committed to source");
+    assert_eq!(
+        rt.state.session.source(),
+        "x",
+        "preedit is not committed to source"
+    );
 
     // Even if a text key arrives while composing, the guard leaves it to the IME.
     rt.ime(rune::Ime::Preedit("a".to_owned(), None, Vec::new()));
@@ -840,9 +860,9 @@ fn ime_composition_slash_does_not_open_palette() {
         "committing composed text does not open the palette"
     );
     assert!(
-        rt.find_by_role("dialog", "插入块").is_err() && rt.state.source().contains('/'),
+        rt.find_by_role("dialog", "插入块").is_err() && rt.state.session.source().contains('/'),
         "IME-committed slash lands as literal text: {:?}",
-        rt.state.source()
+        rt.state.session.source()
     );
 }
 

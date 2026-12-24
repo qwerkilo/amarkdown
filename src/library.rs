@@ -574,12 +574,12 @@ fn folder_header_row(folder: &Folder, p: StudyPalette) -> El {
 fn file_row(s: &State, folder_index: usize, file_index: usize, p: StudyPalette) -> El {
     let note = &s.library.folders[folder_index].files[file_index];
     let current = s
-        .doc
-        .as_ref()
+        .session
+        .doc()
         .is_some_and(|doc| doc.rel_path == note.rel_path);
     let date = note.modified.map(format_date);
     let meta = if current {
-        strings::current_file_meta(note.size, date.as_deref(), s.autosave.status.label())
+        strings::current_file_meta(note.size, date.as_deref(), s.session.status().label())
     } else {
         strings::file_meta(note.size, date.as_deref())
     };

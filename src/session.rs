@@ -1,0 +1,316 @@
+//! Editing session: the open document together with its source buffer and autosave state.
+//!
+//! The session owns opening, editing, saving, debouncing, and retrying writes for a note. File
+//! access goes through the narrow [`FileProvider`] seam only; the session never touches the UI
+//! runtime (`Tx`) and instead takes the current clock and returns explicit outcomes/deadlines
+//! for the app coordinator to apply.
+
+use rune::TextEdit;
+
+use crate::files::{FileError, FileProvider};
+use crate::library;
+use crate::strings;
+
+/// Autosave state shown next to the document name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveStatus {
+    Saved,
+    Saving,
+    Failed,
+}
+
+impl SaveStatus {
+    /// The zh-CN status copy shown for this state.
+    pub fn label(self) -> &'static str {
+        match self {
+            SaveStatus::Saved => strings::SAVED,
+            SaveStatus::Saving => strings::SAVING,
+            SaveStatus::Failed => strings::SAVE_FAILED,
+        }
+    }
+}
+
+/// Autosave bookkeeping for the open document.
+#[derive(Clone, Debug)]
+struct Autosave {
+    status: SaveStatus,
+    /// Absolute app-clock time (seconds) when the debounced write is due.
+    due: Option<f64>,
+    /// Source known to match disk (loaded or successfully written).
+    saved_source: String,
+}
+
+impl Autosave {
+    /// Autosave state for a document just read from disk.
+    fn saved(source: String) -> Self {
+        Self {
+            status: SaveStatus::Saved,
+            due: None,
+            saved_source: source,
+        }
+    }
+}
+
+impl Default for Autosave {
+    fn default() -> Self {
+        Self {
+            status: SaveStatus::Saved,
+            due: None,
+            saved_source: String::new(),
+        }
+    }
+}
+
+/// Debounce before an edit is written back to disk (spec: ~600 ms).
+pub const AUTOSAVE_DEBOUNCE: f64 = 0.6;
+
+/// The currently open document: display name, root-relative path and Markdown source.
+#[derive(Clone, Debug)]
+pub struct Document {
+    /// File name inside its folder (e.g. `周末露营清单.md`).
+    pub name: String,
+    /// `/`-separated path relative to the notes root.
+    pub rel_path: String,
+    /// Markdown source as read or edited for the open document.
+    pub source: String,
+}
+
+/// Why [`EditingSession::open`] did not switch documents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenFailure {
+    /// Flushing the current draft failed; nothing was read and the previous document is kept.
+    Flush(FileError),
+    /// The requested file could not be read; the previous session state is kept.
+    Read(FileError),
+}
+
+/// Result of applying an editor change or snippet insertion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EditOutcome {
+    /// True when the open document's source changed.
+    pub source_changed: bool,
+    /// Debounce deadline to arm when a write is pending.
+    pub due: Option<f64>,
+}
+
+/// Result of polling the session for a due debounced write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PollOutcome {
+    /// True when state changed and a redraw/change is due.
+    pub changed: bool,
+    /// The write failure, when the due write failed.
+    pub error: Option<FileError>,
+}
+
+/// The open document together with its source buffer and autosave state.
+#[derive(Default)]
+pub struct EditingSession {
+    doc: Option<Document>,
+    /// App-owned editing model bound to the source `TextArea`.
+    editor: TextEdit,
+    autosave: Autosave,
+}
+
+impl EditingSession {
+    /// Opens `rel_path` in the preview after flushing any pending draft. A failed flush leaves
+    /// the previous document and editor untouched and returns [`OpenFailure::Flush`] without
+    /// reading the new file; a failed read keeps the previous session state and returns
+    /// [`OpenFailure::Read`]. On success the editor is replaced, autosave resets to saved, and
+    /// the document metadata is replaced.
+    pub fn open(&mut self, files: &impl FileProvider, rel_path: &str) -> Result<(), OpenFailure> {
+        if let Err(error) = self.flush(files) {
+            return Err(OpenFailure::Flush(error));
+        }
+        match files.read_text(rel_path) {
+            Ok(source) => {
+                self.editor.replace_text(source.clone());
+                self.autosave = Autosave::saved(source.clone());
+                self.doc = Some(Document {
+                    name: library::file_name(rel_path).to_owned(),
+                    rel_path: rel_path.to_owned(),
+                    source,
+                });
+                Ok(())
+            }
+            Err(error) => Err(OpenFailure::Read(error)),
+        }
+    }
+
+    /// Mirrors the editor buffer's text into the open document after an edit and updates the
+    /// debounce deadline. Rapid edits only push the deadline out; the latest source wins.
+    pub fn edit_changed(&mut self, now: f64) -> EditOutcome {
+        let text = self.editor.text.clone();
+        let Some(doc) = self.doc.as_mut() else {
+            return EditOutcome {
+                source_changed: false,
+                due: None,
+            };
+        };
+        if doc.source == text {
+            return EditOutcome {
+                source_changed: false,
+                due: None,
+            };
+        }
+        doc.source = text;
+        let due = if doc.source == self.autosave.saved_source {
+            // Reverted to exactly what is on disk: nothing to write.
+            self.autosave.status = SaveStatus::Saved;
+            self.autosave.due = None;
+            None
+        } else {
+            self.autosave.status = SaveStatus::Saving;
+            let due = now + AUTOSAVE_DEBOUNCE;
+            self.autosave.due = Some(due);
+            Some(due)
+        };
+        EditOutcome {
+            source_changed: true,
+            due,
+        }
+    }
+
+    /// Inserts `snippet` at the current caret/selection (`TextEdit::insert` replaces any
+    /// selection and moves the caret past the snippet), with an append-at-end fallback when the
+    /// editor has no usable caret/edit state, then applies the edit through
+    /// [`Self::edit_changed`]. Palette/focus effects belong to the app coordinator.
+    pub fn insert_snippet(&mut self, snippet: &str, now: f64) -> EditOutcome {
+        let Some(doc) = self.doc.as_ref() else {
+            return EditOutcome {
+                source_changed: false,
+                due: None,
+            };
+        };
+        let source = doc.source.clone();
+        let synced = self.editor.text == source;
+        let len = self.editor.text.len();
+        let caret_usable = synced
+            && self.editor.anchor <= len
+            && self.editor.focus <= len
+            && self.editor.text.is_char_boundary(self.editor.anchor)
+            && self.editor.text.is_char_boundary(self.editor.focus);
+        if caret_usable {
+            self.editor.insert(snippet);
+        } else {
+            let mut text = source;
+            text.push_str(snippet);
+            self.editor.replace_text(text);
+        }
+        self.edit_changed(now)
+    }
+
+    /// Writes the open document's current source to `files` now (serialized on the UI thread;
+    /// the latest source always wins). Returns `Ok(changed)` when the file is saved or there was
+    /// nothing to write, and `Err(error)` when the write failed (in-memory source is kept and
+    /// status becomes 「保存失败」).
+    pub fn flush(&mut self, files: &impl FileProvider) -> Result<bool, FileError> {
+        let Some(doc) = self.doc.as_ref() else {
+            return Ok(false);
+        };
+        let snapshot = doc.source.clone();
+        let rel_path = doc.rel_path.clone();
+        let dirty = snapshot != self.autosave.saved_source;
+        let had_work =
+            dirty || self.autosave.due.is_some() || self.autosave.status != SaveStatus::Saved;
+        if !had_work {
+            return Ok(false);
+        }
+        self.autosave.due = None;
+        if !dirty {
+            self.autosave.status = SaveStatus::Saved;
+            return Ok(true);
+        }
+        match files.write(&rel_path, snapshot.as_bytes()) {
+            Ok(()) => {
+                self.autosave.saved_source = snapshot;
+                self.autosave.status = SaveStatus::Saved;
+                Ok(true)
+            }
+            Err(error) => {
+                // Keep the in-memory source and surface the failure so the user can retry.
+                self.autosave.status = SaveStatus::Failed;
+                Err(error)
+            }
+        }
+    }
+
+    /// Performs the debounced write once its deadline has passed. Returns whether a redraw is
+    /// due and any write error for the app to sync folder authorization with.
+    pub fn poll(&mut self, now: f64, files: &impl FileProvider) -> PollOutcome {
+        let Some(due) = self.autosave.due else {
+            return PollOutcome {
+                changed: false,
+                error: None,
+            };
+        };
+        if now + 1e-6 < due {
+            return PollOutcome {
+                changed: false,
+                error: None,
+            };
+        }
+        match self.flush(files) {
+            Ok(changed) => PollOutcome {
+                changed,
+                error: None,
+            },
+            // A failed write still transitions the status to 保存失败, so a redraw is due.
+            Err(error) => PollOutcome {
+                changed: true,
+                error: Some(error),
+            },
+        }
+    }
+
+    /// Retries a failed save on the next poll (woken immediately). Returns the deadline to wake
+    /// at when a document exists and is dirty; otherwise does nothing and returns `None`.
+    pub fn retry(&mut self, now: f64) -> Option<f64> {
+        if self.doc.is_none() || !self.is_dirty() {
+            return None;
+        }
+        self.autosave.status = SaveStatus::Saving;
+        self.autosave.due = Some(now);
+        Some(now)
+    }
+
+    /// Whether the open document has edits not yet written to disk.
+    pub fn is_dirty(&self) -> bool {
+        self.doc.as_ref().is_some_and(|doc| {
+            doc.source != self.autosave.saved_source || self.autosave.due.is_some()
+        })
+    }
+
+    /// Absolute app-clock time (seconds) when the pending debounced write is due, if any.
+    pub fn due(&self) -> Option<f64> {
+        self.autosave.due
+    }
+
+    /// Autosave status of the open document.
+    pub fn status(&self) -> SaveStatus {
+        self.autosave.status
+    }
+
+    /// Source of the open document, or empty when none is open.
+    pub fn source(&self) -> &str {
+        self.doc
+            .as_ref()
+            .map(|doc| doc.source.as_str())
+            .unwrap_or("")
+    }
+
+    /// The open document, if any.
+    pub fn doc(&self) -> Option<&Document> {
+        self.doc.as_ref()
+    }
+
+    /// Read-only view of the bound editor buffer.
+    pub fn editor(&self) -> &TextEdit {
+        &self.editor
+    }
+
+    /// Mutable access to the bound editor buffer, only for the `TextArea` binding and its
+    /// caret/edit hook; document mutations go through session methods.
+    pub fn editor_mut(&mut self) -> &mut TextEdit {
+        &mut self.editor
+    }
+}

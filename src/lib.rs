@@ -14,6 +14,7 @@ pub mod library;
 pub mod palette;
 pub mod root;
 pub mod saf;
+pub mod session;
 pub mod strings;
 pub mod theme;
 pub mod view;

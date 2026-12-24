@@ -44,11 +44,16 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .items_center()
         .gap(2.0)
         .child(
-            text(s.doc_name().unwrap_or("").to_owned())
-                .key("edit-doc-name")
-                .font(TextStyle::new(13.0, 700.0).lh(18.0))
-                .color(p.ink)
-                .truncate(),
+            text(
+                s.session
+                    .doc()
+                    .map(|doc| doc.name.clone())
+                    .unwrap_or_default(),
+            )
+            .key("edit-doc-name")
+            .font(TextStyle::new(13.0, 700.0).lh(18.0))
+            .color(p.ink)
+            .truncate(),
         )
         .child(save_status(s, p));
 
@@ -93,7 +98,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
                 .color(p.muted),
         );
 
-    let source = TextArea::new(&s.editor)
+    let source = TextArea::new(s.session.editor())
         .label(strings::EDITOR_LABEL)
         .rows(16)
         .auto_grow(16, 50_000)
@@ -102,7 +107,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .plain()
         .return_inserts_newline(true)
         .reveal_caret_on_focus(true)
-        .on_edit(|s: &mut State| &mut s.editor)
+        .on_edit(|s: &mut State| s.session.editor_mut())
         .on_change(|s: &mut State, tx: &mut Tx| s.on_editor_change(tx))
         .on_input_paste(
             |s: &mut State, content: &rune::ClipboardContent, tx: &mut Tx| {

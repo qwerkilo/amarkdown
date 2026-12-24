@@ -180,7 +180,7 @@ fn enter_inserts_newline_and_toggling_preserves_edits() {
     press_key(&mut rt, Key::Enter);
     type_text(&mut rt, "第三行");
     let edited = "# 标题\n\n正文。第一行\n第二行\n第三行";
-    assert_eq!(rt.state.source(), edited);
+    assert_eq!(rt.state.session.source(), edited);
     assert_eq!(rt.state.screen, Screen::Edit, "Enter keeps the editor open");
     assert!(
         rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok(),
@@ -212,7 +212,7 @@ fn enter_inserts_newline_and_toggling_preserves_edits() {
     assert_eq!(textbox.text.as_deref(), Some(edited));
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "！");
-    assert_eq!(rt.state.source(), format!("{edited}！"));
+    assert_eq!(rt.state.session.source(), format!("{edited}！"));
     let elements = rt.elements();
     let textbox = rt.find_by_role("textbox", strings::EDITOR_LABEL).unwrap();
     assert_eq!(
@@ -261,7 +261,7 @@ fn autosave_debounces_coalesces_and_writes_latest_bytes() {
     advance(&mut rt, 0.2);
     type_text(&mut rt, "写");
     let latest = "# 草稿\n\n原始内容。\n改写";
-    assert_eq!(rt.state.source(), latest);
+    assert_eq!(rt.state.session.source(), latest);
     assert_eq!(root.bytes("note.md"), original.as_bytes());
     assert!(has_text(&rt.elements(), strings::SAVING));
 
@@ -346,7 +346,7 @@ fn failed_save_keeps_source_and_existing_file_then_retry_succeeds() {
     assert!(!has_text(&elements, strings::SAVED));
     // The in-memory edit is kept and still shown in the editor.
     let edited = "# 原文\n\n不能丢的内容。\n新增";
-    assert_eq!(rt.state.source(), edited);
+    assert_eq!(rt.state.session.source(), edited);
     let textbox = rt
         .find_by_role("textbox", strings::EDITOR_LABEL)
         .expect("editor still shows source");
@@ -384,7 +384,7 @@ fn failed_save_keeps_source_and_existing_file_then_retry_succeeds() {
     assert!(!has_text(&elements, strings::SAVE_FAILED));
     assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_err());
     assert_eq!(root.bytes("note.md"), edited.as_bytes());
-    assert_eq!(rt.state.source(), edited);
+    assert_eq!(rt.state.session.source(), edited);
     assert!(leftover_files(&root, &["note.md"]).is_empty());
 }
 
@@ -403,7 +403,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
     type_text(&mut rt, "新增");
     advance(&mut rt, 0.8);
     let edited = "# 原文\n\n旧内容。\n新增";
-    assert_eq!(rt.state.source(), edited);
+    assert_eq!(rt.state.session.source(), edited);
     assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
 
     // Back from edit is blocked while the pending write fails; we stay in the editor with the
@@ -414,7 +414,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
         Screen::Edit,
         "back is blocked on failed flush"
     );
-    assert_eq!(rt.state.source(), edited);
+    assert_eq!(rt.state.session.source(), edited);
     let elements = rt.elements();
     assert!(has_text(&elements, strings::SAVE_FAILED));
     assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_ok());
@@ -437,7 +437,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
         Screen::Preview,
         "leaving the preview is blocked while the save is failing"
     );
-    assert_eq!(rt.state.source(), edited);
+    assert_eq!(rt.state.session.source(), edited);
     assert_eq!(root.bytes("note.md"), original.as_bytes());
     assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
 
@@ -451,12 +451,12 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
     rt.click_by_role("button", "other.md");
     advance(&mut rt, 0.2);
     assert_eq!(
-        rt.state.doc_name(),
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
         Some("note.md"),
         "failed flush blocks opening another card"
     );
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         edited,
         "dirty in-memory source preserved"
     );
@@ -477,8 +477,92 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
     rt.click_by_role("button", "other.md");
     advance(&mut rt, 0.2);
     assert_eq!(rt.state.screen, Screen::Preview);
-    assert_eq!(rt.state.doc_name(), Some("other.md"));
-    assert_eq!(rt.state.source(), "# 另一篇\n");
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("other.md")
+    );
+    assert_eq!(rt.state.session.source(), "# 另一篇\n");
+}
+
+#[test]
+fn open_note_flushes_before_read_and_keeps_previous_document_on_read_failure() {
+    let root = TempRoot::new("open-read-fail");
+    root.file("note.md", "# 原文\n");
+    root.file("other.md", "# 另一篇\n");
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    type_text(&mut rt, "改");
+    let edited = "# 原文\n改";
+    assert_eq!(rt.state.session.source(), edited);
+    assert_eq!(root.bytes("note.md"), "# 原文\n".as_bytes());
+
+    // Simulate a dirty session browsing the library (e.g. restored state), while the card to
+    // open disappears before the read attempt.
+    rt.update(|s, _| s.screen = Screen::Library);
+    rt.frame(0.0);
+    std::fs::remove_file(root.path().join("other.md")).unwrap();
+    rt.click_by_role("button", "other.md");
+    advance(&mut rt, 0.2);
+
+    // The pending draft was flushed before the read attempt (still inside the 600ms debounce).
+    assert_eq!(root.bytes("note.md"), edited.as_bytes());
+    // The read failure shows the banner but keeps the previous document/session intact.
+    assert_eq!(rt.state.screen, Screen::Library);
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::OPEN_ERROR_TITLE));
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.rel_path.as_str()),
+        Some("note.md")
+    );
+    assert_eq!(rt.state.session.source(), edited);
+    assert!(
+        !rt.state.session.is_dirty(),
+        "successful flush cleared dirty state"
+    );
+    assert!(has_text(&elements, strings::SAVED));
+}
+
+#[test]
+fn open_note_flush_failure_keeps_current_document_without_library_banner() {
+    let root = TempRoot::new("open-flush-fail");
+    root.file("note.md", "# 原文\n");
+    root.file("other.md", "# 另一篇\n");
+    let (mut rt, local) = launch_with_local(root.path());
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    local.set_writable(false);
+    type_text(&mut rt, "改");
+    let edited = "# 原文\n改";
+
+    rt.update(|s, _| s.screen = Screen::Library);
+    rt.frame(0.0);
+    rt.click_by_role("button", "other.md");
+    advance(&mut rt, 0.2);
+
+    // A failed flush blocks the switch: no read of the other file and no open-error banner.
+    assert_eq!(rt.state.screen, Screen::Library);
+    let elements = rt.elements();
+    assert!(!has_text(&elements, strings::OPEN_ERROR_TITLE));
+    assert!(rt.find("library-error").is_none());
+    assert!(has_text(&elements, strings::SAVE_FAILED));
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_ok());
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("note.md")
+    );
+    assert_eq!(rt.state.session.source(), edited);
+    assert_eq!(root.bytes("note.md"), "# 原文\n".as_bytes());
+    assert_eq!(root.bytes("other.md"), "# 另一篇\n".as_bytes());
+
+    // Clearing the failure lets the retry write the preserved draft.
+    local.set_writable(true);
+    tap(&mut rt, "save-retry");
+    advance(&mut rt, 0.2);
+    assert_eq!(root.bytes("note.md"), edited.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVED));
 }
 
 #[test]
@@ -496,7 +580,11 @@ fn autosave_does_not_recreate_a_deleted_target_file() {
     advance(&mut rt, 0.8);
 
     let edited = "# 原文\n\n内容。\n修改";
-    assert_eq!(rt.state.source(), edited, "in-memory edit is preserved");
+    assert_eq!(
+        rt.state.session.source(),
+        edited,
+        "in-memory edit is preserved"
+    );
     let elements = rt.elements();
     assert!(
         has_text(&elements, strings::SAVE_FAILED),
@@ -528,7 +616,7 @@ fn reopening_file_shows_last_saved_content() {
     type_text(&mut rt, "第二行");
     advance(&mut rt, 0.8);
     let edited = "# 原文\n\n第一段。\n第一次修改\n第二行";
-    assert_eq!(rt.state.source(), edited);
+    assert_eq!(rt.state.session.source(), edited);
     assert_eq!(root.bytes("note.md"), edited.as_bytes());
     assert!(has_text(&rt.elements(), strings::SAVED));
 
@@ -537,7 +625,7 @@ fn reopening_file_shows_last_saved_content() {
     tap(&mut rt, "edit-back");
     assert_eq!(rt.state.screen, Screen::Library);
     open_doc(&mut rt, "note.md");
-    assert_eq!(rt.state.source(), edited);
+    assert_eq!(rt.state.session.source(), edited);
     let elements = rt.elements();
     let paragraph = text_containing(&elements, "第一次修改");
     assert!(
@@ -555,7 +643,7 @@ fn reopening_file_shows_last_saved_content() {
     drop(rt);
     let mut fresh = launch_in(root.path());
     open_doc(&mut fresh, "note.md");
-    assert_eq!(fresh.state.source(), edited);
+    assert_eq!(fresh.state.session.source(), edited);
     let elements = fresh.elements();
     assert!(text_containing(&elements, "第一次修改").text.is_some());
     tap(&mut fresh, "edit-fab");

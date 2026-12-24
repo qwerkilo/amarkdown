@@ -541,7 +541,7 @@ fn preview_blocks_images_and_missing_images_pass_accessibility_audit_in_both_the
         tap_key(&mut rt, "nav-back");
         open_card(&mut rt, "tabs.md");
         assert_a11y_clean(&rt, &format!("tabs-{theme}"));
-        let source = rt.state.source().to_owned();
+        let source = rt.state.session.source().to_owned();
         let has_role_named = |role: &str, name: &str| {
             rt.elements().iter().any(|element| {
                 !element.exiting
@@ -569,7 +569,11 @@ fn preview_blocks_images_and_missing_images_pass_accessibility_audit_in_both_the
         advance(&mut rt, 0.2);
         assert_a11y_clean(&rt, &format!("tabs-switched-{theme}"));
         assert!(has_text(&rt.elements(), "面包、鸡蛋"));
-        assert_eq!(rt.state.source(), source, "tab switch never edits source");
+        assert_eq!(
+            rt.state.session.source(),
+            source,
+            "tab switch never edits source"
+        );
         let food = rt.find_by_role("tab", "食物").expect("food tab");
         assert!(food.item_selected, "clicked tab is selected");
         assert!(a11y_has(&rt, strings::TABLIST));

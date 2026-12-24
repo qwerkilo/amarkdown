@@ -56,7 +56,7 @@ fn nested_equal_length_code_fence_inside_tabs_keeps_sections_and_later_blocks() 
     let source = "# 嵌套\n\n```tabs\n## 甲\n前文\n\n```rust\nlet a = 1;\n```\n\n## 乙\n- 乙正文\n```\n\n```fold\n后面的折叠块\n正文\n```\n\n结尾段落。\n";
     root.file("nested.md", source);
     let mut rt = open_in(root.path(), "nested.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 
     let elements = rt.elements();
     let labels: Vec<&str> = tabs(&elements)
@@ -89,7 +89,7 @@ fn nested_equal_length_code_fence_inside_tabs_keeps_sections_and_later_blocks() 
     let elements = rt.elements();
     assert!(has_text(&elements, "乙正文"));
     assert!(!has_text(&elements, "前文"));
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 }
 
 #[test]
@@ -119,9 +119,12 @@ fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
     rt.click_by_role("button", "内容标签");
     pump(&mut rt);
     assert!(
-        rt.state.source().starts_with("\n\n```tabs\n## 标签一"),
+        rt.state
+            .session
+            .source()
+            .starts_with("\n\n```tabs\n## 标签一"),
         "new tabs snippet inserted before the old blocks: {:?}",
-        &rt.state.source()[..rt.state.source().len().min(40)]
+        &rt.state.session.source()[..rt.state.session.source().len().min(40)]
     );
 
     rt.click("preview-fab");
@@ -158,7 +161,7 @@ fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
     rt.click("preview-fab");
     pump(&mut rt);
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```"
     );
     assert_eq!(
@@ -177,7 +180,7 @@ fn tabs_info_string_is_strict_case_insensitive_and_rejects_trailing_tokens() {
     let source = "# 严格\n\n```TABS   \n## 甲\n- 合法\n```\n\n```tabs 备注=甲\n## 乙\n- 回退\n```\n\n```tabs\nextra\n## 丙\n- 回退\n```\n";
     root.file("strict.md", source);
     let rt = open_in(root.path(), "strict.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 
     let elements = rt.elements();
     let labels: Vec<&str> = tabs(&elements)
@@ -208,7 +211,11 @@ fn tabs_info_string_is_strict_case_insensitive_and_rejects_trailing_tokens() {
 fn malformed_unknown_and_unclosed_fences_fall_back_to_code_blocks() {
     let rt = open_fixture("malformed.md");
     let on_disk = fixture_text("malformed.md");
-    assert_eq!(rt.state.source(), on_disk, "source is never rewritten");
+    assert_eq!(
+        rt.state.session.source(),
+        on_disk,
+        "source is never rewritten"
+    );
 
     let elements = rt.elements();
     let h1 = text_exact(&elements, "围栏回退");
@@ -276,7 +283,7 @@ fn malformed_unknown_and_unclosed_fences_fall_back_to_code_blocks() {
     let source = "# 纯回退\n\n```tabs\n## \n空标题\n```\n\n```tabs\n正文在分节前\n## 分节\n```\n";
     root.file("bad.md", source);
     let rt = open_in(root.path(), "bad.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
     let elements = rt.elements();
     assert!(tabs(&elements).is_empty());
     assert_eq!(text_exact(&elements, "纯回退").role, "heading");
@@ -300,7 +307,7 @@ fn tabs_sections_split_only_on_top_level_h2_and_render_bodies_as_markdown() {
     let source = "# 规则\n\n````tabs\n## 甲\n正文甲\n\n### 子标题\n更多甲\n\n## 乙\n```rust\n## 不是标签\nlet x = 1;\n```\n正文乙\n````\n\n结尾段落。\n";
     root.file("rules.md", source);
     let mut rt = open_in(root.path(), "rules.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 
     let elements = rt.elements();
     let labels: Vec<&str> = tabs(&elements)
@@ -338,16 +345,19 @@ fn tabs_sections_split_only_on_top_level_h2_and_render_bodies_as_markdown() {
     let nested = text_containing(&elements, "## 不是标签");
     assert!(nested.text.as_deref().unwrap().contains("let x = 1;"));
     assert_eq!(nested.text_color, Some(color("#e6f1ea")));
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 }
 
 #[test]
 fn tabs_render_first_section_by_default_in_study_pills() {
     let rt = open_fixture("tabs.md");
     let on_disk = fixture_text("tabs.md");
-    assert_eq!(rt.state.doc_name(), Some("tabs.md"));
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("tabs.md")
+    );
+    assert_eq!(
+        rt.state.session.source(),
         on_disk,
         "source is read verbatim, never rewritten"
     );
@@ -503,7 +513,7 @@ fn tabs_render_first_section_by_default_in_study_pills() {
 #[test]
 fn tapping_tabs_switches_body_and_keeps_source_untouched() {
     let mut rt = open_fixture("tabs.md");
-    let before = rt.state.source().to_owned();
+    let before = rt.state.session.source().to_owned();
     let on_disk = fixture_text("tabs.md");
     assert_eq!(before, on_disk);
 
@@ -591,7 +601,7 @@ fn tapping_tabs_switches_body_and_keeps_source_untouched() {
 
     // Pure UI state: in-memory source and the file on disk are byte-identical.
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         before,
         "tab switching never edits source"
     );
@@ -647,8 +657,11 @@ fn tab_content_and_standard_chunks_stay_selectable() {
 fn plain_commonmark_document_keeps_single_builtin_markdown_component() {
     let rt = open_fixture("preview.md");
     let on_disk = fixture_text("preview.md");
-    assert_eq!(rt.state.doc_name(), Some("preview.md"));
-    assert_eq!(rt.state.source(), on_disk);
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("preview.md")
+    );
+    assert_eq!(rt.state.session.source(), on_disk);
 
     let elements = rt.elements();
     assert!(
@@ -669,7 +682,7 @@ fn plain_commonmark_document_keeps_single_builtin_markdown_component() {
     }
     assert_eq!(text_exact(&elements, "山间小记").role, "heading");
     assert!(elements.iter().any(|element| element.role == "table"));
-    assert_eq!(rt.state.source(), on_disk);
+    assert_eq!(rt.state.session.source(), on_disk);
 }
 
 // ---------------------------------------------------------------------------------------------

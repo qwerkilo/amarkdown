@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rune::{AppSpec, Key, KeyEvent, TextEdit, Tx};
+use rune::{AppSpec, Key, KeyEvent, Tx};
 
-use crate::files::{FileError, FileProvider, LocalDir};
+use crate::files::{FileError, LocalDir};
 use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome};
 use crate::images::ImageStore;
 use crate::library::{self, Library, LibraryRow};
@@ -14,6 +14,10 @@ use crate::palette::SlashCommand;
 use crate::root::{FolderError, FolderState, NotesRoot};
 use crate::strings;
 use crate::view;
+
+pub use crate::session::{
+    AUTOSAVE_DEBOUNCE, Document, EditOutcome, EditingSession, OpenFailure, PollOutcome, SaveStatus,
+};
 
 /// Host-only environment variable that points the local directory provider at another notes root.
 /// Ignored on Android, where the SAF tree is the only notes root.
@@ -30,70 +34,6 @@ pub enum Screen {
     Library,
     Preview,
     Edit,
-}
-
-/// Autosave state shown next to the document name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SaveStatus {
-    Saved,
-    Saving,
-    Failed,
-}
-
-impl SaveStatus {
-    /// The zh-CN status copy shown for this state.
-    pub fn label(self) -> &'static str {
-        match self {
-            SaveStatus::Saved => strings::SAVED,
-            SaveStatus::Saving => strings::SAVING,
-            SaveStatus::Failed => strings::SAVE_FAILED,
-        }
-    }
-}
-
-/// Autosave bookkeeping for the open document.
-#[derive(Clone, Debug)]
-pub struct Autosave {
-    pub status: SaveStatus,
-    /// Absolute app-clock time (seconds) when the debounced write is due.
-    pub due: Option<f64>,
-    /// Source known to match disk (loaded or successfully written).
-    pub saved_source: String,
-}
-
-impl Autosave {
-    /// Autosave state for a document just read from disk.
-    pub fn saved(source: String) -> Self {
-        Self {
-            status: SaveStatus::Saved,
-            due: None,
-            saved_source: source,
-        }
-    }
-}
-
-impl Default for Autosave {
-    fn default() -> Self {
-        Self {
-            status: SaveStatus::Saved,
-            due: None,
-            saved_source: String::new(),
-        }
-    }
-}
-
-/// Debounce before an edit is written back to disk (spec: ~600 ms).
-pub const AUTOSAVE_DEBOUNCE: f64 = 0.6;
-
-/// The currently open document: display name, root-relative path and Markdown source.
-#[derive(Clone, Debug)]
-pub struct Document {
-    /// File name inside its folder (e.g. `周末露营清单.md`).
-    pub name: String,
-    /// `/`-separated path relative to the notes root.
-    pub rel_path: String,
-    /// Markdown source as read from the provider.
-    pub source: String,
 }
 
 /// A file that could not be opened from its library card.
@@ -118,8 +58,9 @@ pub struct State {
     pub root: NotesRoot,
     /// Current surface; the app starts on the library.
     pub screen: Screen,
-    /// The currently open document, kept while browsing the library so its card stays marked.
-    pub doc: Option<Document>,
+    /// The open document, its source buffer and autosave state, kept while browsing the library
+    /// so its card stays marked.
+    pub session: EditingSession,
     /// Grouped listing of the notes root.
     pub library: Library,
     /// Flattened rows of [`State::library`] for the virtualized list.
@@ -140,10 +81,6 @@ pub struct State {
     pub image_error: Option<&'static str>,
     /// Non-blocking error shown on the folder gate when picking/persisting the folder failed.
     pub folder_error: Option<FolderError>,
-    /// App-owned editing model bound to the source `TextArea`.
-    pub editor: TextEdit,
-    /// Autosave status for the open document.
-    pub autosave: Autosave,
     /// Selected tab index of each `tabs` block, keyed by its custom-block id. UI-only view
     /// state: switching tabs never edits the open document's `source`.
     pub active_tabs: HashMap<usize, usize>,
@@ -170,7 +107,7 @@ impl State {
         let mut state = Self {
             root,
             screen: Screen::Library,
-            doc: None,
+            session: EditingSession::default(),
             library: Library::default(),
             rows: Vec::new(),
             library_scroll: 0.0,
@@ -181,8 +118,6 @@ impl State {
             image_job: None,
             image_error: None,
             folder_error: None,
-            editor: TextEdit::default(),
-            autosave: Autosave::default(),
             active_tabs: HashMap::new(),
             expanded_folds: HashMap::new(),
             palette_open: false,
@@ -274,30 +209,24 @@ impl State {
     pub fn open_note(&mut self, rel_path: &str) -> bool {
         // Flush any pending edits to the currently open document before switching files. A failed
         // write must block navigation so in-memory edits are never silently discarded.
-        if self.flush_pending().is_err() {
-            return false;
-        }
-        match FileProvider::read_text(&self.root, rel_path) {
-            Ok(source) => {
-                let shape = crate::blocks::custom_shape(&source);
-                self.editor.replace_text(source.clone());
-                self.autosave = Autosave::saved(source.clone());
-                self.doc = Some(Document {
-                    name: library::file_name(rel_path).to_owned(),
-                    rel_path: rel_path.to_owned(),
-                    source,
-                });
-                self.screen = Screen::Preview;
-                self.open_error = None;
+        match self.session.open(&self.root, rel_path) {
+            Ok(()) => {
+                let shape = crate::blocks::custom_shape(self.session.source());
                 self.image_error = None;
                 self.image_pick_pending = false;
                 self.image_job = None;
                 self.active_tabs.clear();
                 self.expanded_folds.clear();
                 self.block_shape = shape;
+                self.screen = Screen::Preview;
+                self.open_error = None;
                 true
             }
-            Err(error) => {
+            Err(OpenFailure::Flush(_)) => {
+                self.sync_folder_after_error();
+                false
+            }
+            Err(OpenFailure::Read(error)) => {
                 self.sync_folder_after_error();
                 if self.folder_state() == FolderState::Ready {
                     self.open_error = Some(OpenError {
@@ -314,7 +243,8 @@ impl State {
     /// are flushed first; if that write fails the screen stays put with 「保存失败」 and the
     /// retry affordance, so leaving the document can never discard in-memory edits.
     pub fn back_to_library(&mut self) {
-        if self.flush_pending().is_err() {
+        if self.session.flush(&self.root).is_err() {
+            self.sync_folder_after_error();
             return;
         }
         self.screen = Screen::Library;
@@ -325,21 +255,21 @@ impl State {
 
     /// Switches the open document from preview to the source editor.
     pub fn enter_edit(&mut self) {
-        if self.doc.is_some() {
+        if self.session.doc().is_some() {
             self.screen = Screen::Edit;
         }
     }
 
     /// Switches the open document from the source editor back to the rendered preview.
     pub fn show_preview(&mut self) {
-        if self.doc.is_some() {
+        if self.session.doc().is_some() {
             self.screen = Screen::Preview;
         }
     }
 
     /// Opens the slash command palette over the editor without touching `source`.
     pub fn open_palette(&mut self) {
-        if self.screen == Screen::Edit && self.doc.is_some() {
+        if self.screen == Screen::Edit && self.session.doc().is_some() {
             self.palette_open = true;
         }
     }
@@ -356,7 +286,10 @@ impl State {
     /// instead starts the platform picker flow (`request_image_embed`).
     pub fn insert_command(&mut self, command: SlashCommand, tx: &mut Tx) {
         if let Some(snippet) = command.snippet() {
-            self.insert_snippet(snippet, tx);
+            let outcome = self.session.insert_snippet(snippet, tx.clock());
+            self.apply_edit_outcome(outcome, tx);
+            self.palette_open = false;
+            tx.focus("source-editor", false);
         } else {
             self.request_image_embed(tx);
         }
@@ -375,7 +308,7 @@ impl State {
     pub fn handle_pick_outcome(&mut self, outcome: PickOutcome, tx: &mut Tx) {
         match outcome {
             PickOutcome::Picked(image) => {
-                if self.screen != Screen::Edit || self.doc.is_none() {
+                if self.screen != Screen::Edit || self.session.doc().is_none() {
                     self.image_pick_pending = false;
                     return;
                 }
@@ -404,10 +337,10 @@ impl State {
 
     /// Starts the unified image re-encode-to-cap pipeline off the UI thread. The worker owns the
     /// raw bytes and sends the JPEG/error result back; [`poll`] collects it and inserts
-    /// `![alt](data:image/jpeg;base64,...)` at the caret through [`State::insert_snippet`] (or
-    /// shows the non-blocking error banner). Failures leave the document untouched.
+    /// `![alt](data:image/jpeg;base64,...)` at the caret through [`EditingSession::insert_snippet`]
+    /// (or shows the non-blocking error banner). Failures leave the document untouched.
     pub fn embed_image_bytes(&mut self, bytes: &[u8], name: Option<&str>, tx: &mut Tx) {
-        if self.screen != Screen::Edit || self.doc.is_none() {
+        if self.screen != Screen::Edit || self.session.doc().is_none() {
             return;
         }
         let owned = bytes.to_vec();
@@ -439,7 +372,7 @@ impl State {
         name: Option<String>,
         tx: &mut Tx,
     ) {
-        if self.screen != Screen::Edit || self.doc.is_none() {
+        if self.screen != Screen::Edit || self.session.doc().is_none() {
             return;
         }
         match result {
@@ -448,7 +381,10 @@ impl State {
                 let data_url = crate::images::jpeg_data_url(&jpeg);
                 let markdown = crate::images::markdown_image(&alt, &data_url);
                 self.image_error = None;
-                self.insert_snippet(&markdown, tx);
+                let outcome = self.session.insert_snippet(&markdown, tx.clock());
+                self.apply_edit_outcome(outcome, tx);
+                self.palette_open = false;
+                tx.focus("source-editor", false);
             }
             Err(error) => {
                 self.image_error = Some(error.message());
@@ -495,32 +431,6 @@ impl State {
         true
     }
 
-    /// Inserts `snippet` at the current caret/selection (`TextEdit::insert` replaces any
-    /// selection and moves the caret past the snippet), with an append-at-end fallback.
-    pub fn insert_snippet(&mut self, snippet: &str, tx: &mut Tx) {
-        let Some(doc) = self.doc.as_ref() else {
-            return;
-        };
-        let source = doc.source.clone();
-        let synced = self.editor.text == source;
-        let len = self.editor.text.len();
-        let caret_usable = synced
-            && self.editor.anchor <= len
-            && self.editor.focus <= len
-            && self.editor.text.is_char_boundary(self.editor.anchor)
-            && self.editor.text.is_char_boundary(self.editor.focus);
-        if caret_usable {
-            self.editor.insert(snippet);
-        } else {
-            let mut text = source;
-            text.push_str(snippet);
-            self.editor.replace_text(text);
-        }
-        self.on_editor_change(tx);
-        self.palette_open = false;
-        tx.focus("source-editor", false);
-    }
-
     /// TextArea key-preview hook: a plain `/` typed outside an IME composition opens the slash
     /// palette and is consumed before the editor inserts it, so the slash never enters `source`
     /// and the caret stays where it was.
@@ -528,9 +438,9 @@ impl State {
         let plain_slash = matches!(&ev.key, Key::Text(text) if text == "/")
             && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo);
         if plain_slash
-            && !self.editor.is_composing()
+            && !self.session.editor().is_composing()
             && self.screen == Screen::Edit
-            && self.doc.is_some()
+            && self.session.doc().is_some()
         {
             self.palette_open = true;
             return true;
@@ -541,114 +451,26 @@ impl State {
     /// Mirrors the editor's text into the open document after a user edit and arms the debounced
     /// autosave. Rapid edits only push the deadline out; the latest source wins.
     pub fn on_editor_change(&mut self, tx: &mut Tx) {
-        let text = self.editor.text.clone();
-        let shape = crate::blocks::custom_shape(&text);
-        let changed_source = {
-            let Some(doc) = self.doc.as_mut() else {
-                return;
-            };
-            if doc.source == text {
-                return;
-            }
-            doc.source = text;
-            if doc.source == self.autosave.saved_source {
-                // Reverted to exactly what is on disk: nothing to write.
-                self.autosave.status = SaveStatus::Saved;
-                self.autosave.due = None;
-            } else {
-                self.autosave.status = SaveStatus::Saving;
-                let due = tx.clock() + AUTOSAVE_DEBOUNCE;
-                self.autosave.due = Some(due);
-                tx.wake_at(due);
-            }
-            true
-        };
-        if changed_source && shape != self.block_shape {
-            // Blocks were inserted, removed or reordered: old ordinals may now point at a
-            // different block, so drop per-block UI state rather than migrate it.
-            self.block_shape = shape;
-            self.active_tabs.clear();
-            self.expanded_folds.clear();
-        }
+        let outcome = self.session.edit_changed(tx.clock());
+        self.apply_edit_outcome(outcome, tx);
     }
 
-    /// Whether the open document has edits not yet written to disk.
-    pub fn is_dirty(&self) -> bool {
-        self.doc.as_ref().is_some_and(|doc| {
-            doc.source != self.autosave.saved_source || self.autosave.due.is_some()
-        })
-    }
-
-    /// Writes the open document's current source to the provider now (serialized on the UI
-    /// thread; the latest source always wins). Returns `Ok(changed)` when the file is saved or
-    /// there was nothing to write, and `Err(error)` when the write failed (in-memory source is
-    /// kept and `status` becomes 「保存失败」).
-    pub fn flush_pending(&mut self) -> Result<bool, FileError> {
-        let Some(doc) = self.doc.as_ref() else {
-            return Ok(false);
-        };
-        let snapshot = doc.source.clone();
-        let rel_path = doc.rel_path.clone();
-        let dirty = snapshot != self.autosave.saved_source;
-        let had_work =
-            dirty || self.autosave.due.is_some() || self.autosave.status != SaveStatus::Saved;
-        if !had_work {
-            return Ok(false);
-        }
-        self.autosave.due = None;
-        if !dirty {
-            self.autosave.status = SaveStatus::Saved;
-            return Ok(true);
-        }
-        match FileProvider::write(&self.root, &rel_path, snapshot.as_bytes()) {
-            Ok(()) => {
-                self.autosave.saved_source = snapshot;
-                self.autosave.status = SaveStatus::Saved;
-                Ok(true)
-            }
-            Err(error) => {
-                // Keep the in-memory source and surface the failure so the user can retry.
-                self.autosave.status = SaveStatus::Failed;
-                self.sync_folder_after_error();
-                Err(error)
+    /// Applies a session edit outcome to State-owned UI state: clears per-block UI state when the
+    /// custom-block shape changed and arms the debounce wake when a write is pending.
+    fn apply_edit_outcome(&mut self, outcome: EditOutcome, tx: &mut Tx) {
+        if outcome.source_changed {
+            let shape = crate::blocks::custom_shape(self.session.source());
+            if shape != self.block_shape {
+                // Blocks were inserted, removed or reordered: old ordinals may now point at a
+                // different block, so drop per-block UI state rather than migrate it.
+                self.block_shape = shape;
+                self.active_tabs.clear();
+                self.expanded_folds.clear();
             }
         }
-    }
-
-    /// Poll hook: performs the debounced write once the deadline has passed.
-    pub fn poll_autosave(&mut self, now: f64) -> bool {
-        let Some(due) = self.autosave.due else {
-            return false;
-        };
-        if now + 1e-6 < due {
-            return false;
+        if let Some(due) = outcome.due {
+            tx.wake_at(due);
         }
-        // A failed write still transitions the status to 保存失败, so a redraw is due either way.
-        self.flush_pending().unwrap_or(true)
-    }
-
-    /// Retries a failed save on the next poll (woken immediately).
-    pub fn retry_save(&mut self, tx: &mut Tx) {
-        if self.doc.is_none() || !self.is_dirty() {
-            return;
-        }
-        self.autosave.status = SaveStatus::Saving;
-        let now = tx.clock();
-        self.autosave.due = Some(now);
-        tx.wake_at(now);
-    }
-
-    /// File name of the open document, if any.
-    pub fn doc_name(&self) -> Option<&str> {
-        self.doc.as_ref().map(|doc| doc.name.as_str())
-    }
-
-    /// Source of the open document, or empty when none is open.
-    pub fn source(&self) -> &str {
-        self.doc
-            .as_ref()
-            .map(|doc| doc.source.as_str())
-            .unwrap_or("")
     }
 
     /// Selected tab index of the `tabs` block with custom-block id `id`; defaults to the first.
@@ -720,7 +542,11 @@ impl Default for State {
 /// from asynchronous platform image pickers. Folder authorization is never timer-polled; it is
 /// synced on lifecycle transitions and after permission/list/read/write errors instead.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
-    let mut changed = s.poll_autosave(t);
+    let outcome = s.session.poll(t, &s.root);
+    if outcome.error.is_some() {
+        s.sync_folder_after_error();
+    }
+    let mut changed = outcome.changed;
     if s.image_pick_pending {
         tx.wake_after(Duration::from_millis(250));
         if let Some(outcome) = s.image_picker.take_result() {
@@ -760,19 +586,21 @@ pub fn app_with_state(state: State) -> rune::App<State> {
                 // Returning from the system folder picker / another app is the only time folder
                 // authorization is re-checked on Android (no high-frequency SAF polling).
                 s.sync_folder();
-            } else {
-                let _ = s.flush_pending();
+            } else if s.session.flush(&s.root).is_err() {
+                s.sync_folder_after_error();
             }
         })
         .on_visibility(|s: &mut State, visible, _tx| {
             if visible {
                 s.sync_folder();
-            } else {
-                let _ = s.flush_pending();
+            } else if s.session.flush(&s.root).is_err() {
+                s.sync_folder_after_error();
             }
         })
         .on_close(|s: &mut State, _tx| {
-            let _ = s.flush_pending();
+            if s.session.flush(&s.root).is_err() {
+                s.sync_folder_after_error();
+            }
         })
 }
 
