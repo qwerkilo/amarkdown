@@ -15,3 +15,7 @@ _Avoid_: parsed blocks, block state, block controller.
 **Image session**:
 The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
 _Avoid_: image controller, image picker state, embed helper.
+
+**Study theme**:
+The resolved 书房 appearance tokens for one system appearance, shared by the library, preview, editor, and slash palette.
+_Avoid_: theme bundle, theme state, theme manager.
