@@ -7,6 +7,7 @@ use rune_kit::{Markdown, MissingImage, root};
 
 use crate::app::{Screen, State};
 use crate::library;
+use crate::root::FolderState;
 use crate::strings;
 use crate::theme::{self, StudyPalette};
 
@@ -25,6 +26,9 @@ pub static ICON_MORE: Icon = Icon {
 };
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    if s.folder_state() != FolderState::Ready {
+        return library::folder_gate(s, cx);
+    }
     match (s.screen, s.doc.as_ref()) {
         (Screen::Preview, Some(_)) => preview(s, cx),
         _ => library::view(s, cx),

@@ -24,13 +24,17 @@ pub struct Entry {
     pub modified: Option<u64>,
 }
 
-/// Why a file operation on [`LocalDir`] failed.
+/// Why a file operation failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileError {
     /// The relative name is empty, absolute, or climbs out of the root.
     InvalidName,
     NotFound,
     Unreadable,
+    /// The notes folder lost its persisted permission (SAF authorization revoked).
+    PermissionLost,
+    /// The file could not be written.
+    Unwritable,
 }
 
 /// Platform-agnostic seam the library and document screens read through. The Android SAF bridge
@@ -41,14 +45,26 @@ pub trait FileProvider {
     fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError>;
     /// Reads a document's bytes.
     fn read(&self, name: &str) -> Result<Vec<u8>, FileError>;
+    /// Writes a document's bytes (overwriting the existing file).
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError>;
     /// Reads a document as UTF-8 text.
-    fn read_text(&self, name: &str) -> Result<String, FileError>;
+    fn read_text(&self, name: &str) -> Result<String, FileError> {
+        let bytes = self.read(name)?;
+        String::from_utf8(bytes).map_err(|_| FileError::Unreadable)
+    }
 }
 
 fn map_io(err: std::io::Error) -> FileError {
     match err.kind() {
         std::io::ErrorKind::NotFound => FileError::NotFound,
         _ => FileError::Unreadable,
+    }
+}
+
+fn map_write_io(err: std::io::Error) -> FileError {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => FileError::NotFound,
+        _ => FileError::Unwritable,
     }
 }
 
@@ -128,6 +144,12 @@ impl LocalDir {
         std::fs::read(path).map_err(map_io)
     }
 
+    /// Writes a document's bytes. Errors are values, never panics.
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        let path = self.resolve(name)?;
+        std::fs::write(path, bytes).map_err(map_write_io)
+    }
+
     /// Reads a document as UTF-8 text.
     pub fn read_text(&self, name: &str) -> Result<String, FileError> {
         let bytes = self.read(name)?;
@@ -142,6 +164,10 @@ impl FileProvider for LocalDir {
 
     fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
         LocalDir::read(self, name)
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        LocalDir::write(self, name, bytes)
     }
 
     fn read_text(&self, name: &str) -> Result<String, FileError> {
