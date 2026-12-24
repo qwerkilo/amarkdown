@@ -4,43 +4,133 @@ use std::path::{Path, PathBuf};
 
 use rune::AppSpec;
 
-use crate::files::LocalDir;
+use crate::files::{FileError, FileProvider, LocalDir};
 use crate::images::ImageStore;
+use crate::library::{self, Library, LibraryRow};
 use crate::strings;
 use crate::view;
 
-/// The fixture document opened when the app starts.
+/// The fixture document opened when the app starts at preview through [`OPEN_ENV`].
 pub const DEFAULT_DOC: &str = "preview.md";
 /// Host environment variable that points the local directory provider at another notes root.
 pub const ROOT_ENV: &str = "AMARKDOWN_ROOT";
+/// Host environment variable naming a document to open on launch (skips the library start).
+pub const OPEN_ENV: &str = "AMARKDOWN_OPEN";
 /// Default portrait phone viewport in points.
 pub const WINDOW_SIZE: (f32, f32) = (390.0, 844.0);
 
-/// Everything the current screen derives from: the document read from the local directory and
-/// the app's UI-local caches.
-pub struct State {
-    /// Local directory the document came from (the host stand-in for the SAF tree).
-    pub root: LocalDir,
-    /// File name inside the root.
-    pub doc_name: String,
-    /// Markdown source as read from disk.
+/// Which of the app's main surfaces is showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Library,
+    Preview,
+}
+
+/// The currently open document: display name, root-relative path and Markdown source.
+#[derive(Clone, Debug)]
+pub struct Document {
+    /// File name inside its folder (e.g. `周末露营清单.md`).
+    pub name: String,
+    /// `/`-separated path relative to the notes root.
+    pub rel_path: String,
+    /// Markdown source as read from the provider.
     pub source: String,
+}
+
+/// A file that could not be opened from its library card.
+#[derive(Clone, Debug)]
+pub struct OpenError {
+    /// Display file name shown in the banner.
+    pub name: String,
+    pub error: FileError,
+}
+
+/// Everything the current screen derives from: the notes root, the loaded library listing, the
+/// open document and the app's UI-local caches.
+pub struct State {
+    /// Local directory the library reads from (the host stand-in for the SAF tree).
+    pub root: LocalDir,
+    /// Current surface; the app starts on the library.
+    pub screen: Screen,
+    /// The currently open document, kept while browsing the library so its card stays marked.
+    pub doc: Option<Document>,
+    /// Grouped listing of the notes root.
+    pub library: Library,
+    /// Flattened rows of [`State::library`] for the virtualized list.
+    pub rows: Vec<LibraryRow>,
+    /// Last scroll offset of the library list, restored when returning from the preview.
+    pub library_scroll: f32,
+    /// Non-blocking banner when opening a file card failed.
+    pub open_error: Option<OpenError>,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
 }
 
 impl State {
-    /// Opens `doc_name` from `root` with the local directory provider. A missing or unreadable
-    /// document yields an empty source rather than a panic.
-    pub fn open(root: impl Into<PathBuf>, doc_name: &str) -> Self {
-        let root = LocalDir::new(root);
-        let source = root.read_text(doc_name).unwrap_or_default();
-        Self {
-            root,
-            doc_name: doc_name.to_owned(),
-            source,
+    /// Builds state for a notes root and loads the library listing. The app opens on the library.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        let mut state = Self {
+            root: LocalDir::new(root),
+            screen: Screen::Library,
+            doc: None,
+            library: Library::default(),
+            rows: Vec::new(),
+            library_scroll: 0.0,
+            open_error: None,
             images: ImageStore::default(),
+        };
+        state.reload_library();
+        state
+    }
+
+    /// Re-reads the notes root listing (used at launch and by the error state's retry button).
+    pub fn reload_library(&mut self) {
+        self.library = Library::load(&self.root);
+        self.rows = self.library.rows();
+        self.open_error = None;
+    }
+
+    /// Opens a root-relative note in the preview. A missing or unreadable file keeps the library
+    /// visible and records a non-blocking banner instead of panicking.
+    pub fn open_note(&mut self, rel_path: &str) -> bool {
+        match FileProvider::read_text(&self.root, rel_path) {
+            Ok(source) => {
+                self.doc = Some(Document {
+                    name: library::file_name(rel_path).to_owned(),
+                    rel_path: rel_path.to_owned(),
+                    source,
+                });
+                self.screen = Screen::Preview;
+                self.open_error = None;
+                true
+            }
+            Err(error) => {
+                self.open_error = Some(OpenError {
+                    name: library::file_name(rel_path).to_owned(),
+                    error,
+                });
+                false
+            }
         }
+    }
+
+    /// Returns from the preview to the library, keeping the open document marked.
+    pub fn back_to_library(&mut self) {
+        self.screen = Screen::Library;
+        self.open_error = None;
+    }
+
+    /// File name of the open document, if any.
+    pub fn doc_name(&self) -> Option<&str> {
+        self.doc.as_ref().map(|doc| doc.name.as_str())
+    }
+
+    /// Source of the open document, or empty when none is open.
+    pub fn source(&self) -> &str {
+        self.doc
+            .as_ref()
+            .map(|doc| doc.source.as_str())
+            .unwrap_or("")
     }
 
     /// `AMARKDOWN_ROOT` when set, otherwise the repository's `fixtures/` directory.
@@ -54,7 +144,13 @@ impl State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::open(Self::default_root(), DEFAULT_DOC)
+        let mut state = Self::new(Self::default_root());
+        if let Some(open) = std::env::var_os(OPEN_ENV).filter(|path| !path.is_empty())
+            && let Some(open) = open.to_str()
+        {
+            state.open_note(open);
+        }
+        state
     }
 }
 

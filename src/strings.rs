@@ -1,6 +1,8 @@
 //! Central zh-CN UI copy. Views read every user-facing string from here so the interface
 //! language lives in one catalogue.
 
+use crate::files::FileError;
+
 /// BCP 47 tag the app's interface and document text are marked with.
 pub const LANG: &str = "zh-Hans-CN";
 /// App title (window switcher, headless tree metadata).
@@ -11,3 +13,86 @@ pub const BACK: &str = "返回";
 pub const MORE: &str = "更多";
 /// Accessible name of the document top bar landmark.
 pub const DOC_NAV: &str = "文档工具栏";
+
+/// Library page title and its accessibility heading name.
+pub const LIB_TITLE: &str = "我的笔记";
+/// Path pill under the library title.
+pub const LIB_PATH: &str = "设备 · 我的笔记";
+/// Accessible name of the library header landmark.
+pub const LIB_NAV: &str = "文件库工具栏";
+/// Name of the folder group that holds files sitting directly in the notes root.
+pub const ROOT_GROUP: &str = "根目录";
+/// Accessible marker on the check dot of the currently open file card.
+pub const CURRENT_FILE: &str = "当前打开";
+/// Library empty state (no notes anywhere in the root).
+pub const LIB_EMPTY_TITLE: &str = "还没有笔记";
+pub const LIB_EMPTY_BODY: &str = "把 Markdown 文件放进「我的笔记」文件夹，它们会显示在这里。";
+/// Empty state inside one folder group that has no notes.
+pub const FOLDER_EMPTY: &str = "这个文件夹还没有笔记";
+/// Root listing failure state.
+pub const LIB_ERROR_TITLE: &str = "无法读取文件夹";
+pub const LIB_ERROR_MISSING: &str = "「我的笔记」文件夹不存在或已被移动。";
+pub const LIB_ERROR_UNREADABLE: &str = "没有权限读取「我的笔记」文件夹。";
+pub const LIB_ERROR_INVALID: &str = "「我的笔记」路径无效。";
+/// One subfolder that could not be listed.
+pub const FOLDER_ERROR: &str = "无法读取这个文件夹";
+/// Transient banner shown when a file card cannot be opened.
+pub const OPEN_ERROR_TITLE: &str = "无法打开文件";
+/// Button copy.
+pub const RETRY: &str = "重试";
+pub const DISMISS: &str = "知道了";
+
+/// Count label of a folder group header, e.g. `2 个文件`.
+pub fn folder_count(count: usize) -> String {
+    format!("{count} 个文件")
+}
+
+/// Human-readable size metadata, e.g. `660 B` or `2.8 KB`.
+pub fn size_label(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (bytes as f64) < MB {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else {
+        format!("{:.1} MB", bytes as f64 / MB)
+    }
+}
+
+/// Metadata line of a file card: size plus modification date when known.
+pub fn file_meta(size: u64, date: Option<&str>) -> String {
+    let size = size_label(size);
+    match date {
+        Some(date) => format!("{size} · {date}"),
+        None => size,
+    }
+}
+
+/// Message shown when opening a file card failed.
+pub fn open_error(name: &str, err: FileError) -> String {
+    let reason = match err {
+        FileError::InvalidName => "路径无效",
+        FileError::NotFound => "文件不存在或已被移动",
+        FileError::Unreadable => "没有读取权限或文件已损坏",
+    };
+    format!("无法读取「{name}」：{reason}。")
+}
+
+/// Message shown when a subfolder could not be listed.
+pub fn folder_error(err: FileError) -> String {
+    match err {
+        FileError::InvalidName => format!("{FOLDER_ERROR}：路径无效。"),
+        FileError::NotFound => format!("{FOLDER_ERROR}：文件夹不存在或已被移动。"),
+        FileError::Unreadable => format!("{FOLDER_ERROR}：没有读取权限。"),
+    }
+}
+
+/// Message shown when the notes root itself could not be listed.
+pub fn library_error(err: FileError) -> &'static str {
+    match err {
+        FileError::InvalidName => LIB_ERROR_INVALID,
+        FileError::NotFound => LIB_ERROR_MISSING,
+        FileError::Unreadable => LIB_ERROR_UNREADABLE,
+    }
+}

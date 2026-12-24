@@ -5,6 +5,7 @@
 pub mod app;
 pub mod files;
 pub mod images;
+pub mod library;
 pub mod strings;
 pub mod theme;
 pub mod view;
