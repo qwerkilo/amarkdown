@@ -1,0 +1,13 @@
+//! AMarkdown — a single-file Markdown editor and viewer built on Rust + Rune.
+
+#![forbid(unsafe_code)]
+
+pub mod app;
+pub mod files;
+pub mod images;
+pub mod strings;
+pub mod theme;
+pub mod view;
+
+pub use app::{State, app_spec};
+pub use view::view;
