@@ -5,12 +5,17 @@
 //! code.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 /// A notes root on the local filesystem.
 #[derive(Clone, Debug)]
 pub struct LocalDir {
     root: PathBuf,
+    /// Host-side stand-in for losing SAF write permission (chmod is bypassed when tests run as
+    /// root, so headless tests flip this switch to exercise the unwritable path).
+    writable: Arc<AtomicBool>,
 }
 
 /// One entry returned by a directory listing.
@@ -24,13 +29,17 @@ pub struct Entry {
     pub modified: Option<u64>,
 }
 
-/// Why a file operation on [`LocalDir`] failed.
+/// Why a file operation failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileError {
     /// The relative name is empty, absolute, or climbs out of the root.
     InvalidName,
     NotFound,
     Unreadable,
+    /// The notes folder lost its persisted permission (SAF authorization revoked).
+    PermissionLost,
+    /// Writing is not permitted (read-only, lost permission, or I/O failure).
+    Unwritable,
 }
 
 /// Platform-agnostic seam the library and document screens read through. The Android SAF bridge
@@ -41,8 +50,13 @@ pub trait FileProvider {
     fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError>;
     /// Reads a document's bytes.
     fn read(&self, name: &str) -> Result<Vec<u8>, FileError>;
+    /// Writes a document's bytes (overwriting the existing file).
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError>;
     /// Reads a document as UTF-8 text.
-    fn read_text(&self, name: &str) -> Result<String, FileError>;
+    fn read_text(&self, name: &str) -> Result<String, FileError> {
+        let bytes = self.read(name)?;
+        String::from_utf8(bytes).map_err(|_| FileError::Unreadable)
+    }
 }
 
 fn map_io(err: std::io::Error) -> FileError {
@@ -52,9 +66,29 @@ fn map_io(err: std::io::Error) -> FileError {
     }
 }
 
+fn map_write_io(err: std::io::Error) -> FileError {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => FileError::NotFound,
+        _ => FileError::Unwritable,
+    }
+}
+
 impl LocalDir {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            writable: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// Host-side toggle simulating loss/restoration of write permission (for headless tests).
+    pub fn set_writable(&self, writable: bool) {
+        self.writable.store(writable, Ordering::SeqCst);
+    }
+
+    /// Whether writes are currently permitted by this provider.
+    pub fn is_writable(&self) -> bool {
+        self.writable.load(Ordering::SeqCst)
     }
 
     /// The directory this provider reads from.
@@ -133,6 +167,46 @@ impl LocalDir {
         let bytes = self.read(name)?;
         String::from_utf8(bytes).map_err(|_| FileError::Unreadable)
     }
+
+    /// Replaces a document's bytes atomically: write a temp file in the same directory, sync it,
+    /// then rename over the target. A failure at any step removes the temp file and leaves the
+    /// existing document untouched (never truncated or half-written).
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        let path = self.resolve(name)?;
+        if !self.is_writable() {
+            return Err(FileError::Unwritable);
+        }
+        let parent = path.parent().ok_or(FileError::InvalidName)?;
+        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+        for _ in 0..8 {
+            let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+            let tmp = parent.join(format!(".amarkdown-tmp-{}-{seq}", std::process::id()));
+            let mut file = match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+            {
+                Ok(file) => file,
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(map_write_io(err)),
+            };
+            let written = {
+                use std::io::Write;
+                file.write_all(bytes).and_then(|()| file.sync_all())
+            };
+            drop(file);
+            if let Err(err) = written {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(map_write_io(err));
+            }
+            if let Err(err) = std::fs::rename(&tmp, &path) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(map_write_io(err));
+            }
+            return Ok(());
+        }
+        Err(FileError::Unwritable)
+    }
 }
 
 impl FileProvider for LocalDir {
@@ -142,6 +216,10 @@ impl FileProvider for LocalDir {
 
     fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
         LocalDir::read(self, name)
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        LocalDir::write(self, name, bytes)
     }
 
     fn read_text(&self, name: &str) -> Result<String, FileError> {

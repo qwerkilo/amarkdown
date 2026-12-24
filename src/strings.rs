@@ -42,9 +42,39 @@ pub const LIB_ERROR_INVALID: &str = "「我的笔记」路径无效。";
 pub const FOLDER_ERROR: &str = "无法读取这个文件夹";
 /// Transient banner shown when a file card cannot be opened.
 pub const OPEN_ERROR_TITLE: &str = "无法打开文件";
+/// First-run onboarding shown when no 「我的笔记」 folder has been authorized yet.
+pub const ONBOARD_TITLE: &str = "选择「我的笔记」文件夹";
+pub const ONBOARD_BODY: &str =
+    "笔记会保存在你选择的文件夹里。点下面的按钮，在系统文件选择器里选一个文件夹作为「我的笔记」。";
+/// Revoked / unreachable folder prompt shown instead of the library.
+pub const REVOKED_TITLE: &str = "无法访问「我的笔记」文件夹";
+pub const REVOKED_BODY: &str =
+    "之前选择的文件夹授权已失效，或文件夹已不存在。请重新选择「我的笔记」文件夹。";
+/// Folder picker actions.
+pub const PICK_FOLDER: &str = "选择文件夹";
+pub const RESELECT_FOLDER: &str = "重新选择文件夹";
 /// Button copy.
 pub const RETRY: &str = "重试";
 pub const DISMISS: &str = "知道了";
+
+/// Accessible name of the Markdown source editor.
+pub const EDITOR_LABEL: &str = "Markdown 源码";
+/// Static hint above the source editor (the slash palette arrives with ticket 08).
+pub const EDIT_HINT: &str = "输入斜杠插入标签页、折叠块或代码块";
+/// The `/` keycap shown at the start of the editor hint line.
+pub const EDIT_HINT_SLASH: &str = "/";
+/// Label of the preview screen's primary FAB that opens editing.
+pub const EDIT: &str = "编辑";
+/// Label of the edit screen's primary FAB that returns to the rendered preview.
+pub const PREVIEW: &str = "预览";
+/// Autosave status copy: a debounced write is pending.
+pub const SAVING: &str = "保存中…";
+/// Autosave status copy: the latest source is on disk.
+pub const SAVED: &str = "已自动保存";
+/// Autosave status copy: the last write failed.
+pub const SAVE_FAILED: &str = "保存失败";
+/// Accessible name of the retry action shown next to a failed autosave.
+pub const RETRY_SAVE: &str = "重试保存";
 
 /// Count label of a folder group header, e.g. `2 个文件`.
 pub fn folder_count(count: usize) -> String {
@@ -79,6 +109,8 @@ pub fn open_error(name: &str, err: FileError) -> String {
         FileError::InvalidName => "路径无效",
         FileError::NotFound => "文件不存在或已被移动",
         FileError::Unreadable => "没有读取权限或文件已损坏",
+        FileError::PermissionLost => "文件夹授权已失效，请重新选择文件夹",
+        FileError::Unwritable => "无法写入文件",
     };
     format!("无法读取「{name}」：{reason}。")
 }
@@ -89,6 +121,10 @@ pub fn folder_error(err: FileError) -> String {
         FileError::InvalidName => format!("{FOLDER_ERROR}：路径无效。"),
         FileError::NotFound => format!("{FOLDER_ERROR}：文件夹不存在或已被移动。"),
         FileError::Unreadable => format!("{FOLDER_ERROR}：没有读取权限。"),
+        FileError::PermissionLost => {
+            format!("{FOLDER_ERROR}：文件夹授权已失效，请重新选择文件夹。")
+        }
+        FileError::Unwritable => format!("{FOLDER_ERROR}：无法写入。"),
     }
 }
 
@@ -98,5 +134,7 @@ pub fn library_error(err: FileError) -> &'static str {
         FileError::InvalidName => LIB_ERROR_INVALID,
         FileError::NotFound => LIB_ERROR_MISSING,
         FileError::Unreadable => LIB_ERROR_UNREADABLE,
+        FileError::PermissionLost => REVOKED_BODY,
+        FileError::Unwritable => LIB_ERROR_UNREADABLE,
     }
 }

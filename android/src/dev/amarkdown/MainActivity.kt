@@ -1,0 +1,35 @@
+package dev.amarkdown
+
+import android.content.Intent
+import android.os.Bundle
+import dev.rune.RuneActivity
+
+/**
+ * Thin shell around Rune's [RuneActivity] that owns the SAF folder picker result.
+ *
+ * Rust starts the app through `rune::android_main!`; all document access goes through
+ * [SafBridge], which this activity binds before `super.onCreate` so the persisted tree is
+ * available when Rune builds its initial state.
+ */
+class MainActivity : RuneActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        SafBridge.bind(this)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onDestroy() {
+        SafBridge.unbind(this)
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    @Deprecated("Deprecated in Android 11; RuneActivity avoids AndroidX.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == SafBridge.REQUEST_PICK_TREE) {
+            SafBridge.onTreePicked(this, resultCode, data)
+            return
+        }
+        // Rune's own request codes (0x5255..0x5267) must keep reaching RuneActivity.
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+}
