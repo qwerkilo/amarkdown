@@ -17,11 +17,24 @@
 //!   required, and any non-blank content before the first `## ` heading makes the block malformed.
 //!   The title becomes the pill label; the remaining lines of the section are the body, rendered
 //!   as standard Markdown. `###` and deeper headings remain ordinary Markdown inside the body.
+//! - Enhanced code blocks are matched on an info string of the form
+//!   `<language> [title="<filename>"] [{N,M}]` (ASCII whitespace separated, `title=` and the
+//!   brace list each optional and allowed in either order, at most once each; at least one of
+//!   the two must be present). The language is the unquoted first word, `title="..."` carries
+//!   a non-empty quoted filename with no embedded quote (no escapes), and `{N,M}` is a
+//!   comma-separated list of positive decimal 1-based line numbers with optional whitespace
+//!   around the numbers. A plain fence with only a language (no title or braces) stays on the
+//!   standard Markdown path. An unterminated/empty/malformed title, an unterminated/empty/
+//!   non-positive/non-numeric/duplicate brace list, or any unknown trailing token makes the
+//!   whole fence fall back to an ordinary fenced code block in the Markdown stream. A valid
+//!   metadata fence whose language has no built-in syntax lexer still renders as an enhanced
+//!   block (title, language tag and highlighted rows) but without syntax colours. Out-of-range
+//!   line numbers are ignored at render time.
 //!
-//! Adding another custom kind (tickets 06 `fold`, 07 enhanced code blocks) only needs a new
-//! `BlockKind` variant and a branch in [`custom_block`]; the fence scanner, closed-fence check,
-//! source slicing and Markdown chunking stay unchanged. The surrounding Markdown remains one
-//! contiguous slice either side of a custom block, so custom blocks never alter source bytes.
+//! Adding another custom kind (ticket 06 `fold`) only needs a new `BlockKind` variant and a
+//! branch in [`custom_block`]; the fence scanner, closed-fence check, source slicing and
+//! Markdown chunking stay unchanged. The surrounding Markdown remains one contiguous slice
+//! either side of a custom block, so custom blocks never alter source bytes.
 
 /// One item of the ordered render pipeline.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +54,26 @@ pub enum BlockKind {
         /// Parsed tab sections in source order.
         tabs: TabsBlock,
     },
+    /// An enhanced code fence (`<lang> title="..." {N,M}`).
+    Code {
+        /// Ordinal among custom blocks in the document; keys per-block elements.
+        id: usize,
+        /// Parsed code block metadata and body.
+        code: CodeBlock,
+    },
+}
+
+/// Parsed body and metadata of an enhanced code fence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeBlock {
+    /// Fence language word as written (first info-string word).
+    pub language: String,
+    /// Filename from `title="..."`, when present.
+    pub title: Option<String>,
+    /// Sorted, deduplicated 1-based line numbers from `{N,M}`; empty when omitted.
+    pub highlighted_lines: Vec<usize>,
+    /// Code body without the final trailing newline; lines joined with `\n`.
+    pub code: String,
 }
 
 /// Parsed body of a `tabs` fence.
@@ -115,7 +148,99 @@ fn custom_block(info: &str, inner: &str, id: usize) -> Option<BlockKind> {
     if lang.eq_ignore_ascii_case("tabs") {
         return parse_tabs(inner).map(|tabs| BlockKind::Tabs { id, tabs });
     }
-    None
+    parse_code(info, inner).map(|code| BlockKind::Code { id, code })
+}
+
+/// Parses an enhanced code fence info string and its body. Returns `None` for plain language-only
+/// fences and for any malformed metadata, keeping the fence on the standard Markdown path.
+fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
+    let rest = info.trim_start();
+    let lang_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let language = &rest[..lang_end];
+    if language.is_empty()
+        || language
+            .chars()
+            .any(|c| matches!(c, '"' | '{' | '}' | '=') || c.is_control())
+    {
+        return None;
+    }
+    let mut rest = rest[lang_end..].trim_start();
+    if rest.is_empty() {
+        return None;
+    }
+
+    let mut title: Option<String> = None;
+    let mut highlighted_lines: Option<Vec<usize>> = None;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("title=") {
+            if title.is_some() {
+                return None;
+            }
+            let after = after.strip_prefix('"')?;
+            let end = after.find('"')?;
+            let value = &after[..end];
+            if value.trim().is_empty() || value.chars().any(char::is_control) {
+                return None;
+            }
+            title = Some(value.to_owned());
+            rest = &after[end + 1..];
+        } else if let Some(after) = rest.strip_prefix('{') {
+            if highlighted_lines.is_some() {
+                return None;
+            }
+            let end = after.find('}')?;
+            highlighted_lines = Some(parse_line_list(&after[..end])?);
+            rest = &after[end + 1..];
+        } else {
+            return None;
+        }
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        rest = rest.trim_start();
+    }
+    if title.is_none() && highlighted_lines.is_none() {
+        return None;
+    }
+
+    let lines = source_lines(inner);
+    let code = lines
+        .iter()
+        .map(|line| line.text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(CodeBlock {
+        language: language.to_owned(),
+        title,
+        highlighted_lines: highlighted_lines.unwrap_or_default(),
+        code,
+    })
+}
+
+/// Parses `{N,M}` contents into sorted, deduplicated positive line numbers.
+fn parse_line_list(body: &str) -> Option<Vec<usize>> {
+    if body.trim().is_empty() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for item in body.split(',') {
+        let item = item.trim();
+        if item.is_empty() || !item.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if item.bytes().all(|b| b == b'0') {
+            return None;
+        }
+        match item.parse::<usize>() {
+            Ok(line) => lines.push(line),
+            // A positive integer too large for usize can never match a code line: ignore it
+            // like any other out-of-range line number instead of rejecting the fence.
+            Err(_) => {}
+        }
+    }
+    lines.sort_unstable();
+    lines.dedup();
+    (!lines.is_empty()).then_some(lines)
 }
 
 fn parse_tabs(inner: &str) -> Option<TabsBlock> {

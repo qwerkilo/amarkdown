@@ -2,11 +2,16 @@
 //! scrollable paper card that shows Rune kit's built-in Markdown rendering of the document
 //! source.
 
-use rune::{Cx, El, Icon, Orientation, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use std::rc::Rc;
+
+use rune::{
+    Cx, El, Icon, Orientation, ScrollSpec, Span, TextStyle, Tx, col, icon, rich, row, text,
+};
+use rune_kit::syntax::{Highlighter, SyntaxTheme};
 use rune_kit::{Kit, Markdown, MarkdownStyle, MissingImage, root};
 
 use crate::app::{Screen, State};
-use crate::blocks::{Block, BlockKind, TabsBlock};
+use crate::blocks::{Block, BlockKind, CodeBlock, TabsBlock};
 use crate::library;
 use crate::strings;
 use crate::theme::{self, StudyPalette};
@@ -124,6 +129,7 @@ fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) 
                         markdown_chunk(text, s, k, md_style, format!("preview-markdown-{index}"))
                     }
                     BlockKind::Tabs { id, tabs } => tabs_block(s, k, p, md_style, *id, tabs),
+                    BlockKind::Code { id, code } => code_block(p, *id, code),
                 }),
         )
 }
@@ -145,6 +151,137 @@ fn markdown_chunk(
         .missing_image(MissingImage::AltText)
         .images(move |src: &str| images.get(src))
         .build(k)
+}
+
+/// An enhanced code block in 书房 style: a deep ink-green rounded card with a header band
+/// (filename when `title=` was given, plus a language tag pill) over a monospace code body.
+/// Lines listed in `{N,M}` paint a full-width `#1c3d30` row behind their text; lines are rich
+/// text coloured by Rune's built-in syntax highlighter with the same dark Study syntax theme as
+/// the built-in Markdown code blocks. A language without a dedicated lexer stays plain ink.
+fn code_block(p: StudyPalette, id: usize, code: &CodeBlock) -> El {
+    let syntax = SyntaxTheme::from_kit(&theme::study_kit(true));
+    let known_lang = rune_highlights::Lang::from_name(&code.language).is_some();
+    let all_spans: Rc<[Span]> = if known_lang && !code.code.is_empty() {
+        Highlighter::builtin().shared_spans(Some(&code.language), &code.code, &syntax, 0)
+    } else {
+        Rc::from([])
+    };
+
+    let title_font = TextStyle::new(12.5, 600.0).lh(18.0);
+    let tag_font = TextStyle::new(11.0, 600.0).lh(14.0);
+    let code_font = TextStyle::new(13.0, 400.0).lh(20.0).mono();
+
+    let mut header = row()
+        .key(format!("code-header-{id}"))
+        .w_full()
+        .items_center()
+        .justify_between()
+        .px(14.0)
+        .pt(10.0)
+        .pb(8.0);
+    if let Some(title) = &code.title {
+        header = header.child(
+            text(title.clone())
+                .key(format!("code-title-{id}"))
+                .font(title_font)
+                .color(p.code_ink)
+                .grow(1.0)
+                .wrap(),
+        );
+    }
+    header = header.child(
+        row()
+            .key(format!("code-lang-{id}"))
+            .label(code.language.clone())
+            .items_center()
+            .px(8.0)
+            .py(2.0)
+            .radius(999.0)
+            .border(1.0, p.code_highlight)
+            .child(
+                text(code.language.clone())
+                    .font(tag_font)
+                    .color(p.code_muted),
+            ),
+    );
+
+    let mut body = col().key(format!("code-body-{id}")).w_full().py(8.0);
+    if !code.code.is_empty() {
+        let lines: Vec<&str> = code.code.split('\n').collect();
+        let last = lines.len() - 1;
+        let mut offset = 0usize;
+        for (index, line) in lines.iter().enumerate() {
+            let line_no = index + 1;
+            let line_start = offset;
+            let line_end = line_start + line.len();
+            offset = line_end + 1;
+            let highlighted = code.highlighted_lines.binary_search(&line_no).is_ok();
+
+            let mut spans = Vec::new();
+            if !all_spans.is_empty() && !line.is_empty() {
+                for span in all_spans.iter() {
+                    let start = (span.start as usize).max(line_start);
+                    let end = (span.end as usize).min(line_end);
+                    if start < end {
+                        let mut local = span.clone();
+                        local.start = (start - line_start) as u32;
+                        local.end = (end - line_start) as u32;
+                        spans.push(local);
+                    }
+                }
+            }
+            let shown = if line.is_empty() { " " } else { line };
+            let line_text = if spans.is_empty() {
+                text(shown.to_owned())
+            } else {
+                rich(shown.to_owned(), spans)
+            }
+            .key(format!("code-text-{id}-{line_no}"))
+            .w_full()
+            .font(code_font)
+            .color(p.code_ink)
+            .wrap()
+            .wrap_greedy()
+            .selectable(true)
+            .selection_color(p.accent.alpha(0.35))
+            .copy_breaks(
+                if index == 0 { 2 } else { 1 },
+                if index == last { 2 } else { 1 },
+            );
+
+            let mut line_row = row()
+                .key(format!("code-line-{id}-{line_no}"))
+                .w_full()
+                .items_center()
+                .px(14.0)
+                .py(2.0)
+                .child(line_text);
+            if highlighted {
+                line_row = line_row.fill(p.code_highlight);
+            }
+            body = body.child(line_row);
+        }
+    }
+
+    let card = col()
+        .key(format!("code-block-{id}"))
+        .role("code")
+        .w_full()
+        .fill(p.code_bg)
+        .radius(16.0)
+        .clip_rounded(16.0)
+        .border(1.0, p.code_highlight)
+        .child(header)
+        .child(body);
+
+    col()
+        .key(format!("code-group-{id}"))
+        .role("group")
+        .label(code.language.clone())
+        .w_full()
+        .pt(4.0)
+        .pb(16.0)
+        .child(card)
 }
 
 /// A `tabs` block in 书房 style: horizontal pill strip over a white bordered panel that holds
