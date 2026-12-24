@@ -105,6 +105,11 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .reveal_caret_on_focus(true)
         .on_edit(|s: &mut State| &mut s.editor)
         .on_change(|s: &mut State, tx: &mut Tx| s.on_editor_change(tx))
+        .on_input_paste(
+            |s: &mut State, content: &rune::ClipboardContent, tx: &mut Tx| {
+                s.on_editor_paste(content, tx)
+            },
+        )
         .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_editor_key_preview(ev, tx))
         .build(&k)
         .key("source-editor");
@@ -122,7 +127,30 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .child(row().key("editor-hint-rule").w_full().h(1.0).fill(p.border))
         .child(source);
 
-    let content = col()
+    let error_banner = s.image_error.map(|message| {
+        row()
+            .key("image-error")
+            .role("alert")
+            .label(message)
+            .w_full()
+            .items_center()
+            .px(12.0)
+            .py(9.0)
+            .radius(12.0)
+            .fill(p.accent_surface)
+            .border(1.0, p.border)
+            .child(
+                text(message)
+                    .key("image-error-text")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .font(TextStyle::new(12.0, 600.0).lh(17.0))
+                    .color(p.ink)
+                    .wrap(),
+            )
+    });
+
+    let mut content = col()
         .key("edit-scroll")
         .role("main")
         .w_full()
@@ -130,8 +158,11 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .min_h(0.0)
         .px(12.0)
         .pt(4.0)
-        .pb(96.0)
-        .child(card);
+        .pb(96.0);
+    if let Some(banner) = error_banner {
+        content = content.gap(8.0).child(banner);
+    }
+    let content = content.child(card);
 
     let preview_fab = fab_button(p, "preview-fab", strings::PREVIEW, &ICON_EYE)
         .on_press(|s: &mut State, _tx: &mut Tx| s.show_preview());

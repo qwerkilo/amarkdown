@@ -14,10 +14,12 @@ import dev.rune.RuneActivity
 class MainActivity : RuneActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         SafBridge.bind(this)
+        ImageBridge.bind(this)
         super.onCreate(savedInstanceState)
     }
 
     override fun onDestroy() {
+        ImageBridge.unbind(this)
         SafBridge.unbind(this)
         super.onDestroy()
     }
@@ -27,6 +29,10 @@ class MainActivity : RuneActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == SafBridge.REQUEST_PICK_TREE) {
             SafBridge.onTreePicked(this, resultCode, data)
+            return
+        }
+        if (requestCode == ImageBridge.REQUEST_PICK_IMAGE) {
+            ImageBridge.onImagePicked(this, resultCode, data)
             return
         }
         // Rune's own request codes (0x5255..0x5267) must keep reaching RuneActivity.
