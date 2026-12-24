@@ -8,7 +8,7 @@ use rune::{
     Color, Cx, El, Icon, Orientation, ScrollSpec, Shadow, Span, TextStyle, Tx, col, icon, rich,
     row, text,
 };
-use rune_kit::syntax::{Highlighter, SyntaxTheme};
+use rune_kit::syntax::Highlighter;
 use rune_kit::{Kit, Markdown, MarkdownStyle, MissingImage, root};
 
 use crate::app::{SaveStatus, Screen, State};
@@ -72,8 +72,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn preview(s: &State, cx: &mut Cx<State>) -> El {
-    // Ticket 01 pins the selected light 书房 look; system dark mode is wired in the theme ticket.
-    let dark = false;
+    let dark = cx.system_dark();
     let k = theme::study_kit(dark);
     let p = StudyPalette::for_theme(dark);
     let md_style = theme::markdown_style(&k, dark);
@@ -306,7 +305,7 @@ fn markdown_chunk(
 /// text coloured by Rune's built-in syntax highlighter with the same dark Study syntax theme as
 /// the built-in Markdown code blocks. A language without a dedicated lexer stays plain ink.
 fn code_block(p: StudyPalette, id: usize, code: &CodeBlock) -> El {
-    let syntax = SyntaxTheme::from_kit(&theme::study_kit(true));
+    let syntax = theme::syntax_theme();
     let known_lang = rune_highlights::Lang::from_name(&code.language).is_some();
     let all_spans: Rc<[Span]> = if known_lang && !code.code.is_empty() {
         Highlighter::builtin().shared_spans(Some(&code.language), &code.code, &syntax, 0)

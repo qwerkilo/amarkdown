@@ -724,6 +724,8 @@ fn run_cli(tag: &str, args: &[&str], envs: &[(&str, &str)]) -> CliRun {
         .arg(&png)
         .arg("--tree")
         .arg(&tree_path)
+        .arg("--theme")
+        .arg("light")
         .args(args);
     for (key, value) in envs {
         command.env(key, value);

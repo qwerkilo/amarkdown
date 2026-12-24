@@ -237,7 +237,7 @@ pub fn format_date(seconds: u64) -> String {
 /// First-run onboarding and revoked-folder prompt shown when the notes folder is not authorized.
 /// The action button asks the platform to open its folder picker (SAF folder picker on Android).
 pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = false;
+    let dark = cx.system_dark();
     let p = StudyPalette::for_theme(dark);
     let [top, right, bottom, left] = cx.safe_area();
     let revoked = s.folder_state() == FolderState::Revoked;
@@ -373,8 +373,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    // Ticket 01 pins the selected light 书房 look; system dark mode is wired in the theme ticket.
-    let dark = false;
+    let dark = cx.system_dark();
     let p = StudyPalette::for_theme(dark);
     let [top, right, bottom, left] = cx.safe_area();
 

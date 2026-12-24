@@ -1024,6 +1024,8 @@ fn run_cli(tag: &str, note_name: &str, note: &str, script: &str, args: &[&str]) 
         .arg(&tree_path)
         .arg("--script")
         .arg(&script_path)
+        .arg("--theme")
+        .arg("light")
         .env("AMARKDOWN_ROOT", &dir)
         .env("AMARKDOWN_OPEN", note_name)
         .args(args);
