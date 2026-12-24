@@ -5,7 +5,7 @@ use rune::{El, Icon, TextStyle, Tx, col, icon, row, text};
 
 use crate::app::State;
 use crate::strings;
-use crate::theme::StudyPalette;
+use crate::theme::StudyTheme;
 
 /// One of the fixed slash palette commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,7 +134,8 @@ static ICON_IMAGE: Icon = Icon {
 
 /// Builds the palette bubble's inner body: a small muted title followed by the four fixed
 /// command rows (icon square, name, right-aligned mono syntax hint).
-pub fn body(p: StudyPalette) -> El {
+pub fn body(theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let mut list = col().key("palette-body").w_full().padding(6.0).child(
         text(strings::PALETTE_TITLE)
             .key("palette-title")

@@ -7,13 +7,12 @@ use rune_kit::{Placement, Popover, PopoverMetrics, TextArea};
 use crate::app::State;
 use crate::palette;
 use crate::strings;
-use crate::theme::{self, StudyPalette};
+use crate::theme::{self, StudyTheme};
 use crate::view::{ICON_BACK, ICON_EYE, ICON_MORE, fab_button, round_button, save_status};
 
-pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
-    let k = theme::editor_kit(dark);
-    let p = StudyPalette::for_theme(dark);
+pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
+    let k = theme.editor_kit.clone();
+    let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
     let bottom_inset = bottom.max(cx.keyboard_inset());
     // Height left for the TextArea inside the bounded source card: window minus safe areas,
@@ -30,7 +29,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         - 2.0 * theme::EDITOR_TEXT_PADDING)
         .max(80.0);
 
-    let back = round_button(p, "edit-back", strings::BACK, &ICON_BACK, 20.0).on_press(
+    let back = round_button(theme, "edit-back", strings::BACK, &ICON_BACK, 20.0).on_press(
         |s: &mut State, tx: &mut Tx| {
             s.back_to_library();
             tx.scroll_to_instant_f64("library-scroll", 0.0, s.library_scroll as f64);
@@ -55,7 +54,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
             .color(p.ink)
             .truncate(),
         )
-        .child(save_status(s, p));
+        .child(save_status(s, theme));
 
     let topbar = row()
         .key("edit-topbar")
@@ -71,7 +70,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .child(back)
         .child(info)
         .child(round_button(
-            p,
+            theme,
             "edit-more",
             strings::MORE,
             &ICON_MORE,
@@ -169,10 +168,10 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
     }
     let content = content.child(card);
 
-    let preview_fab = fab_button(p, "preview-fab", strings::PREVIEW, &ICON_EYE)
+    let preview_fab = fab_button(theme, "preview-fab", strings::PREVIEW, &ICON_EYE)
         .on_press(|s: &mut State, _tx: &mut Tx| s.show_preview());
 
-    let mut palette_kit = k.clone();
+    let mut palette_kit = theme.kit.clone();
     palette_kit.popover_escape = true;
     palette_kit.radius.md = 18.0;
     palette_kit.metrics.popover = Some(PopoverMetrics {
@@ -226,7 +225,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
             color: Color::BLACK.alpha(0.18),
             inset: false,
         }])
-        .child(palette::body(p))
+        .child(palette::body(theme))
         .on_close(|s: &mut State| s.close_palette())
         .build(&palette_kit, &mut layer);
     let actions = row()

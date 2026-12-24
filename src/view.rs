@@ -9,7 +9,7 @@ use rune::{
     row, text,
 };
 use rune_kit::syntax::Highlighter;
-use rune_kit::{Kit, Markdown, MarkdownStyle, MissingImage, root};
+use rune_kit::{Markdown, MissingImage, root};
 
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
@@ -17,7 +17,7 @@ use crate::library;
 use crate::root::FolderState;
 use crate::session::SaveStatus;
 use crate::strings;
-use crate::theme::{self, StudyPalette};
+use crate::theme::StudyTheme;
 
 /// 1.8px line icon: back chevron.
 pub static ICON_BACK: Icon = Icon {
@@ -62,26 +62,23 @@ pub static ICON_EYE: Icon = Icon {
 };
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let theme = StudyTheme::for_theme(cx.system_dark());
     if s.folder_state() != FolderState::Ready {
-        return library::folder_gate(s, cx);
+        return library::folder_gate(s, cx, &theme);
     }
     match (s.screen, s.session.doc()) {
-        (Screen::Preview, Some(_)) => preview(s, cx),
-        (Screen::Edit, Some(_)) => crate::editor::edit(s, cx),
-        _ => library::view(s, cx),
+        (Screen::Preview, Some(_)) => preview(s, cx, &theme),
+        (Screen::Edit, Some(_)) => crate::editor::edit(s, cx, &theme),
+        _ => library::view(s, cx, &theme),
     }
 }
 
-fn preview(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
-    let k = theme::study_kit(dark);
-    let p = StudyPalette::for_theme(dark);
-    let md_style = theme::markdown_style(&k, dark);
-
+fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
     let bottom_inset = bottom.max(cx.keyboard_inset());
 
-    let doc = render_blocks(s, &k, p, &md_style);
+    let doc = render_blocks(s, theme);
 
     let topbar = row()
         .key("topbar")
@@ -93,14 +90,20 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
         .px(14.0)
         .pt(12.0)
         .child(
-            round_button(p, "nav-back", strings::BACK, &ICON_BACK, 20.0).on_press(
+            round_button(theme, "nav-back", strings::BACK, &ICON_BACK, 20.0).on_press(
                 |s: &mut State, tx: &mut Tx| {
                     s.back_to_library();
                     tx.scroll_to_instant_f64("library-scroll", 0.0, s.library_scroll as f64);
                 },
             ),
         )
-        .child(round_button(p, "nav-more", strings::MORE, &ICON_MORE, 18.0));
+        .child(round_button(
+            theme,
+            "nav-more",
+            strings::MORE,
+            &ICON_MORE,
+            18.0,
+        ));
 
     let card = col()
         .key("preview-card")
@@ -147,7 +150,7 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
                 .color(p.muted)
                 .truncate(),
         )
-        .child(save_status(s, p));
+        .child(save_status(s, theme));
 
     let content = col()
         .key("preview-scroll")
@@ -167,7 +170,7 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
         .key("edit-fab-slot")
         .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
         .child(
-            fab_button(p, "edit-fab", strings::EDIT, &ICON_PENCIL).on_press(
+            fab_button(theme, "edit-fab", strings::EDIT, &ICON_PENCIL).on_press(
                 |s: &mut State, tx: &mut Tx| {
                     s.enter_edit();
                     tx.focus_when_shown("source-editor", false);
@@ -196,11 +199,12 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
 /// The 书房 primary FAB: accent pill with a line icon and text, pinned bottom-right above the
 /// safe area / keyboard inset, with an elevation shadow.
 pub(crate) fn fab_button(
-    p: StudyPalette,
+    theme: &StudyTheme,
     key: &'static str,
     label: &'static str,
     glyph: &'static Icon,
 ) -> El {
+    let p = theme.palette;
     row()
         .key(key)
         .role("button")
@@ -230,7 +234,8 @@ pub(crate) fn fab_button(
 }
 
 /// Autosave status line (dot + status copy, plus a 「重试」 action after a failed write).
-pub(crate) fn save_status(s: &State, p: StudyPalette) -> El {
+pub(crate) fn save_status(s: &State, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let status = s.session.status();
     let label = status.label();
     let dot_color = match status {
@@ -286,7 +291,7 @@ pub(crate) fn save_status(s: &State, p: StudyPalette) -> El {
 
 /// Renders the document through the block pipeline. Standard Markdown chunks keep using Rune
 /// kit's built-in `Markdown` component; recognised custom fences become isolated Rune elements.
-fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) -> El {
+fn render_blocks(s: &State, theme: &StudyTheme) -> El {
     let blocks = s.blocks.blocks();
     if let [
         Block {
@@ -294,7 +299,7 @@ fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) 
         },
     ] = blocks
     {
-        return markdown_chunk(text, s, k, p, md_style, "preview-markdown");
+        return markdown_chunk(text, s, theme, "preview-markdown");
     }
     col()
         .key("preview-document")
@@ -305,11 +310,11 @@ fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) 
                 .enumerate()
                 .map(|(index, block)| match &block.kind {
                     BlockKind::Markdown(text) => {
-                        markdown_chunk(text, s, k, p, md_style, format!("preview-markdown-{index}"))
+                        markdown_chunk(text, s, theme, format!("preview-markdown-{index}"))
                     }
-                    BlockKind::Tabs { id, tabs } => tabs_block(s, k, p, md_style, *id, tabs),
-                    BlockKind::Fold { id, fold } => fold_block(s, k, p, md_style, *id, fold),
-                    BlockKind::Code { id, code } => code_block(p, *id, code),
+                    BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs),
+                    BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold),
+                    BlockKind::Code { id, code } => code_block(theme, *id, code),
                 }),
         )
 }
@@ -317,18 +322,12 @@ fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) 
 /// One standard Markdown chunk rendered by the built-in component with selectable text,
 /// embedded data-URL images and the missing-image fallback. Ready pictures are framed full
 /// content width with a 20pt radius and 1pt theme hairline border via Rune's image hook.
-fn markdown_chunk(
-    text: &str,
-    s: &State,
-    k: &Kit,
-    p: StudyPalette,
-    md_style: &MarkdownStyle,
-    key: impl Into<String>,
-) -> El {
+fn markdown_chunk(text: &str, s: &State, theme: &StudyTheme, key: impl Into<String>) -> El {
+    let p = theme.palette;
     let images = s.images.clone();
     Markdown::new(text.to_owned())
         .key(key)
-        .style(md_style.clone())
+        .style(theme.markdown.clone())
         .selectable(true)
         .missing_image(MissingImage::AltText)
         .images(move |src: &str| images.get(src))
@@ -338,7 +337,7 @@ fn markdown_chunk(
                 .max_w(4000.0)
                 .clip_rounded(20.0)
         })
-        .build(k)
+        .build(&theme.kit)
 }
 
 /// An enhanced code block in 书房 style: a deep ink-green rounded card with a header band
@@ -346,11 +345,11 @@ fn markdown_chunk(
 /// Lines listed in `{N,M}` paint a full-width `#1c3d30` row behind their text; lines are rich
 /// text coloured by Rune's built-in syntax highlighter with the same dark Study syntax theme as
 /// the built-in Markdown code blocks. A language without a dedicated lexer stays plain ink.
-fn code_block(p: StudyPalette, id: usize, code: &CodeBlock) -> El {
-    let syntax = theme::syntax_theme();
+fn code_block(theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
+    let p = theme.palette;
     let known_lang = rune_highlights::Lang::from_name(&code.language).is_some();
     let all_spans: Rc<[Span]> = if known_lang && !code.code.is_empty() {
-        Highlighter::builtin().shared_spans(Some(&code.language), &code.code, &syntax, 0)
+        Highlighter::builtin().shared_spans(Some(&code.language), &code.code, &theme.syntax, 0)
     } else {
         Rc::from([])
     };
@@ -479,14 +478,8 @@ fn code_block(p: StudyPalette, id: usize, code: &CodeBlock) -> El {
 /// A `tabs` block in 书房 style: horizontal pill strip over a white bordered panel that holds
 /// the selected section rendered as standard Markdown. Selection is per-block UI state in the
 /// block view; tapping a pill never mutates the document source.
-fn tabs_block(
-    s: &State,
-    k: &Kit,
-    p: StudyPalette,
-    md_style: &MarkdownStyle,
-    id: usize,
-    tabs: &TabsBlock,
-) -> El {
+fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El {
+    let p = theme.palette;
     let selected = s
         .blocks
         .active_tab(id)
@@ -523,7 +516,7 @@ fn tabs_block(
     let body = tabs
         .sections
         .get(selected)
-        .map(|section| markdown_chunk(&section.body, s, k, p, md_style, format!("tabs-body-{id}")))
+        .map(|section| markdown_chunk(&section.body, s, theme, format!("tabs-body-{id}")))
         .unwrap_or_else(|| col().key(format!("tabs-body-{id}")));
     let panel = col()
         .key(format!("tabs-panel-{id}"))
@@ -568,14 +561,8 @@ fn fold_summary_text(summary: &str) -> String {
 /// square with a state chevron and a single-line summary row (button role, `expanded` state).
 /// Tapping the row toggles this block's UI state only; expanded bodies show the full fence body
 /// (including its first line) rendered as standard Markdown via the shared chunk renderer.
-fn fold_block(
-    s: &State,
-    k: &Kit,
-    p: StudyPalette,
-    md_style: &MarkdownStyle,
-    id: usize,
-    fold: &FoldBlock,
-) -> El {
+fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El {
+    let p = theme.palette;
     let open = s.blocks.fold_expanded(id);
     let summary = fold_summary_text(&fold.summary);
     let toggle = row()
@@ -646,9 +633,7 @@ fn fold_block(
                 .child(markdown_chunk(
                     &fold.body,
                     s,
-                    k,
-                    p,
-                    md_style,
+                    theme,
                     format!("fold-markdown-{id}"),
                 )),
         );
@@ -664,12 +649,13 @@ fn fold_block(
 /// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls
 /// still carry their accessible role, name and keyboard activation.
 pub(crate) fn round_button(
-    p: StudyPalette,
+    theme: &StudyTheme,
     key: &'static str,
     label: &'static str,
     glyph: &'static Icon,
     size: f32,
 ) -> El {
+    let p = theme.palette;
     row()
         .key(key)
         .role("button")

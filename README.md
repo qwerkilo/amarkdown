@@ -50,7 +50,7 @@ Tickets 01–11 are merged on the integration branch:
 | `src/editor.rs` | Edit screen: top bar, source card/`TextArea`, slash popover, image error banner. |
 | `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold view state, source-shape sync); nested-fence-aware scanner, strict `tabs`/`fold` parsers, enhanced-code parser. |
 | `src/palette.rs` | Four slash commands with one metadata table per command + bubble view. |
-| `src/theme.rs` | 书房 palette → Rune kit `Kit` tokens, editor metrics and `MarkdownStyle`. |
+| `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
 | `src/files.rs` | `FileProvider` seam + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
 | `src/root.rs` | `NotesRoot`, folder authorization state and platform backend seam (`RootBackend`). |
 | `src/saf.rs` | `SafBridge` protocol provider (`SafProvider`/`SafTransport`) with wire status mapping. |
