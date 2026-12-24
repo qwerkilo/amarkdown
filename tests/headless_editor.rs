@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use amarkdown::app::Screen;
+use amarkdown::files::LocalDir;
+use amarkdown::root::NotesRoot;
 use amarkdown::{State, app_with_state, strings};
 use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
 
@@ -79,6 +81,17 @@ fn launch_in(root: &Path) -> Runtime<State> {
     let mut rt = app_with_state(State::new(root)).headless_runtime(WINDOW, Env::new(false, 2.0));
     pump(&mut rt);
     rt
+}
+
+/// Launches against a local root and returns a clone of its `LocalDir` handle so the test can
+/// flip its host-side writability switch while the app runs (clones share the writable flag).
+fn launch_with_local(root: &Path) -> (Runtime<State>, LocalDir) {
+    let dir = LocalDir::new(root);
+    let handle = dir.clone();
+    let state = State::with_root(NotesRoot::local(dir));
+    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(false, 2.0));
+    pump(&mut rt);
+    (rt, handle)
 }
 
 fn open_doc(rt: &mut Runtime<State>, name: &str) {
@@ -480,13 +493,13 @@ fn failed_save_keeps_source_and_existing_file_then_retry_succeeds() {
     let root = TempRoot::new("failure");
     let original = "# 原文\n\n不能丢的内容。\n";
     root.file("note.md", original);
-    let mut rt = launch_in(root.path());
+    let (mut rt, local) = launch_with_local(root.path());
     open_doc(&mut rt, "note.md");
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
 
     // Simulate the target becoming unwritable (read-only directory / lost SAF write permission).
-    rt.state.root.set_writable(false);
+    local.set_writable(false);
     type_text(&mut rt, "新增");
     advance(&mut rt, 0.8);
 
@@ -525,7 +538,7 @@ fn failed_save_keeps_source_and_existing_file_then_retry_succeeds() {
     assert_eq!(root.bytes("note.md"), original.as_bytes());
 
     // Permission restored: retry succeeds, writes the latest in-memory text and clears the error.
-    rt.state.root.set_writable(true);
+    local.set_writable(true);
     tap(&mut rt, "save-retry");
     advance(&mut rt, 0.1);
     let elements = rt.elements();

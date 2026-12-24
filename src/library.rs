@@ -6,6 +6,7 @@ use rune_kit::root;
 
 use crate::app::State;
 use crate::files::{Entry, FileError, FileProvider};
+use crate::root::FolderState;
 use crate::strings;
 use crate::theme::StudyPalette;
 use crate::view as app_view;
@@ -233,6 +234,144 @@ pub fn format_date(seconds: u64) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// The library screen: 书房 header (title, path pill, more) over the virtualized grouped cards.
+/// First-run onboarding and revoked-folder prompt shown when the notes folder is not authorized.
+/// The action button asks the platform to open its folder picker (SAF folder picker on Android).
+pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
+    let dark = false;
+    let p = StudyPalette::for_theme(dark);
+    let [top, right, bottom, left] = cx.safe_area();
+    let revoked = s.folder_state() == FolderState::Revoked;
+    let (key, role, glyph, title, body, action) = if revoked {
+        (
+            "folder-revoked",
+            "alert",
+            &ICON_WARNING,
+            strings::REVOKED_TITLE,
+            strings::REVOKED_BODY,
+            strings::RESELECT_FOLDER,
+        )
+    } else {
+        (
+            "folder-onboarding",
+            "status",
+            &ICON_FOLDER,
+            strings::ONBOARD_TITLE,
+            strings::ONBOARD_BODY,
+            strings::PICK_FOLDER,
+        )
+    };
+
+    let header = col()
+        .key("library-header")
+        .role("navigation")
+        .label(strings::LIB_NAV)
+        .w_full()
+        .px(18.0)
+        .pt(18.0)
+        .pb(8.0)
+        .gap(8.0)
+        .child(
+            text(strings::LIB_TITLE)
+                .key("library-title")
+                .role("heading")
+                .level(1)
+                .font(TextStyle::new(26.0, 800.0).lh(32.0))
+                .color(p.ink),
+        )
+        .child(
+            row().w_full().items_center().child(
+                row()
+                    .key("library-path-pill")
+                    .radius(999.0)
+                    .fill(p.accent_surface)
+                    .px(10.0)
+                    .py(4.0)
+                    .child(
+                        text(strings::LIB_PATH)
+                            .font(TextStyle::new(11.5, 600.0).lh(16.0))
+                            .color(p.accent),
+                    ),
+            ),
+        );
+
+    let action_button = row()
+        .key("pick-folder")
+        .role("button")
+        .label(action)
+        .focusable(true)
+        .press_on_return()
+        .radius(999.0)
+        .fill(p.accent)
+        .px(18.0)
+        .py(9.0)
+        .child(
+            text(action)
+                .font(TextStyle::new(13.0, 700.0).lh(18.0))
+                .color(p.on_accent),
+        )
+        .on_press(|s: &mut State| {
+            s.pick_folder();
+        });
+
+    let panel = col()
+        .key(key)
+        .role(role)
+        .label(title)
+        .w_full()
+        .items_center()
+        .px(16.0)
+        .pt(52.0)
+        .gap(12.0)
+        .child(
+            row()
+                .size(52.0, 52.0)
+                .center()
+                .radius(16.0)
+                .fill(p.accent_surface)
+                .child(icon(glyph, 24.0).color(p.accent)),
+        )
+        .child(
+            text(title)
+                .role("heading")
+                .level(2)
+                .font(TextStyle::new(17.0, 700.0).lh(24.0))
+                .color(p.ink),
+        )
+        .child(
+            text(body)
+                .font(TextStyle::new(13.5, 400.0).lh(21.0))
+                .color(p.muted)
+                .wrap()
+                .align(rune::Align::Center),
+        )
+        .child(action_button);
+
+    let scroller = col()
+        .key("folder-gate-scroll")
+        .role("main")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(panel);
+
+    let body = col()
+        .key("app")
+        .lang(strings::LANG)
+        .w_full()
+        .h_full()
+        .fill(p.canvas)
+        .pt(top)
+        .pr(right)
+        .pb(bottom)
+        .pl(left)
+        .child(header)
+        .child(scroller);
+
+    let layer: Vec<El> = Vec::new();
+    root(body, layer)
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Ticket 01 pins the selected light 书房 look; system dark mode is wired in the theme ticket.
     let dark = false;

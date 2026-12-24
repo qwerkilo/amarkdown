@@ -2,16 +2,19 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rune::AppSpec;
-use rune::TextEdit;
-use rune::Tx;
+use rune::{AppSpec, TextEdit, Tx};
 
 use crate::files::{FileError, FileProvider, LocalDir};
 use crate::images::ImageStore;
 use crate::library::{self, Library, LibraryRow};
+use crate::root::{FolderState, NotesRoot};
 use crate::strings;
 use crate::view;
+
+/// How often the poll re-checks platform folder authorization (picker result, Settings revoke).
+const FOLDER_POLL_INTERVAL: f64 = 0.25;
 
 /// The fixture document opened when the app starts at preview through [`OPEN_ENV`].
 pub const DEFAULT_DOC: &str = "preview.md";
@@ -105,8 +108,9 @@ pub struct OpenError {
 /// Everything the current screen derives from: the notes root, the loaded library listing, the
 /// open document and the app's UI-local caches.
 pub struct State {
-    /// Local directory the library reads from (the host stand-in for the SAF tree).
-    pub root: LocalDir,
+    /// The notes root provider (local directory on the host, SAF tree on Android) and its
+    /// folder-authorization state.
+    pub root: NotesRoot,
     /// Current surface; the app starts on the library.
     pub screen: Screen,
     /// The currently open document, kept while browsing the library so its card stays marked.
@@ -125,16 +129,25 @@ pub struct State {
     pub editor: TextEdit,
     /// Autosave status for the open document.
     pub autosave: Autosave,
+    /// Logical time of the last folder-authorization poll.
+    last_folder_poll: f64,
     /// Selected tab index of each `tabs` block, keyed by its custom-block id. UI-only view
     /// state: switching tabs never edits the open document's `source`.
     pub active_tabs: HashMap<usize, usize>,
 }
 
 impl State {
-    /// Builds state for a notes root and loads the library listing. The app opens on the library.
+    /// Builds state for a local notes root and loads the library listing. The app opens on the
+    /// library.
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self::with_root(NotesRoot::local(LocalDir::new(root)))
+    }
+
+    /// Builds state around a platform notes root. The library loads only when the root is already
+    /// authorized; otherwise the first view shows onboarding or the revoked prompt.
+    pub fn with_root(root: NotesRoot) -> Self {
         let mut state = Self {
-            root: LocalDir::new(root),
+            root,
             screen: Screen::Library,
             doc: None,
             library: Library::default(),
@@ -144,10 +157,43 @@ impl State {
             images: ImageStore::default(),
             editor: TextEdit::default(),
             autosave: Autosave::default(),
+            last_folder_poll: f64::NEG_INFINITY,
             active_tabs: HashMap::new(),
         };
-        state.reload_library();
+        if state.folder_state() == FolderState::Ready {
+            state.reload_library();
+        }
         state
+    }
+
+    /// Authorization state of the 「我的笔记」 folder.
+    pub fn folder_state(&self) -> FolderState {
+        self.root.state()
+    }
+
+    /// Asks the platform to open its folder picker (SAF folder picker on Android).
+    pub fn pick_folder(&mut self) -> bool {
+        self.root.pick_folder()
+    }
+
+    /// Re-checks folder authorization; when it changes, enters the library on a fresh grant or
+    /// stops showing a stale listing when access was revoked. Returns true when a redraw is due.
+    pub fn sync_folder(&mut self) -> bool {
+        if !self.root.sync() {
+            return false;
+        }
+        match self.folder_state() {
+            FolderState::Ready => {
+                self.screen = Screen::Library;
+                self.reload_library();
+            }
+            FolderState::Unselected | FolderState::Revoked => {
+                self.open_error = None;
+                self.library = Library::default();
+                self.rows.clear();
+            }
+        }
+        true
     }
 
     /// Re-reads the notes root listing (used at launch and by the error state's retry button).
@@ -326,7 +372,11 @@ impl State {
 
 impl Default for State {
     fn default() -> Self {
-        let mut state = Self::new(Self::default_root());
+        #[cfg(target_os = "android")]
+        let root = NotesRoot::new(crate::android::saf_provider());
+        #[cfg(not(target_os = "android"))]
+        let root = NotesRoot::local(LocalDir::new(Self::default_root()));
+        let mut state = Self::with_root(root);
         if let Some(open) = std::env::var_os(OPEN_ENV).filter(|path| !path.is_empty())
             && let Some(open) = open.to_str()
         {
@@ -336,16 +386,26 @@ impl Default for State {
     }
 }
 
+/// Per-frame poll: performs the debounced autosave write when due and, on platforms where folder
+/// authorization can change outside the app (the system SAF picker returns, or the user revokes
+/// access in Settings), re-checks it periodically.
+pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
+    let mut changed = s.poll_autosave(t);
+    if s.root.watches_access() {
+        tx.wake_after(Duration::from_millis(250));
+        if !(t >= s.last_folder_poll && t - s.last_folder_poll < FOLDER_POLL_INTERVAL) {
+            s.last_folder_poll = t;
+            changed |= s.sync_folder();
+        }
+    }
+    changed
+}
+
 /// The `AppSpec` used by both the windowed/headless binary and the headless test runtime.
 pub fn app_spec() -> AppSpec<State> {
     let mut spec = AppSpec::new(strings::APP_TITLE, WINDOW_SIZE, State::default, view::view);
-    spec.poll = Some(autosave_poll);
+    spec.poll = Some(poll);
     spec
-}
-
-/// Headless/real app poll hook: fires the debounced autosave write when due.
-pub fn autosave_poll(s: &mut State, now: f64, _tx: &mut Tx) -> bool {
-    s.poll_autosave(now)
 }
 
 /// The app built from [`app_spec`], kept as an [`App`](rune::App) so lifecycle hooks can be
@@ -373,4 +433,9 @@ pub fn app_with_state(state: State) -> rune::App<State> {
         .on_close(|s: &mut State, _tx| {
             s.flush_pending();
         })
+}
+
+/// Entry point used by Rune's Android host (`rune::android_main!`) and the desktop binary.
+pub fn start() {
+    app().run();
 }

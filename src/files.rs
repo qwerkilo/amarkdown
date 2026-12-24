@@ -29,14 +29,16 @@ pub struct Entry {
     pub modified: Option<u64>,
 }
 
-/// Why a file operation on [`LocalDir`] failed.
+/// Why a file operation failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileError {
     /// The relative name is empty, absolute, or climbs out of the root.
     InvalidName,
     NotFound,
     Unreadable,
-    /// Writing is not permitted (read-only or lost permission).
+    /// The notes folder lost its persisted permission (SAF authorization revoked).
+    PermissionLost,
+    /// Writing is not permitted (read-only, lost permission, or I/O failure).
     Unwritable,
 }
 
@@ -48,10 +50,13 @@ pub trait FileProvider {
     fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError>;
     /// Reads a document's bytes.
     fn read(&self, name: &str) -> Result<Vec<u8>, FileError>;
-    /// Reads a document as UTF-8 text.
-    fn read_text(&self, name: &str) -> Result<String, FileError>;
-    /// Replaces a document's bytes with `bytes`, leaving the previous file intact on failure.
+    /// Writes a document's bytes (overwriting the existing file).
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError>;
+    /// Reads a document as UTF-8 text.
+    fn read_text(&self, name: &str) -> Result<String, FileError> {
+        let bytes = self.read(name)?;
+        String::from_utf8(bytes).map_err(|_| FileError::Unreadable)
+    }
 }
 
 fn map_io(err: std::io::Error) -> FileError {
@@ -213,11 +218,11 @@ impl FileProvider for LocalDir {
         LocalDir::read(self, name)
     }
 
-    fn read_text(&self, name: &str) -> Result<String, FileError> {
-        LocalDir::read_text(self, name)
-    }
-
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
         LocalDir::write(self, name, bytes)
+    }
+
+    fn read_text(&self, name: &str) -> Result<String, FileError> {
+        LocalDir::read_text(self, name)
     }
 }
