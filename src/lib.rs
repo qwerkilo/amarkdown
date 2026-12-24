@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod blocks;
 pub mod files;
 pub mod images;
 pub mod library;
