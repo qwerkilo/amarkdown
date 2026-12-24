@@ -18,6 +18,12 @@ class MainActivity : RuneActivity() {
         super.onCreate(savedInstanceState)
     }
 
+    override fun onResume() {
+        // Force the next lifecycle folder sync to re-probe SAF reachability (no timer polling).
+        SafBridge.onAppForeground()
+        super.onResume()
+    }
+
     override fun onDestroy() {
         ImageBridge.unbind(this)
         SafBridge.unbind(this)

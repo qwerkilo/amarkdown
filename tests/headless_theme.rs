@@ -1,36 +1,19 @@
 //! Ticket 10 acceptance tests: AMarkdown follows the system light/dark appearance through the
 //! real Rune app seam (element tree, runtime appearance switches and rendered PNG snapshots).
 
+mod common;
+
+use common::*;
+
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
+use std::path::Path;
 
 use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
 use amarkdown::root::{FolderState, NotesRoot, RootBackend};
-use amarkdown::{State, app_with_state, theme};
-use rune::{ElementInfo, Env, Runtime};
+use amarkdown::{State, theme};
+use rune::ElementInfo;
 use rune_json::Value as Json;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
-
-const WINDOW: (f32, f32) = (390.0, 844.0);
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    for _ in 0..40 {
-        rt.frame(1.0 / 60.0);
-    }
-}
-
-fn launch_theme(root: &Path, dark: bool) -> Runtime<State> {
-    launch_state(State::new(root), dark)
-}
-
-fn launch_state(state: State, dark: bool) -> Runtime<State> {
-    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(dark, 2.0));
-    pump(&mut rt);
-    rt
-}
 
 /// Minimal RootBackend wrapper that reports a scripted folder-authorization state while
 /// delegating file reads to a local directory.
@@ -58,76 +41,6 @@ impl RootBackend for GateBackend {
     fn local_path(&self) -> Option<&Path> {
         Some(self.dir.root())
     }
-}
-
-fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-theme-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn copy_fixture(&self, name: &str) {
-        std::fs::copy(fixtures_dir().join(name), self.path.join(name))
-            .expect("copy fixture into temp root");
-    }
-
-    fn write(&self, name: &str, content: &str) {
-        std::fs::write(self.path.join(name), content).expect("write temp fixture");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.text.as_deref() == Some(exact))
-        .unwrap_or_else(|| panic!("no text element equal to {exact:?}"))
-}
-
-fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| {
-            element
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains(needle))
-        })
-        .unwrap_or_else(|| panic!("no text element containing {needle:?}"))
 }
 
 #[test]
@@ -269,6 +182,25 @@ fn dark_preview_uses_dark_study_palette() {
             .iter()
             .any(|element| element.fill == color("#17362b")),
         "dark added / highlight row tint"
+    );
+
+    // Images fill the content width with a 20pt radius and the dark hairline border token.
+    let card = by_key(&elements, "preview-card");
+    let picture = elements
+        .iter()
+        .find(|element| element.role == "image" && element.label.as_deref() == Some("营地示意"))
+        .expect("embedded dark-theme picture");
+    assert!(
+        picture.rect[2] > 300.0 && picture.rect[2] <= card.rect[2] - 30.0,
+        "dark picture spans card content width: {:?} in {:?}",
+        picture.rect,
+        card.rect
+    );
+    assert_eq!(picture.radius, 20.0, "dark image radius");
+    assert_eq!(
+        picture.border_color,
+        Some(color("#22312a")),
+        "dark image hairline border uses the dark border token"
     );
 
     // Missing / corrupt images keep readable dark ink on the dark paper.
@@ -613,56 +545,8 @@ fn check(seatbelt: bool) {
 > 夜里好读。
 "#;
 
-fn j_str<'a>(element: &'a Json, field: &str) -> Option<&'a str> {
-    element.get(field).and_then(Json::as_str)
-}
-
 fn j_f64(element: &Json, field: &str) -> Option<f64> {
     element.get(field).and_then(Json::as_f64)
-}
-
-fn j_rect(element: &Json) -> [f64; 4] {
-    let rect = element
-        .get("rect")
-        .and_then(Json::as_array)
-        .expect("tree element rect");
-    let mut out = [0.0; 4];
-    for (slot, value) in out.iter_mut().zip(rect) {
-        *slot = match value {
-            Json::Int(n) => *n as f64,
-            Json::Uint(n) => *n as f64,
-            Json::Float(n) => *n,
-            _ => panic!("rect component is numeric"),
-        };
-    }
-    out
-}
-
-fn tree_elements(tree: &Json) -> &[Json] {
-    tree.get("elements")
-        .and_then(Json::as_array)
-        .expect("tree elements array")
-}
-
-fn j_by_key<'a>(elements: &'a [Json], key: &str) -> &'a Json {
-    elements
-        .iter()
-        .find(|element| j_str(element, "key") == Some(key))
-        .unwrap_or_else(|| panic!("no tree element with key {key:?}"))
-}
-
-fn j_by_key_prefix<'a>(elements: &'a [Json], prefix: &str) -> &'a Json {
-    elements
-        .iter()
-        .find(|element| j_str(element, "key").is_some_and(|key| key.starts_with(prefix)))
-        .unwrap_or_else(|| panic!("no tree element with key prefix {prefix:?}"))
-}
-
-fn j_text<'a>(elements: &'a [Json], exact: &str) -> &'a Json {
-    elements
-        .iter()
-        .find(|element| j_str(element, "text") == Some(exact))
-        .unwrap_or_else(|| panic!("no tree text element equal to {exact:?}"))
 }
 
 fn j_rect_contains(outer: [f64; 4], inner: [f64; 4]) -> bool {
@@ -671,80 +555,6 @@ fn j_rect_contains(outer: [f64; 4], inner: [f64; 4]) -> bool {
         && inner[1] >= outer[1] - eps
         && inner[0] + inner[2] <= outer[0] + outer[2] + eps
         && inner[1] + inner[3] <= outer[1] + outer[3] + eps
-}
-
-struct CliRun {
-    dir: PathBuf,
-    png: PathBuf,
-    tree: Json,
-}
-
-impl Drop for CliRun {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn run_cli(tag: &str, args: &[&str], envs: &[(&str, &str)], script: Option<&str>) -> CliRun {
-    let dir = std::env::temp_dir().join(format!(
-        "amarkdown-theme-cli-{tag}-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("temp dir for theme snapshot");
-    let png = dir.join("snap.png");
-    let tree_path = dir.join("tree.json");
-
-    let mut command = Command::new(env!("CARGO_BIN_EXE_amarkdown"));
-    command
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .env_remove("AMARKDOWN_ROOT")
-        .env_remove("AMARKDOWN_OPEN");
-    command
-        .arg("--snap")
-        .arg(&png)
-        .arg("--tree")
-        .arg(&tree_path);
-    if let Some(script) = script {
-        let script_path = dir.join("script.json");
-        std::fs::write(&script_path, script).expect("write snapshot script");
-        command.arg("--script").arg(&script_path);
-    }
-    command.args(args);
-    for (key, value) in envs {
-        command.env(key, value);
-    }
-    let output = command.output().expect("spawn amarkdown headless binary");
-    assert!(
-        output.status.success(),
-        "amarkdown {args:?} failed with {:?}\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let tree_text = std::fs::read_to_string(&tree_path).expect("--tree writes tree.json");
-    let tree = rune_json::parse_owned(&tree_text).expect("tree.json is valid JSON");
-    CliRun { dir, png, tree }
-}
-
-fn png_rgba(path: &Path) -> (u32, u32, Vec<u8>) {
-    let bytes = std::fs::read(path).expect("PNG file readable");
-    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "PNG signature");
-    let cache = rune::ImageCache::new(Arc::new(|| {}));
-    let image = cache.load(bytes);
-    let [width, height] = match image.wait() {
-        Ok(size) => size,
-        Err(_) => panic!("Rune's image decoder rejected snapshot PNG"),
-    };
-    let (decoded_w, decoded_h, rgba) = image
-        .pixels()
-        .to_rgba()
-        .expect("decoded PNG pixels readable as RGBA");
-    assert_eq!((decoded_w, decoded_h), (width, height));
-    assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4);
-    (width, height, rgba)
 }
 
 fn parse_hex_rgb(hex_color: &str) -> Option<[u8; 3]> {
@@ -831,10 +641,11 @@ fn audit_rendered_png_and_tree(
     let elements = tree_elements(tree);
     let mut fill_by_path: HashMap<String, String> = HashMap::new();
     for element in elements {
-        if let (Some(path), Some(fill)) = (j_str(element, "path"), j_str(element, "fill")) {
-            if fill != "#00000000" && fill.ends_with("ff") {
-                fill_by_path.insert(path.to_owned(), fill.to_owned());
-            }
+        if let (Some(path), Some(fill)) = (j_str(element, "path"), j_str(element, "fill"))
+            && fill != "#00000000"
+            && fill.ends_with("ff")
+        {
+            fill_by_path.insert(path.to_owned(), fill.to_owned());
         }
     }
     let canvas_hex = p.canvas.hex();
@@ -1157,7 +968,8 @@ fn theme_snapshot_baselines_match_png_and_tree() {
     let blocks_str = blocks_root.path().to_str().expect("utf8 temp path");
     let edit_script = r#"[{"t": 0.15, "type": "tap", "key": "edit-fab", "hold": 0.03}, {"t": 0.5, "type": "tap", "key": "slash-button", "hold": 0.03}]"#;
 
-    let cases: [(&str, bool, &str, &[&str], Option<&str>); 8] = [
+    type SnapshotCase<'a> = (&'a str, bool, &'a str, &'a [&'a str], Option<&'a str>);
+    let cases: [SnapshotCase; 8] = [
         (
             "light-library.png",
             false,
@@ -1352,13 +1164,6 @@ fn dark_edit_and_slash_palette_use_dark_study_palette() {
     assert_eq!(icon_square.fill, color("#173329"));
 }
 
-fn type_text(rt: &mut Runtime<State>, text: &str) {
-    for ch in text.chars() {
-        rt.key(rune::KeyEvent::from(rune::Key::Text(ch.to_string())));
-        rt.frame(0.0);
-    }
-}
-
 #[test]
 fn runtime_system_dark_switch_updates_ui_and_preserves_edit_state() {
     let root = TempRoot::new("runtime-switch");
@@ -1527,7 +1332,7 @@ fn no_manual_theme_toggle_exists_on_any_surface() {
     assert_no_theme_toggle(&preview);
     let topbar = preview
         .iter()
-        .filter(|element| element.role == "button" && element.rect[1] < 60.0)
+        .filter(|element| !element.exiting && element.role == "button" && element.rect[1] < 60.0)
         .count();
     assert_eq!(topbar, 2, "preview top bar has only back and more");
 
@@ -1538,7 +1343,7 @@ fn no_manual_theme_toggle_exists_on_any_surface() {
     assert_no_theme_toggle(&edit);
     let edit_top = edit
         .iter()
-        .filter(|element| element.role == "button" && element.rect[1] < 60.0)
+        .filter(|element| !element.exiting && element.role == "button" && element.rect[1] < 60.0)
         .count();
     assert_eq!(edit_top, 2, "edit top bar has only back and more");
     rt.click("slash-button");

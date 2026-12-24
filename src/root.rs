@@ -17,6 +17,15 @@ pub enum FolderState {
     Revoked,
 }
 
+/// A folder-picker / permission failure surfaced non-blockingly on the folder gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderError {
+    /// The system folder picker could not be launched.
+    PickerFailed,
+    /// The system refused the persistable read/write folder permission.
+    PermissionDenied,
+}
+
 /// Platform actions and file access behind [`NotesRoot`]. Implementations are platform-agnostic
 /// behind this trait: [`LocalDir`] on the host and the SAF provider on Android.
 pub trait RootBackend: FileProvider {
@@ -26,14 +35,14 @@ pub trait RootBackend: FileProvider {
     fn pick_folder(&self) -> bool {
         false
     }
-    /// Local directory backing this backend, for host providers only.
-    fn local_path(&self) -> Option<&Path> {
+    /// One-shot platform folder-picker failure reported after a picker result or launch.
+    fn take_folder_error(&self) -> Option<FolderError> {
         None
     }
-    /// True when authorization can change outside the app (system picker, Settings), so the app
-    /// poll should re-check it periodically.
-    fn watches_access(&self) -> bool {
-        false
+    /// Local directory backing this backend. Host-only test seam (`""` on Android); production
+    /// code never depends on it.
+    fn local_path(&self) -> Option<&Path> {
+        None
     }
 }
 
@@ -73,7 +82,8 @@ impl NotesRoot {
         self.state
     }
 
-    /// Local directory path for host providers; empty for platform providers.
+    /// Local directory path for host providers; empty for platform providers. Test-only seam:
+    /// application code addresses documents through [`FileProvider`] relative paths.
     pub fn root(&self) -> &Path {
         self.backend.local_path().unwrap_or_else(|| Path::new(""))
     }
@@ -83,9 +93,9 @@ impl NotesRoot {
         self.backend.pick_folder()
     }
 
-    /// Whether authorization should be re-checked periodically.
-    pub fn watches_access(&self) -> bool {
-        self.backend.watches_access()
+    /// Takes a one-shot folder-picker failure reported by the platform backend.
+    pub fn take_folder_error(&self) -> Option<FolderError> {
+        self.backend.take_folder_error()
     }
 
     /// Re-reads authorization from the backend. Returns true when the state changed.

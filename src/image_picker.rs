@@ -11,6 +11,17 @@ pub struct PickedImage {
     pub name: Option<String>,
 }
 
+/// Why an image-pick attempt failed, so the editor can show distinct non-blocking copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImagePickError {
+    /// The system picker could not be launched.
+    PickerUnavailable,
+    /// Reading the chosen URI's bytes failed (no data / I/O error).
+    ReadFailed,
+    /// The chosen image file exceeds the picker input size cap.
+    TooLarge,
+}
+
 /// Result of asking the platform image picker for an image.
 #[derive(Clone, Debug)]
 pub enum PickOutcome {
@@ -20,8 +31,8 @@ pub enum PickOutcome {
     Picked(PickedImage),
     /// The platform picker is open asynchronously; poll [`ImagePicker::take_result`].
     Pending,
-    /// The picker could not be launched or the chosen image could not be read.
-    Failed,
+    /// The picker could not be launched or the chosen image could not be read/embedded.
+    Failed(ImagePickError),
 }
 
 /// Injectable platform seam for choosing an image. Host/headless builds use
@@ -69,7 +80,7 @@ impl ImagePicker for FileImagePicker {
                     .and_then(|name| name.to_str())
                     .map(str::to_owned),
             }),
-            Err(_) => PickOutcome::Failed,
+            Err(_) => PickOutcome::Failed(ImagePickError::ReadFailed),
         }
     }
 }

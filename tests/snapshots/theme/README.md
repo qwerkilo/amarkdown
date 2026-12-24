@@ -7,17 +7,17 @@ PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。
 | 基线 | 场景 | 视口 |
 |---|---|---|
 | `light-library.png` / `dark-library.png` | 文件库（固定 mtime 的 fixtures 副本） | 390×844 |
-| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图） | 390×1420 |
+| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/状态元信息行） | 390×1420 |
 | `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页 + 斜杠命令面板打开 | 390×844 |
 | `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用 | 390×700 |
 
 ## 如何重新生成基线
 
 只有在**有意的视觉改动**后才重新生成；请在 CI 相同的 Linux + 字体环境下运行（工具链
-`rust-toolchain.toml` 钉住的 1.99.1；`/mnt/sdcard` 为 noexec，target 放 `/tmp`）：
+`rust-toolchain.toml` 钉住的 1.99.1；`/mnt/sdcard` 为 noexec，target 放 `/tmp`）。在仓库
+根目录执行（不依赖旧 worktree 路径）：
 
 ```sh
-cd /mnt/sdcard/Download/amarkdown-wt/10-system-theme
 CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   AMARKDOWN_REGEN_SNAPSHOTS=1 \
   cargo test --offline --test headless_theme theme_snapshot_baselines_match_png_and_tree
@@ -44,4 +44,5 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   对比度（正文/链接/代码等 ≥ 4.5，次要文字与大字 ≥ 3.0；色板/代码 token 另由
   `contrast_audit_meets_documented_thresholds_in_both_themes` 审计，syntax 颜色对两个代码
   底色均 ≥ 4.5）；字形像素相对背景最高对比度 ≥ 3.0；每个边框相对其描边表面 ≥ 1.2。
-- 当前 8 张基线共审计 176 个文字区域、56 个边框区域，全部通过。
+- 当前 8 张基线共审计 194 个文字区域（25+37+15+20 每主题 ×2）、62 个边框区域（11+8+5+7 每主题 ×2），全部通过
+  （已覆盖新增的预览元信息行/状态与图片边框）。

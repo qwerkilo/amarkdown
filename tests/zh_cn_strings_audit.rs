@@ -1,7 +1,11 @@
 //! Ticket 11 audit: all zh-CN interface copy lives in `src/strings.rs`; no hardcoded Chinese
 //! or literal UI text remains scattered in the other Rust sources or the Kotlin shell.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use common::files_with_ext;
+
+use std::path::Path;
 
 fn is_cjk(c: char) -> bool {
     matches!(
@@ -169,50 +173,6 @@ fn scan_rust(source: &str) -> Scanned {
     Scanned { code, literals }
 }
 
-fn rust_sources(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&current)
-            .unwrap_or_else(|err| panic!("read dir {}: {err}", current.display()))
-            .map(|entry| entry.expect("dir entry").path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
-                out.push(path);
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
-fn kotlin_sources(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&current)
-            .unwrap_or_else(|err| panic!("read dir {}: {err}", current.display()))
-            .map(|entry| entry.expect("dir entry").path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("kt") {
-                out.push(path);
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
-/// Finds calls `text("...")`, `.label("...")`, `help("...")`, `description("...")` or
-/// `placeholder("...")` (also via `format!("...")`) with a literal argument.
 fn literal_copy_calls(code: &str) -> Vec<String> {
     let chars: Vec<char> = code.chars().collect();
     let names = ["text", "label", "help", "description", "placeholder"];
@@ -269,7 +229,7 @@ fn literal_copy_calls(code: &str) -> Vec<String> {
 fn non_catalogue_rust_sources_have_no_hardcoded_chinese_copy() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut violations = Vec::new();
-    for path in rust_sources(&src) {
+    for path in files_with_ext(&src, "rs") {
         if path.file_name().and_then(|name| name.to_str()) == Some("strings.rs") {
             continue;
         }
@@ -295,7 +255,7 @@ fn non_catalogue_rust_sources_have_no_hardcoded_chinese_copy() {
 fn ui_rendering_sources_do_not_pass_literal_text_to_widgets() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut violations = Vec::new();
-    for path in rust_sources(&src) {
+    for path in files_with_ext(&src, "rs") {
         if path.file_name().and_then(|name| name.to_str()) == Some("strings.rs") {
             continue;
         }
@@ -318,7 +278,7 @@ fn ui_rendering_sources_do_not_pass_literal_text_to_widgets() {
 #[test]
 fn kotlin_shell_contains_no_user_visible_copy_or_cjk() {
     let android = Path::new(env!("CARGO_MANIFEST_DIR")).join("android");
-    let files = kotlin_sources(&android);
+    let files = files_with_ext(&android, "kt");
     assert!(!files.is_empty(), "Kotlin shell sources found");
     let mut violations = Vec::new();
     for path in files {

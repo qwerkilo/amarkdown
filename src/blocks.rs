@@ -8,21 +8,28 @@
 //! Parsing rules:
 //! - Only top-level fenced code blocks (up to 3 leading spaces, ``` or ~~~, at least 3 markers)
 //!   are considered. Fences inside blockquotes/lists stay part of the standard Markdown chunk.
-//! - A custom fence must be closed before EOF. Unclosed fences, unknown info-string first words
-//!   and malformed `tabs` bodies stay inside the surrounding Markdown chunk, so the built-in
-//!   renderer displays them as ordinary fenced code blocks (graceful degradation).
-//! - `tabs` is matched on the info string's first word (ASCII case-insensitive). Its body is
-//!   split on lines that start exactly with `## ` at the first column of the fence body (outside
-//!   nested fenced code blocks). Each heading needs a non-blank title, at least one section is
-//!   required, and any non-blank content before the first `## ` heading makes the block malformed.
-//!   The title becomes the pill label; the remaining lines of the section are the body, rendered
-//!   as standard Markdown. `###` and deeper headings remain ordinary Markdown inside the body.
-//! - `fold` is matched on the info string's first word (ASCII case-insensitive) and requires a
-//!   closed fence. Its body must contain at least one non-blank line; leading and trailing blank
-//!   lines are trimmed. The first remaining line (trimmed) is the collapsed summary and the full
-//!   trimmed body (including that first line) is the expanded Markdown content. An empty or
-//!   blank-only body is malformed, and unclosed / malformed fences stay inside the surrounding
-//!   Markdown chunk so the built-in renderer shows them as ordinary fenced code blocks.
+//! - A custom fence must be closed before EOF. Unclosed fences, unknown info strings, trailing
+//!   tokens after `tabs`/`fold`, and malformed `tabs`/`fold` bodies stay inside the surrounding
+//!   Markdown chunk, so the built-in renderer displays them as ordinary fenced code blocks
+//!   (graceful degradation).
+//! - Outside a custom fence, the closing fence is the first standard CommonMark closing fence.
+//!   Inside a `tabs` or `fold` fence, nested standard fenced code blocks (including fences with
+//!   the same marker and length as the outer fence) are skipped as body content, so a normal
+//!   ```rust block inside a ```tabs block does not prematurely close the outer custom block.
+//! - `tabs` is matched only when the whole trimmed info string is `tabs` (ASCII case-insensitive;
+//!   surrounding whitespace allowed, trailing tokens rejected). Its body is split on lines that
+//!   start exactly with `## ` at the first column of the fence body (outside nested fenced code
+//!   blocks). Each heading needs a non-blank title, at least one section is required, and any
+//!   non-blank content before the first `## ` heading makes the block malformed. The title becomes
+//!   the pill label; the remaining lines of the section are the body, rendered as standard
+//!   Markdown. `###` and deeper headings remain ordinary Markdown inside the body.
+//! - `fold` is matched only when the whole trimmed info string is `fold` (ASCII case-insensitive;
+//!   surrounding whitespace allowed, trailing tokens rejected) and requires a closed fence. Its
+//!   body must contain at least one non-blank line; leading and trailing blank lines are trimmed.
+//!   The first remaining line (trimmed) is the collapsed summary and the full trimmed body
+//!   (including that first line) is the expanded Markdown content. An empty or blank-only body is
+//!   malformed, and unclosed / malformed fences stay inside the surrounding Markdown chunk so the
+//!   built-in renderer shows them as ordinary fenced code blocks.
 //! - Enhanced code blocks are matched on an info string of the form
 //!   `<language> [title="<filename>"] [{N,M}]` (ASCII whitespace separated, `title=` and the
 //!   brace list each optional and allowed in either order, at most once each; at least one of
@@ -114,6 +121,28 @@ pub struct TabsSection {
     pub body: String,
 }
 
+/// Kind of a recognised custom block, without its payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CustomKind {
+    Tabs,
+    Fold,
+    Code,
+}
+
+/// Ordered sequence of custom-block kinds in `source`. Used to detect when editing inserts,
+/// removes or reorders custom blocks so per-block UI state does not migrate to another block.
+pub fn custom_shape(source: &str) -> Vec<CustomKind> {
+    parse(source)
+        .into_iter()
+        .filter_map(|block| match block.kind {
+            BlockKind::Markdown(_) => None,
+            BlockKind::Tabs { .. } => Some(CustomKind::Tabs),
+            BlockKind::Fold { .. } => Some(CustomKind::Fold),
+            BlockKind::Code { .. } => Some(CustomKind::Code),
+        })
+        .collect()
+}
+
 /// Splits `source` into ordered blocks. When no custom fence is recognised the whole source is
 /// returned as one `Markdown` block, so plain documents render exactly as before.
 pub fn parse(source: &str) -> Vec<Block> {
@@ -128,9 +157,7 @@ pub fn parse(source: &str) -> Vec<Block> {
             i += 1;
             continue;
         };
-        let Some(close) =
-            (i + 1..lines.len()).find(|&j| is_closing_fence(lines[j].text, open.marker, open.len))
-        else {
+        let Some(close) = find_closing_fence(&lines, i, &open) else {
             // Unclosed fence: everything from here on stays in the standard Markdown chunk and
             // the built-in renderer shows it as an ordinary fenced code block to EOF.
             break;
@@ -164,17 +191,53 @@ pub fn parse(source: &str) -> Vec<Block> {
     blocks
 }
 
-/// Dispatches a closed top-level fence by its info-string first word. Returning `None` keeps
-/// the fence inside the surrounding Markdown chunk (unknown or malformed → code-block fallback).
+/// Dispatches a closed top-level fence by its info string. `tabs` and `fold` require the whole
+/// trimmed info string to be exactly that word (ASCII case-insensitive; trailing tokens are
+/// rejected). Returning `None` keeps the fence inside the surrounding Markdown chunk (unknown or
+/// malformed → code-block fallback).
 fn custom_block(info: &str, inner: &str, id: usize) -> Option<BlockKind> {
-    let lang = info.split_whitespace().next().unwrap_or("");
-    if lang.eq_ignore_ascii_case("tabs") {
+    let info = info.trim();
+    if info.eq_ignore_ascii_case("tabs") {
         return parse_tabs(inner).map(|tabs| BlockKind::Tabs { id, tabs });
     }
-    if lang.eq_ignore_ascii_case("fold") {
+    if info.eq_ignore_ascii_case("fold") {
         return parse_fold(inner).map(|fold| BlockKind::Fold { id, fold });
     }
     parse_code(info, inner).map(|code| BlockKind::Code { id, code })
+}
+
+/// True for the two custom block info strings whose bodies may contain standard fenced code
+/// blocks (including same-length fences) that must not close the outer custom fence.
+fn is_tabs_or_fold(info: &str) -> bool {
+    let info = info.trim();
+    info.eq_ignore_ascii_case("tabs") || info.eq_ignore_ascii_case("fold")
+}
+
+/// Finds the closing line of the fence opened at `open_line`. For `tabs`/`fold` fences, nested
+/// opening fences inside the body are tracked so their closing fence closes the nested block, not
+/// the outer custom block. Other fences use plain CommonMark closing-fence scanning.
+fn find_closing_fence(
+    lines: &[SourceLine<'_>],
+    open_line: usize,
+    open: &OpeningFence<'_>,
+) -> Option<usize> {
+    let track_nested = is_tabs_or_fold(open.info);
+    let mut nested: Option<(u8, usize)> = None;
+    for (offset, line) in lines.iter().enumerate().skip(open_line + 1) {
+        if let Some((marker, len)) = nested {
+            if is_closing_fence(line.text, marker, len) {
+                nested = None;
+            }
+            continue;
+        }
+        if is_closing_fence(line.text, open.marker, open.len) {
+            return Some(offset);
+        }
+        if track_nested && let Some(inner) = opening_fence(line.text) {
+            nested = Some((inner.marker, inner.len));
+        }
+    }
+    None
 }
 
 /// Parses an enhanced code fence info string and its body. Returns `None` for plain language-only
@@ -210,15 +273,14 @@ fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
             }
             title = Some(value.to_owned());
             rest = &after[end + 1..];
-        } else if let Some(after) = rest.strip_prefix('{') {
+        } else {
+            let after = rest.strip_prefix('{')?;
             if highlighted_lines.is_some() {
                 return None;
             }
             let end = after.find('}')?;
             highlighted_lines = Some(parse_line_list(&after[..end])?);
             rest = &after[end + 1..];
-        } else {
-            return None;
         }
         if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
             return None;
@@ -257,11 +319,10 @@ fn parse_line_list(body: &str) -> Option<Vec<usize>> {
         if item.bytes().all(|b| b == b'0') {
             return None;
         }
-        match item.parse::<usize>() {
-            Ok(line) => lines.push(line),
-            // A positive integer too large for usize can never match a code line: ignore it
-            // like any other out-of-range line number instead of rejecting the fence.
-            Err(_) => {}
+        // A positive integer too large for usize can never match a code line: ignore it like any
+        // other out-of-range line number instead of rejecting the fence.
+        if let Ok(line) = item.parse::<usize>() {
+            lines.push(line);
         }
     }
     lines.sort_unstable();
@@ -302,9 +363,7 @@ fn parse_tabs(inner: &str) -> Option<TabsBlock> {
             continue;
         }
         if let Some(open) = opening_fence(line) {
-            if title.is_none() {
-                return None;
-            }
+            title.as_ref()?;
             nested_fence = Some((open.marker, open.len));
             body.push(line);
             continue;

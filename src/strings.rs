@@ -104,8 +104,14 @@ pub const SNIPPET_CODE: &str =
 pub const IMAGE_ERROR_INVALID: &str = "无法嵌入图片：文件已损坏或格式不受支持。";
 /// Non-blocking editor error when a valid image cannot be compressed under the size cap.
 pub const IMAGE_ERROR_TOO_LARGE: &str = "无法嵌入图片：图片过大，无法压缩到上限以内。";
-/// Non-blocking editor error when the system image picker could not be launched or returned data.
+/// Non-blocking editor error when the system image picker could not be launched.
 pub const IMAGE_ERROR_PICKER: &str = "无法打开系统相册选择器。";
+/// Non-blocking editor error when the chosen image URI could not be read.
+pub const IMAGE_ERROR_READ: &str = "无法读取所选图片文件。";
+/// Non-blocking folder-gate error when the system folder picker could not be launched.
+pub const FOLDER_PICK_ERROR: &str = "无法打开文件夹选择器，请稍后重试。";
+/// Non-blocking folder-gate error when the system refused persistable folder permission.
+pub const FOLDER_PERMISSION_ERROR: &str = "系统未授予文件夹读写授权，请重新选择文件夹。";
 /// Label of the edit screen's primary FAB that returns to the rendered preview.
 pub const PREVIEW: &str = "预览";
 /// Autosave status copy: a debounced write is pending.
@@ -144,6 +150,16 @@ pub fn file_meta(size: u64, date: Option<&str>) -> String {
     }
 }
 
+/// Metadata line of the currently open file card: size, date (when known) and autosave status.
+pub fn current_file_meta(size: u64, date: Option<&str>, status: &str) -> String {
+    format!("{} · {status}", file_meta(size, date))
+}
+
+/// Sub-info in the preview meta row: root-relative path plus real document size.
+pub fn preview_meta(rel_path: &str, bytes: usize) -> String {
+    format!("{rel_path} · {}", size_label(bytes as u64))
+}
+
 /// Accessible name of an enhanced code block: its filename (when given) and language.
 pub fn code_block_label(language: &str, title: Option<&str>) -> String {
     match title.map(str::trim).filter(|title| !title.is_empty()) {
@@ -152,29 +168,26 @@ pub fn code_block_label(language: &str, title: Option<&str>) -> String {
     }
 }
 
-/// Message shown when opening a file card failed.
-pub fn open_error(name: &str, err: FileError) -> String {
-    let reason = match err {
+/// Single shared error→reason copy mapping used by file-open and folder-list messages.
+pub fn file_error_reason(err: FileError) -> &'static str {
+    match err {
         FileError::InvalidName => "路径无效",
         FileError::NotFound => "文件不存在或已被移动",
         FileError::Unreadable => "没有读取权限或文件已损坏",
         FileError::PermissionLost => "文件夹授权已失效，请重新选择文件夹",
         FileError::Unwritable => "无法写入文件",
-    };
-    format!("无法读取「{name}」：{reason}。")
+        FileError::TooLarge => "文件过大，无法读取",
+    }
+}
+
+/// Message shown when opening a file card failed.
+pub fn open_error(name: &str, err: FileError) -> String {
+    format!("无法读取「{name}」：{}。", file_error_reason(err))
 }
 
 /// Message shown when a subfolder could not be listed.
 pub fn folder_error(err: FileError) -> String {
-    match err {
-        FileError::InvalidName => format!("{FOLDER_ERROR}：路径无效。"),
-        FileError::NotFound => format!("{FOLDER_ERROR}：文件夹不存在或已被移动。"),
-        FileError::Unreadable => format!("{FOLDER_ERROR}：没有读取权限。"),
-        FileError::PermissionLost => {
-            format!("{FOLDER_ERROR}：文件夹授权已失效，请重新选择文件夹。")
-        }
-        FileError::Unwritable => format!("{FOLDER_ERROR}：无法写入。"),
-    }
+    format!("{FOLDER_ERROR}：{}。", file_error_reason(err))
 }
 
 /// Message shown when the notes root itself could not be listed.
@@ -184,6 +197,14 @@ pub fn library_error(err: FileError) -> &'static str {
         FileError::NotFound => LIB_ERROR_MISSING,
         FileError::Unreadable => LIB_ERROR_UNREADABLE,
         FileError::PermissionLost => REVOKED_BODY,
-        FileError::Unwritable => LIB_ERROR_UNREADABLE,
+        FileError::Unwritable | FileError::TooLarge => LIB_ERROR_UNREADABLE,
+    }
+}
+
+/// Message shown on the folder gate when picking or persisting a folder failed.
+pub fn folder_pick_error(err: crate::root::FolderError) -> &'static str {
+    match err {
+        crate::root::FolderError::PickerFailed => FOLDER_PICK_ERROR,
+        crate::root::FolderError::PermissionDenied => FOLDER_PERMISSION_ERROR,
     }
 }

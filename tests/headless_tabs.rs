@@ -5,130 +5,199 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use amarkdown::{State, app_spec, strings, view};
-use rune::{App, ElementInfo, Env, Runtime};
+use amarkdown::{State, strings};
+use rune::{ElementInfo, Runtime};
 use rune_json::Value as Json;
 
-const WINDOW: (f32, f32) = (390.0, 844.0);
+mod common;
 
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    for _ in 0..40 {
-        rt.frame(1.0 / 60.0);
-    }
-}
+use common::*;
 
 /// Launches the real app on the repository's fixtures directory and opens one fixture card.
 fn open_fixture(name: &str) -> Runtime<State> {
-    let mut rt = App::new(app_spec()).headless_runtime(WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
+    let mut rt = launch_default();
     rt.click_by_role("button", name);
     pump(&mut rt);
     rt
 }
 
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() < 0.05
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
+fn tabs(elements: &[ElementInfo]) -> Vec<&ElementInfo> {
     elements
         .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.text.as_deref() == Some(exact))
-        .unwrap_or_else(|| panic!("no text element equal to {exact:?}"))
-}
-
-fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| {
-            element
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains(needle))
-        })
-        .unwrap_or_else(|| panic!("no text element containing {needle:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| element.text.as_deref() == Some(exact))
-}
-
-fn tabs<'a>(elements: &'a [ElementInfo]) -> Vec<&'a ElementInfo> {
-    elements
-        .iter()
-        .filter(|element| element.role == "tab")
+        .filter(|element| !element.exiting && element.role == "tab")
         .collect()
 }
 
 fn tab<'a>(elements: &'a [ElementInfo], label: &str) -> &'a ElementInfo {
     elements
         .iter()
-        .find(|element| element.role == "tab" && element.label.as_deref() == Some(label))
+        .find(|element| {
+            !element.exiting && element.role == "tab" && element.label.as_deref() == Some(label)
+        })
         .unwrap_or_else(|| panic!("no tab labelled {label:?}"))
-}
-
-fn fixture_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join(name)
-}
-
-fn fixture_text(name: &str) -> String {
-    std::fs::read_to_string(fixture_path(name)).expect("fixture readable")
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-tabs-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, name: &str, content: &str) {
-        std::fs::write(self.path.join(name), content).expect("write note");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
 }
 
 /// Launches the real app on a temp notes root and opens one note.
 fn open_in(root: &Path, name: &str) -> Runtime<State> {
-    let mut rt = Runtime::new(State::new(root), view, WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
+    let mut rt = launch_in(root);
     rt.click_by_role("button", name);
     pump(&mut rt);
     rt
+}
+
+// ---------------------------------------------------------------------------------------------
+// Nested code fences of the same length as the outer fence stay inside the tabs body, and
+// later sections/blocks still parse in source order.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn nested_equal_length_code_fence_inside_tabs_keeps_sections_and_later_blocks() {
+    let root = TempRoot::new("nested-equal");
+    let source = "# 嵌套\n\n```tabs\n## 甲\n前文\n\n```rust\nlet a = 1;\n```\n\n## 乙\n- 乙正文\n```\n\n```fold\n后面的折叠块\n正文\n```\n\n结尾段落。\n";
+    root.file("nested.md", source);
+    let mut rt = open_in(root.path(), "nested.md");
+    assert_eq!(rt.state.source(), source);
+
+    let elements = rt.elements();
+    let labels: Vec<&str> = tabs(&elements)
+        .iter()
+        .filter_map(|pill| pill.label.as_deref())
+        .collect();
+    assert_eq!(
+        labels,
+        ["甲", "乙"],
+        "a normal ```rust fence inside ```tabs must not close the outer block"
+    );
+    assert!(has_text(&elements, "前文"));
+    let nested = text_containing(&elements, "let a = 1;");
+    assert_eq!(
+        nested.text_color,
+        Some(color("#e6f1ea")),
+        "nested code inside the first tab body renders as code"
+    );
+    assert!(
+        by_key(&elements, "fold-toggle-1")
+            .label
+            .as_deref()
+            .is_some_and(|label| label == "后面的折叠块"),
+        "the trailing fold block after the tabs block still parses"
+    );
+    assert!(has_text(&elements, "结尾段落。"));
+
+    rt.click_by_role("tab", "乙");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, "乙正文"));
+    assert!(!has_text(&elements, "前文"));
+    assert_eq!(rt.state.source(), source);
+}
+
+#[test]
+fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
+    // Inserting a new tabs block before existing blocks shifts every custom-block ordinal; old
+    // tab/fold state must not migrate onto the new block at ordinal 0.
+    let root = TempRoot::new("state-insert");
+    let source =
+        "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```\n\n```fold\n折叠摘要\n折叠正文\n```\n";
+    root.file("state.md", source);
+    let mut rt = open_in(root.path(), "state.md");
+    rt.click_by_role("tab", "乙");
+    pump(&mut rt);
+    rt.click_by_role("button", "折叠摘要");
+    pump(&mut rt);
+    assert_eq!(rt.state.active_tab(0), 1);
+    assert!(rt.state.fold_expanded(1));
+
+    rt.click("edit-fab");
+    pump(&mut rt);
+    ensure_editor_focused(&mut rt);
+    for _ in 0..source.chars().count() {
+        press_key(&mut rt, rune::Key::Left);
+    }
+    type_text(&mut rt, "/");
+    pump(&mut rt);
+    rt.click_by_role("button", "内容标签");
+    pump(&mut rt);
+    assert!(
+        rt.state.source().starts_with("\n\n```tabs\n## 标签一"),
+        "new tabs snippet inserted before the old blocks: {:?}",
+        &rt.state.source()[..rt.state.source().len().min(40)]
+    );
+
+    rt.click("preview-fab");
+    pump(&mut rt);
+    assert_eq!(
+        rt.state.active_tab(0),
+        0,
+        "new tabs block defaults to first tab"
+    );
+    assert!(!rt.state.fold_expanded(2), "old fold state was cleared");
+    let elements = rt.elements();
+    assert!(by_key(&elements, "tabs-tab-0-0").item_selected);
+    assert!(!by_key(&elements, "tabs-tab-0-1").item_selected);
+
+    // Removing a trailing fold block changes the shape from tabs+fold to tabs only; the old
+    // selected tab (ordinal 0, index 1) must not linger when the fold disappears.
+    let root = TempRoot::new("state-remove");
+    let source =
+        "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```\n\n```fold\n折叠摘要\n折叠正文\n```\n";
+    root.file("state.md", source);
+    let mut rt = open_in(root.path(), "state.md");
+    rt.click_by_role("tab", "乙");
+    pump(&mut rt);
+    rt.click_by_role("button", "折叠摘要");
+    pump(&mut rt);
+    assert_eq!(rt.state.active_tab(0), 1);
+    rt.click("edit-fab");
+    pump(&mut rt);
+    ensure_editor_focused(&mut rt);
+    let fold_block_len = "\n\n```fold\n折叠摘要\n折叠正文\n```\n".chars().count();
+    for _ in 0..fold_block_len {
+        press_key(&mut rt, rune::Key::Backspace);
+    }
+    rt.click("preview-fab");
+    pump(&mut rt);
+    assert_eq!(
+        rt.state.source(),
+        "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```"
+    );
+    assert_eq!(
+        rt.state.active_tab(0),
+        0,
+        "tabs selection resets after a block is removed"
+    );
+    let elements = rt.elements();
+    assert!(by_key(&elements, "tabs-tab-0-0").item_selected);
+    assert!(!by_key(&elements, "tabs-tab-0-1").item_selected);
+}
+
+#[test]
+fn tabs_info_string_is_strict_case_insensitive_and_rejects_trailing_tokens() {
+    let root = TempRoot::new("strict-info");
+    let source = "# 严格\n\n```TABS   \n## 甲\n- 合法\n```\n\n```tabs 备注=甲\n## 乙\n- 回退\n```\n\n```tabs\nextra\n## 丙\n- 回退\n```\n";
+    root.file("strict.md", source);
+    let rt = open_in(root.path(), "strict.md");
+    assert_eq!(rt.state.source(), source);
+
+    let elements = rt.elements();
+    let labels: Vec<&str> = tabs(&elements)
+        .iter()
+        .filter_map(|pill| pill.label.as_deref())
+        .collect();
+    assert_eq!(
+        labels,
+        ["甲"],
+        "only an exact `tabs` info string (ASCII case-insensitive, whitespace allowed) is a block"
+    );
+    assert!(rt.find_by_role("tab", "乙").is_err());
+    assert!(rt.find_by_role("tab", "丙").is_err());
+    for fallback in ["乙", "丙"] {
+        assert_eq!(
+            text_containing(&elements, fallback).text_color,
+            Some(color("#e6f1ea")),
+            "malformed tabs fence {fallback:?} falls back to a code block"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -717,7 +786,7 @@ fn j_rect(element: &Json) -> [f64; 4] {
     [num(&rect[0]), num(&rect[1]), num(&rect[2]), num(&rect[3])]
 }
 
-fn j_find<'a>(elements: &'a [Json], pred: impl Fn(&Json) -> bool) -> &'a Json {
+fn j_find(elements: &[Json], pred: impl Fn(&Json) -> bool) -> &Json {
     elements
         .iter()
         .find(|element| pred(element))

@@ -1,71 +1,25 @@
 //! Ticket 01 acceptance tests, driven through the project's single test seam: the real Rune app
 //! running headlessly (element tree + state in-process, rendered PNG + tree JSON via the binary).
 
+mod common;
+
+use common::*;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 
-use amarkdown::{State, app_spec, strings};
-use rune::{App, ElementInfo, Env, Runtime};
+use amarkdown::{State, strings};
+use rune::{ElementInfo, Runtime};
 use rune_json::Value as Json;
 
-const WINDOW: (f32, f32) = (390.0, 844.0);
-/// Tall enough that the whole fixture (card bottom ≈ 1356pt) is on one rendered page.
 const FULL_PAGE_ARGS: [&str; 4] = ["--size", "390x1420", "--scale", "1"];
 
 fn launch() -> Runtime<State> {
-    let mut rt = App::new(app_spec()).headless_runtime(WINDOW, Env::new(false, 2.0));
-    rt.frame(0.0);
-    for _ in 0..10 {
-        rt.frame(1.0 / 60.0);
-    }
-    // The app opens on the library; ticket 01's preview scenarios open the fixture from its card.
+    let mut rt = launch_default();
     rt.click_by_role("button", "preview.md");
-    for _ in 0..40 {
-        rt.frame(1.0 / 60.0);
-    }
+    pump(&mut rt);
     rt
-}
-
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() < 0.05
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| {
-            element
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains(needle))
-        })
-        .unwrap_or_else(|| panic!("no text element containing {needle:?}"))
-}
-
-fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.text.as_deref() == Some(exact))
-        .unwrap_or_else(|| panic!("no text element equal to {exact:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| element.text.as_deref() == Some(exact))
 }
 
 fn rect_contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
@@ -387,20 +341,29 @@ fn preview_renders_embedded_image_and_placeholders_for_missing_or_corrupt_images
     let rt = launch();
     let elements = rt.elements();
 
-    // Embedded data-URL PNG decodes and is laid out at its own 280x160pt size.
+    // Embedded data-URL PNG decodes and fills the content width of the paper card, framed
+    // with a 20pt radius and 1pt Study hairline border (photos are never natural-size tiny).
+    let card = by_key(&elements, "preview-card");
     let picture = elements
         .iter()
         .find(|element| element.role == "image" && element.label.as_deref() == Some("营地示意"))
         .expect("embedded picture element");
     assert!(
-        near(picture.rect[2], 280.0),
-        "picture width {}",
-        picture.rect[2]
+        picture.rect[2] > 300.0 && picture.rect[2] <= card.rect[2] - 30.0,
+        "picture spans the card content width: {:?} in card {:?}",
+        picture.rect,
+        card.rect
     );
     assert!(
-        near(picture.rect[3], 160.0),
-        "picture height {}",
-        picture.rect[3]
+        near(picture.rect[2] / picture.rect[3], 280.0 / 160.0),
+        "picture keeps its 280x160 aspect ratio: {:?}",
+        picture.rect
+    );
+    assert_eq!(picture.radius, 20.0, "image full-width 20pt radius");
+    assert_eq!(
+        picture.border_color,
+        Some(color("#dde4dc")),
+        "light image hairline border uses the palette border token"
     );
     // A decoded picture has no placeholder alt-text child; a broken one does.
     assert!(
@@ -428,6 +391,49 @@ fn preview_renders_embedded_image_and_placeholders_for_missing_or_corrupt_images
             "{alt} alt text inside placeholder row"
         );
     }
+}
+
+#[test]
+fn preview_meta_row_shows_category_subinfo_and_autosave_status() {
+    let rt = launch();
+    let elements = rt.elements();
+    let source_len = rt.state.source().len();
+    let meta = by_key(&elements, "preview-meta");
+    let pill = by_key(&elements, "preview-category-pill");
+    assert_eq!(
+        pill.fill,
+        color("#e1eee7"),
+        "category pill uses the accent surface token"
+    );
+    let category = by_key(&elements, "preview-category-text");
+    assert_eq!(
+        category.text.as_deref(),
+        Some(strings::ROOT_GROUP),
+        "fixture at the notes root is classified as 根目录"
+    );
+    assert_eq!(category.text_color, Some(color("#0e6b4f")));
+    let sub = by_key(&elements, "preview-meta-info");
+    assert_eq!(
+        sub.text.as_deref(),
+        Some(format!("preview.md · {}", strings::size_label(source_len as u64)).as_str()),
+        "sub-info shows the real path/name and document size"
+    );
+    assert_eq!(sub.text_color, Some(color("#69766f")));
+
+    let status = by_key(&elements, "save-status");
+    assert_eq!(status.label.as_deref(), Some(strings::SAVED));
+    assert!(
+        pill.rect[0] >= meta.rect[0] - 1.0 && sub.rect[0] > pill.rect[0] + pill.rect[2] - 1.0,
+        "pill then sub-info laid out left to right"
+    );
+    let status_right = status.rect[0] + status.rect[2];
+    let meta_right = meta.rect[0] + meta.rect[2];
+    assert!(
+        (meta_right - status_right).abs() < 2.0,
+        "autosave status is right-aligned in the meta row: status={:?} meta={:?}",
+        status.rect,
+        meta.rect
+    );
 }
 
 #[test]
@@ -658,23 +664,6 @@ fn png_dimensions(path: &Path) -> (u32, u32) {
     (width, height)
 }
 
-fn png_rgba(path: &Path) -> (u32, u32, Vec<u8>) {
-    let bytes = std::fs::read(path).expect("PNG file readable");
-    let cache = rune::ImageCache::new(Arc::new(|| {}));
-    let image = cache.load(bytes);
-    let [width, height] = match image.wait() {
-        Ok(size) => size,
-        Err(_) => panic!("Rune's image decoder rejected the snapshot PNG"),
-    };
-    let (decoded_w, decoded_h, rgba) = image
-        .pixels()
-        .to_rgba()
-        .expect("decoded PNG pixels readable as RGBA");
-    assert_eq!((decoded_w, decoded_h), (width, height));
-    assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4);
-    (width, height, rgba)
-}
-
 fn rgb(hex_color: &str) -> [u8; 3] {
     let h = hex_color.trim_start_matches('#');
     [
@@ -718,12 +707,6 @@ fn j_style(element: &Json, field: &str) -> Option<f64> {
         .get("textStyle")
         .and_then(|style| style.get(field))
         .and_then(json_num)
-}
-
-fn tree_elements(tree: &Json) -> &[Json] {
-    tree.get("elements")
-        .and_then(Json::as_array)
-        .expect("tree.json elements array")
 }
 
 fn tree_rect(element: &Json) -> [f64; 4] {

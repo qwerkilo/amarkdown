@@ -4,31 +4,14 @@
 //! app (Rune's built-in link menu may hand a URL to the OS browser only on an explicit user
 //! action; the app itself never fetches it).
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use common::files_with_ext;
+
+use std::path::PathBuf;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn files_with_ext(dir: &Path, ext: &str) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&current)
-            .unwrap_or_else(|err| panic!("read dir {}: {err}", current.display()))
-            .map(|entry| entry.expect("dir entry").path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().and_then(|e| e.to_str()) == Some(ext) {
-                out.push(path);
-            }
-        }
-    }
-    out.sort();
-    out
 }
 
 const NETWORK_OR_TELEMETRY_DENY: &[&str] = &[

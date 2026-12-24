@@ -40,6 +40,8 @@ pub enum FileError {
     PermissionLost,
     /// Writing is not permitted (read-only, lost permission, or I/O failure).
     Unwritable,
+    /// The document exceeds the provider's read size cap.
+    TooLarge,
 }
 
 /// Platform-agnostic seam the library and document screens read through. The Android SAF bridge
@@ -162,12 +164,6 @@ impl LocalDir {
         std::fs::read(path).map_err(map_io)
     }
 
-    /// Reads a document as UTF-8 text.
-    pub fn read_text(&self, name: &str) -> Result<String, FileError> {
-        let bytes = self.read(name)?;
-        String::from_utf8(bytes).map_err(|_| FileError::Unreadable)
-    }
-
     /// Replaces a document's bytes atomically: write a temp file in the same directory, sync it,
     /// then rename over the target. A failure at any step removes the temp file and leaves the
     /// existing document untouched (never truncated or half-written).
@@ -175,6 +171,13 @@ impl LocalDir {
         let path = self.resolve(name)?;
         if !self.is_writable() {
             return Err(FileError::Unwritable);
+        }
+        // v1 only replaces existing documents (no create/rename/delete); never recreate a file
+        // that was deleted or moved after it was opened.
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(FileError::Unreadable),
+            Err(err) => return Err(map_io(err)),
         }
         let parent = path.parent().ok_or(FileError::InvalidName)?;
         static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
@@ -220,9 +223,5 @@ impl FileProvider for LocalDir {
 
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
         LocalDir::write(self, name, bytes)
-    }
-
-    fn read_text(&self, name: &str) -> Result<String, FileError> {
-        LocalDir::read_text(self, name)
     }
 }

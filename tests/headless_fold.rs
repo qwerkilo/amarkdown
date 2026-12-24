@@ -1,122 +1,33 @@
 //! Ticket 06 acceptance tests, driven through the project's single test seam: the real Rune app
 //! running headlessly (element tree, state, accessibility tree, PNG + tree JSON via the binary).
 
+mod common;
+
+use common::*;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use amarkdown::{State, app_spec, strings, view};
-use rune::{App, ElementInfo, Env, Runtime};
+use amarkdown::{State, strings};
+use rune::{ElementInfo, Runtime};
 use rune_json::Value as Json;
-
-const WINDOW: (f32, f32) = (390.0, 844.0);
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    for _ in 0..40 {
-        rt.frame(1.0 / 60.0);
-    }
-}
 
 /// Launches the real app on the repository's fixtures directory and opens one fixture card.
 fn open_fixture(name: &str) -> Runtime<State> {
-    let mut rt = App::new(app_spec()).headless_runtime(WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
+    let mut rt = launch_default();
     rt.click_by_role("button", name);
     pump(&mut rt);
     rt
 }
 
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.text.as_deref() == Some(exact))
-        .unwrap_or_else(|| panic!("no text element equal to {exact:?}"))
-}
-
-fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| {
-            element
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains(needle))
-        })
-        .unwrap_or_else(|| panic!("no text element containing {needle:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| element.text.as_deref() == Some(exact))
-}
-
 fn text_containing_any(elements: &[ElementInfo], needle: &str) -> bool {
-    elements.iter().any(|element| {
-        element
-            .text
-            .as_deref()
-            .is_some_and(|text| text.contains(needle))
-    })
-}
-
-fn fixture_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join(name)
-}
-
-fn fixture_text(name: &str) -> String {
-    std::fs::read_to_string(fixture_path(name)).expect("fixture readable")
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-fold-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, name: &str, content: &str) {
-        std::fs::write(self.path.join(name), content).expect("write note");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
+    has_text_containing(elements, needle)
 }
 
 /// Launches the real app on a temp notes root and opens one note.
 fn open_in(root: &Path, name: &str) -> Runtime<State> {
-    let mut rt = Runtime::new(State::new(root), view, WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
+    let mut rt = launch_in(root);
     rt.click_by_role("button", name);
     pump(&mut rt);
     rt
@@ -427,9 +338,9 @@ fn malformed_empty_and_unclosed_fold_fences_fall_back_to_code_blocks() {
 }
 
 #[test]
-fn fold_info_string_is_ascii_case_insensitive_and_accepts_trailing_info() {
+fn fold_info_string_is_strict_case_insensitive_and_rejects_trailing_tokens() {
     let root = TempRoot::new("info");
-    let source = "# 大小写\n\n```FOLD 备注=甲\n  首行摘要  \n第二行正文。\n```\n\n~~~Fold\n波浪围栏摘要。\n波浪围栏正文。\n~~~\n";
+    let source = "# 大小写\n\n```FOLD   \n  首行摘要  \n第二行正文。\n```\n\n~~~Fold\n波浪围栏摘要。\n波浪围栏正文。\n~~~\n\n```FOLD 备注=甲\n伪折叠\n```\n\n```fold extra\n伪折叠二\n```\n";
     root.file("fold-info.md", source);
     let mut rt = open_in(root.path(), "fold-info.md");
     assert_eq!(rt.state.source(), source);
@@ -445,7 +356,11 @@ fn fold_info_string_is_ascii_case_insensitive_and_accepts_trailing_info() {
                     .is_some_and(|k| k.starts_with("fold-toggle-"))
         })
         .collect();
-    assert_eq!(toggles.len(), 2, "FOLD and Fold both parse as fold blocks");
+    assert_eq!(
+        toggles.len(),
+        2,
+        "exact FOLD/Fold info strings parse; trailing tokens fall back"
+    );
     // Leading/trailing spaces on the first body line are trimmed for the summary.
     assert_eq!(
         by_key(&elements, "fold-summary-0").text.as_deref(),
@@ -455,11 +370,60 @@ fn fold_info_string_is_ascii_case_insensitive_and_accepts_trailing_info() {
         by_key(&elements, "fold-summary-1").text.as_deref(),
         Some("波浪围栏摘要。")
     );
+    for fallback in ["伪折叠", "伪折叠二"] {
+        assert_eq!(
+            text_containing(&elements, fallback).text_color,
+            Some(color("#e6f1ea")),
+            "malformed fold fence {fallback:?} falls back to a code block"
+        );
+    }
+    let code_panels = elements
+        .iter()
+        .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+        .count();
+    assert_eq!(code_panels, 2, "two malformed folds become code panels");
 
     rt.click_by_role("button", "首行摘要");
     pump(&mut rt);
     let elements = rt.elements();
     assert!(text_containing_any(&elements, "第二行正文。"));
+    assert_eq!(rt.state.source(), source);
+}
+
+#[test]
+fn nested_equal_length_code_fence_inside_fold_keeps_fold_and_later_blocks() {
+    let root = TempRoot::new("nested-equal");
+    let source = "# 折叠嵌套\n\n```fold\n折叠摘要\n```rust\nfn inside() {}\n```\n```\n\n```tabs\n## 后标签\n- 后内容\n```\n\n结尾段落。\n";
+    root.file("fold-nested.md", source);
+    let mut rt = open_in(root.path(), "fold-nested.md");
+    assert_eq!(rt.state.source(), source);
+
+    let elements = rt.elements();
+    assert_eq!(
+        by_key(&elements, "fold-toggle-0").label.as_deref(),
+        Some("折叠摘要")
+    );
+    let labels: Vec<&str> = elements
+        .iter()
+        .filter(|element| element.role == "tab")
+        .filter_map(|element| element.label.as_deref())
+        .collect();
+    assert_eq!(
+        labels,
+        ["后标签"],
+        "the tabs block after the fold still parses as a block"
+    );
+    assert!(has_text(&elements, "结尾段落。"));
+
+    rt.click_by_role("button", "折叠摘要");
+    pump(&mut rt);
+    let elements = rt.elements();
+    let code = text_containing(&elements, "fn inside() {}");
+    assert_eq!(
+        code.text_color,
+        Some(color("#e6f1ea")),
+        "nested equal-length code fence inside fold renders as code when expanded"
+    );
     assert_eq!(rt.state.source(), source);
 }
 

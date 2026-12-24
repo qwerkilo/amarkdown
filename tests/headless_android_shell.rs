@@ -4,97 +4,24 @@
 //! a scripted root backend backed by a real temp directory, so listing and preview read real
 //! files through the same `RootBackend` seam Android's SAF provider implements.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
+use common::*;
+
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use amarkdown::app;
+use amarkdown::State;
 use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
-use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+use amarkdown::root::{FolderError, FolderState, NotesRoot, RootBackend};
 use amarkdown::strings;
-use amarkdown::{State, view};
-use rune::{ElementInfo, Env, Runtime};
-
-const WINDOW: (f32, f32) = (390.0, 844.0);
-
-// ---------------------------------------------------------------------------------------------
-// Helpers: headless launch, temp files, scripted folder authorization backend.
-// ---------------------------------------------------------------------------------------------
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    for _ in 0..40 {
-        rt.frame(1.0 / 60.0);
-    }
-}
-
-fn launch(root: NotesRoot) -> Runtime<State> {
-    let mut rt = Runtime::new(State::with_root(root), view, WINDOW, Env::new(false, 2.0));
-    rt.poll = Some(app::poll);
-    pump(&mut rt);
-    rt
-}
-
-fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.text.as_deref() == Some(exact))
-        .unwrap_or_else(|| panic!("no text element equal to {exact:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| element.text.as_deref() == Some(exact))
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-shell-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, rel: &str, content: &str) {
-        let path = self.path.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent dir");
-        }
-        std::fs::write(path, content).expect("write fixture file");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
 
 struct FakeControlState {
     access: FolderState,
     picks: usize,
     grant_on_pick: bool,
+    pick_launches: bool,
+    pending_error: Option<FolderError>,
 }
 
 /// Shared handle a test uses to inspect picker requests and change authorization mid-session.
@@ -107,11 +34,21 @@ impl FakeControl {
             access,
             picks: 0,
             grant_on_pick,
+            pick_launches: true,
+            pending_error: None,
         })))
     }
 
     fn set(&self, access: FolderState) {
         self.0.lock().unwrap().access = access;
+    }
+
+    fn set_pick_launches(&self, launches: bool) {
+        self.0.lock().unwrap().pick_launches = launches;
+    }
+
+    fn set_pending_error(&self, error: Option<FolderError>) {
+        self.0.lock().unwrap().pending_error = error;
     }
 
     fn picks(&self) -> usize {
@@ -177,15 +114,25 @@ impl RootBackend for FakeSaf {
     fn pick_folder(&self) -> bool {
         let mut state = self.control.0.lock().unwrap();
         state.picks += 1;
+        if !state.pick_launches {
+            return false;
+        }
         if state.grant_on_pick {
             state.access = FolderState::Ready;
         }
         true
     }
 
-    fn watches_access(&self) -> bool {
-        true
+    fn take_folder_error(&self) -> Option<FolderError> {
+        self.control.0.lock().unwrap().pending_error.take()
     }
+}
+
+fn launch_saf(root: &Path, control: &FakeControl) -> rune::Runtime<State> {
+    launch_state(
+        State::with_root(NotesRoot::new(FakeSaf::new(root, control))),
+        false,
+    )
 }
 
 fn notes_fixture() -> TempRoot {
@@ -203,7 +150,7 @@ fn notes_fixture() -> TempRoot {
 fn first_run_onboards_and_opens_picker_then_lists_and_reads_real_files() {
     let files = notes_fixture();
     let control = FakeControl::new(FolderState::Unselected, true);
-    let mut rt = launch(NotesRoot::new(FakeSaf::new(files.path(), &control)));
+    let mut rt = launch_saf(files.path(), &control);
 
     let elements = rt.elements();
     assert!(has_text(&elements, strings::ONBOARD_TITLE));
@@ -247,7 +194,7 @@ fn first_run_onboards_and_opens_picker_then_lists_and_reads_real_files() {
 fn persisted_folder_launches_straight_into_library_without_onboarding() {
     let files = notes_fixture();
     let control = FakeControl::new(FolderState::Ready, false);
-    let mut rt = launch(NotesRoot::new(FakeSaf::new(files.path(), &control)));
+    let mut rt = launch_saf(files.path(), &control);
 
     let elements = rt.elements();
     assert!(!has_text(&elements, strings::ONBOARD_TITLE));
@@ -266,7 +213,7 @@ fn persisted_folder_launches_straight_into_library_without_onboarding() {
 fn revoked_folder_shows_clear_prompt_and_reselect_returns_to_library() {
     let files = notes_fixture();
     let control = FakeControl::new(FolderState::Revoked, true);
-    let mut rt = launch(NotesRoot::new(FakeSaf::new(files.path(), &control)));
+    let mut rt = launch_saf(files.path(), &control);
 
     let elements = rt.elements();
     let gate = by_key(&elements, "folder-revoked");
@@ -302,13 +249,17 @@ fn revoked_folder_shows_clear_prompt_and_reselect_returns_to_library() {
 fn revocation_while_browsing_switches_to_prompt_and_reselect_recovers() {
     let files = notes_fixture();
     let control = FakeControl::new(FolderState::Ready, true);
-    let mut rt = launch(NotesRoot::new(FakeSaf::new(files.path(), &control)));
+    let mut rt = launch_saf(files.path(), &control);
 
     rt.click_by_role("button", "欢迎.md");
     pump(&mut rt);
     assert_eq!(text_exact(&rt.elements(), "欢迎").role, "heading");
 
     control.set(FolderState::Revoked);
+    // Authorization is re-checked on lifecycle transitions, not by a timer poll.
+    rt.window_focus(false);
+    rt.frame(0.0);
+    rt.window_focus(true);
     pump(&mut rt);
     let elements = rt.elements();
     assert_eq!(by_key(&elements, "folder-revoked").role, "alert");
@@ -320,4 +271,53 @@ fn revocation_while_browsing_switches_to_prompt_and_reselect_recovers() {
     let elements = rt.elements();
     assert!(has_text(&elements, strings::LIB_TITLE));
     assert!(has_text(&elements, "欢迎.md"));
+}
+
+#[test]
+fn folder_picker_launch_and_permission_failures_surface_gate_errors() {
+    let files = notes_fixture();
+
+    // Launch failure: the gate stays usable and shows a non-blocking error; retrying recovers.
+    let control = FakeControl::new(FolderState::Unselected, true);
+    control.set_pick_launches(false);
+    let mut rt = launch_saf(files.path(), &control);
+    rt.click("pick-folder");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::ONBOARD_TITLE));
+    let error = by_key(&elements, "folder-gate-error");
+    assert_eq!(error.role, "alert");
+    assert_eq!(error.label.as_deref(), Some(strings::FOLDER_PICK_ERROR));
+    assert!(has_text(&elements, strings::FOLDER_PICK_ERROR));
+    assert!(!has_text(&elements, "欢迎.md"));
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains(strings::FOLDER_PICK_ERROR)
+    );
+
+    control.set_pick_launches(true);
+    rt.click("pick-folder");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::LIB_TITLE));
+    assert!(has_text(&elements, "欢迎.md"));
+    assert!(rt.find("folder-gate-error").is_none());
+
+    // Persisted-permission rejection reported by the platform bridge surfaces on the next sync.
+    let denied = FakeControl::new(FolderState::Unselected, true);
+    denied.set_pending_error(Some(FolderError::PermissionDenied));
+    let mut rt = launch_saf(files.path(), &denied);
+    rt.window_focus(false);
+    rt.frame(0.0);
+    rt.window_focus(true);
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::ONBOARD_TITLE));
+    let error = by_key(&elements, "folder-gate-error");
+    assert_eq!(error.role, "alert");
+    assert_eq!(
+        error.label.as_deref(),
+        Some(strings::FOLDER_PERMISSION_ERROR)
+    );
 }

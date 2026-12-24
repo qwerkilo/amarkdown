@@ -211,11 +211,20 @@ pub fn file_name(rel_path: &str) -> &str {
     rel_path.rsplit('/').next().unwrap_or(rel_path)
 }
 
+/// Library folder/group display name for a document path: the containing subfolder, or the
+/// root group label (`根目录`) for files directly in the notes root.
+pub fn folder_group(rel_path: &str) -> String {
+    match rel_path.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.to_owned(),
+        _ => strings::ROOT_GROUP.to_owned(),
+    }
+}
+
 /// `YYYY-MM-DD` (UTC) for seconds since the Unix epoch.
 pub fn format_date(seconds: u64) -> String {
     let days = (seconds / 86_400) as i64;
     let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let era = z / 146_097;
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
     let mut year = yoe + era * 400;
@@ -232,6 +241,123 @@ pub fn format_date(seconds: u64) -> String {
 // ---------------------------------------------------------------------------------------------
 // View
 // ---------------------------------------------------------------------------------------------
+
+/// Path pill shared by the library and folder-gate headers.
+fn library_path_pill(p: StudyPalette) -> El {
+    row()
+        .key("library-path-pill")
+        .radius(999.0)
+        .fill(p.accent_surface)
+        .px(10.0)
+        .py(4.0)
+        .child(
+            text(strings::LIB_PATH)
+                .font(TextStyle::new(11.5, 600.0).lh(16.0))
+                .color(p.accent),
+        )
+}
+
+/// Header shared by the library and folder-gate surfaces: big title plus a path-pill row. The
+/// library variant adds the 「更多」 round button and autosave status next to the path pill.
+fn library_header(s: &State, p: StudyPalette, show_more: bool, show_status: bool) -> El {
+    let mut title_row = row().w_full().items_center().justify_between().child(
+        text(strings::LIB_TITLE)
+            .key("library-title")
+            .role("heading")
+            .level(1)
+            .font(TextStyle::new(26.0, 800.0).lh(32.0))
+            .color(p.ink),
+    );
+    if show_more {
+        title_row = title_row.child(app_view::round_button(
+            p,
+            "library-more",
+            strings::MORE,
+            &app_view::ICON_MORE,
+            18.0,
+        ));
+    }
+    let mut path_row = row()
+        .key("library-path-row")
+        .w_full()
+        .items_center()
+        .gap(10.0)
+        .child(library_path_pill(p));
+    if show_status {
+        // Push the autosave status to the right edge, aligned with the path pill.
+        path_row = path_row
+            .justify_between()
+            .child(app_view::save_status(s, p));
+    }
+    col()
+        .key("library-header")
+        .role("navigation")
+        .label(strings::LIB_NAV)
+        .w_full()
+        .px(18.0)
+        .pt(18.0)
+        .pb(8.0)
+        .gap(8.0)
+        .child(title_row)
+        .child(path_row)
+}
+
+/// Shared state panel: tinted icon square + title + body over an optional heading role, with
+/// extras (error banner, action button) appended below.
+#[allow(clippy::too_many_arguments)]
+fn state_panel(
+    p: StudyPalette,
+    key: &'static str,
+    role: &'static str,
+    label: &'static str,
+    glyph: &'static Icon,
+    title: &'static str,
+    title_is_heading: bool,
+    body: &'static str,
+    pt: f32,
+    extras: Vec<El>,
+) -> El {
+    let title_el = if title_is_heading {
+        text(title)
+            .role("heading")
+            .level(2)
+            .font(TextStyle::new(17.0, 700.0).lh(24.0))
+            .color(p.ink)
+    } else {
+        text(title)
+            .font(TextStyle::new(17.0, 700.0).lh(24.0))
+            .color(p.ink)
+    };
+    let mut panel = col()
+        .key(key)
+        .role(role)
+        .label(label)
+        .w_full()
+        .items_center()
+        .px(16.0)
+        .pt(pt)
+        .gap(12.0)
+        .child(
+            row()
+                .size(52.0, 52.0)
+                .center()
+                .radius(16.0)
+                .fill(p.accent_surface)
+                .child(icon(glyph, 24.0).color(p.accent)),
+        )
+        .child(title_el)
+        .child(
+            text(body)
+                .font(TextStyle::new(13.5, 400.0).lh(21.0))
+                .color(p.muted)
+                .wrap()
+                .align(rune::Align::Center),
+        );
+    for extra in extras {
+        panel = panel.child(extra);
+    }
+    panel
+}
 
 /// The library screen: 书房 header (title, path pill, more) over the virtualized grouped cards.
 /// First-run onboarding and revoked-folder prompt shown when the notes folder is not authorized.
@@ -261,38 +387,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
         )
     };
 
-    let header = col()
-        .key("library-header")
-        .role("navigation")
-        .label(strings::LIB_NAV)
-        .w_full()
-        .px(18.0)
-        .pt(18.0)
-        .pb(8.0)
-        .gap(8.0)
-        .child(
-            text(strings::LIB_TITLE)
-                .key("library-title")
-                .role("heading")
-                .level(1)
-                .font(TextStyle::new(26.0, 800.0).lh(32.0))
-                .color(p.ink),
-        )
-        .child(
-            row().w_full().items_center().child(
-                row()
-                    .key("library-path-pill")
-                    .radius(999.0)
-                    .fill(p.accent_surface)
-                    .px(10.0)
-                    .py(4.0)
-                    .child(
-                        text(strings::LIB_PATH)
-                            .font(TextStyle::new(11.5, 600.0).lh(16.0))
-                            .color(p.accent),
-                    ),
-            ),
-        );
+    let header = library_header(s, p, false, false);
 
     let action_button = row()
         .key("pick-folder")
@@ -313,38 +408,30 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
             s.pick_folder();
         });
 
-    let panel = col()
-        .key(key)
-        .role(role)
-        .label(title)
-        .w_full()
-        .items_center()
-        .px(16.0)
-        .pt(52.0)
-        .gap(12.0)
-        .child(
+    let mut extras = Vec::new();
+    if let Some(error) = s.folder_error {
+        let message = strings::folder_pick_error(error);
+        extras.push(
             row()
-                .size(52.0, 52.0)
-                .center()
-                .radius(16.0)
+                .key("folder-gate-error")
+                .role("alert")
+                .label(message)
+                .w_full()
+                .px(12.0)
+                .py(9.0)
+                .radius(12.0)
                 .fill(p.accent_surface)
-                .child(icon(glyph, 24.0).color(p.accent)),
-        )
-        .child(
-            text(title)
-                .role("heading")
-                .level(2)
-                .font(TextStyle::new(17.0, 700.0).lh(24.0))
-                .color(p.ink),
-        )
-        .child(
-            text(body)
-                .font(TextStyle::new(13.5, 400.0).lh(21.0))
-                .color(p.muted)
-                .wrap()
-                .align(rune::Align::Center),
-        )
-        .child(action_button);
+                .border(1.0, p.accent)
+                .child(
+                    text(message)
+                        .font(TextStyle::new(12.0, 600.0).lh(17.0))
+                        .color(p.ink)
+                        .wrap(),
+                ),
+        );
+    }
+    extras.push(action_button);
+    let panel = state_panel(p, key, role, title, glyph, title, true, body, 52.0, extras);
 
     let scroller = col()
         .key("folder-gate-scroll")
@@ -378,51 +465,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = StudyPalette::for_theme(dark);
     let [top, right, bottom, left] = cx.safe_area();
 
-    let header = col()
-        .key("library-header")
-        .role("navigation")
-        .label(strings::LIB_NAV)
-        .w_full()
-        .px(18.0)
-        .pt(18.0)
-        .pb(8.0)
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(
-                    text(strings::LIB_TITLE)
-                        .key("library-title")
-                        .role("heading")
-                        .level(1)
-                        .font(TextStyle::new(26.0, 800.0).lh(32.0))
-                        .color(p.ink),
-                )
-                .child(app_view::round_button(
-                    p,
-                    "library-more",
-                    strings::MORE,
-                    &app_view::ICON_MORE,
-                    18.0,
-                )),
-        )
-        .child(
-            row().w_full().items_center().child(
-                row()
-                    .key("library-path-pill")
-                    .radius(999.0)
-                    .fill(p.accent_surface)
-                    .px(10.0)
-                    .py(4.0)
-                    .child(
-                        text(strings::LIB_PATH)
-                            .font(TextStyle::new(11.5, 600.0).lh(16.0))
-                            .color(p.accent),
-                    ),
-            ),
-        );
+    let header = library_header(s, p, true, true);
 
     let mut scroller = col()
         .key("library-scroll")
@@ -535,7 +578,11 @@ fn file_row(s: &State, folder_index: usize, file_index: usize, p: StudyPalette) 
         .as_ref()
         .is_some_and(|doc| doc.rel_path == note.rel_path);
     let date = note.modified.map(format_date);
-    let meta = strings::file_meta(note.size, date.as_deref());
+    let meta = if current {
+        strings::current_file_meta(note.size, date.as_deref(), s.autosave.status.label())
+    } else {
+        strings::file_meta(note.size, date.as_deref())
+    };
     let rel_path = note.rel_path.clone();
 
     let mut card = row()
@@ -627,86 +674,50 @@ fn folder_empty_row(folder: &Folder, p: StudyPalette) -> El {
 }
 
 fn empty_state(p: StudyPalette) -> El {
-    col()
-        .key("library-empty")
-        .role("status")
-        .label(strings::LIB_EMPTY_TITLE)
-        .w_full()
-        .items_center()
-        .pt(56.0)
-        .px(16.0)
-        .gap(12.0)
-        .child(
-            row()
-                .size(52.0, 52.0)
-                .center()
-                .radius(16.0)
-                .fill(p.accent_surface)
-                .child(icon(&ICON_FOLDER, 24.0).color(p.accent)),
-        )
-        .child(
-            text(strings::LIB_EMPTY_TITLE)
-                .font(TextStyle::new(17.0, 700.0).lh(24.0))
-                .color(p.ink),
-        )
-        .child(
-            text(strings::LIB_EMPTY_BODY)
-                .font(TextStyle::new(13.5, 400.0).lh(21.0))
-                .color(p.muted)
-                .wrap()
-                .align(rune::Align::Center),
-        )
+    state_panel(
+        p,
+        "library-empty",
+        "status",
+        strings::LIB_EMPTY_TITLE,
+        &ICON_FOLDER,
+        strings::LIB_EMPTY_TITLE,
+        false,
+        strings::LIB_EMPTY_BODY,
+        56.0,
+        Vec::new(),
+    )
 }
 
 fn error_state(p: StudyPalette, error: FileError) -> El {
     let message = strings::library_error(error);
-    col()
-        .key("library-error-state")
-        .role("alert")
-        .label(strings::LIB_ERROR_TITLE)
-        .w_full()
-        .items_center()
-        .pt(48.0)
-        .px(16.0)
-        .gap(12.0)
+    let retry = row()
+        .key("library-retry")
+        .role("button")
+        .label(strings::RETRY)
+        .focusable(true)
+        .press_on_return()
+        .radius(999.0)
+        .fill(p.accent)
+        .px(18.0)
+        .py(9.0)
         .child(
-            row()
-                .size(52.0, 52.0)
-                .center()
-                .radius(16.0)
-                .fill(p.accent_surface)
-                .child(icon(&ICON_WARNING, 24.0).color(p.accent)),
+            text(strings::RETRY)
+                .font(TextStyle::new(13.0, 700.0).lh(18.0))
+                .color(p.on_accent),
         )
-        .child(
-            text(strings::LIB_ERROR_TITLE)
-                .font(TextStyle::new(17.0, 700.0).lh(24.0))
-                .color(p.ink),
-        )
-        .child(
-            text(message)
-                .font(TextStyle::new(13.5, 400.0).lh(21.0))
-                .color(p.muted)
-                .wrap()
-                .align(rune::Align::Center),
-        )
-        .child(
-            row()
-                .key("library-retry")
-                .role("button")
-                .label(strings::RETRY)
-                .focusable(true)
-                .press_on_return()
-                .radius(999.0)
-                .fill(p.accent)
-                .px(18.0)
-                .py(9.0)
-                .child(
-                    text(strings::RETRY)
-                        .font(TextStyle::new(13.0, 700.0).lh(18.0))
-                        .color(p.on_accent),
-                )
-                .on_press(|s: &mut State| s.reload_library()),
-        )
+        .on_press(|s: &mut State| s.reload_library());
+    state_panel(
+        p,
+        "library-error-state",
+        "alert",
+        strings::LIB_ERROR_TITLE,
+        &ICON_WARNING,
+        strings::LIB_ERROR_TITLE,
+        false,
+        message,
+        48.0,
+        vec![retry],
+    )
 }
 
 fn error_banner(s: &State, p: StudyPalette) -> El {

@@ -1,27 +1,40 @@
 package dev.amarkdown
 
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.UUID
 
 /**
  * Thin SAF bridge called from Rust over JNI (`dev/amarkdown/SafBridge` static methods).
  *
  * Holds the persisted tree URI and its persistable read/write permission in SharedPreferences,
  * lists directories through DocumentsContract and reads/writes file bytes through ContentResolver.
- * Errors are returned as short error codes; the Rust `SafProvider` maps them to displayable
- * errors. All calls happen on the UI thread inside Rune's Android host.
+ * Errors are returned as short wire codes (`Wire`); the Rust `SafProvider` maps them to
+ * displayable errors. All calls happen on the UI thread inside Rune's Android host.
+ *
+ * Writes are a best-effort non-truncating replacement: create a sibling temp document, write +
+ * flush + fd.sync, rename the target to a hidden backup, rename the temp document to the target
+ * name, then delete the backup (restoring the backup if the swap fails). Providers lacking
+ * create/rename/delete support fail safely without ever opening the target with "wt".
  */
 object SafBridge {
     const val REQUEST_PICK_TREE = 0x5240
 
     private const val PREFS = "amarkdown"
     private const val KEY_TREE_URI = "tree_uri"
+
+    /** Read cap for `readFile`: 32 MiB, mirrored by Rust `MAX_ANDROID_INPUT_BYTES`. */
+    private const val MAX_READ_BYTES = 32 * 1024 * 1024
 
     private val READ_WRITE_FLAGS =
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -33,7 +46,18 @@ object SafBridge {
     private var appContext: Context? = null
 
     @Volatile
-    private var lastErrorCode: String = "unreadable"
+    private var lastErrorCode: String = Wire.ERROR_UNREADABLE
+
+    @Volatile
+    private var pickErrorCode: String = Wire.PICK_ERROR_NONE
+
+    /** Last reachability probe result, invalidated on foreground resume, pick and errors. */
+    private var reachability: Reachability? = null
+
+    /** Cached doc-id resolutions populated by listings and child queries (UI thread only). */
+    private val childCache = HashMap<String, Resolved>()
+
+    private data class Reachability(val treeUri: String, val reachable: Boolean)
 
     fun bind(activity: Activity) {
         activityRef = activity
@@ -46,33 +70,55 @@ object SafBridge {
         }
     }
 
+    /**
+     * Called from the Activity when the app returns to the foreground: invalidates the cached
+     * reachability probe so the next lifecycle folder sync re-checks the tree against the system.
+     */
+    fun onAppForeground() {
+        reachability = null
+    }
+
     /** "none" when no folder was chosen, "ready" when authorized and reachable, else "revoked". */
     @JvmStatic
     fun rootStatus(): String {
-        val context = appContext ?: return "none"
+        val context = appContext ?: return Wire.SAF_STATUS_NONE
         val uriString = prefs(context).getString(KEY_TREE_URI, null)
-        if (uriString.isNullOrEmpty()) return "none"
+        if (uriString.isNullOrEmpty()) return Wire.SAF_STATUS_NONE
         val uri = try {
             Uri.parse(uriString)
         } catch (_: Exception) {
-            return "revoked"
+            return Wire.SAF_STATUS_REVOKED
         }
-        return if (authorized(context, uri) && rootReachable(context, uri)) "ready" else "revoked"
+        if (!authorized(context, uri)) {
+            reachability = null
+            return Wire.SAF_STATUS_REVOKED
+        }
+        val cached = reachability
+        val reachable = if (cached != null && cached.treeUri == uriString) {
+            cached.reachable
+        } else {
+            val probe = rootReachable(context, uri)
+            reachability = Reachability(uriString, probe)
+            probe
+        }
+        return if (reachable) Wire.SAF_STATUS_READY else Wire.SAF_STATUS_REVOKED
     }
 
     /** Launches ACTION_OPEN_DOCUMENT_TREE. Returns "ok" when started, else an error code. */
     @Suppress("DEPRECATION")
     @JvmStatic
     fun pickFolder(): String {
-        val activity = activityRef ?: return "unavailable"
+        pickErrorCode = Wire.PICK_ERROR_NONE
+        val activity = activityRef ?: return Wire.PICK_UNAVAILABLE
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(READ_WRITE_FLAGS or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         return try {
             activity.startActivityForResult(intent, REQUEST_PICK_TREE)
-            "ok"
+            Wire.PICK_OK
         } catch (_: Exception) {
-            "failed"
+            pickErrorCode = Wire.PICK_ERROR_FAILED
+            Wire.PICK_FAILED
         }
     }
 
@@ -80,95 +126,81 @@ object SafBridge {
     @Suppress("DEPRECATION")
     fun onTreePicked(activity: Activity, resultCode: Int, data: Intent?) {
         if (resultCode != Activity.RESULT_OK) return
-        val uri = data?.data ?: return
-        if (!DocumentsContract.isTreeUri(uri)) return
+        val uri = data?.data
+        if (uri == null || !DocumentsContract.isTreeUri(uri)) {
+            pickErrorCode = Wire.PICK_ERROR_FAILED
+            return
+        }
         try {
             activity.contentResolver.takePersistableUriPermission(uri, READ_WRITE_FLAGS)
         } catch (_: SecurityException) {
+            pickErrorCode = Wire.PICK_ERROR_PERMISSION_DENIED
+            reachability = null
             return
         }
         prefs(activity).edit().putString(KEY_TREE_URI, uri.toString()).apply()
+        reachability = null
+        childCache.clear()
+        pickErrorCode = Wire.PICK_ERROR_NONE
+    }
+
+    /**
+     * One-shot folder-picker failure code: "none" when none is pending, otherwise a wire error.
+     * Consumed so the gate shows the error once per failed pick.
+     */
+    @JvmStatic
+    fun takePickError(): String {
+        val code = pickErrorCode
+        pickErrorCode = Wire.PICK_ERROR_NONE
+        return code
     }
 
     /** Lists a directory under the tree as a UTF-8 JSON envelope. */
     @JvmStatic
     fun listDir(path: String): ByteArray {
-        val segments = parseSegments(path) ?: return errorJson("invalid_name")
-        val tree = currentTree() ?: return errorJson("revoked")
+        val segments = parseSegments(path) ?: return errorJson(Wire.ERROR_INVALID_NAME)
+        val tree = currentTree() ?: return errorJson(Wire.ERROR_REVOKED)
         return try {
             val resolved = resolve(tree, segments)
             if (resolved == null || !resolved.isDir) {
-                return errorJson("not_found")
+                return errorJson(Wire.ERROR_NOT_FOUND)
             }
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-                tree.uri,
-                resolved.docId,
-            )
-            val projection = arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE,
-                DocumentsContract.Document.COLUMN_SIZE,
-                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-            )
-            val cursor = tree.ctx.contentResolver
-                .query(childrenUri, projection, null, null, null)
-                ?: return errorJson("unreadable")
+            val children = queryChildren(tree, resolved.docId)
+                ?: return errorJson(Wire.ERROR_UNREADABLE)
             val entries = JSONArray()
-            cursor.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID
-                )
-                val nameCol = cursor.getColumnIndexOrThrow(
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
-                )
-                val mimeCol = cursor.getColumnIndexOrThrow(
-                    DocumentsContract.Document.COLUMN_MIME_TYPE
-                )
-                val sizeCol = cursor.getColumnIndexOrThrow(
-                    DocumentsContract.Document.COLUMN_SIZE
-                )
-                val modifiedCol = cursor.getColumnIndexOrThrow(
-                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
-                )
-                while (cursor.moveToNext()) {
-                    if (cursor.getString(idCol) == null) continue
-                    val name = cursor.getString(nameCol) ?: continue
-                    val isDir =
-                        cursor.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR
-                    val entry = JSONObject()
-                    entry.put("name", name)
-                    entry.put("is_dir", isDir)
-                    if (isDir) {
-                        entry.put("size", 0L)
+            val dirPath = segments.joinToString("/")
+            for (child in children) {
+                cachePut(tree, childPath(dirPath, child.name), child.toResolved())
+                val entry = JSONObject()
+                entry.put("name", child.name)
+                entry.put("is_dir", child.isDir)
+                if (child.isDir) {
+                    entry.put("size", 0L)
+                    entry.put("modified", JSONObject.NULL)
+                } else {
+                    entry.put("size", child.size.coerceAtLeast(0L))
+                    val modified = child.modified
+                    if (modified == null) {
                         entry.put("modified", JSONObject.NULL)
                     } else {
-                        val size = if (cursor.isNull(sizeCol)) 0L else cursor.getLong(sizeCol)
-                        entry.put("size", size.coerceAtLeast(0L))
-                        val modified = if (cursor.isNull(modifiedCol)) {
-                            null
-                        } else {
-                            (cursor.getLong(modifiedCol) / 1000L).coerceAtLeast(0L)
-                        }
-                        if (modified == null) {
-                            entry.put("modified", JSONObject.NULL)
-                        } else {
-                            entry.put("modified", modified)
-                        }
+                        entry.put("modified", modified)
                     }
-                    entries.put(entry)
                 }
+                entries.put(entry)
             }
             val envelope = JSONObject()
             envelope.put("ok", true)
             envelope.put("entries", entries)
             envelope.toString().toByteArray(Charsets.UTF_8)
         } catch (_: SecurityException) {
-            errorJson("revoked")
+            invalidateAfterError()
+            errorJson(Wire.ERROR_REVOKED)
         } catch (_: FileNotFoundException) {
-            errorJson("not_found")
+            invalidateAfterError()
+            errorJson(Wire.ERROR_NOT_FOUND)
         } catch (_: Exception) {
-            errorJson("unreadable")
+            invalidateAfterError()
+            errorJson(Wire.ERROR_UNREADABLE)
         }
     }
 
@@ -177,22 +209,22 @@ object SafBridge {
     fun readFile(path: String): ByteArray? {
         val segments = parseSegments(path)
         if (segments == null || segments.isEmpty()) {
-            lastErrorCode = "invalid_name"
+            lastErrorCode = Wire.ERROR_INVALID_NAME
             return null
         }
         val tree = currentTree() ?: run {
-            lastErrorCode = "revoked"
+            lastErrorCode = Wire.ERROR_REVOKED
             return null
         }
         return try {
             val resolved = resolve(tree, segments)
             when {
                 resolved == null -> {
-                    lastErrorCode = "not_found"
+                    lastErrorCode = Wire.ERROR_NOT_FOUND
                     null
                 }
                 resolved.isDir -> {
-                    lastErrorCode = "unreadable"
+                    lastErrorCode = Wire.ERROR_UNREADABLE
                     null
                 }
                 else -> {
@@ -200,61 +232,129 @@ object SafBridge {
                         tree.uri,
                         resolved.docId,
                     )
-                    val bytes = tree.ctx.contentResolver.openInputStream(docUri)?.use {
-                        it.readBytes()
-                    }
-                    if (bytes == null) {
-                        lastErrorCode = "unreadable"
+                    val input = tree.ctx.contentResolver.openInputStream(docUri)
+                    if (input == null) {
+                        lastErrorCode = Wire.ERROR_UNREADABLE
                         null
                     } else {
-                        lastErrorCode = "ok"
-                        bytes
+                        val result = input.use { readBounded(it) }
+                        when (result) {
+                            is StreamRead.Ok -> {
+                                lastErrorCode = Wire.RESULT_OK
+                                result.bytes
+                            }
+                            StreamRead.TooLarge -> {
+                                lastErrorCode = Wire.ERROR_TOO_LARGE
+                                null
+                            }
+                        }
                     }
                 }
             }
         } catch (_: SecurityException) {
-            lastErrorCode = "revoked"
+            invalidateAfterError()
+            lastErrorCode = Wire.ERROR_REVOKED
             null
         } catch (_: FileNotFoundException) {
-            lastErrorCode = "not_found"
+            invalidateAfterError()
+            lastErrorCode = Wire.ERROR_NOT_FOUND
             null
         } catch (_: Exception) {
-            lastErrorCode = "unreadable"
+            invalidateAfterError()
+            lastErrorCode = Wire.ERROR_UNREADABLE
             null
         }
     }
 
-    /** Overwrites an existing document's bytes. Returns "ok" or an error code. */
+    /**
+     * Best-effort non-truncating replacement of an existing document's bytes. Returns "ok" or an
+     * error code. Providers that cannot create/rename/delete documents fail with "unwritable"
+     * while leaving the original document untouched.
+     */
     @JvmStatic
     fun writeFile(path: String, bytes: ByteArray): String {
         val segments = parseSegments(path)
-        if (segments == null || segments.isEmpty()) return "invalid_name"
-        val tree = currentTree() ?: return "revoked"
+        if (segments == null || segments.isEmpty()) return Wire.ERROR_INVALID_NAME
+        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        val resolver = tree.ctx.contentResolver
         return try {
-            val resolved = resolve(tree, segments)
-            if (resolved == null) {
-                "not_found"
-            } else if (resolved.isDir) {
-                "unreadable"
-            } else {
-                val docUri = DocumentsContract.buildDocumentUriUsingTree(tree.uri, resolved.docId)
-                val stream = tree.ctx.contentResolver.openOutputStream(docUri, "wt")
-                if (stream == null) {
-                    "unwritable"
-                } else {
-                    stream.use { out ->
-                        out.write(bytes)
-                        out.flush()
-                    }
-                    "ok"
-                }
+            val parent = resolve(tree, segments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
+            if (!parent.isDir) return Wire.ERROR_NOT_FOUND
+            val target = resolve(tree, segments) ?: return Wire.ERROR_NOT_FOUND
+            if (target.isDir) return Wire.ERROR_UNREADABLE
+
+            val targetName = segments.last()
+            val mime = target.mime?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+            val parentDocUri =
+                DocumentsContract.buildDocumentUriUsingTree(tree.uri, parent.docId)
+            val nonce = UUID.randomUUID().toString().take(8)
+            val tempName = ".amarkdown-tmp-$targetName-$nonce"
+            val tempUri = try {
+                DocumentsContract.createDocument(resolver, parentDocUri, mime, tempName)
+            } catch (_: Exception) {
+                null
+            } ?: return Wire.ERROR_UNWRITABLE
+
+            if (!writeAndSync(resolver, tempUri, bytes)) {
+                deleteDocument(resolver, tempUri)
+                return Wire.ERROR_UNWRITABLE
             }
+
+            val targetUri =
+                DocumentsContract.buildDocumentUriUsingTree(tree.uri, target.docId)
+            val backupName = ".amarkdown-bak-$targetName-$nonce"
+            val backupUri = try {
+                DocumentsContract.renameDocument(resolver, targetUri, backupName)
+            } catch (_: Exception) {
+                null
+            }
+            if (backupUri == null) {
+                deleteDocument(resolver, tempUri)
+                return Wire.ERROR_UNWRITABLE
+            }
+
+            val finalUri = try {
+                DocumentsContract.renameDocument(resolver, tempUri, targetName)
+            } catch (_: Exception) {
+                null
+            }
+            if (finalUri == null) {
+                // Swap failed: restore the original document and clean up the temp copy.
+                try {
+                    DocumentsContract.renameDocument(resolver, backupUri, targetName)
+                } catch (_: Exception) {
+                    // Best effort; cache invalidation below forces re-resolution.
+                }
+                deleteDocument(resolver, tempUri)
+                invalidateCache()
+                return Wire.ERROR_UNWRITABLE
+            }
+
+            deleteDocument(resolver, backupUri)
+            val finalDocId = try {
+                DocumentsContract.getDocumentId(finalUri)
+            } catch (_: Exception) {
+                null
+            }
+            invalidateCache()
+            if (finalDocId != null) {
+                cachePut(
+                    tree,
+                    segments.joinToString("/"),
+                    Resolved(finalDocId, false, mime, targetName),
+                )
+            }
+            reachability = Reachability(tree.uri.toString(), true)
+            Wire.RESULT_OK
         } catch (_: SecurityException) {
-            "revoked"
+            invalidateAfterError()
+            Wire.ERROR_REVOKED
         } catch (_: FileNotFoundException) {
-            "not_found"
+            invalidateAfterError()
+            Wire.ERROR_NOT_FOUND
         } catch (_: Exception) {
-            "unwritable"
+            invalidateAfterError()
+            Wire.ERROR_UNWRITABLE
         }
     }
 
@@ -264,16 +364,36 @@ object SafBridge {
 
     private data class Tree(val ctx: Context, val uri: Uri, val rootId: String)
 
-    private data class Resolved(val docId: String, val isDir: Boolean)
+    private data class Resolved(
+        val docId: String,
+        val isDir: Boolean,
+        val mime: String?,
+        val displayName: String?,
+    )
+
+    private data class Child(
+        val docId: String,
+        val name: String,
+        val isDir: Boolean,
+        val mime: String?,
+        val size: Long,
+        val modified: Long?,
+    ) {
+        fun toResolved(): Resolved = Resolved(docId, isDir, mime, name)
+    }
+
+    private sealed class StreamRead {
+        class Ok(val bytes: ByteArray) : StreamRead()
+        object TooLarge : StreamRead()
+    }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun authorized(context: Context, uri: Uri): Boolean {
         if (!DocumentsContract.isTreeUri(uri)) return false
-        val granted = context.contentResolver.persistedUriPermissions.any {
+        return context.contentResolver.persistedUriPermissions.any {
             it.uri == uri && it.isReadPermission && it.isWritePermission
         }
-        return granted
     }
 
     private fun rootReachable(context: Context, uri: Uri): Boolean {
@@ -321,47 +441,169 @@ object SafBridge {
         return parts
     }
 
-    private fun findChild(
-        tree: Tree,
-        parentId: String,
-        name: String,
-    ): Resolved? {
+    /**
+     * Shared child-listing query helper used by `listDir` and `findChild`. Optional columns
+     * (size / last-modified, and even mime) are read via `getColumnIndex` with safe defaults so
+     * providers that omit them do not fail the whole listing.
+     */
+    private fun queryChildren(tree: Tree, parentId: String): List<Child>? {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree.uri, parentId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
-        tree.ctx.contentResolver
+        val cursor = tree.ctx.contentResolver
             .query(childrenUri, projection, null, null, null)
-            ?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID
-                )
-                val nameCol = cursor.getColumnIndexOrThrow(
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
-                )
-                val mimeCol = cursor.getColumnIndexOrThrow(
-                    DocumentsContract.Document.COLUMN_MIME_TYPE
-                )
-                while (cursor.moveToNext()) {
-                    if (cursor.getString(nameCol) != name) continue
-                    val docId = cursor.getString(idCol) ?: continue
-                    val isDir =
-                        cursor.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR
-                    return Resolved(docId, isDir)
+            ?: return null
+        return cursor.use { cursor ->
+            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            val modifiedCol =
+                cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+            val children = ArrayList<Child>()
+            while (cursor.moveToNext()) {
+                val docId = if (idCol >= 0 && !cursor.isNull(idCol)) {
+                    cursor.getString(idCol)
+                } else {
+                    null
                 }
+                val name = if (nameCol >= 0 && !cursor.isNull(nameCol)) {
+                    cursor.getString(nameCol)
+                } else {
+                    null
+                }
+                if (docId == null || name == null) continue
+                val mime = if (mimeCol >= 0 && !cursor.isNull(mimeCol)) {
+                    cursor.getString(mimeCol)
+                } else {
+                    null
+                }
+                val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                val size = if (!isDir && sizeCol >= 0 && !cursor.isNull(sizeCol)) {
+                    cursor.getLong(sizeCol).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val modified = if (!isDir && modifiedCol >= 0 && !cursor.isNull(modifiedCol)) {
+                    (cursor.getLong(modifiedCol) / 1000L).coerceAtLeast(0L)
+                } else {
+                    null
+                }
+                children.add(Child(docId, name, isDir, mime, size, modified))
             }
-        return null
+            children
+        }
+    }
+
+    private fun findChild(
+        tree: Tree,
+        parentPath: String,
+        parentId: String,
+        name: String,
+    ): Resolved? {
+        val children = queryChildren(tree, parentId) ?: return null
+        var match: Resolved? = null
+        for (child in children) {
+            val resolved = child.toResolved()
+            cachePut(tree, childPath(parentPath, child.name), resolved)
+            if (child.name == name) match = resolved
+        }
+        return match
     }
 
     private fun resolve(tree: Tree, segments: List<String>): Resolved? {
-        var current = Resolved(tree.rootId, true)
+        var current = Resolved(tree.rootId, true, null, null)
+        var path = ""
         for (segment in segments) {
             if (!current.isDir) return null
-            current = findChild(tree, current.docId, segment) ?: return null
+            val nextPath = childPath(path, segment)
+            val cached = cacheGet(tree, nextPath)
+            current = if (cached != null) {
+                cached
+            } else {
+                findChild(tree, path, current.docId, segment) ?: return null
+            }
+            path = nextPath
         }
         return current
+    }
+
+    private fun childPath(parent: String, name: String): String =
+        if (parent.isEmpty()) name else "$parent/$name"
+
+    private fun cacheKey(tree: Tree, path: String): String = "${tree.uri}|$path"
+
+    private fun cacheGet(tree: Tree, path: String): Resolved? =
+        childCache[cacheKey(tree, path)]
+
+    private fun cachePut(tree: Tree, path: String, resolved: Resolved) {
+        if (childCache.size > 4096) childCache.clear()
+        childCache[cacheKey(tree, path)] = resolved
+    }
+
+    private fun invalidateCache() {
+        childCache.clear()
+    }
+
+    private fun invalidateAfterError() {
+        invalidateCache()
+        reachability = null
+    }
+
+    private fun readBounded(stream: InputStream): StreamRead {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > MAX_READ_BYTES) return StreamRead.TooLarge
+            out.write(buffer, 0, read)
+        }
+        return StreamRead.Ok(out.toByteArray())
+    }
+
+    private fun writeAndSync(
+        resolver: ContentResolver,
+        uri: Uri,
+        bytes: ByteArray,
+    ): Boolean {
+        val pfd = try {
+            resolver.openFileDescriptor(uri, "w")
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        return try {
+            FileOutputStream(pfd.fileDescriptor).use { out ->
+                out.write(bytes)
+                out.flush()
+                out.fd.sync()
+            }
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            try {
+                pfd.close()
+            } catch (_: Exception) {
+                // Already closed with the stream; ignore.
+            }
+        }
+    }
+
+    private fun deleteDocument(resolver: ContentResolver, uri: Uri) {
+        try {
+            DocumentsContract.deleteDocument(resolver, uri)
+        } catch (_: Exception) {
+            // Best-effort cleanup of temp/backup documents.
+        }
     }
 
     private fun errorJson(code: String): ByteArray =

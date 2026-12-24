@@ -7,22 +7,19 @@ use std::time::Duration;
 use rune::{AppSpec, Key, KeyEvent, TextEdit, Tx};
 
 use crate::files::{FileError, FileProvider, LocalDir};
-use crate::image_picker::{ImagePicker, PickOutcome};
+use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome};
 use crate::images::ImageStore;
 use crate::library::{self, Library, LibraryRow};
 use crate::palette::SlashCommand;
-use crate::root::{FolderState, NotesRoot};
+use crate::root::{FolderError, FolderState, NotesRoot};
 use crate::strings;
 use crate::view;
 
-/// How often the poll re-checks platform folder authorization (picker result, Settings revoke).
-const FOLDER_POLL_INTERVAL: f64 = 0.25;
-
-/// The fixture document opened when the app starts at preview through [`OPEN_ENV`].
-pub const DEFAULT_DOC: &str = "preview.md";
-/// Host environment variable that points the local directory provider at another notes root.
+/// Host-only environment variable that points the local directory provider at another notes root.
+/// Ignored on Android, where the SAF tree is the only notes root.
 pub const ROOT_ENV: &str = "AMARKDOWN_ROOT";
-/// Host environment variable naming a document to open on launch (skips the library start).
+/// Host/headless-only environment variable naming a document to open on launch (skips the
+/// library start for CLI snapshots/tests). Ignored on Android so production starts library-first.
 pub const OPEN_ENV: &str = "AMARKDOWN_OPEN";
 /// Default portrait phone viewport in points.
 pub const WINDOW_SIZE: (f32, f32) = (390.0, 844.0);
@@ -107,6 +104,12 @@ pub struct OpenError {
     pub error: FileError,
 }
 
+/// A background image decode/re-encode job whose result is collected by the app poll.
+struct ImageJob {
+    result: std::sync::mpsc::Receiver<Result<Vec<u8>, crate::images::EmbedError>>,
+    name: Option<String>,
+}
+
 /// Everything the current screen derives from: the notes root, the loaded library listing, the
 /// open document and the app's UI-local caches.
 pub struct State {
@@ -131,14 +134,16 @@ pub struct State {
     pub image_picker: Box<dyn ImagePicker>,
     /// True while an asynchronous platform picker is open and its result is polled.
     pub image_pick_pending: bool,
+    /// Background decode/re-encode job for a picked or pasted image.
+    image_job: Option<ImageJob>,
     /// Non-blocking image warning shown on the edit screen until the next successful embed.
     pub image_error: Option<&'static str>,
+    /// Non-blocking error shown on the folder gate when picking/persisting the folder failed.
+    pub folder_error: Option<FolderError>,
     /// App-owned editing model bound to the source `TextArea`.
     pub editor: TextEdit,
     /// Autosave status for the open document.
     pub autosave: Autosave,
-    /// Logical time of the last folder-authorization poll.
-    last_folder_poll: f64,
     /// Selected tab index of each `tabs` block, keyed by its custom-block id. UI-only view
     /// state: switching tabs never edits the open document's `source`.
     pub active_tabs: HashMap<usize, usize>,
@@ -147,6 +152,9 @@ pub struct State {
     pub expanded_folds: HashMap<usize, bool>,
     /// Whether the slash command palette is showing over the edit screen.
     pub palette_open: bool,
+    /// Custom-block kind sequence of the open document's source at the last edit/open; used to
+    /// clear per-block UI state whenever editing changes the sequence of custom blocks.
+    block_shape: Vec<crate::blocks::CustomKind>,
 }
 
 impl State {
@@ -170,13 +178,15 @@ impl State {
             images: ImageStore::default(),
             image_picker: default_image_picker(),
             image_pick_pending: false,
+            image_job: None,
             image_error: None,
+            folder_error: None,
             editor: TextEdit::default(),
             autosave: Autosave::default(),
-            last_folder_poll: f64::NEG_INFINITY,
             active_tabs: HashMap::new(),
             expanded_folds: HashMap::new(),
             palette_open: false,
+            block_shape: Vec::new(),
         };
         if state.folder_state() == FolderState::Ready {
             state.reload_library();
@@ -189,29 +199,58 @@ impl State {
         self.root.state()
     }
 
-    /// Asks the platform to open its folder picker (SAF folder picker on Android).
+    /// Asks the platform to open its folder picker (SAF folder picker on Android), surfacing a
+    /// launch failure non-blockingly on the gate. On host/fake providers an immediate grant is
+    /// picked up right away; on Android the real picker result arrives on lifecycle resume/focus.
     pub fn pick_folder(&mut self) -> bool {
-        self.root.pick_folder()
+        self.folder_error = None;
+        let launched = self.root.pick_folder();
+        if !launched {
+            self.folder_error = Some(FolderError::PickerFailed);
+        }
+        let _ = self.sync_folder();
+        launched
     }
 
-    /// Re-checks folder authorization; when it changes, enters the library on a fresh grant or
-    /// stops showing a stale listing when access was revoked. Returns true when a redraw is due.
+    /// Re-checks folder authorization (explicit lifecycle/error sync, never a timer poll). When
+    /// it changes, enters the library on a fresh grant or stops showing a stale listing when
+    /// access was revoked. Also picks up one-shot platform picker failures. Returns true when a
+    /// redraw is due.
     pub fn sync_folder(&mut self) -> bool {
-        if !self.root.sync() {
-            return false;
+        let changed = self.root.sync();
+        let error = self.root.take_folder_error();
+        if let Some(error) = error {
+            self.folder_error = Some(error);
         }
-        match self.folder_state() {
-            FolderState::Ready => {
-                self.screen = Screen::Library;
-                self.reload_library();
-            }
-            FolderState::Unselected | FolderState::Revoked => {
-                self.open_error = None;
-                self.library = Library::default();
-                self.rows.clear();
+        if changed {
+            match self.folder_state() {
+                FolderState::Ready => {
+                    self.folder_error = None;
+                    self.screen = Screen::Library;
+                    self.reload_library();
+                }
+                FolderState::Unselected | FolderState::Revoked => {
+                    self.open_error = None;
+                    self.library = Library::default();
+                    self.rows.clear();
+                }
             }
         }
-        true
+        changed || error.is_some()
+    }
+
+    /// Updates cached authorization after a list/read/write error without re-entering the library
+    /// (used by operations that already know they failed, e.g. a revoked SAF permission).
+    fn sync_folder_after_error(&mut self) {
+        let changed = self.root.sync();
+        if let Some(error) = self.root.take_folder_error() {
+            self.folder_error = Some(error);
+        }
+        if changed && self.folder_state() != FolderState::Ready {
+            self.open_error = None;
+            self.library = Library::default();
+            self.rows.clear();
+        }
     }
 
     /// Re-reads the notes root listing (used at launch and by the error state's retry button).
@@ -219,15 +258,28 @@ impl State {
         self.library = Library::load(&self.root);
         self.rows = self.library.rows();
         self.open_error = None;
+        if self.library.error.is_some()
+            || self
+                .library
+                .folders
+                .iter()
+                .any(|folder| folder.error.is_some())
+        {
+            self.sync_folder_after_error();
+        }
     }
 
     /// Opens a root-relative note in the preview. A missing or unreadable file keeps the library
     /// visible and records a non-blocking banner instead of panicking.
     pub fn open_note(&mut self, rel_path: &str) -> bool {
-        // Flush any pending edits to the previously open document before switching files.
-        self.flush_pending();
+        // Flush any pending edits to the currently open document before switching files. A failed
+        // write must block navigation so in-memory edits are never silently discarded.
+        if self.flush_pending().is_err() {
+            return false;
+        }
         match FileProvider::read_text(&self.root, rel_path) {
             Ok(source) => {
+                let shape = crate::blocks::custom_shape(&source);
                 self.editor.replace_text(source.clone());
                 self.autosave = Autosave::saved(source.clone());
                 self.doc = Some(Document {
@@ -239,24 +291,32 @@ impl State {
                 self.open_error = None;
                 self.image_error = None;
                 self.image_pick_pending = false;
+                self.image_job = None;
                 self.active_tabs.clear();
                 self.expanded_folds.clear();
+                self.block_shape = shape;
                 true
             }
             Err(error) => {
-                self.open_error = Some(OpenError {
-                    name: library::file_name(rel_path).to_owned(),
-                    error,
-                });
+                self.sync_folder_after_error();
+                if self.folder_state() == FolderState::Ready {
+                    self.open_error = Some(OpenError {
+                        name: library::file_name(rel_path).to_owned(),
+                        error,
+                    });
+                }
                 false
             }
         }
     }
 
     /// Returns from the document to the library, keeping the open document marked. Pending edits
-    /// are flushed so leaving the document cannot drop them.
+    /// are flushed first; if that write fails the screen stays put with 「保存失败」 and the
+    /// retry affordance, so leaving the document can never discard in-memory edits.
     pub fn back_to_library(&mut self) {
-        self.flush_pending();
+        if self.flush_pending().is_err() {
+            return;
+        }
         self.screen = Screen::Library;
         self.open_error = None;
         self.image_error = None;
@@ -295,13 +355,10 @@ impl State {
     /// focus to the editor with the caret at the end of the inserted snippet. The image command
     /// instead starts the platform picker flow (`request_image_embed`).
     pub fn insert_command(&mut self, command: SlashCommand, tx: &mut Tx) {
-        match command {
-            SlashCommand::Image => self.request_image_embed(tx),
-            _ => {
-                if let Some(snippet) = command.snippet() {
-                    self.insert_snippet(snippet, tx);
-                }
-            }
+        if let Some(snippet) = command.snippet() {
+            self.insert_snippet(snippet, tx);
+        } else {
+            self.request_image_embed(tx);
         }
     }
 
@@ -333,22 +390,61 @@ impl State {
                 self.palette_open = false;
                 tx.focus("source-editor", false);
             }
-            PickOutcome::Failed => {
-                self.image_error = Some(strings::IMAGE_ERROR_PICKER);
+            PickOutcome::Failed(error) => {
+                self.image_error = Some(match error {
+                    ImagePickError::PickerUnavailable => strings::IMAGE_ERROR_PICKER,
+                    ImagePickError::ReadFailed => strings::IMAGE_ERROR_READ,
+                    ImagePickError::TooLarge => strings::IMAGE_ERROR_TOO_LARGE,
+                });
                 self.palette_open = false;
                 tx.focus("source-editor", false);
             }
         }
     }
 
-    /// Runs raw image bytes through the unified re-encode-to-cap pipeline and inserts
-    /// `![alt](data:image/jpeg;base64,...)` at the caret through [`State::insert_snippet`] so
-    /// autosave, palette closing, focus and caret placement behave like every other insert.
-    /// Decode/encode failures show a non-blocking warning and leave the document untouched.
+    /// Starts the unified image re-encode-to-cap pipeline off the UI thread. The worker owns the
+    /// raw bytes and sends the JPEG/error result back; [`poll`] collects it and inserts
+    /// `![alt](data:image/jpeg;base64,...)` at the caret through [`State::insert_snippet`] (or
+    /// shows the non-blocking error banner). Failures leave the document untouched.
     pub fn embed_image_bytes(&mut self, bytes: &[u8], name: Option<&str>, tx: &mut Tx) {
-        match crate::images::encode_image_for_embed(bytes) {
+        if self.screen != Screen::Edit || self.doc.is_none() {
+            return;
+        }
+        let owned = bytes.to_vec();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("amarkdown-image-encode".to_owned())
+            .spawn(move || {
+                let result = crate::images::encode_image_for_embed(&owned);
+                let _ = sender.send(result);
+            });
+        if spawned.is_err() {
+            // Thread creation failure: fall back to the same pipeline synchronously rather than
+            // dropping the user's image.
+            let result = crate::images::encode_image_for_embed(bytes);
+            self.finish_image_job(result, name.map(str::to_owned), tx);
+            return;
+        }
+        self.image_job = Some(ImageJob {
+            result: receiver,
+            name: name.map(str::to_owned),
+        });
+    }
+
+    /// Applies a finished background image job: success inserts the markdown image at the caret,
+    /// failure shows the distinct non-blocking error banner and refocuses the editor.
+    fn finish_image_job(
+        &mut self,
+        result: Result<Vec<u8>, crate::images::EmbedError>,
+        name: Option<String>,
+        tx: &mut Tx,
+    ) {
+        if self.screen != Screen::Edit || self.doc.is_none() {
+            return;
+        }
+        match result {
             Ok(jpeg) => {
-                let alt = crate::images::sanitize_alt(name);
+                let alt = crate::images::sanitize_alt(name.as_deref());
                 let data_url = crate::images::jpeg_data_url(&jpeg);
                 let markdown = crate::images::markdown_image(&alt, &data_url);
                 self.image_error = None;
@@ -360,6 +456,31 @@ impl State {
                 tx.focus("source-editor", false);
             }
         }
+    }
+
+    /// Polls the background image job for a one-shot result. Returns true when state changed.
+    fn poll_image_job(&mut self, tx: &mut Tx) -> bool {
+        let Some(job) = self.image_job.as_ref() else {
+            return false;
+        };
+        match job.result.try_recv() {
+            Ok(result) => {
+                let job = self.image_job.take().expect("checked above");
+                self.finish_image_job(result, job.name, tx);
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                let job = self.image_job.take().expect("checked above");
+                self.finish_image_job(Err(crate::images::EmbedError::InvalidImage), job.name, tx);
+                true
+            }
+        }
+    }
+
+    /// True while a picked/pasted image is still being decoded and re-encoded in the background.
+    pub fn image_job_pending(&self) -> bool {
+        self.image_job.is_some()
     }
 
     /// Editor paste hook: clipboard images go through the same pipeline as picked images; any
@@ -421,22 +542,33 @@ impl State {
     /// autosave. Rapid edits only push the deadline out; the latest source wins.
     pub fn on_editor_change(&mut self, tx: &mut Tx) {
         let text = self.editor.text.clone();
-        let Some(doc) = self.doc.as_mut() else {
-            return;
+        let shape = crate::blocks::custom_shape(&text);
+        let changed_source = {
+            let Some(doc) = self.doc.as_mut() else {
+                return;
+            };
+            if doc.source == text {
+                return;
+            }
+            doc.source = text;
+            if doc.source == self.autosave.saved_source {
+                // Reverted to exactly what is on disk: nothing to write.
+                self.autosave.status = SaveStatus::Saved;
+                self.autosave.due = None;
+            } else {
+                self.autosave.status = SaveStatus::Saving;
+                let due = tx.clock() + AUTOSAVE_DEBOUNCE;
+                self.autosave.due = Some(due);
+                tx.wake_at(due);
+            }
+            true
         };
-        if doc.source == text {
-            return;
-        }
-        doc.source = text;
-        if doc.source == self.autosave.saved_source {
-            // Reverted to exactly what is on disk: nothing to write.
-            self.autosave.status = SaveStatus::Saved;
-            self.autosave.due = None;
-        } else {
-            self.autosave.status = SaveStatus::Saving;
-            let due = tx.clock() + AUTOSAVE_DEBOUNCE;
-            self.autosave.due = Some(due);
-            tx.wake_at(due);
+        if changed_source && shape != self.block_shape {
+            // Blocks were inserted, removed or reordered: old ordinals may now point at a
+            // different block, so drop per-block UI state rather than migrate it.
+            self.block_shape = shape;
+            self.active_tabs.clear();
+            self.expanded_folds.clear();
         }
     }
 
@@ -448,10 +580,12 @@ impl State {
     }
 
     /// Writes the open document's current source to the provider now (serialized on the UI
-    /// thread; the latest source always wins). Returns whether autosave state changed.
-    pub fn flush_pending(&mut self) -> bool {
+    /// thread; the latest source always wins). Returns `Ok(changed)` when the file is saved or
+    /// there was nothing to write, and `Err(error)` when the write failed (in-memory source is
+    /// kept and `status` becomes 「保存失败」).
+    pub fn flush_pending(&mut self) -> Result<bool, FileError> {
         let Some(doc) = self.doc.as_ref() else {
-            return false;
+            return Ok(false);
         };
         let snapshot = doc.source.clone();
         let rel_path = doc.rel_path.clone();
@@ -459,24 +593,26 @@ impl State {
         let had_work =
             dirty || self.autosave.due.is_some() || self.autosave.status != SaveStatus::Saved;
         if !had_work {
-            return false;
+            return Ok(false);
         }
         self.autosave.due = None;
         if !dirty {
             self.autosave.status = SaveStatus::Saved;
-            return true;
+            return Ok(true);
         }
         match FileProvider::write(&self.root, &rel_path, snapshot.as_bytes()) {
             Ok(()) => {
                 self.autosave.saved_source = snapshot;
                 self.autosave.status = SaveStatus::Saved;
+                Ok(true)
             }
-            Err(_) => {
+            Err(error) => {
                 // Keep the in-memory source and surface the failure so the user can retry.
                 self.autosave.status = SaveStatus::Failed;
+                self.sync_folder_after_error();
+                Err(error)
             }
         }
-        true
     }
 
     /// Poll hook: performs the debounced write once the deadline has passed.
@@ -487,7 +623,8 @@ impl State {
         if now + 1e-6 < due {
             return false;
         }
-        self.flush_pending()
+        // A failed write still transitions the status to 保存失败, so a redraw is due either way.
+        self.flush_pending().unwrap_or(true)
     }
 
     /// Retries a failed save on the next poll (woken immediately).
@@ -558,23 +695,30 @@ fn default_image_picker() -> Box<dyn ImagePicker> {
 
 impl Default for State {
     fn default() -> Self {
-        #[cfg(target_os = "android")]
-        let root = NotesRoot::new(crate::android::saf_provider());
         #[cfg(not(target_os = "android"))]
-        let root = NotesRoot::local(LocalDir::new(Self::default_root()));
-        let mut state = Self::with_root(root);
-        if let Some(open) = std::env::var_os(OPEN_ENV).filter(|path| !path.is_empty())
-            && let Some(open) = open.to_str()
-        {
-            state.open_note(open);
-        }
+        let state = {
+            let root = NotesRoot::local(LocalDir::new(Self::default_root()));
+            let mut state = Self::with_root(root);
+            // Host/headless-only launch override; Android always starts library-first.
+            if let Some(open) = std::env::var_os(OPEN_ENV).filter(|path| !path.is_empty())
+                && let Some(open) = open.to_str()
+            {
+                state.open_note(open);
+            }
+            state
+        };
+        #[cfg(target_os = "android")]
+        let state = {
+            let root = NotesRoot::new(crate::android::saf_provider());
+            Self::with_root(root)
+        };
         state
     }
 }
 
-/// Per-frame poll: performs the debounced autosave write when due and, on platforms where folder
-/// authorization can change outside the app (the system SAF picker returns, or the user revokes
-/// access in Settings), re-checks it periodically.
+/// Per-frame poll: performs the debounced autosave write when due and collects one-shot results
+/// from asynchronous platform image pickers. Folder authorization is never timer-polled; it is
+/// synced on lifecycle transitions and after permission/list/read/write errors instead.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let mut changed = s.poll_autosave(t);
     if s.image_pick_pending {
@@ -585,12 +729,9 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    if s.root.watches_access() {
-        tx.wake_after(Duration::from_millis(250));
-        if !(t >= s.last_folder_poll && t - s.last_folder_poll < FOLDER_POLL_INTERVAL) {
-            s.last_folder_poll = t;
-            changed |= s.sync_folder();
-        }
+    if s.image_job.is_some() {
+        tx.wake_after(Duration::from_millis(50));
+        changed |= s.poll_image_job(tx);
     }
     changed
 }
@@ -615,17 +756,23 @@ pub fn app_with_state(state: State) -> rune::App<State> {
     rune::App::new(app_spec())
         .with_state(state)
         .on_focus(|s: &mut State, focused, _tx| {
-            if !focused {
-                s.flush_pending();
+            if focused {
+                // Returning from the system folder picker / another app is the only time folder
+                // authorization is re-checked on Android (no high-frequency SAF polling).
+                s.sync_folder();
+            } else {
+                let _ = s.flush_pending();
             }
         })
         .on_visibility(|s: &mut State, visible, _tx| {
-            if !visible {
-                s.flush_pending();
+            if visible {
+                s.sync_folder();
+            } else {
+                let _ = s.flush_pending();
             }
         })
         .on_close(|s: &mut State, _tx| {
-            s.flush_pending();
+            let _ = s.flush_pending();
         })
 }
 

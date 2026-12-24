@@ -47,9 +47,11 @@ heading 必须有名称与 level；navigation/main/region/dialog/tablist/tabpane
 
 本轮移动/收敛的文案：
 
-- 斜杠面板三个插入片段常量 `SNIPPET_TABS`、`SNIPPET_FOLD`、`SNIPPET_CODE` 从 `src/palette.rs` 移入 `src/strings.rs`；
-  `palette.rs` 以 `pub use crate::strings::{...}` 保留原路径；
+- 斜杠面板三个插入片段常量 `SNIPPET_TABS`、`SNIPPET_FOLD`、`SNIPPET_CODE` 集中定义在 `src/strings.rs`；
+  （评审后又移除了 `palette.rs` 中已无引用的 `pub use` 重导出）；
 - 编辑页 `/` 圆钮的文字改用既有的 `strings::EDIT_HINT_SLASH`；
+- 评审后新增的文件夹选择失败 / 权限拒绝文案（`FOLDER_PICK_ERROR`、`FOLDER_PERMISSION_ERROR`）、
+  图片读取失败文案（`IMAGE_ERROR_READ`）与共享 `FileError` 原因映射集中在 `src/strings.rs`；
 - 其余源码中出现的汉字均只在注释/文档注释里（词法扫描已排除）；测试代码、fixture 语料与代码示例不在界面文案范围内。
 
 ## 4. 离线 / 无遥测审计（`tests/offline_audit.rs`）
@@ -77,4 +79,75 @@ cargo test --offline --test zh_cn_strings_audit
 cargo test --offline --test offline_audit
 ```
 
-全量测试：104 个既有测试 + 17 个新增审计/边界测试 = 121 个，全部通过。
+全量测试：合并评审修复后共 **130 个测试**，全部通过（详见文末「评审修复后的复验」）。
+
+## 6. 评审修复后的边界与正确性变更
+
+- **嵌套围栏（F1）**：`blocks.rs` 外层扫描器在 `tabs`/`fold` 体内追踪嵌套标准围栏（包括与
+  外层等长的 ```` ```rust ```` 与 ```` ``` ````），`## ` 分节只认顶层行；后续自定义块保持源顺序。
+  新增等长嵌套 + 尾部块测试，并加入 `fixtures/multiple-blocks.md`。
+- **严格 info string（F13）**：`tabs`/`fold` 只接受整体 trim 后恰好等于该词（ASCII 大小写不敏感，
+  允许首尾空白）；带尾随 token 的围栏回退为普通围栏代码块。增强了代码块语法保持严格。
+- **失败保存阻止导航（F3/F11）**：`flush_pending()` 返回 `Result<bool, FileError>`；`open_note()` /
+  `back_to_library()` 写入失败时停留在当前表面并保留内存源码与「保存失败」+「重试」。宿主
+  `LocalDir::write` 目标缺失返回 `NotFound`，绝不静默重建；写入仍为临时文件 + fsync + rename。
+- **块 UI 状态（标准 #6）**：`State` 记录自定义块种类序列；编辑插入/移除/重排块时清空
+  `active_tabs`/`expanded_folds`，状态不会迁移到别的块。
+- **设计 C 元信息/状态（F4）**：预览元信息行 = 分类胶囊（库模型真实分组，或「根目录」）+ 真实
+  路径/大小副信息 + 右对齐自动保存状态；库头部路径胶囊旁显示自动保存状态，当前卡片元信息追加
+  状态文案。
+- **图片边界（F5）**：通过 Rune `Markdown::image_frame` 把已解码图片设为满内容宽、20px 圆角、
+  1px 主题边线（浅 `#dde4dc` / 深 `#22312a`），缺失图继续用 `MissingImage::AltText` 满宽占位。
+  浅/深色测试断言宽度、圆角与边线颜色，8 张 PNG 基线已重新生成。
+- **文件夹选择/图片失败文案（F9/F10/标准 #5）**：选择器启动失败与 `takePersistableUriPermission`
+  拒绝以一次性错误码回到 Rust，在 gate 上显示非阻断错误条；Android 图片桥区分启动失败
+  `error`、读取失败 `read_error`、输入过大 `too_large`，映射到不同文案，不再一律「无法打开系统相册选择器」。
+- **SAF 写入/列目录/读取（F2/标准 #3/#11/标准 #4）**：Kotlin `SafBridge` 用共享 cursor helper，
+  `getColumnIndex` 容忍缺失可选列；读取有 32 MiB 上限（`too_large`）；写入改为尽力而为的不截断
+  替换（同父目录临时文档 + `fd.sync` + 备份/重命名交换/清理，不支持这些操作的 Provider 安全失败
+  且不截断原文件）；缓存可达性与 path→doc-id 解析，移除 UI 线程 250ms 定时 `rootStatus()` 轮询，
+  仅在生命周期恢复/焦点/可见性、选择器返回与权限/读写错误时同步文件夹。详见
+  `docs/android-wire-protocol.md` 与 `docs/android-saf-manual-verification.md`。
+- **异步图片（标准 #4）**：Kotlin 相册字节读取移到后台线程并带请求令牌；Rust 解码/重编码在
+  工作线程执行，由 app poll 配合 `wake_after` 取回一次性结果。headless 测试用
+  `tests/common/mod.rs::pump_until` 等可观察状态确定性等待。
+- **测试夹具/清理（标准 #7–#15）**：抽取 `tests/common/mod.rs`（TempRoot/启动器/元素树/PNG/CLI
+  辅助）；所有直接 `Runtime::new` 测试改为 `app_spec`/`app_with_state` 生命周期接缝；新增
+  `fixtures/empty.md` 与 `fixtures/multiple-blocks.md`（长文档仍按测试需要生成，避免仓库内放
+  数百 KB 生成物）；库头部/状态面板、`SlashCommand` 元数据表、`FileError` 文案映射、wire
+  常量集中；移除死代码（`DEFAULT_DOC`、palette 重导出、不可达 era 分支、重复
+  `LocalDir::read_text`）；`tests/saf_protocol.rs`、主题 token/对比度与审计套件是明确记录的
+  **补充性**检查，规格中的功能测试接缝仍是 headless 应用接缝；补充测试亦直接测 `images`
+  解码与 `SafProvider` 协议（SAF 桥真机行为仍只做手动验收）。
+
+## 7. 已知偏离与理由（F12 / F15 / 标准 #14）
+
+- **F12 虚拟化列表组件**：库页使用 Rune `virtual_rows`（含 overscan）自定义分组卡片行，而非
+  字面 `Tree`/`FileTree`。这是 ticket 02 已接受的虚拟化列表方案：设计 C 的库是「文件夹分组 + 卡片 +
+  当前勾选 + 空组/错误行」而非可展开树；3000 文件虚拟化测试与有界元素树（< 600）继续通过。
+  若未来需要可折叠树形浏览再评估 `Tree`/`FileTree`。
+- **F15 宿主环境覆盖**：`AMARKDOWN_ROOT` / `AMARKDOWN_OPEN` 仅用于宿主/headless 测试与 CLI 快照，
+  Android 目标忽略 `AMARKDOWN_OPEN`，生产 Android 始终库优先启动（`State::default` 受限编译）。
+- **F15 测试专用开关**：`LocalDir::set_writable` 是测试支持接口（root 下 chmod 无法模拟只读），
+  生产流程不调用；注释明确标注。
+- **F15 图片输入上限**：Android 相册选择器读取保留 32 MiB 输入上限（`ImageBridge.MAX_PICK_BYTES`
+  / `wire::MAX_ANDROID_INPUT_BYTES`），超限有独立 `too_large` 状态与文案；重编码输出上限仍为
+  2,000,000 字节 JPEG。该上限在 README、wire 协议与手动清单中记录。
+- **标准 #14 Divergent Change**：`State` 仍是应用协调器（生命周期、库、文档/自动保存、图片、
+  面板、块状态）；本轮抽取了 `ImageJob`、`wire` 模块、库头部/状态面板、palette 元数据表，
+  未做完整控制器拆分以避免在 v1 收尾引入大范围重构；后续若继续增长可按自动保存会话 / 文件夹
+  控制器 / 图片控制器拆分。
+
+## 8. 评审修复后的复验（本环境）
+
+- `cargo test --offline`：**130 个测试全部通过**（详见最终提交报告；含新增 F1/F3/F4/F5/F9/F10/F11/
+  标准 #6 测试与异步图片等待逻辑）。
+- `cargo fmt --check`、`cargo clippy --offline --all-targets -- -D warnings`：通过。
+- `cargo check --target aarch64-linux-android --offline`：通过。
+- Kotlin 类型检查（Gradle 内嵌 `kotlin-compiler-embeddable-2.0.21.jar` + `android-34/android.jar`）：
+  通过（`Wire.kt`、`SafBridge.kt`、`ImageBridge.kt`、`MainActivity.kt`）。
+- 主题快照基线已重新生成并提交；无 `AMARKDOWN_REGEN_SNAPSHOTS` 时逐字节比对通过。
+- **CI**：`.github/workflows/ci.yml` 已加入（Rust 1.99.1 上跑 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --locked`），但本环境未运行 GitHub Actions workflow。
+- **真机仍未验证**：真实 SAF Provider（列目录/读取/写交换及 OEM 列缺失）、持久化授权跨重启、
+  权限撤销、系统相册选择器、剪贴板图片粘贴、软键盘/IME、系统 `uiMode` 运行时切换、返回手势、
+  退后台 flush 时机、APK 打包（本机无 `rune` CLI / build-tools 35 / 设备）。

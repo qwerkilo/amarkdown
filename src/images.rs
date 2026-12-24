@@ -108,7 +108,7 @@ pub fn decode_base64_data_url(src: &str) -> Option<Vec<u8>> {
 /// image cache and flattens transparent pixels over white for JPEG.
 fn rgba_over_white(rgba: &[u8]) -> Vec<u8> {
     let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let alpha = px[3] as u32;
         if alpha == 255 {
             rgb.extend_from_slice(&px[..3]);

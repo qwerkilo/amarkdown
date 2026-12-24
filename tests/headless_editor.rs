@@ -2,165 +2,15 @@
 //! edits a temporary copy of a fixture document and writes back through the local-directory file
 //! provider.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use common::*;
+
+use std::path::Path;
 
 use amarkdown::app::Screen;
-use amarkdown::files::LocalDir;
-use amarkdown::root::NotesRoot;
-use amarkdown::{State, app_with_state, strings};
-use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
-
-const WINDOW: (f32, f32) = (390.0, 844.0);
-
-// ---------------------------------------------------------------------------------------------
-// Helpers: virtual clock, temp notes roots, element queries.
-// ---------------------------------------------------------------------------------------------
-
-fn advance(rt: &mut Runtime<State>, seconds: f64) {
-    let step: f64 = 1.0 / 60.0;
-    let mut remaining = seconds;
-    while remaining > 1e-9 {
-        let dt = step.min(remaining);
-        rt.frame(dt);
-        remaining -= dt;
-    }
-}
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    advance(rt, 0.25);
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-edit-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, rel: &str, content: &str) {
-        let path = self.path.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent dir");
-        }
-        std::fs::write(path, content).expect("write fixture file");
-    }
-
-    fn copy_fixture(&self, name: &str) {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("fixtures")
-            .join(name);
-        std::fs::copy(source, self.path.join(name)).expect("copy fixture into temp root");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn bytes(&self, rel: &str) -> Vec<u8> {
-        std::fs::read(self.path.join(rel)).expect("read temp bytes")
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn launch_in(root: &Path) -> Runtime<State> {
-    let mut rt = app_with_state(State::new(root)).headless_runtime(WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
-    rt
-}
-
-/// Launches against a local root and returns a clone of its `LocalDir` handle so the test can
-/// flip its host-side writability switch while the app runs (clones share the writable flag).
-fn launch_with_local(root: &Path) -> (Runtime<State>, LocalDir) {
-    let dir = LocalDir::new(root);
-    let handle = dir.clone();
-    let state = State::with_root(NotesRoot::local(dir));
-    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
-    (rt, handle)
-}
-
-fn open_doc(rt: &mut Runtime<State>, name: &str) {
-    rt.click_by_role("button", name);
-    advance(rt, 0.2);
-}
-
-fn tap(rt: &mut Runtime<State>, key: &str) {
-    rt.click(key);
-    advance(rt, 0.2);
-}
-
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() < 0.05
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| !element.exiting && element.text.as_deref() == Some(exact))
-}
-
-fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| {
-            !element.exiting
-                && element
-                    .text
-                    .as_deref()
-                    .is_some_and(|text| text.contains(needle))
-        })
-        .unwrap_or_else(|| panic!("no text element containing {needle:?}"))
-}
-
-fn type_text(rt: &mut Runtime<State>, text: &str) {
-    for ch in text.chars() {
-        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
-        rt.frame(0.0);
-    }
-}
-
-fn press_key(rt: &mut Runtime<State>, key: Key) {
-    rt.key(KeyEvent::from(key));
-    rt.frame(0.0);
-}
-
-fn ensure_editor_focused(rt: &mut Runtime<State>) {
-    let focused = rt
-        .find_by_role("textbox", strings::EDITOR_LABEL)
-        .map(|element| element.focused)
-        .unwrap_or(false);
-    if !focused {
-        rt.focus_by_role("textbox", strings::EDITOR_LABEL);
-        rt.frame(0.0);
-        advance(rt, 0.1);
-    }
-}
+use amarkdown::strings;
+use rune::Key;
 
 // ---------------------------------------------------------------------------------------------
 // Slice 1: preview FAB 「编辑」 opens the monospace source editor with its 「预览」 FAB.
@@ -336,7 +186,6 @@ fn enter_inserts_newline_and_toggling_preserves_edits() {
         rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok(),
         "editor still visible after Enter"
     );
-    let elements = rt.elements();
     assert!(
         rt.find_by_role("dialog", "插入块").is_err(),
         "no palette opened without typing `/`"
@@ -461,13 +310,6 @@ fn autosave_debounces_coalesces_and_writes_latest_bytes() {
     );
 }
 
-fn textbox_text(rt: &Runtime<State>) -> String {
-    rt.find_by_role("textbox", strings::EDITOR_LABEL)
-        .ok()
-        .and_then(|element| element.text)
-        .unwrap_or_default()
-}
-
 // ---------------------------------------------------------------------------------------------
 // Slice 4: failed write keeps in-memory source + existing file intact, and can be retried.
 // ---------------------------------------------------------------------------------------------
@@ -544,6 +386,128 @@ fn failed_save_keeps_source_and_existing_file_then_retry_succeeds() {
     assert_eq!(root.bytes("note.md"), edited.as_bytes());
     assert_eq!(rt.state.source(), edited);
     assert!(leftover_files(&root, &["note.md"]).is_empty());
+}
+
+#[test]
+fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
+    let root = TempRoot::new("blocked-nav");
+    let original = "# 原文\n\n旧内容。\n";
+    root.file("note.md", original);
+    root.file("other.md", "# 另一篇\n");
+    let (mut rt, local) = launch_with_local(root.path());
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+
+    local.set_writable(false);
+    type_text(&mut rt, "新增");
+    advance(&mut rt, 0.8);
+    let edited = "# 原文\n\n旧内容。\n新增";
+    assert_eq!(rt.state.source(), edited);
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+
+    // Back from edit is blocked while the pending write fails; we stay in the editor with the
+    // failed status, retry affordance and in-memory source intact.
+    tap(&mut rt, "edit-back");
+    assert_eq!(
+        rt.state.screen,
+        Screen::Edit,
+        "back is blocked on failed flush"
+    );
+    assert_eq!(rt.state.source(), edited);
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::SAVE_FAILED));
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_ok());
+    let textbox = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("editor still shows source");
+    assert_eq!(textbox.text.as_deref(), Some(edited));
+
+    // Toggling to preview keeps the unsaved source and failed status; back is blocked there too.
+    tap(&mut rt, "preview-fab");
+    assert_eq!(rt.state.screen, Screen::Preview);
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+    let preview_back = rt
+        .find_by_role("button", strings::BACK)
+        .expect("back button");
+    assert!(preview_back.focusable);
+    tap(&mut rt, "nav-back");
+    assert_eq!(
+        rt.state.screen,
+        Screen::Preview,
+        "leaving the preview is blocked while the save is failing"
+    );
+    assert_eq!(rt.state.source(), edited);
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+
+    // Simulate a failed-save document left behind on the library surface (e.g. restored state):
+    // tapping another card must not replace the dirty document; the library header exposes the
+    // failed status + retry instead.
+    rt.update(|s, _| s.screen = Screen::Library);
+    rt.frame(0.0);
+    let library = rt.elements();
+    assert!(has_text(&library, strings::SAVE_FAILED));
+    rt.click_by_role("button", "other.md");
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        rt.state.doc_name(),
+        Some("note.md"),
+        "failed flush blocks opening another card"
+    );
+    assert_eq!(
+        rt.state.source(),
+        edited,
+        "dirty in-memory source preserved"
+    );
+    assert_eq!(rt.state.screen, Screen::Library);
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+
+    // Once writable again, retrying the failed save writes the in-memory bytes and unblocks
+    // navigation; the other card can then be opened.
+    local.set_writable(true);
+    tap(&mut rt, "save-retry");
+    advance(&mut rt, 0.2);
+    assert!(has_text(&rt.elements(), strings::SAVED));
+    assert!(!has_text(&rt.elements(), strings::SAVE_FAILED));
+    assert_eq!(root.bytes("note.md"), edited.as_bytes());
+    assert!(leftover_files(&root, &["note.md", "other.md"]).is_empty());
+
+    rt.click_by_role("button", "other.md");
+    advance(&mut rt, 0.2);
+    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.doc_name(), Some("other.md"));
+    assert_eq!(rt.state.source(), "# 另一篇\n");
+}
+
+#[test]
+fn autosave_does_not_recreate_a_deleted_target_file() {
+    let root = TempRoot::new("missing-target");
+    let original = "# 原文\n\n内容。\n";
+    root.file("note.md", original);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+
+    type_text(&mut rt, "修改");
+    std::fs::remove_file(root.path().join("note.md")).expect("delete open note from disk");
+    advance(&mut rt, 0.8);
+
+    let edited = "# 原文\n\n内容。\n修改";
+    assert_eq!(rt.state.source(), edited, "in-memory edit is preserved");
+    let elements = rt.elements();
+    assert!(
+        has_text(&elements, strings::SAVE_FAILED),
+        "missing target reports 保存失败"
+    );
+    assert!(
+        !root.path().join("note.md").exists(),
+        "writing must never silently recreate a deleted/moved file"
+    );
+    assert!(leftover_files(&root, &[]).is_empty());
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_ok());
 }
 
 // ---------------------------------------------------------------------------------------------

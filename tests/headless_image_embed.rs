@@ -4,147 +4,17 @@
 //! pipeline and are inserted as `![alt](data:image/jpeg;base64,...)` at the caret, autosave
 //! writes the embedded bytes, and the preview decodes the data URL as a real image.
 
-use std::path::{Path, PathBuf};
+mod common;
 
+use common::*;
+
+use amarkdown::State;
 use amarkdown::app::Screen;
-use amarkdown::image_picker::{FileImagePicker, ImagePicker, PickOutcome, PickedImage};
+use amarkdown::image_picker::{
+    FileImagePicker, ImagePickError, ImagePicker, PickOutcome, PickedImage,
+};
 use amarkdown::strings;
-use amarkdown::{State, app_with_state};
-use rune::{ElementInfo, Env, Runtime};
-
-const WINDOW: (f32, f32) = (390.0, 844.0);
-
-// ---------------------------------------------------------------------------------------------
-// Helpers: virtual clock, temp notes roots, element queries, PNG fixtures.
-// ---------------------------------------------------------------------------------------------
-
-fn advance(rt: &mut Runtime<State>, seconds: f64) {
-    let step: f64 = 1.0 / 60.0;
-    let mut remaining = seconds;
-    while remaining > 1e-9 {
-        let dt = step.min(remaining);
-        rt.frame(dt);
-        remaining -= dt;
-    }
-}
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    advance(rt, 0.25);
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-image-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, rel: &str, content: &str) {
-        let path = self.path.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent dir");
-        }
-        std::fs::write(path, content).expect("write fixture file");
-    }
-
-    fn bytes_file(&self, name: &str, bytes: &[u8]) -> PathBuf {
-        let path = self.path.join(name);
-        std::fs::write(&path, bytes).expect("write fixture bytes");
-        path
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn bytes(&self, rel: &str) -> Vec<u8> {
-        std::fs::read(self.path.join(rel)).expect("read temp bytes")
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn launch_in(root: &Path) -> Runtime<State> {
-    let mut rt = app_with_state(State::new(root)).headless_runtime(WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
-    rt
-}
-
-fn open_doc(rt: &mut Runtime<State>, name: &str) {
-    rt.click_by_role("button", name);
-    advance(rt, 0.2);
-}
-
-fn tap(rt: &mut Runtime<State>, key: &str) {
-    rt.click(key);
-    advance(rt, 0.2);
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| !element.exiting && element.text.as_deref() == Some(exact))
-}
-
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() < 0.05
-}
-
-fn type_text(rt: &mut Runtime<State>, text: &str) {
-    for ch in text.chars() {
-        rt.key(rune::KeyEvent::from(rune::Key::Text(ch.to_string())));
-        rt.frame(0.0);
-    }
-}
-
-fn press_key(rt: &mut Runtime<State>, key: rune::Key) {
-    rt.key(rune::KeyEvent::from(key));
-    rt.frame(0.0);
-}
-
-fn ensure_editor_focused(rt: &mut Runtime<State>) {
-    let focused = rt
-        .find_by_role("textbox", "Markdown 源码")
-        .map(|element| element.focused)
-        .unwrap_or(false);
-    if !focused {
-        rt.focus_by_role("textbox", "Markdown 源码");
-        rt.frame(0.0);
-        advance(rt, 0.1);
-    }
-}
-
-fn textbox_text(rt: &Runtime<State>) -> String {
-    rt.find_by_role("textbox", "Markdown 源码")
-        .ok()
-        .and_then(|element| element.text)
-        .unwrap_or_default()
-}
+use rune::Runtime;
 
 fn set_picker(rt: &mut Runtime<State>, picker: FileImagePicker) {
     rt.update(|s, _| s.image_picker = Box::new(picker));
@@ -360,7 +230,9 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
-    advance(&mut rt, 0.1);
+    pump_until(&mut rt, "inserted image", |s| {
+        s.source().contains("开头![holiday photo.png](")
+    });
 
     assert!(
         rt.find_by_role("dialog", "插入块").is_err(),
@@ -443,7 +315,9 @@ fn large_image_is_reencoded_under_the_size_cap() {
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
-    advance(&mut rt, 0.1);
+    pump_until(&mut rt, "large image encoding", |s| {
+        s.source().starts_with("前![big.bmp](")
+    });
     assert!(rt.find_by_role("dialog", "插入块").is_err());
 
     let source = rt.state.source().to_owned();
@@ -545,7 +419,7 @@ fn corrupt_image_shows_nonblocking_error_and_keeps_document_untouched() {
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
-    advance(&mut rt, 0.1);
+    pump_until(&mut rt, "corrupt image error", |s| s.image_error.is_some());
 
     assert!(
         rt.find_by_role("dialog", "插入块").is_err(),
@@ -614,7 +488,9 @@ fn pasting_clipboard_image_uses_image_pipeline_and_text_paste_still_works() {
     board.set_content(rune::ClipboardContent::new("").with_image(clip));
     rt.update(|_, tx| tx.request_paste());
     rt.frame(0.0);
-    advance(&mut rt, 0.1);
+    pump_until(&mut rt, "pasted image", |s| {
+        s.source().contains("甲![图片](")
+    });
 
     let source = rt.state.source().to_owned();
     let open = "甲![图片](";
@@ -679,7 +555,9 @@ fn inserted_image_renders_in_preview_as_decoded_data_url_image() {
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
-    advance(&mut rt, 0.1);
+    pump_until(&mut rt, "inserted image", |s| {
+        s.source().contains("开头![camp.png](")
+    });
     let source = rt.state.source().to_owned();
     assert!(source.starts_with("开头![camp.png](data:image/jpeg;base64,"));
     assert!(source.ends_with(')'));
@@ -734,7 +612,9 @@ fn webp_input_reencodes_to_jpeg_data_url_and_renders_in_preview() {
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
-    advance(&mut rt, 0.1);
+    pump_until(&mut rt, "webp image", |s| {
+        s.source().contains("图![shot.webp](")
+    });
     let source = rt.state.source().to_owned();
     assert!(
         source.starts_with("图![shot.webp](data:image/jpeg;base64,"),
@@ -760,6 +640,74 @@ fn webp_input_reencodes_to_jpeg_data_url_and_renders_in_preview() {
 // Pending, keeps the document untouched until the result arrives through the app poll, then
 // embeds the picked image through the same pipeline.
 // ---------------------------------------------------------------------------------------------
+
+struct StaticPicker(PickOutcome);
+
+impl ImagePicker for StaticPicker {
+    fn pick(&mut self) -> PickOutcome {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn picker_read_and_input_cap_failures_use_distinct_error_copy() {
+    // Missing local file through the host picker is a read failure, not "picker unavailable".
+    let root = TempRoot::new("pick-read-fail");
+    root.file("note.md", "原文");
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    set_picker(
+        &mut rt,
+        FileImagePicker::new(root.path().join("missing-image.png")),
+    );
+    tap(&mut rt, "slash-button");
+    advance(&mut rt, 0.4);
+    rt.click_by_role("button", "嵌入图片");
+    advance(&mut rt, 0.1);
+    let elements = rt.elements();
+    let banner = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("image-error"))
+        .expect("read-failure banner");
+    assert_eq!(banner.label.as_deref(), Some(strings::IMAGE_ERROR_READ));
+    assert_ne!(banner.label.as_deref(), Some(strings::IMAGE_ERROR_PICKER));
+    assert_eq!(rt.state.source(), "原文");
+
+    // Launch failure vs 32 MiB source-cap failure carry their own distinct copy.
+    for (outcome, expected) in [
+        (
+            PickOutcome::Failed(ImagePickError::PickerUnavailable),
+            strings::IMAGE_ERROR_PICKER,
+        ),
+        (
+            PickOutcome::Failed(ImagePickError::TooLarge),
+            strings::IMAGE_ERROR_TOO_LARGE,
+        ),
+    ] {
+        let root = TempRoot::new("pick-outcome");
+        root.file("note.md", "原文");
+        let mut rt = launch_in(root.path());
+        open_doc(&mut rt, "note.md");
+        tap(&mut rt, "edit-fab");
+        ensure_editor_focused(&mut rt);
+        rt.update(|s, _| s.image_picker = Box::new(StaticPicker(outcome)));
+        rt.frame(0.0);
+        tap(&mut rt, "slash-button");
+        advance(&mut rt, 0.4);
+        rt.click_by_role("button", "嵌入图片");
+        advance(&mut rt, 0.1);
+        let elements = rt.elements();
+        let banner = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("image-error"))
+            .expect("picker failure banner");
+        assert_eq!(banner.label.as_deref(), Some(expected));
+        assert_eq!(rt.state.source(), "原文");
+        assert!(!rt.state.is_dirty());
+    }
+}
 
 struct PendingOncePicker {
     result: Option<PickOutcome>,
@@ -810,7 +758,9 @@ fn pending_platform_picker_result_is_embedded_when_polled() {
     assert!(!rt.state.is_dirty());
 
     advance(&mut rt, 0.6);
-    assert!(!rt.state.image_pick_pending);
+    pump_until(&mut rt, "pending picker result", |s| {
+        !s.image_pick_pending && s.source().starts_with("原文![async.png](")
+    });
     let source = rt.state.source().to_owned();
     assert!(
         source.starts_with("原文![async.png](data:image/jpeg;base64,"),

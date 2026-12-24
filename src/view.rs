@@ -110,6 +110,44 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
         .padding(18.0)
         .child(doc);
 
+    let (category, sub_info) = match s.doc.as_ref() {
+        Some(doc) => (
+            library::folder_group(&doc.rel_path),
+            strings::preview_meta(&doc.rel_path, doc.source.len()),
+        ),
+        None => (strings::ROOT_GROUP.to_owned(), String::new()),
+    };
+    let meta_row = row()
+        .key("preview-meta")
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .pb(8.0)
+        .child(
+            row()
+                .key("preview-category-pill")
+                .radius(999.0)
+                .fill(p.accent_surface)
+                .px(10.0)
+                .py(4.0)
+                .child(
+                    text(category)
+                        .key("preview-category-text")
+                        .font(TextStyle::new(11.5, 600.0).lh(16.0))
+                        .color(p.accent),
+                ),
+        )
+        .child(
+            text(sub_info)
+                .key("preview-meta-info")
+                .grow(1.0)
+                .min_w(0.0)
+                .font(TextStyle::new(11.0, 400.0).lh(15.0))
+                .color(p.muted)
+                .truncate(),
+        )
+        .child(save_status(s, p));
+
     let content = col()
         .key("preview-scroll")
         .role("main")
@@ -121,15 +159,7 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
         .px(20.0)
         .pt(8.0)
         .pb(96.0)
-        .child(
-            row()
-                .key("preview-meta")
-                .w_full()
-                .items_center()
-                .justify_end()
-                .pb(8.0)
-                .child(save_status(s, p)),
-        )
+        .child(meta_row)
         .child(card);
 
     let edit_fab = row()
@@ -261,7 +291,7 @@ fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) 
         },
     ] = blocks.as_slice()
     {
-        return markdown_chunk(text, s, k, md_style, "preview-markdown");
+        return markdown_chunk(text, s, k, p, md_style, "preview-markdown");
     }
     col()
         .key("preview-document")
@@ -272,7 +302,7 @@ fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) 
                 .enumerate()
                 .map(|(index, block)| match &block.kind {
                     BlockKind::Markdown(text) => {
-                        markdown_chunk(text, s, k, md_style, format!("preview-markdown-{index}"))
+                        markdown_chunk(text, s, k, p, md_style, format!("preview-markdown-{index}"))
                     }
                     BlockKind::Tabs { id, tabs } => tabs_block(s, k, p, md_style, *id, tabs),
                     BlockKind::Fold { id, fold } => fold_block(s, k, p, md_style, *id, fold),
@@ -282,11 +312,13 @@ fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) 
 }
 
 /// One standard Markdown chunk rendered by the built-in component with selectable text,
-/// embedded data-URL images and the missing-image fallback.
+/// embedded data-URL images and the missing-image fallback. Ready pictures are framed full
+/// content width with a 20pt radius and 1pt theme hairline border via Rune's image hook.
 fn markdown_chunk(
     text: &str,
     s: &State,
     k: &Kit,
+    p: StudyPalette,
     md_style: &MarkdownStyle,
     key: impl Into<String>,
 ) -> El {
@@ -297,6 +329,12 @@ fn markdown_chunk(
         .selectable(true)
         .missing_image(MissingImage::AltText)
         .images(move |src: &str| images.get(src))
+        .image_frame(move |el, _frame| {
+            el.radius(20.0)
+                .border(1.0, p.border)
+                .max_w(4000.0)
+                .clip_rounded(20.0)
+        })
         .build(k)
 }
 
@@ -479,7 +517,7 @@ fn tabs_block(
     let body = tabs
         .sections
         .get(selected)
-        .map(|section| markdown_chunk(&section.body, s, k, md_style, format!("tabs-body-{id}")))
+        .map(|section| markdown_chunk(&section.body, s, k, p, md_style, format!("tabs-body-{id}")))
         .unwrap_or_else(|| col().key(format!("tabs-body-{id}")));
     let panel = col()
         .key(format!("tabs-panel-{id}"))
@@ -603,6 +641,7 @@ fn fold_block(
                     &fold.body,
                     s,
                     k,
+                    p,
                     md_style,
                     format!("fold-markdown-{id}"),
                 )),

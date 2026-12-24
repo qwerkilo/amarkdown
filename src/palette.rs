@@ -7,10 +7,6 @@ use crate::app::State;
 use crate::strings;
 use crate::theme::StudyPalette;
 
-pub use crate::strings::SNIPPET_CODE;
-pub use crate::strings::SNIPPET_FOLD;
-pub use crate::strings::SNIPPET_TABS;
-
 /// One of the fixed slash palette commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlashCommand {
@@ -28,65 +24,83 @@ pub const COMMANDS: [SlashCommand; 4] = [
     SlashCommand::Image,
 ];
 
+/// Metadata for one command; the single source of truth behind every accessor.
+#[derive(Clone, Copy)]
+struct CommandMeta {
+    key: &'static str,
+    name: &'static str,
+    help: &'static str,
+    syntax: &'static str,
+    snippet: Option<&'static str>,
+    icon: &'static Icon,
+}
+
 impl SlashCommand {
+    fn meta(self) -> CommandMeta {
+        match self {
+            SlashCommand::Tabs => CommandMeta {
+                key: "tabs",
+                name: strings::PALETTE_TABS_NAME,
+                help: strings::PALETTE_TABS_DESC,
+                syntax: "tabs",
+                snippet: Some(strings::SNIPPET_TABS),
+                icon: &ICON_TABS,
+            },
+            SlashCommand::Fold => CommandMeta {
+                key: "fold",
+                name: strings::PALETTE_FOLD_NAME,
+                help: strings::PALETTE_FOLD_DESC,
+                syntax: "fold",
+                snippet: Some(strings::SNIPPET_FOLD),
+                icon: &ICON_FOLD,
+            },
+            SlashCommand::Code => CommandMeta {
+                key: "code",
+                name: strings::PALETTE_CODE_NAME,
+                help: strings::PALETTE_CODE_DESC,
+                syntax: "rust",
+                snippet: Some(strings::SNIPPET_CODE),
+                icon: &ICON_CODE,
+            },
+            SlashCommand::Image => CommandMeta {
+                key: "image",
+                name: strings::PALETTE_IMAGE_NAME,
+                help: strings::PALETTE_IMAGE_DESC,
+                syntax: "image",
+                snippet: None,
+                icon: &ICON_IMAGE,
+            },
+        }
+    }
+
     /// Short key used for element keys.
     pub fn key(self) -> &'static str {
-        match self {
-            SlashCommand::Tabs => "tabs",
-            SlashCommand::Fold => "fold",
-            SlashCommand::Code => "code",
-            SlashCommand::Image => "image",
-        }
+        self.meta().key
     }
 
     /// zh-CN display name.
     pub fn name(self) -> &'static str {
-        match self {
-            SlashCommand::Tabs => strings::PALETTE_TABS_NAME,
-            SlashCommand::Fold => strings::PALETTE_FOLD_NAME,
-            SlashCommand::Code => strings::PALETTE_CODE_NAME,
-            SlashCommand::Image => strings::PALETTE_IMAGE_NAME,
-        }
+        self.meta().name
     }
 
     /// zh-CN helper text for accessibility.
     pub fn help(self) -> &'static str {
-        match self {
-            SlashCommand::Tabs => strings::PALETTE_TABS_DESC,
-            SlashCommand::Fold => strings::PALETTE_FOLD_DESC,
-            SlashCommand::Code => strings::PALETTE_CODE_DESC,
-            SlashCommand::Image => strings::PALETTE_IMAGE_DESC,
-        }
+        self.meta().help
     }
 
     /// Literal syntax token shown on the right and written in the fence info string.
     pub fn syntax(self) -> &'static str {
-        match self {
-            SlashCommand::Tabs => "tabs",
-            SlashCommand::Fold => "fold",
-            SlashCommand::Code => "rust",
-            SlashCommand::Image => "image",
-        }
+        self.meta().syntax
     }
 
     /// Standard fenced snippet inserted by this command; `None` for the image picker command.
     pub fn snippet(self) -> Option<&'static str> {
-        match self {
-            SlashCommand::Tabs => Some(SNIPPET_TABS),
-            SlashCommand::Fold => Some(SNIPPET_FOLD),
-            SlashCommand::Code => Some(SNIPPET_CODE),
-            SlashCommand::Image => None,
-        }
+        self.meta().snippet
     }
 
     /// 1.8px line icon for the command's tinted square.
     pub fn icon(self) -> &'static Icon {
-        match self {
-            SlashCommand::Tabs => &ICON_TABS,
-            SlashCommand::Fold => &ICON_FOLD,
-            SlashCommand::Code => &ICON_CODE,
-            SlashCommand::Image => &ICON_IMAGE,
-        }
+        self.meta().icon
     }
 }
 

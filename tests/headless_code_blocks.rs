@@ -1,71 +1,25 @@
 //! Ticket 07 acceptance tests, driven through the project's single test seam: the real Rune app
 //! running headlessly (element tree, state, accessibility tree, PNG + tree JSON via the binary).
 
+mod common;
+
+use common::*;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use amarkdown::{State, app_spec, theme, view};
-use rune::{App, ElementInfo, Env, Runtime};
+use amarkdown::{State, theme};
+use rune::{ElementInfo, Runtime};
 use rune_json::Value as Json;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 
-const WINDOW: (f32, f32) = (390.0, 844.0);
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    for _ in 0..40 {
-        rt.frame(1.0 / 60.0);
-    }
-}
-
 /// Launches the real app on the repository's fixtures directory and opens one fixture card.
 fn open_fixture(name: &str) -> Runtime<State> {
-    let mut rt = App::new(app_spec()).headless_runtime(WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
+    let mut rt = launch_default();
     rt.click_by_role("button", name);
     pump(&mut rt);
     rt
-}
-
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() < 0.05
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.text.as_deref() == Some(exact))
-        .unwrap_or_else(|| panic!("no text element equal to {exact:?}"))
-}
-
-fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| {
-            element
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains(needle))
-        })
-        .unwrap_or_else(|| panic!("no text element containing {needle:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| element.text.as_deref() == Some(exact))
 }
 
 fn rect_contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
@@ -75,14 +29,12 @@ fn rect_contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
         && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
 }
 
-fn fixture_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join(name)
-}
-
-fn fixture_text(name: &str) -> String {
-    std::fs::read_to_string(fixture_path(name)).expect("fixture readable")
+/// Launches the real app on a temp notes root and opens one note.
+fn open_in(root: &Path, name: &str) -> Runtime<State> {
+    let mut rt = launch_in(root);
+    rt.click_by_role("button", name);
+    pump(&mut rt);
+    rt
 }
 
 fn code_card<'a>(elements: &'a [ElementInfo], contains_text: &str) -> &'a ElementInfo {
@@ -443,46 +395,6 @@ fn malformed_code_fences_fall_back_to_ordinary_fenced_code_blocks() {
 // ---------------------------------------------------------------------------------------------
 // Temp-root edge cases: out-of-range lines, unknown language.
 // ---------------------------------------------------------------------------------------------
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-code-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, name: &str, content: &str) {
-        std::fs::write(self.path.join(name), content).expect("write note");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-/// Launches the real app on a temp notes root and opens one note.
-fn open_in(root: &Path, name: &str) -> Runtime<State> {
-    let mut rt = Runtime::new(State::new(root), view, WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
-    rt.click_by_role("button", name);
-    pump(&mut rt);
-    rt
-}
 
 #[test]
 fn out_of_range_highlight_lines_are_ignored() {

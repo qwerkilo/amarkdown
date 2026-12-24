@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use amarkdown::files::{FileError, FileProvider};
-use amarkdown::root::{FolderState, RootBackend};
+use amarkdown::root::{FolderError, FolderState, RootBackend};
 use amarkdown::saf::{SafProvider, SafTransport};
 
 #[derive(Default)]
 struct FakeData {
     status: String,
     pick: String,
+    pick_error: Option<String>,
     listings: HashMap<String, String>,
     files: HashMap<String, Vec<u8>>,
     last_error: String,
@@ -44,6 +45,10 @@ impl FakeTransport {
 
     fn set_pick(&self, pick: &str) {
         self.data.lock().unwrap().pick = pick.to_owned();
+    }
+
+    fn set_pick_error(&self, error: Option<&str>) {
+        self.data.lock().unwrap().pick_error = error.map(str::to_owned);
     }
 
     fn set_listing(&self, path: &str, json: &str) {
@@ -82,6 +87,10 @@ impl SafTransport for FakeTransport {
 
     fn pick_folder(&self) -> String {
         self.data.lock().unwrap().pick.clone()
+    }
+
+    fn take_pick_error(&self) -> Option<String> {
+        self.data.lock().unwrap().pick_error.take()
     }
 
     fn list_dir(&self, path: &str) -> String {
@@ -125,6 +134,9 @@ impl SafTransport for SharedFake {
     fn pick_folder(&self) -> String {
         self.0.pick_folder()
     }
+    fn take_pick_error(&self) -> Option<String> {
+        self.0.take_pick_error()
+    }
     fn list_dir(&self, path: &str) -> String {
         self.0.list_dir(path)
     }
@@ -143,7 +155,6 @@ impl SafTransport for SharedFake {
 fn maps_root_status_and_picker_result() {
     let fake = std::sync::Arc::new(FakeTransport::new());
     let provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
-    assert!(provider.watches_access());
 
     for (raw, expected) in [
         ("none", FolderState::Unselected),
@@ -159,6 +170,19 @@ fn maps_root_status_and_picker_result() {
     assert!(provider.pick_folder());
     fake.set_pick("unavailable");
     assert!(!provider.pick_folder());
+
+    // One-shot folder-picker failures map to distinct gate errors and are consumed once.
+    fake.set_pick_error(Some("permission_denied"));
+    assert_eq!(
+        provider.take_folder_error(),
+        Some(FolderError::PermissionDenied)
+    );
+    assert_eq!(provider.take_folder_error(), None);
+    fake.set_pick_error(Some("failed"));
+    assert_eq!(
+        provider.take_folder_error(),
+        Some(FolderError::PickerFailed)
+    );
 }
 
 #[test]
@@ -237,6 +261,7 @@ fn maps_transport_errors_to_displayable_file_errors() {
         ("not_found", FileError::NotFound),
         ("revoked", FileError::PermissionLost),
         ("unwritable", FileError::Unwritable),
+        ("too_large", FileError::TooLarge),
     ] {
         fake.set_last_error(code);
         assert_eq!(
@@ -251,6 +276,7 @@ fn maps_transport_errors_to_displayable_file_errors() {
         ("revoked", FileError::PermissionLost),
         ("unwritable", FileError::Unwritable),
         ("invalid_name", FileError::InvalidName),
+        ("too_large", FileError::TooLarge),
         ("anything_else", FileError::Unreadable),
     ] {
         fake.set_write_result(code);
@@ -308,7 +334,11 @@ fn notes_root_reports_saf_state_changes_from_the_transport() {
     fake.set_status("ready");
     assert!(root.sync());
     assert_eq!(root.state(), FolderState::Ready);
-    assert!(root.watches_access());
+    fake.set_pick_error(Some("permission_denied"));
+    assert_eq!(
+        root.take_folder_error(),
+        Some(FolderError::PermissionDenied)
+    );
 
     fake.set_status("revoked");
     assert!(root.sync());

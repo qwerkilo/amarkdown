@@ -5,105 +5,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use amarkdown::{State, app_spec, strings, view};
-use rune::{App, ElementInfo, Env, Runtime};
+use amarkdown::{State, strings};
+use rune::{ElementInfo, Runtime};
 use rune_json::Value as Json;
 
-const WINDOW: (f32, f32) = (390.0, 844.0);
+mod common;
 
-// ---------------------------------------------------------------------------------------------
-// Helpers: headless app launch, temp notes roots, element queries.
-// ---------------------------------------------------------------------------------------------
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    for _ in 0..40 {
-        rt.frame(1.0 / 60.0);
-    }
-}
-
-fn launch() -> Runtime<State> {
-    let mut rt = App::new(app_spec()).headless_runtime(WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
-    rt
-}
-
-fn launch_in(root: &Path) -> Runtime<State> {
-    let mut rt = Runtime::new(State::new(root), view, WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
-    rt
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-lib-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, rel: &str, content: &str) {
-        let path = self.path.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent dir");
-        }
-        std::fs::write(path, content).expect("write fixture file");
-    }
-
-    fn dir(&self, rel: &str) {
-        std::fs::create_dir_all(self.path.join(rel)).expect("create fixture dir");
-    }
-
-    fn bytes(&self, rel: &str, content: &[u8]) {
-        let path = self.path.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent dir");
-        }
-        std::fs::write(path, content).expect("write fixture bytes");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.text.as_deref() == Some(exact))
-        .unwrap_or_else(|| panic!("no text element equal to {exact:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| element.text.as_deref() == Some(exact))
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
+use common::*;
 
 fn card(rt: &Runtime<State>, name: &str) -> ElementInfo {
     rt.find_by_role("button", name)
@@ -156,6 +64,15 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
     assert!(
         !has_text(&elements, "山间小记"),
         "preview must not be the first screen"
+    );
+    // Library header carries the autosave status beside the path pill.
+    let status = by_key(&elements, "save-status");
+    assert_eq!(status.label.as_deref(), Some(strings::SAVED));
+    assert_eq!(status.role, "status");
+    let path_row = by_key(&elements, "library-path-row");
+    assert!(
+        status.path.starts_with(&format!("{}/", path_row.path)),
+        "autosave status sits in the path-pill row"
     );
 
     // Folders grouped with headers and counts; root group last.
@@ -244,6 +161,18 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
         Some("旅行/周末露营清单.md")
     );
     assert!(rt.find_by_role("button", strings::BACK).is_ok());
+    // Preview meta row classifies the document by its real library folder and shows its path/size.
+    let category = by_key(&preview, "preview-category-text");
+    assert_eq!(category.text.as_deref(), Some("旅行"));
+    let sub_info = by_key(&preview, "preview-meta-info");
+    assert!(
+        sub_info.text.as_deref().is_some_and(|text| {
+            text.starts_with("旅行/周末露营清单.md · ")
+                && text.ends_with(&strings::size_label(rt.state.source().len() as u64))
+        }),
+        "preview sub-info shows real path and size: {:?}",
+        sub_info.text
+    );
 
     // Back returns to the library with the opened file marked by accent border + check dot.
     rt.click("nav-back");
@@ -271,6 +200,18 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
         .expect("current check dot");
     assert_eq!(check.fill, color("#0e6b4f"), "accent check dot");
     assert!(check.rect[2] > 18.0 && check.rect[2] < 26.0);
+    // The current card's meta line carries the autosave status (design C).
+    let card_path = format!("{}/", current.path);
+    assert!(
+        library.iter().any(|element| {
+            element.path.starts_with(&card_path)
+                && element
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.ends_with(&format!("· {}", strings::SAVED)))
+        }),
+        "current card meta includes autosave status"
+    );
     let other = card(&rt, "京都四日.md");
     assert_eq!(
         other.border_color,
@@ -292,7 +233,7 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
 
 #[test]
 fn default_root_opens_library_with_preview_fixture_listed() {
-    let rt = launch();
+    let rt = launch_default();
     let elements = rt.elements();
     assert!(has_text(&elements, strings::LIB_TITLE));
     assert!(has_text(&elements, strings::LIB_PATH));
@@ -309,15 +250,6 @@ fn default_root_opens_library_with_preview_fixture_listed() {
 // ---------------------------------------------------------------------------------------------
 // Slice 2: empty states, listing errors, unreadable/missing file banners.
 // ---------------------------------------------------------------------------------------------
-
-fn has_text_containing(elements: &[ElementInfo], needle: &str) -> bool {
-    elements.iter().any(|element| {
-        element
-            .text
-            .as_deref()
-            .is_some_and(|text| text.contains(needle))
-    })
-}
 
 #[test]
 fn empty_root_shows_clear_empty_state_instead_of_blank_page() {
@@ -473,7 +405,7 @@ fn missing_file_on_tap_shows_non_blocking_banner_and_library_stays_usable() {
 fn corrupt_utf8_file_shows_unreadable_error_message_instead_of_crashing() {
     let root = TempRoot::new("corrupt");
     root.file("good.md", "# 好文件\n\n正文。\n");
-    root.bytes("broken.md", &[0xff, 0xfe, 0x00, 0x80]);
+    root.write_bytes("broken.md", &[0xff, 0xfe, 0x00, 0x80]);
     let mut rt = launch_in(root.path());
 
     assert!(has_text(&rt.elements(), "broken.md"));

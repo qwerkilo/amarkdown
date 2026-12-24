@@ -2,158 +2,23 @@
 //! tapping the round `/` button opens the 书房 slash palette, selecting a command inserts its
 //! fenced snippet at the caret, and dismissal leaves the document untouched.
 
+mod common;
+
+use common::*;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
 use amarkdown::app::Screen;
-use amarkdown::{State, app_with_state};
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, TextEdit};
+use rune::{Key, KeyEvent, Mods, TextEdit};
 use rune_json::Value as Json;
-
-const WINDOW: (f32, f32) = (390.0, 844.0);
 
 /// Standard snippets expected from each command (spec + tickets 05/06/07 grammars).
 const TABS_SNIPPET: &str = "\n\n```tabs\n## 标签一\n- 内容一\n\n## 标签二\n- 内容二\n```\n";
 const FOLD_SNIPPET: &str = "\n\n```fold\n补充备注…\n```\n";
 const CODE_SNIPPET: &str =
     "\n\n```rust title=\"demo.rs\" {1}\nfn main() {\n    println!(\"hi\");\n}\n```\n";
-
-// ---------------------------------------------------------------------------------------------
-// Helpers: virtual clock, temp notes roots, element queries.
-// ---------------------------------------------------------------------------------------------
-
-fn advance(rt: &mut Runtime<State>, seconds: f64) {
-    let step: f64 = 1.0 / 60.0;
-    let mut remaining = seconds;
-    while remaining > 1e-9 {
-        let dt = step.min(remaining);
-        rt.frame(dt);
-        remaining -= dt;
-    }
-}
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    advance(rt, 0.25);
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-palette-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, rel: &str, content: &str) {
-        let path = self.path.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent dir");
-        }
-        std::fs::write(path, content).expect("write fixture file");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn bytes(&self, rel: &str) -> Vec<u8> {
-        std::fs::read(self.path.join(rel)).expect("read temp bytes")
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn launch_in(root: &Path) -> Runtime<State> {
-    let mut rt = app_with_state(State::new(root)).headless_runtime(WINDOW, Env::new(false, 2.0));
-    pump(&mut rt);
-    rt
-}
-
-fn open_doc(rt: &mut Runtime<State>, name: &str) {
-    rt.click_by_role("button", name);
-    advance(rt, 0.2);
-}
-
-fn tap(rt: &mut Runtime<State>, key: &str) {
-    rt.click(key);
-    advance(rt, 0.2);
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| !element.exiting && element.text.as_deref() == Some(exact))
-}
-
-fn has_text_containing(elements: &[ElementInfo], needle: &str) -> bool {
-    elements.iter().any(|element| {
-        !element.exiting
-            && element
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains(needle))
-    })
-}
-
-fn color(hex_color: &str) -> rune::Color {
-    rune::color::hex(hex_color).expect("valid test hex colour")
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() < 0.05
-}
-
-fn type_text(rt: &mut Runtime<State>, text: &str) {
-    for ch in text.chars() {
-        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
-        rt.frame(0.0);
-    }
-}
-
-fn press_key(rt: &mut Runtime<State>, key: Key) {
-    rt.key(KeyEvent::from(key));
-    rt.frame(0.0);
-}
-
-fn ensure_editor_focused(rt: &mut Runtime<State>) {
-    let focused = rt
-        .find_by_role("textbox", "Markdown 源码")
-        .map(|element| element.focused)
-        .unwrap_or(false);
-    if !focused {
-        rt.focus_by_role("textbox", "Markdown 源码");
-        rt.frame(0.0);
-        advance(rt, 0.1);
-    }
-}
-
-fn textbox_text(rt: &Runtime<State>) -> String {
-    rt.find_by_role("textbox", "Markdown 源码")
-        .ok()
-        .and_then(|element| element.text)
-        .unwrap_or_default()
-}
 
 // ---------------------------------------------------------------------------------------------
 // Slice 1: typing `/` in the focused editor opens the palette and never inserts the slash.
@@ -726,8 +591,8 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     advance(&mut rt, 0.5);
     let elements = rt.elements();
     assert_eq!(rt.state.active_tab(0), 1);
-    assert!(by_key(&elements, "tabs-tab-0-0").item_selected == false);
-    assert!(by_key(&elements, "tabs-tab-0-1").item_selected == true);
+    assert!(!by_key(&elements, "tabs-tab-0-0").item_selected);
+    assert!(by_key(&elements, "tabs-tab-0-1").item_selected);
     assert_eq!(by_key(&elements, "tabs-tab-0-0").fill, color("#e1eee7"));
     assert_eq!(by_key(&elements, "tabs-tab-0-1").fill, color("#0e6b4f"));
     assert!(has_text_containing(&elements, "内容二"));

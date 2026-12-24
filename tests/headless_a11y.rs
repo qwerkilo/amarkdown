@@ -2,90 +2,18 @@
 //! headless Rune app seam. Every interactive control exposes an appropriate role, a non-empty
 //! accessible name and keyboard focus; every heading, landmark, image, status and alert is named.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
+use common::*;
+
+use std::path::Path;
 
 use amarkdown::app::{Screen, State};
 use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
 use amarkdown::image_picker::FileImagePicker;
 use amarkdown::root::{FolderState, NotesRoot, RootBackend};
-use amarkdown::{app_with_state, strings};
-use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
-
-const WINDOW: (f32, f32) = (390.0, 844.0);
-
-// ---------------------------------------------------------------------------------------------
-// Helpers: launch, temp roots, scripted backends, element queries, a11y audit.
-// ---------------------------------------------------------------------------------------------
-
-fn advance(rt: &mut Runtime<State>, seconds: f64) {
-    let step: f64 = 1.0 / 60.0;
-    let mut remaining = seconds;
-    while remaining > 1e-9 {
-        let dt = step.min(remaining);
-        rt.frame(dt);
-        remaining -= dt;
-    }
-}
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    advance(rt, 0.4);
-}
-
-fn launch_state(state: State, dark: bool) -> Runtime<State> {
-    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(dark, 2.0));
-    pump(&mut rt);
-    rt
-}
-
-fn launch_local(root: &Path, dark: bool) -> Runtime<State> {
-    launch_state(State::new(root), dark)
-}
-
-fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-a11y-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, rel: &str, content: &str) {
-        self.bytes(rel, content.as_bytes());
-    }
-
-    fn bytes(&self, rel: &str, content: &[u8]) {
-        let path = self.path.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent dir");
-        }
-        std::fs::write(path, content).expect("write temp file");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
+use amarkdown::strings;
+use rune::{ElementInfo, Key, KeyEvent, Runtime};
 
 /// Local-directory backend with a scripted authorization state and optional unreadable subfolder.
 struct GateBackend {
@@ -135,34 +63,9 @@ fn launch_gate(
     launch_state(State::with_root(NotesRoot::new(backend)), dark)
 }
 
-fn open_card(rt: &mut Runtime<State>, name: &str) {
-    rt.click_by_role("button", name);
-    pump(rt);
-}
-
 fn tap_key(rt: &mut Runtime<State>, key: &str) {
     rt.click(key);
     advance(rt, 0.3);
-}
-
-fn type_text(rt: &mut Runtime<State>, text: &str) {
-    for ch in text.chars() {
-        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
-        rt.frame(0.0);
-    }
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no live element with key {key:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| !element.exiting && element.text.as_deref() == Some(exact))
 }
 
 fn name_of(element: &ElementInfo) -> Option<&str> {
@@ -749,7 +652,7 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
     let root = TempRoot::new("edit");
     root.file("note.md", "# 标题\n\n正文。\n");
     let corrupt = root.path().join("broken.png");
-    root.bytes("broken.png", b"definitely not an image");
+    root.write_bytes("broken.png", b"definitely not an image");
     let dir = LocalDir::new(root.path());
     let writable = dir.clone();
 
@@ -884,7 +787,7 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         // Corrupt image embed: named alert banner, palette closes, editor stays usable.
         tap_key(&mut rt, "slash-button");
         rt.click_by_role("button", strings::PALETTE_IMAGE_NAME);
-        advance(&mut rt, 0.2);
+        pump_until(&mut rt, "image error banner", |s| s.image_error.is_some());
         let elements = rt.elements();
         let banner = by_key(&elements, "image-error");
         assert_eq!(banner.role, "alert");

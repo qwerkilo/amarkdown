@@ -17,6 +17,7 @@ pub mod saf;
 pub mod strings;
 pub mod theme;
 pub mod view;
+pub mod wire;
 
 pub use app::{State, app, app_spec, app_with_state};
 pub use view::view;

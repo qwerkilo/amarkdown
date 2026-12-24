@@ -6,7 +6,8 @@
 //! the Android-only `crate::android` module implements the transport with JNI calls.
 
 use crate::files::{Entry, FileError, FileProvider};
-use crate::root::{FolderState, RootBackend};
+use crate::root::{FolderError, FolderState, RootBackend};
+use crate::wire::saf as wire;
 
 /// JNI-shaped operations provided by the Kotlin `SafBridge` object.
 pub trait SafTransport {
@@ -14,6 +15,10 @@ pub trait SafTransport {
     fn root_status(&self) -> String;
     /// `"ok"` when the system folder picker was launched; otherwise an error code.
     fn pick_folder(&self) -> String;
+    /// One-shot folder-picker failure code ("none" means no failure), consumed on read.
+    fn take_pick_error(&self) -> Option<String> {
+        None
+    }
     /// UTF-8 JSON listing envelope: `{"ok":true,"entries":[...]}` or
     /// `{"ok":false,"error":"<code>"}`.
     fn list_dir(&self, path: &str) -> String;
@@ -40,19 +45,28 @@ impl SafProvider {
 
 fn parse_status(status: &str) -> FolderState {
     match status.trim() {
-        "ready" => FolderState::Ready,
-        "none" => FolderState::Unselected,
+        wire::STATUS_READY => FolderState::Ready,
+        wire::STATUS_NONE => FolderState::Unselected,
         _ => FolderState::Revoked,
     }
 }
 
 fn parse_error(code: &str) -> FileError {
     match code.trim() {
-        "not_found" => FileError::NotFound,
-        "revoked" => FileError::PermissionLost,
-        "invalid_name" => FileError::InvalidName,
-        "unwritable" => FileError::Unwritable,
+        wire::ERROR_NOT_FOUND => FileError::NotFound,
+        wire::ERROR_REVOKED => FileError::PermissionLost,
+        wire::ERROR_INVALID_NAME => FileError::InvalidName,
+        wire::ERROR_UNWRITABLE => FileError::Unwritable,
+        wire::ERROR_TOO_LARGE => FileError::TooLarge,
         _ => FileError::Unreadable,
+    }
+}
+
+fn parse_pick_error(code: &str) -> Option<FolderError> {
+    match code.trim() {
+        "" | wire::PICK_ERROR_NONE => None,
+        wire::PICK_ERROR_PERMISSION_DENIED => Some(FolderError::PermissionDenied),
+        _ => Some(FolderError::PickerFailed),
     }
 }
 
@@ -119,11 +133,14 @@ impl RootBackend for SafProvider {
     }
 
     fn pick_folder(&self) -> bool {
-        self.transport.pick_folder().trim() == "ok"
+        self.transport.pick_folder().trim() == wire::PICK_OK
     }
 
-    fn watches_access(&self) -> bool {
-        true
+    fn take_folder_error(&self) -> Option<FolderError> {
+        self.transport
+            .take_pick_error()
+            .as_deref()
+            .and_then(parse_pick_error)
     }
 }
 
@@ -149,7 +166,7 @@ impl FileProvider for SafProvider {
             return Err(FileError::InvalidName);
         }
         let result = self.transport.write_file(name, bytes);
-        if result.trim() == "ok" {
+        if result.trim() == wire::RESULT_OK {
             Ok(())
         } else {
             Err(parse_error(&result))

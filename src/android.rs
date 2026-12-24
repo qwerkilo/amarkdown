@@ -14,8 +14,9 @@ use rune_core::android_ffi::{
 };
 use rune_core::android_jni::{JniAttachArgs, JniInvokeOps, notify_vm, with_attached_env};
 
-use crate::image_picker::{ImagePicker, PickOutcome, PickedImage};
+use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome, PickedImage};
 use crate::saf::{SafProvider, SafTransport};
+use crate::wire::{image as image_wire, saf as saf_wire};
 
 const BRIDGE_CLASS: &CStr = c"dev/amarkdown/SafBridge";
 const IMAGE_BRIDGE_CLASS: &CStr = c"dev/amarkdown/ImageBridge";
@@ -359,11 +360,18 @@ struct JniSafTransport;
 
 impl SafTransport for JniSafTransport {
     fn root_status(&self) -> String {
-        call_string(c"rootStatus", SIG_STRING).unwrap_or_else(|| "revoked".to_owned())
+        call_string(c"rootStatus", SIG_STRING)
+            .unwrap_or_else(|| saf_wire::STATUS_REVOKED.to_owned())
     }
 
     fn pick_folder(&self) -> String {
-        call_string(c"pickFolder", SIG_STRING).unwrap_or_else(|| "unavailable".to_owned())
+        call_string(c"pickFolder", SIG_STRING)
+            .unwrap_or_else(|| saf_wire::PICK_UNAVAILABLE.to_owned())
+    }
+
+    fn take_pick_error(&self) -> Option<String> {
+        let code = call_string(c"takePickError", SIG_STRING)?;
+        (code.trim() != saf_wire::PICK_ERROR_NONE).then_some(code)
     }
 
     fn list_dir(&self, path: &str) -> String {
@@ -383,7 +391,7 @@ impl SafTransport for JniSafTransport {
             }
         })
         .flatten()
-        .unwrap_or_else(|| r#"{"ok":false,"error":"unreadable"}"#.to_owned())
+        .unwrap_or_else(|| saf_wire::JSON_UNREADABLE.to_owned())
     }
 
     fn read_file(&self, path: &str) -> Option<Vec<u8>> {
@@ -405,7 +413,8 @@ impl SafTransport for JniSafTransport {
     }
 
     fn last_error(&self) -> String {
-        call_string(c"lastError", SIG_STRING).unwrap_or_else(|| "unreadable".to_owned())
+        call_string(c"lastError", SIG_STRING)
+            .unwrap_or_else(|| saf_wire::ERROR_UNREADABLE.to_owned())
     }
 
     fn write_file(&self, path: &str, bytes: &[u8]) -> String {
@@ -430,7 +439,7 @@ impl SafTransport for JniSafTransport {
             }
         })
         .flatten()
-        .unwrap_or_else(|| "unreadable".to_owned())
+        .unwrap_or_else(|| saf_wire::ERROR_UNREADABLE.to_owned())
     }
 }
 
@@ -446,27 +455,31 @@ pub struct AndroidImagePicker;
 impl ImagePicker for AndroidImagePicker {
     fn pick(&mut self) -> PickOutcome {
         match call_string_on(IMAGE_BRIDGE_CLASS, c"pickImage", SIG_STRING).as_deref() {
-            Some("ok") => PickOutcome::Pending,
-            _ => PickOutcome::Failed,
+            Some(image_wire::PICK_OK) => PickOutcome::Pending,
+            _ => PickOutcome::Failed(ImagePickError::PickerUnavailable),
         }
     }
 
     fn take_result(&mut self) -> Option<PickOutcome> {
         let status = call_string_on(IMAGE_BRIDGE_CLASS, c"takeResultStatus", SIG_STRING)?;
         match status.as_str() {
-            "none" | "pending" => None,
-            "cancelled" => Some(PickOutcome::Cancelled),
-            "error" => Some(PickOutcome::Failed),
-            "picked" => {
+            image_wire::STATUS_NONE | image_wire::STATUS_PENDING => None,
+            image_wire::STATUS_CANCELLED => Some(PickOutcome::Cancelled),
+            image_wire::STATUS_ERROR => {
+                Some(PickOutcome::Failed(ImagePickError::PickerUnavailable))
+            }
+            image_wire::STATUS_READ_ERROR => Some(PickOutcome::Failed(ImagePickError::ReadFailed)),
+            image_wire::STATUS_TOO_LARGE => Some(PickOutcome::Failed(ImagePickError::TooLarge)),
+            image_wire::STATUS_PICKED => {
                 let name = call_string_on(IMAGE_BRIDGE_CLASS, c"takeResultName", SIG_STRING);
                 match call_no_arg_bytes(IMAGE_BRIDGE_CLASS, c"takeResultBytes") {
                     Some(bytes) if !bytes.is_empty() => {
                         Some(PickOutcome::Picked(PickedImage { bytes, name }))
                     }
-                    _ => Some(PickOutcome::Failed),
+                    _ => Some(PickOutcome::Failed(ImagePickError::ReadFailed)),
                 }
             }
-            _ => Some(PickOutcome::Failed),
+            _ => Some(PickOutcome::Failed(ImagePickError::PickerUnavailable)),
         }
     }
 }

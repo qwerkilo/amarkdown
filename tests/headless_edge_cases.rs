@@ -2,155 +2,41 @@
 //! headless Rune app seam — empty files, very long documents, multiple custom blocks in source
 //! order, malformed fences / corrupt images / read failures, and every fixture in both themes.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
+use common::*;
+
 use std::time::Instant;
 
 use amarkdown::app::{Screen, State};
+use amarkdown::strings;
 use amarkdown::theme::StudyPalette;
-use amarkdown::{app_with_state, strings};
-use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
-
-const WINDOW: (f32, f32) = (390.0, 844.0);
-
-// ---------------------------------------------------------------------------------------------
-// Helpers.
-// ---------------------------------------------------------------------------------------------
-
-fn advance(rt: &mut Runtime<State>, seconds: f64) {
-    let step: f64 = 1.0 / 60.0;
-    let mut remaining = seconds;
-    while remaining > 1e-9 {
-        let dt = step.min(remaining);
-        rt.frame(dt);
-        remaining -= dt;
-    }
-}
-
-fn pump(rt: &mut Runtime<State>) {
-    rt.frame(0.0);
-    advance(rt, 0.4);
-}
-
-fn launch_state(state: State, dark: bool) -> Runtime<State> {
-    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(dark, 2.0));
-    pump(&mut rt);
-    rt
-}
-
-fn launch_local(root: &Path, dark: bool) -> Runtime<State> {
-    launch_state(State::new(root), dark)
-}
-
-fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
-}
-
-struct TempRoot {
-    path: PathBuf,
-}
-
-impl TempRoot {
-    fn new(tag: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "amarkdown-edge-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create temp notes root");
-        Self { path }
-    }
-
-    fn file(&self, rel: &str, content: &str) {
-        self.bytes(rel, content.as_bytes());
-    }
-
-    fn bytes(&self, rel: &str, content: &[u8]) {
-        let path = self.path.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent dir");
-        }
-        std::fs::write(path, content).expect("write temp file");
-    }
-
-    fn copy_fixture(&self, name: &str) {
-        let source = fixtures_dir().join(name);
-        std::fs::copy(source, self.path.join(name)).expect("copy fixture into temp root");
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn open_card(rt: &mut Runtime<State>, name: &str) {
-    rt.click_by_role("button", name);
-    pump(rt);
-}
+use rune::{ElementInfo, Key, Runtime};
 
 fn tap_key(rt: &mut Runtime<State>, key: &str) {
     rt.click(key);
     advance(rt, 0.25);
 }
 
-fn press_key(rt: &mut Runtime<State>, key: Key) {
-    rt.key(KeyEvent::from(key));
-    rt.frame(0.0);
-}
-
-fn type_text(rt: &mut Runtime<State>, text: &str) {
-    for ch in text.chars() {
-        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
-        rt.frame(0.0);
+fn open_card_scrolling(rt: &mut Runtime<State>, name: &str) {
+    rt.set_wheel_glide(false);
+    for _ in 0..200 {
+        match rt.find_by_role("button", name) {
+            Ok(el) if el.rect[1] >= 100.0 && el.rect[1] + el.rect[3] <= 840.0 => {
+                open_card(rt, name);
+                return;
+            }
+            Ok(el) if el.rect[1] < 100.0 => {
+                rt.wheel(195.0, 420.0, 300.0);
+            }
+            _ => {
+                rt.wheel(195.0, 420.0, -300.0);
+            }
+        }
+        rt.frame(1.0 / 60.0);
+        advance(rt, 0.05);
     }
-}
-
-fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("no live element with key {key:?}"))
-}
-
-fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
-    elements
-        .iter()
-        .any(|element| !element.exiting && element.text.as_deref() == Some(exact))
-}
-
-fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| {
-            !element.exiting
-                && element
-                    .text
-                    .as_deref()
-                    .is_some_and(|text| text.contains(needle))
-        })
-        .unwrap_or_else(|| panic!("no live text element containing {needle:?}"))
-}
-
-fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
-    elements
-        .iter()
-        .find(|element| !element.exiting && element.text.as_deref() == Some(exact))
-        .unwrap_or_else(|| panic!("no live text element equal to {exact:?}"))
-}
-
-fn text_count(elements: &[ElementInfo], exact: &str) -> usize {
-    elements
-        .iter()
-        .filter(|element| !element.exiting && element.text.as_deref() == Some(exact))
-        .count()
+    panic!("card {name:?} never became visible in the virtualized library list");
 }
 
 fn has_role_named(elements: &[ElementInfo], role: &str, name: &str) -> bool {
@@ -436,16 +322,15 @@ fn multiple_custom_blocks_render_in_source_order_without_missing_or_duplicates()
     // No duplicated custom-block ids anywhere in the tree.
     let mut seen = std::collections::HashSet::new();
     for element in &elements {
-        if let Some(key) = element.key.as_deref() {
-            if ["tabs-tablist-", "fold-toggle-", "code-block-"]
+        if let Some(key) = element.key.as_deref()
+            && ["tabs-tablist-", "fold-toggle-", "code-block-"]
                 .iter()
                 .any(|prefix| key.starts_with(prefix))
-            {
-                assert!(
-                    seen.insert(key.to_owned()),
-                    "duplicate custom block key {key}"
-                );
-            }
+        {
+            assert!(
+                seen.insert(key.to_owned()),
+                "duplicate custom block key {key}"
+            );
         }
     }
 }
@@ -541,7 +426,7 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
     let failures = TempRoot::new("read-fail");
     failures.file("消失.md", "# 会消失\n");
     failures.file("正常.md", "# 正常\n");
-    failures.bytes("坏编码.md", &[0xff, 0xfe, 0x80, 0x00]);
+    failures.write_bytes("坏编码.md", &[0xff, 0xfe, 0x80, 0x00]);
     let mut rt = launch_local(failures.path(), false);
     open_card(&mut rt, "坏编码.md");
     expect_open_error_banner(&rt, "坏编码.md", "没有读取权限或文件已损坏");
@@ -606,7 +491,7 @@ fn full_fixture_regression_passes_in_light_and_dark() {
         let theme = if dark { "dark" } else { "light" };
         let mut rt = launch_local(root.path(), dark);
         for name in &names {
-            open_card(&mut rt, name);
+            open_card_scrolling(&mut rt, name);
             let scene = format!("{theme}/{name}");
             assert_eq!(rt.state.screen, Screen::Preview, "{scene}: preview screen");
             assert_eq!(
