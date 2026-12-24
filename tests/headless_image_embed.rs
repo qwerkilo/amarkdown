@@ -8,6 +8,9 @@ mod common;
 
 use common::*;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use amarkdown::State;
 use amarkdown::app::Screen;
 use amarkdown::image_picker::{
@@ -16,9 +19,11 @@ use amarkdown::image_picker::{
 use amarkdown::strings;
 use rune::Runtime;
 
-fn set_picker(rt: &mut Runtime<State>, picker: FileImagePicker) {
-    rt.update(|s, _| s.image_picker = Box::new(picker));
-    rt.frame(0.0);
+fn launch_with_picker(
+    root: &std::path::Path,
+    picker: impl ImagePicker + 'static,
+) -> Runtime<State> {
+    launch_state(State::new(root).with_image_picker(Box::new(picker)), false)
 }
 
 /// A small opaque gradient PNG encoded by Rune's own PNG encoder.
@@ -216,11 +221,10 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
     let root = TempRoot::new("insert-image");
     root.file("note.md", "开头结尾");
     let image_path = root.bytes_file("holiday]photo.png", &small_png());
-    let mut rt = launch_in(root.path());
+    let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "note.md");
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
-    set_picker(&mut rt, FileImagePicker::new(&image_path));
 
     // Caret between 开头 and 结尾.
     press_key(&mut rt, rune::Key::Left);
@@ -306,11 +310,10 @@ fn large_image_is_reencoded_under_the_size_cap() {
         bmp.len()
     );
     let image_path = root.bytes_file("big.bmp", &bmp);
-    let mut rt = launch_in(root.path());
+    let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "note.md");
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
-    set_picker(&mut rt, FileImagePicker::new(&image_path));
 
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
@@ -359,11 +362,10 @@ fn large_image_is_reencoded_under_the_size_cap() {
 fn cancelled_picker_leaves_document_and_autosave_untouched() {
     let root = TempRoot::new("cancel");
     root.file("note.md", "原文");
-    let mut rt = launch_in(root.path());
+    let mut rt = launch_with_picker(root.path(), FileImagePicker::unset());
     open_doc(&mut rt, "note.md");
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
-    set_picker(&mut rt, FileImagePicker::unset());
 
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
@@ -410,16 +412,17 @@ fn corrupt_image_shows_nonblocking_error_and_keeps_document_untouched() {
     let root = TempRoot::new("corrupt");
     root.file("note.md", "原文");
     let bad_path = root.bytes_file("broken.png", b"this is definitely not an image");
-    let mut rt = launch_in(root.path());
+    let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&bad_path));
     open_doc(&mut rt, "note.md");
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
-    set_picker(&mut rt, FileImagePicker::new(&bad_path));
 
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
-    pump_until(&mut rt, "corrupt image error", |s| s.image_error.is_some());
+    pump_until(&mut rt, "corrupt image error", |s| {
+        s.image_session.error().is_some()
+    });
 
     assert!(
         rt.find_by_role("dialog", "插入块").is_err(),
@@ -549,11 +552,10 @@ fn inserted_image_renders_in_preview_as_decoded_data_url_image() {
     let root = TempRoot::new("preview-inserted");
     root.file("note.md", "开头");
     let image_path = root.bytes_file("camp.png", &small_png());
-    let mut rt = launch_in(root.path());
+    let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "note.md");
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
-    set_picker(&mut rt, FileImagePicker::new(&image_path));
 
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
@@ -606,11 +608,10 @@ fn webp_input_reencodes_to_jpeg_data_url_and_renders_in_preview() {
     let root = TempRoot::new("webp-input");
     root.file("note.md", "图");
     let image_path = root.bytes_file("shot.webp", &small_webp());
-    let mut rt = launch_in(root.path());
+    let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "note.md");
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
-    set_picker(&mut rt, FileImagePicker::new(&image_path));
 
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
@@ -657,14 +658,13 @@ fn picker_read_and_input_cap_failures_use_distinct_error_copy() {
     // Missing local file through the host picker is a read failure, not "picker unavailable".
     let root = TempRoot::new("pick-read-fail");
     root.file("note.md", "原文");
-    let mut rt = launch_in(root.path());
+    let mut rt = launch_with_picker(
+        root.path(),
+        FileImagePicker::new(root.path().join("missing-image.png")),
+    );
     open_doc(&mut rt, "note.md");
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
-    set_picker(
-        &mut rt,
-        FileImagePicker::new(root.path().join("missing-image.png")),
-    );
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
@@ -691,12 +691,10 @@ fn picker_read_and_input_cap_failures_use_distinct_error_copy() {
     ] {
         let root = TempRoot::new("pick-outcome");
         root.file("note.md", "原文");
-        let mut rt = launch_in(root.path());
+        let mut rt = launch_with_picker(root.path(), StaticPicker(outcome));
         open_doc(&mut rt, "note.md");
         tap(&mut rt, "edit-fab");
         ensure_editor_focused(&mut rt);
-        rt.update(|s, _| s.image_picker = Box::new(StaticPicker(outcome)));
-        rt.frame(0.0);
         tap(&mut rt, "slash-button");
         advance(&mut rt, 0.4);
         rt.click_by_role("button", "嵌入图片");
@@ -736,10 +734,6 @@ impl ImagePicker for PendingOncePicker {
 fn pending_platform_picker_result_is_embedded_when_polled() {
     let root = TempRoot::new("pending");
     root.file("note.md", "原文");
-    let mut rt = launch_in(root.path());
-    open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
-    ensure_editor_focused(&mut rt);
     let picker = PendingOncePicker {
         result: Some(PickOutcome::Picked(PickedImage {
             bytes: small_png(),
@@ -747,8 +741,10 @@ fn pending_platform_picker_result_is_embedded_when_polled() {
         })),
         polls: 0,
     };
-    rt.update(|s, _| s.image_picker = Box::new(picker));
-    rt.frame(0.0);
+    let mut rt = launch_with_picker(root.path(), picker);
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
@@ -761,12 +757,12 @@ fn pending_platform_picker_result_is_embedded_when_polled() {
         "原文",
         "still waiting for the picker"
     );
-    assert!(rt.state.image_pick_pending);
+    assert!(rt.state.image_session.pick_pending());
     assert!(!rt.state.session.is_dirty());
 
     advance(&mut rt, 0.6);
     pump_until(&mut rt, "pending picker result", |s| {
-        !s.image_pick_pending && s.session.source().starts_with("原文![async.png](")
+        !s.image_session.pick_pending() && s.session.source().starts_with("原文![async.png](")
     });
     let source = rt.state.session.source().to_owned();
     assert!(
@@ -783,4 +779,228 @@ fn pending_platform_picker_result_is_embedded_when_polled() {
         "polled pick result reaches autosave"
     );
     assert!(has_text(&rt.elements(), "已自动保存"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Slice 9: starting a second embed cancels/replaces an in-flight job (latest wins); only the
+// newest image is inserted and autosaved.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn latest_embed_replaces_in_flight_job_and_inserts_only_latest_image() {
+    let root = TempRoot::new("latest-wins");
+    root.file("note.md", "原文");
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+
+    let png = small_png();
+    rt.update(|s, _| {
+        let _ = s.image_session.embed_bytes(&png, Some("first.png"));
+        assert!(s.image_session.encoding());
+        let _ = s.image_session.embed_bytes(&png, Some("second.png"));
+        assert!(s.image_session.encoding());
+    });
+    pump_until(&mut rt, "latest image inserted", |s| {
+        s.session.source().starts_with("原文![second.png](")
+    });
+
+    // Give any older worker time to finish; its receiver was dropped so it cannot insert.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    rt.frame(0.0);
+
+    let source = rt.state.session.source().to_owned();
+    assert!(
+        source.starts_with("原文![second.png](data:image/jpeg;base64,"),
+        "latest image wins: {:?}",
+        &source[..source.len().min(80)]
+    );
+    assert!(source.ends_with(')'));
+    assert_eq!(
+        source.matches("![").count(),
+        1,
+        "only the latest image is inserted"
+    );
+    assert!(
+        !source.contains("first.png"),
+        "replaced job's image must not be inserted"
+    );
+    assert!(!rt.state.image_session.encoding());
+    assert!(rt.state.image_session.error().is_none());
+
+    advance(&mut rt, 0.7);
+    assert_eq!(
+        root.bytes("note.md"),
+        source.as_bytes(),
+        "autosave writes only the latest embedded image"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Slice 10: navigation (back to library / opening another note) resets the image session,
+// discarding pending picker results and in-flight encode jobs so nothing stale inserts later.
+// ---------------------------------------------------------------------------------------------
+
+struct DeferredPicker {
+    ready: Arc<AtomicBool>,
+    result: Option<PickOutcome>,
+    polls: Arc<AtomicUsize>,
+}
+
+impl ImagePicker for DeferredPicker {
+    fn pick(&mut self) -> PickOutcome {
+        PickOutcome::Pending
+    }
+
+    fn take_result(&mut self) -> Option<PickOutcome> {
+        self.polls.fetch_add(1, Ordering::Relaxed);
+        if self.ready.load(Ordering::Relaxed) {
+            self.result.take()
+        } else {
+            None
+        }
+    }
+}
+
+#[test]
+fn back_to_library_resets_pending_pick_and_in_flight_job() {
+    let root = TempRoot::new("reset-back");
+    root.file("note.md", "原文");
+    root.file("other.md", "别的");
+    let ready = Arc::new(AtomicBool::new(false));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let picker = DeferredPicker {
+        ready: ready.clone(),
+        result: Some(PickOutcome::Picked(PickedImage {
+            bytes: small_png(),
+            name: Some("late.png".to_owned()),
+        })),
+        polls: polls.clone(),
+    };
+    let mut rt = launch_with_picker(root.path(), picker);
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+
+    tap(&mut rt, "slash-button");
+    advance(&mut rt, 0.4);
+    rt.click_by_role("button", "嵌入图片");
+    assert_eq!(rt.state.screen, Screen::Edit);
+    assert!(rt.state.image_session.pick_pending());
+    assert!(!rt.state.session.is_dirty());
+
+    rt.update(|s, _| s.back_to_library());
+    assert_eq!(rt.state.screen, Screen::Library);
+    assert!(!rt.state.image_session.pick_pending());
+    assert!(!rt.state.image_session.encoding());
+    assert!(rt.state.image_session.error().is_none());
+    assert!(rt.state.image_session.poll_interval().is_none());
+    let after_reset = polls.load(Ordering::Relaxed);
+    ready.store(true, Ordering::Relaxed);
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        polls.load(Ordering::Relaxed),
+        after_reset,
+        "reset stops polling the pending picker"
+    );
+
+    open_doc(&mut rt, "other.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    advance(&mut rt, 0.2);
+    assert_eq!(rt.state.session.source(), "别的");
+    assert!(!rt.state.image_session.encoding());
+    assert!(!rt.state.image_session.pick_pending());
+    assert!(!rt.state.session.source().contains("late.png"));
+    assert_eq!(root.bytes("other.md"), "别的".as_bytes());
+    assert_eq!(root.bytes("note.md"), "原文".as_bytes());
+
+    let png = small_png();
+    rt.update(|s, _| {
+        let _ = s.image_session.embed_bytes(&png, Some("stale-back.png"));
+        assert!(s.image_session.encoding());
+        s.back_to_library();
+        assert!(!s.image_session.encoding());
+        assert!(s.image_session.poll_interval().is_none());
+    });
+    assert_eq!(rt.state.screen, Screen::Library);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    advance(&mut rt, 0.3);
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    advance(&mut rt, 0.2);
+    assert_eq!(rt.state.session.source(), "原文");
+    assert!(!rt.state.session.source().contains("stale-back.png"));
+    assert!(!rt.state.image_session.encoding());
+    assert!(rt.state.image_session.error().is_none());
+    assert_eq!(root.bytes("note.md"), "原文".as_bytes());
+}
+
+#[test]
+fn opening_another_note_resets_pending_pick_and_in_flight_job() {
+    let root = TempRoot::new("reset-open");
+    root.file("note.md", "原文");
+    root.file("other.md", "别的");
+    let ready = Arc::new(AtomicBool::new(false));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let picker = DeferredPicker {
+        ready: ready.clone(),
+        result: Some(PickOutcome::Picked(PickedImage {
+            bytes: small_png(),
+            name: Some("late-open.png".to_owned()),
+        })),
+        polls: polls.clone(),
+    };
+    let mut rt = launch_with_picker(root.path(), picker);
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+
+    tap(&mut rt, "slash-button");
+    advance(&mut rt, 0.4);
+    rt.click_by_role("button", "嵌入图片");
+    assert!(rt.state.image_session.pick_pending());
+
+    rt.update(|s, _| assert!(s.open_note("other.md")));
+    assert_eq!(rt.state.screen, Screen::Preview);
+    assert!(!rt.state.image_session.pick_pending());
+    assert!(!rt.state.image_session.encoding());
+    assert!(rt.state.image_session.error().is_none());
+    assert!(rt.state.image_session.poll_interval().is_none());
+    let after_reset = polls.load(Ordering::Relaxed);
+    ready.store(true, Ordering::Relaxed);
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        polls.load(Ordering::Relaxed),
+        after_reset,
+        "reset stops polling the pending picker"
+    );
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    advance(&mut rt, 0.2);
+    assert_eq!(rt.state.session.source(), "别的");
+    assert!(!rt.state.session.source().contains("late-open.png"));
+
+    let png = small_png();
+    rt.update(|s, _| {
+        let _ = s.image_session.embed_bytes(&png, Some("stale-open.png"));
+        assert!(s.image_session.encoding());
+        assert!(s.open_note("note.md"));
+        assert!(!s.image_session.encoding());
+        assert!(s.image_session.poll_interval().is_none());
+    });
+    assert_eq!(rt.state.screen, Screen::Preview);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    advance(&mut rt, 0.3);
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    advance(&mut rt, 0.2);
+    assert_eq!(rt.state.session.source(), "原文");
+    assert!(!rt.state.session.source().contains("stale-open.png"));
+    assert!(!rt.state.image_session.encoding());
+    assert!(rt.state.image_session.error().is_none());
+    assert_eq!(root.bytes("note.md"), "原文".as_bytes());
+    assert_eq!(root.bytes("other.md"), "别的".as_bytes());
 }

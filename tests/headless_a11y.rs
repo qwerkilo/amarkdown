@@ -662,8 +662,8 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
 
     for dark in [false, true] {
         let theme = if dark { "dark" } else { "light" };
-        let mut state = State::with_root(NotesRoot::local(dir.clone()));
-        state.image_picker = Box::new(FileImagePicker::new(&corrupt));
+        let state = State::with_root(NotesRoot::local(dir.clone()))
+            .with_image_picker(Box::new(FileImagePicker::new(&corrupt)));
         let mut rt = launch_state(state, dark);
         writable.set_writable(true);
         open_card(&mut rt, "note.md");
@@ -791,7 +791,9 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         // Corrupt image embed: named alert banner, palette closes, editor stays usable.
         tap_key(&mut rt, "slash-button");
         rt.click_by_role("button", strings::PALETTE_IMAGE_NAME);
-        pump_until(&mut rt, "image error banner", |s| s.image_error.is_some());
+        pump_until(&mut rt, "image error banner", |s| {
+            s.image_session.error().is_some()
+        });
         let elements = rt.elements();
         let banner = by_key(&elements, "image-error");
         assert_eq!(banner.role, "alert");
