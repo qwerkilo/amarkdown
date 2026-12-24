@@ -40,6 +40,8 @@ pub struct StudyPalette {
     pub code_muted: Color,
     /// Highlighted code line / chip background.
     pub code_highlight: Color,
+    /// Removed-line tint inside diff panels.
+    pub diff_removed: Color,
 }
 
 impl StudyPalette {
@@ -58,10 +60,11 @@ impl StudyPalette {
             code_ink: c("#e6f1ea"),
             code_muted: c("#8fae9f"),
             code_highlight: c("#1c3d30"),
+            diff_removed: c("#3a2320"),
         }
     }
 
-    /// Dark palette; wired to system dark mode by the theme ticket.
+    /// Dark palette; follows Android's system dark appearance.
     pub fn dark() -> Self {
         Self {
             canvas: c("#0c120f"),
@@ -76,6 +79,7 @@ impl StudyPalette {
             code_ink: c("#dfece3"),
             code_muted: c("#7e9588"),
             code_highlight: c("#17362b"),
+            diff_removed: c("#33201d"),
         }
     }
 
@@ -84,29 +88,75 @@ impl StudyPalette {
     }
 }
 
-/// Builds Rune kit's semantic tokens with the Study palette applied.
+/// Builds Rune kit's semantic tokens with the Study palette applied to both appearances, so no
+/// component falls back to Rune's neutral blue-grey theme tokens.
 pub fn study_kit(dark: bool) -> Kit {
     let p = StudyPalette::for_theme(dark);
     let mut k = Kit::neutral(dark);
     k.dark = dark;
-    k.c.page = p.canvas;
-    k.c.bg_deep = p.canvas;
-    k.c.layer_01 = p.paper;
-    k.c.bg_base = p.paper;
-    k.c.surface_raised = p.paper;
-    k.c.layer_02 = p.accent_surface;
-    k.c.layer_03 = p.code_highlight;
-    k.c.text_base = p.ink;
-    k.c.text_strong = p.ink;
-    k.c.text_muted = p.muted;
-    k.c.border_base = p.border;
-    k.c.border_muted = p.border;
-    k.c.bg_accent = p.accent;
-    k.c.text_accent = p.accent;
-    k.c.icon_accent = p.accent;
-    k.c.border_focus = p.accent;
-    k.c.submit_fg = p.on_accent;
-    k.c.submit_icon = p.on_accent;
+    let c = &mut k.c;
+    // Surfaces: sage canvas, paper cards, tinted accent surfaces and dark code bands.
+    c.page = p.canvas;
+    c.bg_deep = p.canvas;
+    c.bg_base = p.paper;
+    c.layer_01 = p.paper;
+    c.layer_02 = p.accent_surface;
+    c.layer_03 = p.code_highlight;
+    c.layer_04 = p.accent_surface;
+    c.bg_inverse = p.ink;
+    c.bg_contrast = p.ink;
+    c.bg_button_neutral = p.paper;
+    c.bg_icon_button_contrast = p.ink;
+    c.surface_base = p.accent_surface;
+    c.surface_weak = p.accent_surface;
+    c.surface_hover = p.accent_surface;
+    c.surface_raised = p.paper;
+    c.surface_raised_base = p.paper;
+    c.surface_raised_hover = p.accent_surface;
+    c.surface_float = p.paper;
+    c.surface_disabled = p.accent_surface;
+    // Text.
+    c.text_base = p.ink;
+    c.text_strong = p.ink;
+    c.text_muted = p.muted;
+    c.text_faint = p.muted;
+    c.text_weak = p.muted;
+    c.text_inverse = p.paper;
+    c.text_contrast = p.paper;
+    c.text_invert_strong = p.paper;
+    c.text_accent = p.accent;
+    c.std_text = p.ink;
+    // Icons.
+    c.icon_base = p.ink;
+    c.icon_muted = p.muted;
+    c.icon_faint = p.muted;
+    c.icon_weaker = p.muted;
+    c.icon_inverse = p.paper;
+    c.icon_contrast = p.paper;
+    c.icon_accent = p.accent;
+    c.std_icon = p.muted;
+    c.std_icon_strong = p.ink;
+    c.std_icon_invert = p.paper;
+    // Borders and focus.
+    c.border_base = p.border;
+    c.border_muted = p.border;
+    c.border_strong = p.border;
+    c.border_weak = p.border;
+    c.border_hover = p.accent;
+    c.border_active = p.accent;
+    c.border_disabled = p.border;
+    c.border_focus = p.accent;
+    c.std_border = p.border;
+    // Accent and interaction overlays.
+    c.bg_accent = p.accent;
+    c.submit_fg = p.on_accent;
+    c.submit_icon = p.on_accent;
+    c.hover = p.ink.alpha(if dark { 0.08 } else { 0.05 });
+    c.pressed = p.ink.alpha(if dark { 0.14 } else { 0.09 });
+    c.contrast_hover = p.paper.alpha(0.12);
+    c.contrast_pressed = p.paper.alpha(0.20);
+    c.knob = p.on_accent;
+    c.knob_on = p.on_accent;
     k.radius = Radius {
         xs: 6.0,
         sm: 10.0,
@@ -131,13 +181,18 @@ pub fn editor_kit(dark: bool) -> Kit {
     k
 }
 
+/// Syntax colours for 书房 code panels. Code panels stay dark in both themes, so the dark
+/// Study tokens drive the highlighter in both light and dark appearances.
+pub fn syntax_theme() -> SyntaxTheme {
+    SyntaxTheme::from_kit(&study_kit(true))
+}
+
 /// The 书房 Markdown look: 15pt body with airy line height, 30/800 titles, deep-green link
 /// ink, dark ink-green code/diff panels (with a dark-legible syntax palette) and tinted pills.
 pub fn markdown_style(k: &Kit, dark: bool) -> MarkdownStyle {
     let p = StudyPalette::for_theme(dark);
     // Code panels stay dark in both themes, so token colours come from the dark Study kit.
-    let syntax = SyntaxTheme::from_kit(&study_kit(true));
-    let diff_removed = if dark { c("#33201d") } else { c("#3a2320") };
+    let syntax = syntax_theme();
     MarkdownStyle::from_kit(k)
         .syntax_theme(syntax)
         .body_font(TextStyle::new(15.0, 400.0).lh(26.7))
@@ -157,7 +212,7 @@ pub fn markdown_style(k: &Kit, dark: bool) -> MarkdownStyle {
         .code_block_radius(14.0)
         .code_block_padding(12.0, 12.0)
         .code_block_text(p.code_ink)
-        .diff(p.code_highlight, diff_removed)
+        .diff(p.code_highlight, p.diff_removed)
         .diff_text(p.code_ink, p.code_ink)
         .diff_hunk(p.code_muted)
         .diagram_max_width(296.0)

@@ -11,8 +11,7 @@ use crate::theme::{self, StudyPalette};
 use crate::view::{ICON_BACK, ICON_EYE, ICON_MORE, fab_button, round_button, save_status};
 
 pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
-    // Light 书房 look for v1; system dark mode is wired by the theme ticket.
-    let dark = false;
+    let dark = cx.system_dark();
     let k = theme::editor_kit(dark);
     let p = StudyPalette::for_theme(dark);
     let [top, right, bottom, left] = cx.safe_area();
@@ -138,7 +137,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
             .py(9.0)
             .radius(12.0)
             .fill(p.accent_surface)
-            .border(1.0, p.border)
+            .border(1.0, p.accent)
             .child(
                 text(message)
                     .key("image-error-text")
