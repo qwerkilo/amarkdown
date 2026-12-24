@@ -20,6 +20,11 @@ fn launch() -> Runtime<State> {
     for _ in 0..10 {
         rt.frame(1.0 / 60.0);
     }
+    // The app opens on the library; ticket 01's preview scenarios open the fixture from its card.
+    rt.click_by_role("button", "preview.md");
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
     rt
 }
 
@@ -83,8 +88,8 @@ fn app_opens_fixture_from_local_directory_and_renders_heading_and_topbar() {
     let on_disk =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/preview.md"))
             .unwrap();
-    assert_eq!(rt.state.doc_name, "preview.md");
-    assert_eq!(rt.state.source, on_disk);
+    assert_eq!(rt.state.doc_name(), Some("preview.md"));
+    assert_eq!(rt.state.source(), on_disk);
     assert!(rt.state.root.root().ends_with("fixtures"));
 
     // Top bar: back and more buttons with zh-CN accessible names.
@@ -617,7 +622,8 @@ fn run_cli(tag: &str, args: &[&str], envs: &[(&str, &str)]) -> CliOutput {
     command
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("AMARKDOWN_ROOT");
+        .env_remove("AMARKDOWN_ROOT")
+        .env_remove("AMARKDOWN_OPEN");
     command
         .arg("--snap")
         .arg(&png)
@@ -762,7 +768,11 @@ fn pixel_at(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
 
 #[test]
 fn headless_cli_renders_element_tree_and_png_covering_every_fixture_block() {
-    let run = run_cli("fixture", &FULL_PAGE_ARGS, &[]);
+    let run = run_cli(
+        "fixture",
+        &FULL_PAGE_ARGS,
+        &[("AMARKDOWN_OPEN", "preview.md")],
+    );
 
     // PNG: 390x1420 RGBA snapshot at scale 1.
     let (width, height) = png_dimensions(&run.png);
@@ -955,7 +965,10 @@ fn amarkdown_root_env_loads_another_local_directory_and_bold_renders_heavier() {
     let run = run_cli(
         "override",
         &["--size", "390x520", "--scale", "1"],
-        &[("AMARKDOWN_ROOT", root_str)],
+        &[
+            ("AMARKDOWN_ROOT", root_str),
+            ("AMARKDOWN_OPEN", "preview.md"),
+        ],
     );
     let elements = tree_elements(&run.tree);
     let all_text = elements

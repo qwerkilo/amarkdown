@@ -1,10 +1,12 @@
-//! The document preview screen: 书房 top bar (back / more) over a scrollable paper card that
-//! shows Rune kit's built-in Markdown rendering of the document source.
+//! Top-level view dispatch and the document preview screen: 书房 top bar (back / more) over a
+//! scrollable paper card that shows Rune kit's built-in Markdown rendering of the document
+//! source.
 
-use rune::{Cx, El, Icon, ScrollSpec, col, icon, row};
+use rune::{Cx, El, Icon, ScrollSpec, Tx, col, icon, row};
 use rune_kit::{Markdown, MissingImage, root};
 
-use crate::app::State;
+use crate::app::{Screen, State};
+use crate::library;
 use crate::strings;
 use crate::theme::{self, StudyPalette};
 
@@ -23,6 +25,13 @@ pub static ICON_MORE: Icon = Icon {
 };
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    match (s.screen, s.doc.as_ref()) {
+        (Screen::Preview, Some(_)) => preview(s, cx),
+        _ => library::view(s, cx),
+    }
+}
+
+fn preview(s: &State, cx: &mut Cx<State>) -> El {
     // Ticket 01 pins the selected light 书房 look; system dark mode is wired in the theme ticket.
     let dark = false;
     let k = theme::study_kit(dark);
@@ -32,7 +41,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let [top, right, bottom, left] = cx.safe_area();
 
     let images = s.images.clone();
-    let doc = Markdown::new(s.source.clone())
+    let doc = Markdown::new(s.source().to_owned())
         .key("preview-markdown")
         .style(md_style)
         .selectable(true)
@@ -49,7 +58,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .justify_between()
         .px(14.0)
         .pt(12.0)
-        .child(round_button(p, "nav-back", strings::BACK, &ICON_BACK, 20.0))
+        .child(
+            round_button(p, "nav-back", strings::BACK, &ICON_BACK, 20.0).on_press(
+                |s: &mut State, tx: &mut Tx| {
+                    s.back_to_library();
+                    tx.scroll_to_instant_f64("library-scroll", 0.0, s.library_scroll as f64);
+                },
+            ),
+        )
         .child(round_button(p, "nav-more", strings::MORE, &ICON_MORE, 18.0));
 
     let card = col()
@@ -90,10 +106,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     root(body, layer)
 }
 
-/// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert until
-/// library navigation (ticket 02) wires the callbacks; it already carries its accessible role,
-/// name and keyboard activation.
-fn round_button(
+/// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls
+/// still carry their accessible role, name and keyboard activation.
+pub(crate) fn round_button(
     p: StudyPalette,
     key: &'static str,
     label: &'static str,
