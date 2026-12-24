@@ -17,11 +17,17 @@
 //!   required, and any non-blank content before the first `## ` heading makes the block malformed.
 //!   The title becomes the pill label; the remaining lines of the section are the body, rendered
 //!   as standard Markdown. `###` and deeper headings remain ordinary Markdown inside the body.
+//! - `fold` is matched on the info string's first word (ASCII case-insensitive) and requires a
+//!   closed fence. Its body must contain at least one non-blank line; leading and trailing blank
+//!   lines are trimmed. The first remaining line (trimmed) is the collapsed summary and the full
+//!   trimmed body (including that first line) is the expanded Markdown content. An empty or
+//!   blank-only body is malformed, and unclosed / malformed fences stay inside the surrounding
+//!   Markdown chunk so the built-in renderer shows them as ordinary fenced code blocks.
 //!
-//! Adding another custom kind (tickets 06 `fold`, 07 enhanced code blocks) only needs a new
-//! `BlockKind` variant and a branch in [`custom_block`]; the fence scanner, closed-fence check,
-//! source slicing and Markdown chunking stay unchanged. The surrounding Markdown remains one
-//! contiguous slice either side of a custom block, so custom blocks never alter source bytes.
+//! Adding another custom kind (ticket 07 enhanced code blocks) only needs a new `BlockKind`
+//! variant and a branch in [`custom_block`]; the fence scanner, closed-fence check, source
+//! slicing and Markdown chunking stay unchanged. The surrounding Markdown remains one contiguous
+//! slice either side of a custom block, so custom blocks never alter source bytes.
 
 /// One item of the ordered render pipeline.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +47,23 @@ pub enum BlockKind {
         /// Parsed tab sections in source order.
         tabs: TabsBlock,
     },
+    /// A `fold` info-string fence.
+    Fold {
+        /// Ordinal among custom blocks in the document; keys per-block UI state.
+        id: usize,
+        /// Parsed summary and full body of the fold.
+        fold: FoldBlock,
+    },
+}
+
+/// Parsed body of a `fold` fence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoldBlock {
+    /// Trimmed first line of the fence body, shown as the collapsed one-line summary.
+    pub summary: String,
+    /// Full fence body (leading/trailing blank lines trimmed), rendered as standard Markdown
+    /// when expanded; includes the summary line.
+    pub body: String,
 }
 
 /// Parsed body of a `tabs` fence.
@@ -115,7 +138,28 @@ fn custom_block(info: &str, inner: &str, id: usize) -> Option<BlockKind> {
     if lang.eq_ignore_ascii_case("tabs") {
         return parse_tabs(inner).map(|tabs| BlockKind::Tabs { id, tabs });
     }
+    if lang.eq_ignore_ascii_case("fold") {
+        return parse_fold(inner).map(|fold| BlockKind::Fold { id, fold });
+    }
     None
+}
+
+/// Parses a closed `fold` fence body. Empty or blank-only bodies are malformed (`None`) and stay
+/// in the Markdown stream as ordinary fenced code blocks.
+fn parse_fold(inner: &str) -> Option<FoldBlock> {
+    let lines: Vec<&str> = source_lines(inner)
+        .into_iter()
+        .map(|line| line.text)
+        .collect();
+    let body = trim_body(&lines);
+    let summary = body.lines().next()?.trim();
+    if summary.is_empty() {
+        return None;
+    }
+    Some(FoldBlock {
+        summary: summary.to_owned(),
+        body,
+    })
 }
 
 fn parse_tabs(inner: &str) -> Option<TabsBlock> {

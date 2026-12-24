@@ -17,6 +17,10 @@ pub const DOC_NAV: &str = "文档工具栏";
 pub const TABLIST: &str = "内容标签";
 /// Accessible name of the panel holding the selected tab's content.
 pub const TAB_PANEL: &str = "标签内容";
+/// Accessible name of an expanded fold block's content region.
+pub const FOLD: &str = "折叠块";
+/// Accessible description on a fold block's expand/collapse toggle row.
+pub const FOLD_TOGGLE_HELP: &str = "点击展开或收起";
 
 /// Library page title and its accessibility heading name.
 pub const LIB_TITLE: &str = "我的笔记";
