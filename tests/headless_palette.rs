@@ -594,7 +594,7 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     pump(&mut rt);
     advance(&mut rt, 0.5);
     let elements = rt.elements();
-    assert_eq!(rt.state.active_tab(0), 1);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
     assert!(!by_key(&elements, "tabs-tab-0-0").item_selected);
     assert!(by_key(&elements, "tabs-tab-0-1").item_selected);
     assert_eq!(by_key(&elements, "tabs-tab-0-0").fill, color("#e1eee7"));

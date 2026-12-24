@@ -42,12 +42,12 @@ Tickets 01–11 are merged on the integration branch:
 | --- | --- |
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
-| `src/app.rs` | `State` (screen routing, library/folder authorization, image picker/job flow, slash palette/block UI state), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/app.rs` | `State` (screen routing, library/folder authorization, image picker/job flow, slash palette), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only. |
 | `src/library.rs` | Grouped library model, shared header/state panels, virtualized card list, folder gate. |
 | `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size + autosave status), paper card, tabs/fold/code blocks, image frame hook. |
 | `src/editor.rs` | Edit screen: top bar, source card/`TextArea`, slash popover, image error banner. |
-| `src/blocks.rs` | Block pipeline: nested-fence-aware scanner, strict `tabs`/`fold` parsers, enhanced-code parser, block UI-state shape. |
+| `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold view state, source-shape sync); nested-fence-aware scanner, strict `tabs`/`fold` parsers, enhanced-code parser. |
 | `src/palette.rs` | Four slash commands with one metadata table per command + bubble view. |
 | `src/theme.rs` | 书房 palette → Rune kit `Kit` tokens, editor metrics and `MarkdownStyle`. |
 | `src/files.rs` | `FileProvider` seam + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |

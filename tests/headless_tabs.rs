@@ -105,8 +105,8 @@ fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
     pump(&mut rt);
     rt.click_by_role("button", "折叠摘要");
     pump(&mut rt);
-    assert_eq!(rt.state.active_tab(0), 1);
-    assert!(rt.state.fold_expanded(1));
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    assert!(rt.state.blocks.fold_expanded(1));
 
     rt.click("edit-fab");
     pump(&mut rt);
@@ -130,11 +130,14 @@ fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
     rt.click("preview-fab");
     pump(&mut rt);
     assert_eq!(
-        rt.state.active_tab(0),
+        rt.state.blocks.active_tab(0),
         0,
         "new tabs block defaults to first tab"
     );
-    assert!(!rt.state.fold_expanded(2), "old fold state was cleared");
+    assert!(
+        !rt.state.blocks.fold_expanded(2),
+        "old fold state was cleared"
+    );
     let elements = rt.elements();
     assert!(by_key(&elements, "tabs-tab-0-0").item_selected);
     assert!(!by_key(&elements, "tabs-tab-0-1").item_selected);
@@ -150,7 +153,7 @@ fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
     pump(&mut rt);
     rt.click_by_role("button", "折叠摘要");
     pump(&mut rt);
-    assert_eq!(rt.state.active_tab(0), 1);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
     rt.click("edit-fab");
     pump(&mut rt);
     ensure_editor_focused(&mut rt);
@@ -165,13 +168,41 @@ fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
         "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```"
     );
     assert_eq!(
-        rt.state.active_tab(0),
+        rt.state.blocks.active_tab(0),
         0,
         "tabs selection resets after a block is removed"
     );
     let elements = rt.elements();
     assert!(by_key(&elements, "tabs-tab-0-0").item_selected);
     assert!(!by_key(&elements, "tabs-tab-0-1").item_selected);
+}
+
+#[test]
+fn syncing_unchanged_source_preserves_per_block_ui_state() {
+    let root = TempRoot::new("state-same-source");
+    let source =
+        "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```\n\n```fold\n折叠摘要\n折叠正文\n```\n";
+    root.file("state.md", source);
+    let mut rt = open_in(root.path(), "state.md");
+    rt.click_by_role("tab", "乙");
+    pump(&mut rt);
+    rt.click_by_role("button", "折叠摘要");
+    pump(&mut rt);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    assert!(rt.state.blocks.fold_expanded(1));
+
+    // Reopening the same unchanged document syncs an identical source; it is a no-op, so the
+    // selected tab and expanded fold survive instead of being cleared.
+    rt.click_by_role("button", strings::BACK);
+    pump(&mut rt);
+    rt.click_by_role("button", "state.md");
+    pump(&mut rt);
+    assert_eq!(rt.state.blocks.active_tab(0), 1, "active tab preserved");
+    assert!(rt.state.blocks.fold_expanded(1), "expanded fold preserved");
+    let elements = rt.elements();
+    assert!(by_key(&elements, "tabs-tab-0-1").item_selected);
+    assert!(by_key(&elements, "fold-toggle-1").expanded.unwrap_or(false));
+    assert!(rt.find("fold-body-1").is_some());
 }
 
 #[test]
@@ -564,8 +595,8 @@ fn tapping_tabs_switches_body_and_keeps_source_untouched() {
     assert!(!tab(&elements, "到达后").item_selected);
     assert!(has_text(&elements, "检查门窗"));
     assert!(!has_text(&elements, "先搭帐篷"));
-    assert_eq!(rt.state.active_tab(0), 1);
-    assert_eq!(rt.state.active_tab(1), 0);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    assert_eq!(rt.state.blocks.active_tab(1), 0);
 
     // Tap 到达后 in the second block; the first block stays on 食物.
     rt.click_by_role("tab", "到达后");
@@ -579,8 +610,8 @@ fn tapping_tabs_switches_body_and_keeps_source_untouched() {
     assert!(!has_text(&elements, "帐篷 ×1"));
     assert!(tab(&elements, "食物").item_selected);
     assert!(tab(&elements, "到达后").item_selected);
-    assert_eq!(rt.state.active_tab(0), 1);
-    assert_eq!(rt.state.active_tab(1), 1);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    assert_eq!(rt.state.blocks.active_tab(1), 1);
 
     // Switch the first block back to 装备; the second block keeps its own selection.
     rt.click_by_role("tab", "装备");
@@ -591,13 +622,13 @@ fn tapping_tabs_switches_body_and_keeps_source_untouched() {
     assert!(has_text(&elements, "先搭帐篷"));
     assert!(tab(&elements, "装备").item_selected);
     assert!(tab(&elements, "到达后").item_selected);
-    assert_eq!(rt.state.active_tab(0), 0);
-    assert_eq!(rt.state.active_tab(1), 1);
+    assert_eq!(rt.state.blocks.active_tab(0), 0);
+    assert_eq!(rt.state.blocks.active_tab(1), 1);
 
     // Re-tapping the already active pill is safe and changes nothing.
     rt.click_by_role("tab", "装备");
     pump(&mut rt);
-    assert_eq!(rt.state.active_tab(0), 0);
+    assert_eq!(rt.state.blocks.active_tab(0), 0);
 
     // Pure UI state: in-memory source and the file on disk are byte-identical.
     assert_eq!(
