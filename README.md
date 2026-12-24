@@ -68,6 +68,11 @@ Tickets 01–11 are merged on the integration branch:
 | `docs/amarkdown-audit.md` | Edge/a11y/copy/offline audit; post-review changes and known limitations. |
 | `docs/android-wire-protocol.md` | Rust ↔ Kotlin JNI wire contract (status/error literals, one-shot rules). |
 | `docs/android-saf-manual-verification.md` | Real-device manual checklist (all device items **unverified** here). |
+| `docs/android-build.md` | Android APK prerequisites, build outline and **NP Manager signing** (`np_sign_apk`). |
+| `docs/research/` | Verified Rune framework notes (headless setup, kit/Markdown/TextArea/Android APIs) + probe examples. |
+| `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, draft-safe errors, non-truncating writes, wire sync). |
+| `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests, per-worktree target dir. |
+| `scripts/android-doctor.sh` | Read-only Android build/device/NP-signing readiness report. |
 | `.github/workflows/ci.yml` | CI: fmt, clippy, `cargo test --locked` on pinned Rust 1.99.1 (workflow unrun locally). |
 
 ## Toolchain and build
@@ -91,6 +96,15 @@ Android behavior):
 simulate a read-only target (tests run as root so chmod alone cannot exercise failure).
 
 ## Verification
+
+The one-shot local check is:
+
+```sh
+bash scripts/check.sh
+```
+
+It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber
+each other), then runs the commands below:
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target
@@ -127,7 +141,10 @@ AMARKDOWN_OPEN=preview.md $BIN --snap /tmp/amarkdown-preview.png --tree /tmp/ama
 The Kotlin shell in `android/src/dev/amarkdown/` is compiled by Rune's Android host
 (`rune::android_main!`). Building an APK needs Rune's Android toolchain, Android SDK
 build-tools ≥ 35.0.0, NDK and JDK 17+ as listed in
-`docs/android-saf-manual-verification.md`. In this environment no Android device, `rune` CLI,
+`docs/android-build.md`; run `bash scripts/android-doctor.sh` for a readiness report.
+**APK signing uses NP Manager** (`np_sign_apk` MCP tool; endpoint `http://127.0.0.1:8787/mcp`),
+not a repo keystore — steps are in `docs/android-build.md`.
+In this environment no Android device, `rune` CLI,
 APK or build-tools 35 is available, so all device checklist items are marked **UNVERIFIED**;
 local checks cover Rust compile/type-check, Kotlin type-check with Gradle's embedded
 `kotlin-compiler-embeddable-2.0.21.jar` against `android-34/android.jar`, and headless tests.

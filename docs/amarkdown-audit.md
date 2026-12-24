@@ -151,3 +151,14 @@ cargo test --offline --test offline_audit
 - **真机仍未验证**：真实 SAF Provider（列目录/读取/写交换及 OEM 列缺失）、持久化授权跨重启、
   权限撤销、系统相册选择器、剪贴板图片粘贴、软键盘/IME、系统 `uiMode` 运行时切换、返回手势、
   退后台 flush 时机、APK 打包（本机无 `rune` CLI / build-tools 35 / 设备）。
+
+## 9. 环境归档（retro 改进）
+
+- 经核实的 Rune 框架事实与探针示例归档到 `docs/research/`（原先只在 `/tmp`）；设计阶段关于
+  “Rune 无 Markdown 组件/无钩子则预分块”的假设已被实现修正，见 `docs/research/README.md`。
+- 本地一键校验：`bash scripts/check.sh`（按 worktree 派生 `/tmp/opencode` target，跑 fmt + clippy +
+  offline tests）。本环境的 `/mnt/sdcard` 是 noexec。
+- Android 就绪检查：`bash scripts/android-doctor.sh`；构建前提与 **APK 签名用 NP Manager**
+  （`np_sign_apk`，MCP 端点 `http://127.0.0.1:8787/mcp`）的记录见 `docs/android-build.md`。
+- 评审判断类标准见 `CODING_STANDARDS.md`；本地 tracker 的 ticket 关闭与 code-review 基点约定见
+  `docs/agents/issue-tracker.md`。

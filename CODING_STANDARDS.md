@@ -1,0 +1,36 @@
+# Coding standards — review-agent judgement calls
+
+Mechanical rules are enforced by tooling/tests, not repeated here: `cargo fmt --check`,
+`cargo clippy --all-targets -- -D warnings`, `tests/zh_cn_strings_audit.rs`,
+`tests/offline_audit.rs`, the golden theme PNGs, and the CI workflow
+(`.github/workflows/ci.yml`). This file covers judgement calls a reviewer should enforce on a
+diff.
+
+- **Feature tests use the headless app seam.** New acceptance tests go through
+  `tests/common/mod.rs` (`TempRoot`, `app_spec`/`app_with_state` launchers, deterministic
+  pumping) and assert observable behaviour: element/a11y roles, labels and visible text,
+  element tree/geometry, rendered PNGs, and file bytes actually written to a temporary
+  directory. Avoid asserting internal keys, private state or view internals; supplementary
+  protocol/audit unit tests are allowed only when listed in `docs/amarkdown-audit.md`.
+- **Error paths preserve the user's draft.** A failed save must keep the in-memory edits,
+  show 「保存失败」 with a retry path, and block navigating away or opening another note until
+  the draft is flushed or the user explicitly abandons it. Do not replace the buffer with disk
+  content when a flush returns failure.
+- **Writes are non-truncating.** Local writes go through temp file + fsync + rename and refuse
+  to recreate a vanished target. Android SAF writes use the temp/backup/rename best-effort
+  sequence (documented device-unverified); never open the target in truncate mode as the first
+  write.
+- **Source text is immutable in the view layer.** Parsing tabs/fold/enhanced-code blocks,
+  switching tabs, expanding folds and inserting via the palette must never rewrite or normalize
+  `source`. Custom fences degrade to ordinary fenced code when malformed or unknown; nested
+  standard fences inside `tabs`/`fold` stay inside their block.
+- **Wire changes are cross-language changes.** Editing the Rust ↔ Kotlin bridge means updating
+  `src/wire.rs`, `android/src/dev/amarkdown/Wire.kt` and `docs/android-wire-protocol.md`
+  together, keeping constants in sync (no scattered stringly-typed literals).
+- **UI copy lives in `src/strings.rs` only.** New zh-CN labels/help/error copy belongs there;
+  syntax tokens (`tabs`, `fold`, `rust`, `image`) and document data are not UI copy. Add
+  accessibility roles/labels for every interactive or meaningful element as you add it.
+- **Android-only behaviour stays behind the platform seam.** Core modules remain
+  platform-agnostic; anything requiring Android types/JNI is gated (`cfg(target_os = "android")`
+  or the `RootBackend`/`SafTransport`/`ImagePicker` seams). Document what is device-unverified
+  in `docs/android-saf-manual-verification.md` instead of claiming local verification.
