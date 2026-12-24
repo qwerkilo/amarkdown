@@ -1,4 +1,4 @@
-//! Slash command palette content: the three fixed commands, their standard fenced snippets and
+//! Slash command palette content: the four fixed commands, their standard fenced snippets and
 //! the 书房 bubble body.
 
 use rune::{El, Icon, TextStyle, Tx, col, icon, row, text};
@@ -21,11 +21,16 @@ pub enum SlashCommand {
     Tabs,
     Fold,
     Code,
+    Image,
 }
 
 /// All palette commands in display order.
-pub const COMMANDS: [SlashCommand; 3] =
-    [SlashCommand::Tabs, SlashCommand::Fold, SlashCommand::Code];
+pub const COMMANDS: [SlashCommand; 4] = [
+    SlashCommand::Tabs,
+    SlashCommand::Fold,
+    SlashCommand::Code,
+    SlashCommand::Image,
+];
 
 impl SlashCommand {
     /// Short key used for element keys.
@@ -34,6 +39,7 @@ impl SlashCommand {
             SlashCommand::Tabs => "tabs",
             SlashCommand::Fold => "fold",
             SlashCommand::Code => "code",
+            SlashCommand::Image => "image",
         }
     }
 
@@ -43,6 +49,7 @@ impl SlashCommand {
             SlashCommand::Tabs => strings::PALETTE_TABS_NAME,
             SlashCommand::Fold => strings::PALETTE_FOLD_NAME,
             SlashCommand::Code => strings::PALETTE_CODE_NAME,
+            SlashCommand::Image => strings::PALETTE_IMAGE_NAME,
         }
     }
 
@@ -52,6 +59,7 @@ impl SlashCommand {
             SlashCommand::Tabs => strings::PALETTE_TABS_DESC,
             SlashCommand::Fold => strings::PALETTE_FOLD_DESC,
             SlashCommand::Code => strings::PALETTE_CODE_DESC,
+            SlashCommand::Image => strings::PALETTE_IMAGE_DESC,
         }
     }
 
@@ -61,15 +69,17 @@ impl SlashCommand {
             SlashCommand::Tabs => "tabs",
             SlashCommand::Fold => "fold",
             SlashCommand::Code => "rust",
+            SlashCommand::Image => "image",
         }
     }
 
-    /// Standard fenced snippet inserted by this command.
-    pub fn snippet(self) -> &'static str {
+    /// Standard fenced snippet inserted by this command; `None` for the image picker command.
+    pub fn snippet(self) -> Option<&'static str> {
         match self {
-            SlashCommand::Tabs => SNIPPET_TABS,
-            SlashCommand::Fold => SNIPPET_FOLD,
-            SlashCommand::Code => SNIPPET_CODE,
+            SlashCommand::Tabs => Some(SNIPPET_TABS),
+            SlashCommand::Fold => Some(SNIPPET_FOLD),
+            SlashCommand::Code => Some(SNIPPET_CODE),
+            SlashCommand::Image => None,
         }
     }
 
@@ -79,6 +89,7 @@ impl SlashCommand {
             SlashCommand::Tabs => &ICON_TABS,
             SlashCommand::Fold => &ICON_FOLD,
             SlashCommand::Code => &ICON_CODE,
+            SlashCommand::Image => &ICON_IMAGE,
         }
     }
 }
@@ -104,7 +115,14 @@ static ICON_CODE: Icon = Icon {
     body: r#"<path d="M8 7l-4 5 4 5M16 7l4 5-4 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-/// Builds the palette bubble's inner body: a small muted title followed by the three fixed
+/// 书房 palette icon: framed picture with a sun and mountain ridge.
+static ICON_IMAGE: Icon = Icon {
+    name: "am-slash-image",
+    view: 24.0,
+    body: r#"<rect x="3.5" y="5" width="17" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="10" r="1.4" fill="currentColor"/><path d="M5.5 17l4.2-4.2 2.8 2.6 2.4-2.2 3.6 3.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Builds the palette bubble's inner body: a small muted title followed by the four fixed
 /// command rows (icon square, name, right-aligned mono syntax hint).
 pub fn body(p: StudyPalette) -> El {
     let mut list = col().key("palette-body").w_full().padding(6.0).child(

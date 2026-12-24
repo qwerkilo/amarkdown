@@ -331,11 +331,11 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Slice 3: fixed three-item 书房 bubble: title, icon squares, names, mono syntax hints; no search.
+// Slice 3: fixed four-item 书房 bubble: title, icon squares, names, mono syntax hints; no search.
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn palette_lists_three_study_commands_with_icons_names_and_syntax_hints() {
+fn palette_lists_four_study_commands_with_icons_names_and_syntax_hints() {
     let root = TempRoot::new("items");
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
@@ -388,6 +388,12 @@ fn palette_lists_three_study_commands_with_icons_names_and_syntax_hints() {
             "增强代码块",
             "rust",
             "带文件名与高亮行的围栏代码",
+        ),
+        (
+            "palette-item-image",
+            "嵌入图片",
+            "image",
+            "从相册选图或粘贴图片，以内嵌图片写入文档",
         ),
     ];
     let mut previous_y = f32::NEG_INFINITY;
@@ -464,20 +470,18 @@ fn palette_lists_three_study_commands_with_icons_names_and_syntax_hints() {
         );
     }
 
-    // Exactly three command buttons; no search field, no image item yet.
+    // Exactly four command buttons; no search field.
     let palette_buttons = elements
         .iter()
         .filter(|element| element.role == "button" && element.path.starts_with(&palette_path))
         .count();
-    assert_eq!(palette_buttons, 3, "fixed three items, no close/search");
+    assert_eq!(palette_buttons, 4, "fixed four items, no close/search");
     assert!(
         elements
             .iter()
             .all(|element| !(element.role == "textbox" && element.path.starts_with(&palette_path))),
         "no search filter in the palette"
     );
-    assert!(!has_text(&elements, "嵌入图片"));
-    assert!(!has_text(&elements, "image"));
 
     // Accessibility names are present in the tree.
     let a11y = rt.accessibility_json().to_string();
@@ -486,7 +490,9 @@ fn palette_lists_three_study_commands_with_icons_names_and_syntax_hints() {
         "内容标签",
         "折叠块",
         "增强代码块",
+        "嵌入图片",
         "用标签页收拢多组清单或步骤",
+        "从相册选图或粘贴图片，以内嵌图片写入文档",
     ] {
         assert!(
             a11y.contains(expected),
@@ -1178,7 +1184,7 @@ fn headless_cli_renders_palette_bubble_pixels_tree_and_shadows() {
     assert_eq!(j_f64(&slash_shadows[0], "y"), Some(4.0));
     assert_eq!(j_f64(&slash_shadows[0], "blur"), Some(12.0));
 
-    // Fixed three commands: title, names and syntax hints in the tree.
+    // Fixed four commands: title, names and syntax hints in the tree.
     assert_eq!(
         j_str(j_by_key(elements, "palette-title"), "text"),
         Some("插入块")
@@ -1187,6 +1193,7 @@ fn headless_cli_renders_palette_bubble_pixels_tree_and_shadows() {
         ("tabs", "内容标签", "tabs"),
         ("fold", "折叠块", "fold"),
         ("code", "增强代码块", "rust"),
+        ("image", "嵌入图片", "image"),
     ] {
         assert_eq!(
             j_str(j_by_key(elements, &format!("palette-name-{key}")), "text"),
@@ -1195,12 +1202,6 @@ fn headless_cli_renders_palette_bubble_pixels_tree_and_shadows() {
         assert_eq!(
             j_str(j_by_key(elements, &format!("palette-syntax-{key}")), "text"),
             Some(syntax)
-        );
-        assert!(
-            elements
-                .iter()
-                .all(|element| element.get("key").and_then(Json::as_str)
-                    != Some("palette-item-image"))
         );
     }
 

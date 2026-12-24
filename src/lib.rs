@@ -8,6 +8,7 @@ pub mod app;
 pub mod blocks;
 pub mod editor;
 pub mod files;
+pub mod image_picker;
 pub mod images;
 pub mod library;
 pub mod palette;

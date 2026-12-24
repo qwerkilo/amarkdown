@@ -14,10 +14,13 @@ use rune_core::android_ffi::{
 };
 use rune_core::android_jni::{JniAttachArgs, JniInvokeOps, notify_vm, with_attached_env};
 
+use crate::image_picker::{ImagePicker, PickOutcome, PickedImage};
 use crate::saf::{SafProvider, SafTransport};
 
 const BRIDGE_CLASS: &CStr = c"dev/amarkdown/SafBridge";
+const IMAGE_BRIDGE_CLASS: &CStr = c"dev/amarkdown/ImageBridge";
 const SIG_STRING: &CStr = c"()Ljava/lang/String;";
+const SIG_BYTES: &CStr = c"()[B";
 const SIG_LIST: &CStr = c"(Ljava/lang/String;)[B";
 const SIG_WRITE: &CStr = c"(Ljava/lang/String;[B)Ljava/lang/String;";
 
@@ -138,17 +141,22 @@ unsafe fn delete_local(env: *mut JNIEnv, obj: jobject) {
     }
 }
 
-unsafe fn find_bridge(env: *mut JNIEnv) -> Option<jclass> {
+unsafe fn find_class(env: *mut JNIEnv, class_name: &CStr) -> Option<jclass> {
     // SAFETY: `env` is valid and the class name is NUL-terminated.
     unsafe {
         let find = (**env).FindClass?;
-        let class = find(env, BRIDGE_CLASS.as_ptr());
+        let class = find(env, class_name.as_ptr());
         if clear_exception(env) || class.is_null() {
             delete_local(env, class);
             return None;
         }
         Some(class)
     }
+}
+
+unsafe fn find_bridge(env: *mut JNIEnv) -> Option<jclass> {
+    // SAFETY: `env` is valid on this thread.
+    unsafe { find_class(env, BRIDGE_CLASS) }
 }
 
 unsafe fn static_method(
@@ -288,16 +296,40 @@ unsafe fn read_jbyte_array(env: *mut JNIEnv, array: jbyteArray) -> Option<Vec<u8
     }
 }
 
-fn call_string(name: &CStr, sig: &CStr) -> Option<String> {
+fn call_string_on(class_name: &CStr, name: &CStr, sig: &CStr) -> Option<String> {
     with_env(|env| {
         // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
         unsafe {
-            let class = find_bridge(env)?;
+            let class = find_class(env, class_name)?;
             let result = call_static_object(env, class, name, sig, &[]).and_then(|string| {
                 let text = read_jstring(env, string);
                 delete_local(env, string);
                 text
             });
+            delete_local(env, class);
+            result
+        }
+    })
+    .flatten()
+}
+
+fn call_string(name: &CStr, sig: &CStr) -> Option<String> {
+    call_string_on(BRIDGE_CLASS, name, sig)
+}
+
+/// Calls a no-argument static method returning a Java `byte[]`, copying the bytes before
+/// releasing the local references.
+fn call_no_arg_bytes(class_name: &CStr, name: &CStr) -> Option<Vec<u8>> {
+    with_env(|env| {
+        // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
+        unsafe {
+            let class = find_class(env, class_name)?;
+            let result = (|| {
+                let array = call_static_object(env, class, name, SIG_BYTES, &[])?;
+                let bytes = read_jbyte_array(env, array);
+                delete_local(env, array);
+                bytes
+            })();
             delete_local(env, class);
             result
         }
@@ -405,4 +437,41 @@ impl SafTransport for JniSafTransport {
 /// The Android notes-root backend: SAF folder status and file operations through Kotlin's bridge.
 pub fn saf_provider() -> SafProvider {
     SafProvider::new(JniSafTransport)
+}
+
+/// Android [`ImagePicker`]: launches the Kotlin `ImageBridge` system picker and polls its
+/// one-shot JNI result on the UI thread from the app's poll hook.
+pub struct AndroidImagePicker;
+
+impl ImagePicker for AndroidImagePicker {
+    fn pick(&mut self) -> PickOutcome {
+        match call_string_on(IMAGE_BRIDGE_CLASS, c"pickImage", SIG_STRING).as_deref() {
+            Some("ok") => PickOutcome::Pending,
+            _ => PickOutcome::Failed,
+        }
+    }
+
+    fn take_result(&mut self) -> Option<PickOutcome> {
+        let status = call_string_on(IMAGE_BRIDGE_CLASS, c"takeResultStatus", SIG_STRING)?;
+        match status.as_str() {
+            "none" | "pending" => None,
+            "cancelled" => Some(PickOutcome::Cancelled),
+            "error" => Some(PickOutcome::Failed),
+            "picked" => {
+                let name = call_string_on(IMAGE_BRIDGE_CLASS, c"takeResultName", SIG_STRING);
+                match call_no_arg_bytes(IMAGE_BRIDGE_CLASS, c"takeResultBytes") {
+                    Some(bytes) if !bytes.is_empty() => {
+                        Some(PickOutcome::Picked(PickedImage { bytes, name }))
+                    }
+                    _ => Some(PickOutcome::Failed),
+                }
+            }
+            _ => Some(PickOutcome::Failed),
+        }
+    }
+}
+
+/// The Android image picker seam used by `State::default`.
+pub fn image_picker() -> AndroidImagePicker {
+    AndroidImagePicker
 }

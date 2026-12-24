@@ -80,6 +80,16 @@ pub const PALETTE_FOLD_NAME: &str = "折叠块";
 pub const PALETTE_FOLD_DESC: &str = "默认收起的补充备注，点开看全文";
 pub const PALETTE_CODE_NAME: &str = "增强代码块";
 pub const PALETTE_CODE_DESC: &str = "带文件名与高亮行的围栏代码";
+pub const PALETTE_IMAGE_NAME: &str = "嵌入图片";
+pub const PALETTE_IMAGE_DESC: &str = "从相册选图或粘贴图片，以内嵌图片写入文档";
+/// Default Markdown alt text for embedded images when the source has no usable file name.
+pub const IMAGE_ALT_DEFAULT: &str = "图片";
+/// Non-blocking editor error when a chosen/pasted image cannot be decoded or encoded.
+pub const IMAGE_ERROR_INVALID: &str = "无法嵌入图片：文件已损坏或格式不受支持。";
+/// Non-blocking editor error when a valid image cannot be compressed under the size cap.
+pub const IMAGE_ERROR_TOO_LARGE: &str = "无法嵌入图片：图片过大，无法压缩到上限以内。";
+/// Non-blocking editor error when the system image picker could not be launched or returned data.
+pub const IMAGE_ERROR_PICKER: &str = "无法打开系统相册选择器。";
 /// Label of the edit screen's primary FAB that returns to the rendered preview.
 pub const PREVIEW: &str = "预览";
 /// Autosave status copy: a debounced write is pending.

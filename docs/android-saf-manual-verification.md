@@ -102,6 +102,38 @@ adb push fixtures /sdcard/Download/我的笔记
       `COLUMN_SIZE` / `COLUMN_LAST_MODIFIED` 或对 `openOutputStream(..., "wt")` 行为不同）：记录
       实际表现。
 
+### 8. 图片嵌入（相册选择 / 粘贴，Ticket 09）
+
+> **全部未验证**：本机没有 Android 设备，也没有可运行的系统相册 / Photo Picker；headless
+> 测试（`tests/headless_image_embed.rs`）只用宿主上的固定本地图片替身覆盖同一套选择器接缝与
+> 重编码管道。以下各项必须在真机上逐项执行，并记录设备型号 / Android 版本 / OEM 表现。
+
+- [ ] 编辑态点 `/` 圆钮打开斜杠面板：第 4 项是「嵌入图片」，带着色图标方块、名称和右侧等宽
+      `image` 提示，仍无搜索框。
+- [ ] 点「嵌入图片」打开系统图片选择器（Android 13+ 优先 `ACTION_PICK_IMAGES`，不可用或旧版本
+      回退 `ACTION_OPEN_DOCUMENT` + `image/*`）；`MainActivity.onActivityResult` 能收到
+      `REQUEST_PICK_IMAGE = 0x5241`，Rune 自身 requestCode（0x5255..0x5267）仍正常转发。
+- [ ] 在系统选择器按返回取消：面板关闭并回到编辑态；文档内容、磁盘文件与「已自动保存」状态
+      都不变；不出现错误提示；可以继续输入。
+- [ ] 从相册选一张普通 PNG/JPEG/WebP：返回后在当前光标处插入
+      `![<原文件名或 图片>](data:image/jpeg;base64,...)`；alt 非空且不含 `]` / 换行；面板关闭、
+      保持编辑态并聚焦编辑器，光标停在插入片段之后；状态先「保存中…」再「已自动保存」。
+- [ ] `adb pull` 该 `.md` 文件：里面只有 data URL，不引用外部文件；在应用内切到预览，图片直接
+      显示为解码后的图片而不是 alt 占位（只有损坏/缺失 data URL 才退回 `MissingImage` 占位）。
+- [ ] 选一张大于 2,000,000 字节的大图（高像素照片 / 大 PNG）：插入的 data URL base64 解码后的
+      JPEG 字节数 ≤ 2,000,000；记录重编码耗时，以及编辑页软键盘输入 / 滚动是否流畅（大 base64
+      单行源码可能较慢，需真机实测）。
+- [ ] 选损坏或不支持的图片（例如把文本文件改名为 `.png` 后从选择器打开）：编辑页出现非阻断
+      提示「无法嵌入图片：文件已损坏或格式不受支持。」，文档内容、磁盘文件与保存状态均不变，
+      仍可继续编辑并自动保存。
+- [ ] 在其它应用复制一张图片（相册 / 浏览器 / 聊天截图），回到编辑态长按粘贴：经同一管道嵌入
+      `![图片](data:image/jpeg;base64,...)`（依赖 Rune 的 Android `ClipboardManager` 把图片
+      URI 读成 PNG 后交给 `on_input_paste`）；失败时同样只显示非阻断提示。
+- [ ] 普通文字 / 多行文本粘贴仍按纯文本路径插入，不被图片钩子吞掉或改写。
+- [ ] 输入法 `commitContent` 图片粘贴（若输入法提供）走同一 `on_input_paste` 入口；GIF/WebP
+      由 Rune 解码后再重编码为 JPEG。
+- [ ] 已有待落盘的图片编辑时切后台 / 退出，沿用自动保存 flush 立即写回。
+
 ## 本机已完成的验证（2026-12-24，非真机）
 
 - `cargo test --offline`：全部通过（20 个既有 headless 测试 + 4 个 ticket 03 headless 引导/
@@ -113,8 +145,14 @@ adb push fixtures /sdcard/Download/我的笔记
   aarch64 上无法直接执行（`aarch64-linux-android26-clang: … clang: cannot execute: required file
   not found`，未接入 box64），因此没有产出 `libamarkdown.so`。
 - Kotlin：用 Gradle 发行版自带的 `kotlin-compiler-embeddable-2.0.21.jar` 对 Rune 宿主 Kotlin
-  源码 + `android/src/dev/amarkdown/{MainActivity,SafBridge}.kt` 针对 `platforms/android-34/android.jar`
-  编译通过（`K2JVMCompiler` 退出码 0）。
+  源码 + `android/src/dev/amarkdown/{MainActivity,SafBridge,ImageBridge}.kt` 针对
+  `platforms/android-34/android.jar` 编译通过（`K2JVMCompiler` 退出码 0）。
+- Ticket 09（图片嵌入，2026-12-24）：`cargo test --offline` 全部 91 项通过，其中
+  `tests/headless_image_embed.rs` 9 项覆盖第四个斜杠项、固定本地图片插入/alt/光标/自动保存、
+  大图重编码 ≤ 2,000,000 字节、取消、损坏图片非阻断错误、剪贴板图片粘贴（普通文本粘贴不回归）、
+  预览解码（含 WebP 输入）与异步待取结果接缝；`cargo check --target aarch64-linux-android
+  --offline` 通过（含 `android.rs` 新增 `ImageBridge` JNI 类型检查）。真机相册选择与剪贴板
+  图片粘贴见第 8 节，**全部未验证**（无设备）。
 - **未完成 / 失败项**：
   - `adb devices` 为空，无真机或模拟器，无法安装、启动或做任何 SAF/JNI 真机验证；
   - `rune` CLI 未安装；从 `/mnt/sdcard/Download/rune-src` 离线构建 `rune-cli` 失败（工作区依赖

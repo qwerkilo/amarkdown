@@ -7,6 +7,7 @@ use std::time::Duration;
 use rune::{AppSpec, Key, KeyEvent, TextEdit, Tx};
 
 use crate::files::{FileError, FileProvider, LocalDir};
+use crate::image_picker::{ImagePicker, PickOutcome};
 use crate::images::ImageStore;
 use crate::library::{self, Library, LibraryRow};
 use crate::palette::SlashCommand;
@@ -126,6 +127,12 @@ pub struct State {
     pub open_error: Option<OpenError>,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
+    /// Platform image picker seam (fixed local file on host/headless; system picker on Android).
+    pub image_picker: Box<dyn ImagePicker>,
+    /// True while an asynchronous platform picker is open and its result is polled.
+    pub image_pick_pending: bool,
+    /// Non-blocking image warning shown on the edit screen until the next successful embed.
+    pub image_error: Option<&'static str>,
     /// App-owned editing model bound to the source `TextArea`.
     pub editor: TextEdit,
     /// Autosave status for the open document.
@@ -161,6 +168,9 @@ impl State {
             library_scroll: 0.0,
             open_error: None,
             images: ImageStore::default(),
+            image_picker: default_image_picker(),
+            image_pick_pending: false,
+            image_error: None,
             editor: TextEdit::default(),
             autosave: Autosave::default(),
             last_folder_poll: f64::NEG_INFINITY,
@@ -227,6 +237,8 @@ impl State {
                 });
                 self.screen = Screen::Preview;
                 self.open_error = None;
+                self.image_error = None;
+                self.image_pick_pending = false;
                 self.active_tabs.clear();
                 self.expanded_folds.clear();
                 true
@@ -247,6 +259,8 @@ impl State {
         self.flush_pending();
         self.screen = Screen::Library;
         self.open_error = None;
+        self.image_error = None;
+        self.image_pick_pending = false;
     }
 
     /// Switches the open document from preview to the source editor.
@@ -278,9 +292,86 @@ impl State {
     /// Inserts the standard fenced snippet for `command` at the editor caret (or appends it to
     /// the end of `source` when the editor has no usable caret/edit state), mirrors the result
     /// into the open document so the existing autosave path runs, closes the palette and returns
-    /// focus to the editor with the caret at the end of the inserted snippet.
+    /// focus to the editor with the caret at the end of the inserted snippet. The image command
+    /// instead starts the platform picker flow (`request_image_embed`).
     pub fn insert_command(&mut self, command: SlashCommand, tx: &mut Tx) {
-        self.insert_snippet(command.snippet(), tx);
+        match command {
+            SlashCommand::Image => self.request_image_embed(tx),
+            _ => {
+                if let Some(snippet) = command.snippet() {
+                    self.insert_snippet(snippet, tx);
+                }
+            }
+        }
+    }
+
+    /// Starts the platform image picker flow for the palette's 「嵌入图片」 command, clearing any
+    /// previous image warning. Cancelling or failing never mutates `source` or autosave state.
+    pub fn request_image_embed(&mut self, tx: &mut Tx) {
+        self.image_error = None;
+        let outcome = self.image_picker.pick();
+        self.handle_pick_outcome(outcome, tx);
+    }
+
+    /// Applies one picker outcome: picked bytes go through the shared re-encode pipeline, while
+    /// cancel/pending/failure only close the palette and return focus to the editor.
+    pub fn handle_pick_outcome(&mut self, outcome: PickOutcome, tx: &mut Tx) {
+        match outcome {
+            PickOutcome::Picked(image) => {
+                if self.screen != Screen::Edit || self.doc.is_none() {
+                    self.image_pick_pending = false;
+                    return;
+                }
+                self.embed_image_bytes(&image.bytes, image.name.as_deref(), tx);
+            }
+            PickOutcome::Pending => {
+                self.image_pick_pending = true;
+                self.palette_open = false;
+                tx.focus("source-editor", false);
+            }
+            PickOutcome::Cancelled => {
+                self.palette_open = false;
+                tx.focus("source-editor", false);
+            }
+            PickOutcome::Failed => {
+                self.image_error = Some(strings::IMAGE_ERROR_PICKER);
+                self.palette_open = false;
+                tx.focus("source-editor", false);
+            }
+        }
+    }
+
+    /// Runs raw image bytes through the unified re-encode-to-cap pipeline and inserts
+    /// `![alt](data:image/jpeg;base64,...)` at the caret through [`State::insert_snippet`] so
+    /// autosave, palette closing, focus and caret placement behave like every other insert.
+    /// Decode/encode failures show a non-blocking warning and leave the document untouched.
+    pub fn embed_image_bytes(&mut self, bytes: &[u8], name: Option<&str>, tx: &mut Tx) {
+        match crate::images::encode_image_for_embed(bytes) {
+            Ok(jpeg) => {
+                let alt = crate::images::sanitize_alt(name);
+                let data_url = crate::images::jpeg_data_url(&jpeg);
+                let markdown = crate::images::markdown_image(&alt, &data_url);
+                self.image_error = None;
+                self.insert_snippet(&markdown, tx);
+            }
+            Err(error) => {
+                self.image_error = Some(error.message());
+                self.palette_open = false;
+                tx.focus("source-editor", false);
+            }
+        }
+    }
+
+    /// Editor paste hook: clipboard images go through the same pipeline as picked images; any
+    /// other clipboard content returns `false` so the editor's normal text paste still runs.
+    pub fn on_editor_paste(&mut self, content: &rune::ClipboardContent, tx: &mut Tx) -> bool {
+        let Some(image) = content.image() else {
+            return false;
+        };
+        let bytes = image.png().to_vec();
+        self.image_error = None;
+        self.embed_image_bytes(&bytes, None, tx);
+        true
     }
 
     /// Inserts `snippet` at the current caret/selection (`TextEdit::insert` replaces any
@@ -453,6 +544,18 @@ impl State {
     }
 }
 
+/// Host builds use the fixed-local-file fake; Android launches its system picker bridge.
+#[cfg(target_os = "android")]
+fn default_image_picker() -> Box<dyn ImagePicker> {
+    Box::new(crate::android::image_picker())
+}
+
+/// Host builds use the fixed-local-file fake; Android launches its system picker bridge.
+#[cfg(not(target_os = "android"))]
+fn default_image_picker() -> Box<dyn ImagePicker> {
+    Box::new(crate::image_picker::FileImagePicker::unset())
+}
+
 impl Default for State {
     fn default() -> Self {
         #[cfg(target_os = "android")]
@@ -474,6 +577,14 @@ impl Default for State {
 /// access in Settings), re-checks it periodically.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let mut changed = s.poll_autosave(t);
+    if s.image_pick_pending {
+        tx.wake_after(Duration::from_millis(250));
+        if let Some(outcome) = s.image_picker.take_result() {
+            s.image_pick_pending = false;
+            s.handle_pick_outcome(outcome, tx);
+            changed = true;
+        }
+    }
     if s.root.watches_access() {
         tx.wake_after(Duration::from_millis(250));
         if !(t >= s.last_folder_poll && t - s.last_folder_poll < FOLDER_POLL_INTERVAL) {
