@@ -5,6 +5,7 @@
 #[cfg(target_os = "android")]
 mod android;
 pub mod app;
+pub mod blocks;
 pub mod files;
 pub mod images;
 pub mod library;
