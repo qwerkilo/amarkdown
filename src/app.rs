@@ -2,14 +2,19 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rune::AppSpec;
+use rune::{AppSpec, TextEdit, Tx};
 
 use crate::files::{FileError, FileProvider, LocalDir};
 use crate::images::ImageStore;
 use crate::library::{self, Library, LibraryRow};
+use crate::root::{FolderState, NotesRoot};
 use crate::strings;
 use crate::view;
+
+/// How often the poll re-checks platform folder authorization (picker result, Settings revoke).
+const FOLDER_POLL_INTERVAL: f64 = 0.25;
 
 /// The fixture document opened when the app starts at preview through [`OPEN_ENV`].
 pub const DEFAULT_DOC: &str = "preview.md";
@@ -25,7 +30,61 @@ pub const WINDOW_SIZE: (f32, f32) = (390.0, 844.0);
 pub enum Screen {
     Library,
     Preview,
+    Edit,
 }
+
+/// Autosave state shown next to the document name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveStatus {
+    Saved,
+    Saving,
+    Failed,
+}
+
+impl SaveStatus {
+    /// The zh-CN status copy shown for this state.
+    pub fn label(self) -> &'static str {
+        match self {
+            SaveStatus::Saved => strings::SAVED,
+            SaveStatus::Saving => strings::SAVING,
+            SaveStatus::Failed => strings::SAVE_FAILED,
+        }
+    }
+}
+
+/// Autosave bookkeeping for the open document.
+#[derive(Clone, Debug)]
+pub struct Autosave {
+    pub status: SaveStatus,
+    /// Absolute app-clock time (seconds) when the debounced write is due.
+    pub due: Option<f64>,
+    /// Source known to match disk (loaded or successfully written).
+    pub saved_source: String,
+}
+
+impl Autosave {
+    /// Autosave state for a document just read from disk.
+    pub fn saved(source: String) -> Self {
+        Self {
+            status: SaveStatus::Saved,
+            due: None,
+            saved_source: source,
+        }
+    }
+}
+
+impl Default for Autosave {
+    fn default() -> Self {
+        Self {
+            status: SaveStatus::Saved,
+            due: None,
+            saved_source: String::new(),
+        }
+    }
+}
+
+/// Debounce before an edit is written back to disk (spec: ~600 ms).
+pub const AUTOSAVE_DEBOUNCE: f64 = 0.6;
 
 /// The currently open document: display name, root-relative path and Markdown source.
 #[derive(Clone, Debug)]
@@ -49,8 +108,9 @@ pub struct OpenError {
 /// Everything the current screen derives from: the notes root, the loaded library listing, the
 /// open document and the app's UI-local caches.
 pub struct State {
-    /// Local directory the library reads from (the host stand-in for the SAF tree).
-    pub root: LocalDir,
+    /// The notes root provider (local directory on the host, SAF tree on Android) and its
+    /// folder-authorization state.
+    pub root: NotesRoot,
     /// Current surface; the app starts on the library.
     pub screen: Screen,
     /// The currently open document, kept while browsing the library so its card stays marked.
@@ -65,6 +125,12 @@ pub struct State {
     pub open_error: Option<OpenError>,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
+    /// App-owned editing model bound to the source `TextArea`.
+    pub editor: TextEdit,
+    /// Autosave status for the open document.
+    pub autosave: Autosave,
+    /// Logical time of the last folder-authorization poll.
+    last_folder_poll: f64,
     /// Selected tab index of each `tabs` block, keyed by its custom-block id. UI-only view
     /// state: switching tabs never edits the open document's `source`.
     pub active_tabs: HashMap<usize, usize>,
@@ -74,10 +140,17 @@ pub struct State {
 }
 
 impl State {
-    /// Builds state for a notes root and loads the library listing. The app opens on the library.
+    /// Builds state for a local notes root and loads the library listing. The app opens on the
+    /// library.
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self::with_root(NotesRoot::local(LocalDir::new(root)))
+    }
+
+    /// Builds state around a platform notes root. The library loads only when the root is already
+    /// authorized; otherwise the first view shows onboarding or the revoked prompt.
+    pub fn with_root(root: NotesRoot) -> Self {
         let mut state = Self {
-            root: LocalDir::new(root),
+            root,
             screen: Screen::Library,
             doc: None,
             library: Library::default(),
@@ -85,11 +158,46 @@ impl State {
             library_scroll: 0.0,
             open_error: None,
             images: ImageStore::default(),
+            editor: TextEdit::default(),
+            autosave: Autosave::default(),
+            last_folder_poll: f64::NEG_INFINITY,
             active_tabs: HashMap::new(),
             expanded_folds: HashMap::new(),
         };
-        state.reload_library();
+        if state.folder_state() == FolderState::Ready {
+            state.reload_library();
+        }
         state
+    }
+
+    /// Authorization state of the 「我的笔记」 folder.
+    pub fn folder_state(&self) -> FolderState {
+        self.root.state()
+    }
+
+    /// Asks the platform to open its folder picker (SAF folder picker on Android).
+    pub fn pick_folder(&mut self) -> bool {
+        self.root.pick_folder()
+    }
+
+    /// Re-checks folder authorization; when it changes, enters the library on a fresh grant or
+    /// stops showing a stale listing when access was revoked. Returns true when a redraw is due.
+    pub fn sync_folder(&mut self) -> bool {
+        if !self.root.sync() {
+            return false;
+        }
+        match self.folder_state() {
+            FolderState::Ready => {
+                self.screen = Screen::Library;
+                self.reload_library();
+            }
+            FolderState::Unselected | FolderState::Revoked => {
+                self.open_error = None;
+                self.library = Library::default();
+                self.rows.clear();
+            }
+        }
+        true
     }
 
     /// Re-reads the notes root listing (used at launch and by the error state's retry button).
@@ -102,8 +210,12 @@ impl State {
     /// Opens a root-relative note in the preview. A missing or unreadable file keeps the library
     /// visible and records a non-blocking banner instead of panicking.
     pub fn open_note(&mut self, rel_path: &str) -> bool {
+        // Flush any pending edits to the previously open document before switching files.
+        self.flush_pending();
         match FileProvider::read_text(&self.root, rel_path) {
             Ok(source) => {
+                self.editor.replace_text(source.clone());
+                self.autosave = Autosave::saved(source.clone());
                 self.doc = Some(Document {
                     name: library::file_name(rel_path).to_owned(),
                     rel_path: rel_path.to_owned(),
@@ -125,10 +237,110 @@ impl State {
         }
     }
 
-    /// Returns from the preview to the library, keeping the open document marked.
+    /// Returns from the document to the library, keeping the open document marked. Pending edits
+    /// are flushed so leaving the document cannot drop them.
     pub fn back_to_library(&mut self) {
+        self.flush_pending();
         self.screen = Screen::Library;
         self.open_error = None;
+    }
+
+    /// Switches the open document from preview to the source editor.
+    pub fn enter_edit(&mut self) {
+        if self.doc.is_some() {
+            self.screen = Screen::Edit;
+        }
+    }
+
+    /// Switches the open document from the source editor back to the rendered preview.
+    pub fn show_preview(&mut self) {
+        if self.doc.is_some() {
+            self.screen = Screen::Preview;
+        }
+    }
+
+    /// Mirrors the editor's text into the open document after a user edit and arms the debounced
+    /// autosave. Rapid edits only push the deadline out; the latest source wins.
+    pub fn on_editor_change(&mut self, tx: &mut Tx) {
+        let text = self.editor.text.clone();
+        let Some(doc) = self.doc.as_mut() else {
+            return;
+        };
+        if doc.source == text {
+            return;
+        }
+        doc.source = text;
+        if doc.source == self.autosave.saved_source {
+            // Reverted to exactly what is on disk: nothing to write.
+            self.autosave.status = SaveStatus::Saved;
+            self.autosave.due = None;
+        } else {
+            self.autosave.status = SaveStatus::Saving;
+            let due = tx.clock() + AUTOSAVE_DEBOUNCE;
+            self.autosave.due = Some(due);
+            tx.wake_at(due);
+        }
+    }
+
+    /// Whether the open document has edits not yet written to disk.
+    pub fn is_dirty(&self) -> bool {
+        self.doc.as_ref().is_some_and(|doc| {
+            doc.source != self.autosave.saved_source || self.autosave.due.is_some()
+        })
+    }
+
+    /// Writes the open document's current source to the provider now (serialized on the UI
+    /// thread; the latest source always wins). Returns whether autosave state changed.
+    pub fn flush_pending(&mut self) -> bool {
+        let Some(doc) = self.doc.as_ref() else {
+            return false;
+        };
+        let snapshot = doc.source.clone();
+        let rel_path = doc.rel_path.clone();
+        let dirty = snapshot != self.autosave.saved_source;
+        let had_work =
+            dirty || self.autosave.due.is_some() || self.autosave.status != SaveStatus::Saved;
+        if !had_work {
+            return false;
+        }
+        self.autosave.due = None;
+        if !dirty {
+            self.autosave.status = SaveStatus::Saved;
+            return true;
+        }
+        match FileProvider::write(&self.root, &rel_path, snapshot.as_bytes()) {
+            Ok(()) => {
+                self.autosave.saved_source = snapshot;
+                self.autosave.status = SaveStatus::Saved;
+            }
+            Err(_) => {
+                // Keep the in-memory source and surface the failure so the user can retry.
+                self.autosave.status = SaveStatus::Failed;
+            }
+        }
+        true
+    }
+
+    /// Poll hook: performs the debounced write once the deadline has passed.
+    pub fn poll_autosave(&mut self, now: f64) -> bool {
+        let Some(due) = self.autosave.due else {
+            return false;
+        };
+        if now + 1e-6 < due {
+            return false;
+        }
+        self.flush_pending()
+    }
+
+    /// Retries a failed save on the next poll (woken immediately).
+    pub fn retry_save(&mut self, tx: &mut Tx) {
+        if self.doc.is_none() || !self.is_dirty() {
+            return;
+        }
+        self.autosave.status = SaveStatus::Saving;
+        let now = tx.clock();
+        self.autosave.due = Some(now);
+        tx.wake_at(now);
     }
 
     /// File name of the open document, if any.
@@ -176,7 +388,11 @@ impl State {
 
 impl Default for State {
     fn default() -> Self {
-        let mut state = Self::new(Self::default_root());
+        #[cfg(target_os = "android")]
+        let root = NotesRoot::new(crate::android::saf_provider());
+        #[cfg(not(target_os = "android"))]
+        let root = NotesRoot::local(LocalDir::new(Self::default_root()));
+        let mut state = Self::with_root(root);
         if let Some(open) = std::env::var_os(OPEN_ENV).filter(|path| !path.is_empty())
             && let Some(open) = open.to_str()
         {
@@ -186,7 +402,56 @@ impl Default for State {
     }
 }
 
+/// Per-frame poll: performs the debounced autosave write when due and, on platforms where folder
+/// authorization can change outside the app (the system SAF picker returns, or the user revokes
+/// access in Settings), re-checks it periodically.
+pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
+    let mut changed = s.poll_autosave(t);
+    if s.root.watches_access() {
+        tx.wake_after(Duration::from_millis(250));
+        if !(t >= s.last_folder_poll && t - s.last_folder_poll < FOLDER_POLL_INTERVAL) {
+            s.last_folder_poll = t;
+            changed |= s.sync_folder();
+        }
+    }
+    changed
+}
+
 /// The `AppSpec` used by both the windowed/headless binary and the headless test runtime.
 pub fn app_spec() -> AppSpec<State> {
-    AppSpec::new(strings::APP_TITLE, WINDOW_SIZE, State::default, view::view)
+    let mut spec = AppSpec::new(strings::APP_TITLE, WINDOW_SIZE, State::default, view::view);
+    spec.poll = Some(poll);
+    spec
+}
+
+/// The app built from [`app_spec`], kept as an [`App`](rune::App) so lifecycle hooks can be
+/// attached.
+pub fn app() -> rune::App<State> {
+    app_with_state(State::default())
+}
+
+/// [`app`] seeded with an explicit state (headless tests point [`State::root`] at a temp dir).
+/// Going to the background, losing focus, or closing flushes pending edits immediately instead
+/// of waiting for the debounce timer.
+pub fn app_with_state(state: State) -> rune::App<State> {
+    rune::App::new(app_spec())
+        .with_state(state)
+        .on_focus(|s: &mut State, focused, _tx| {
+            if !focused {
+                s.flush_pending();
+            }
+        })
+        .on_visibility(|s: &mut State, visible, _tx| {
+            if !visible {
+                s.flush_pending();
+            }
+        })
+        .on_close(|s: &mut State, _tx| {
+            s.flush_pending();
+        })
+}
+
+/// Entry point used by Rune's Android host (`rune::android_main!`) and the desktop binary.
+pub fn start() {
+    app().run();
 }

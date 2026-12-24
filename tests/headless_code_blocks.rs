@@ -1,0 +1,1230 @@
+//! Ticket 07 acceptance tests, driven through the project's single test seam: the real Rune app
+//! running headlessly (element tree, state, accessibility tree, PNG + tree JSON via the binary).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use amarkdown::{State, app_spec, theme, view};
+use rune::{App, ElementInfo, Env, Runtime};
+use rune_json::Value as Json;
+use rune_kit::syntax::{Syntax, SyntaxTheme};
+
+const WINDOW: (f32, f32) = (390.0, 844.0);
+
+fn pump(rt: &mut Runtime<State>) {
+    rt.frame(0.0);
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// Launches the real app on the repository's fixtures directory and opens one fixture card.
+fn open_fixture(name: &str) -> Runtime<State> {
+    let mut rt = App::new(app_spec()).headless_runtime(WINDOW, Env::new(false, 2.0));
+    pump(&mut rt);
+    rt.click_by_role("button", name);
+    pump(&mut rt);
+    rt
+}
+
+fn color(hex_color: &str) -> rune::Color {
+    rune::color::hex(hex_color).expect("valid test hex colour")
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.05
+}
+
+fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
+    elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element with key {key:?}"))
+}
+
+fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
+    elements
+        .iter()
+        .find(|element| element.text.as_deref() == Some(exact))
+        .unwrap_or_else(|| panic!("no text element equal to {exact:?}"))
+}
+
+fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
+    elements
+        .iter()
+        .find(|element| {
+            element
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains(needle))
+        })
+        .unwrap_or_else(|| panic!("no text element containing {needle:?}"))
+}
+
+fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
+    elements
+        .iter()
+        .any(|element| element.text.as_deref() == Some(exact))
+}
+
+fn rect_contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    inner[0] >= outer[0] - 0.5
+        && inner[1] >= outer[1] - 0.5
+        && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+        && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+}
+
+fn fixture_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures")
+        .join(name)
+}
+
+fn fixture_text(name: &str) -> String {
+    std::fs::read_to_string(fixture_path(name)).expect("fixture readable")
+}
+
+fn code_card<'a>(elements: &'a [ElementInfo], contains_text: &str) -> &'a ElementInfo {
+    let text = text_exact(elements, contains_text);
+    elements
+        .iter()
+        .find(|element| {
+            element.role == "code"
+                && element.fill == color("#10231c")
+                && rect_contains(element.rect, text.rect)
+        })
+        .unwrap_or_else(|| panic!("no dark code card containing {contains_text:?}"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Titled enhanced code block: filename header, language tag, highlighted line, syntax colors.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn titled_code_block_renders_filename_language_tag_and_highlighted_line() {
+    let rt = open_fixture("code-block-titled.md");
+    let on_disk = fixture_text("code-block-titled.md");
+    assert_eq!(rt.state.source(), on_disk, "source is never rewritten");
+
+    let elements = rt.elements();
+    let card = code_card(&elements, "safety.rs");
+    assert!(
+        card.radius >= 16.0 - 0.05,
+        "书房 code card radius is 16, got {}",
+        card.radius
+    );
+    assert_eq!(card.border_color, Some(color("#1c3d30")));
+    assert!(card.rect[2] > 250.0, "card spans the reading column");
+
+    // Header: filename title plus language tag, both inside the card and above the code body.
+    let title = text_exact(&elements, "safety.rs");
+    assert_eq!(title.text_color, Some(color("#e6f1ea")));
+    let title_style = title.text_style.as_ref().expect("title text style");
+    assert!(
+        near(title_style.size, 12.5),
+        "title size {}",
+        title_style.size
+    );
+    assert!(near(title_style.weight, 600.0));
+
+    let tag = text_exact(&elements, "rust");
+    assert!(
+        rect_contains(card.rect, tag.rect),
+        "language tag inside the card"
+    );
+    assert_eq!(tag.text_color, Some(color("#8fae9f")));
+    assert!(
+        rect_contains(card.rect, title.rect),
+        "filename inside the card"
+    );
+    assert!(
+        title.rect[0] < tag.rect[0],
+        "filename leads, language tag follows on the right"
+    );
+    assert!(
+        title.rect[1] < tag.rect[1] + tag.rect[3] && tag.rect[1] < title.rect[1] + title.rect[3],
+        "filename and language tag share the header band"
+    );
+
+    // Code body: monospace, #e6f1ea ink, whitespace preserved.
+    let code_line = text_exact(&elements, "    let ready = seatbelt && true;");
+    assert_eq!(code_line.text_color, Some(color("#e6f1ea")));
+    let code_style = code_line.text_style.as_ref().expect("code text style");
+    assert!(near(code_style.size, 13.0), "code size {}", code_style.size);
+    assert!(
+        near(code_style.line_height, 20.0),
+        "code line height {}",
+        code_style.line_height
+    );
+    assert!(
+        code_style
+            .family
+            .as_deref()
+            .is_some_and(|family| family.to_ascii_lowercase().contains("mono")),
+        "code body uses a monospace face: {:?}",
+        code_style.family
+    );
+    for line in [
+        "fn check(seatbelt: bool) {",
+        "    let ready = seatbelt && true;",
+        "    println!(\"ready = {ready}\");",
+        "}",
+    ] {
+        assert!(
+            rect_contains(card.rect, text_exact(&elements, line).rect),
+            "code line {line:?} inside the card"
+        );
+    }
+    assert!(
+        title.rect[1] + title.rect[3] <= code_line.rect[1] + 0.5,
+        "header sits above the code body"
+    );
+
+    // Full-row highlight on line 2 only: row fill #1c3d30 spans the card width.
+    let highlight_rows: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| {
+            element.fill == color("#1c3d30") && rect_contains(card.rect, element.rect)
+        })
+        .collect();
+    assert_eq!(
+        highlight_rows.len(),
+        1,
+        "exactly one highlighted row in the card: {highlight_rows:?}"
+    );
+    let row = highlight_rows[0];
+    assert!(
+        rect_contains(row.rect, code_line.rect),
+        "highlighted row contains line 2"
+    );
+    assert!(
+        near(row.rect[2], card.rect[2]) || row.rect[2] >= card.rect[2] - 2.5,
+        "highlighted row spans the card width: row {:?}, card {:?}",
+        row.rect,
+        card.rect
+    );
+    for other in [
+        "fn check(seatbelt: bool) {",
+        "    println!(\"ready = {ready}\");",
+        "}",
+    ] {
+        let other_text = text_exact(&elements, other);
+        assert!(
+            !rect_contains(row.rect, other_text.rect),
+            "highlighted row must not contain {other:?}"
+        );
+    }
+
+    assert_eq!(
+        rt.state.source(),
+        on_disk,
+        "rendering enhanced code never mutates source"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multiple highlighted lines, both metadata orders, title without braces, no title.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn multiple_highlighted_lines_and_both_metadata_orders() {
+    let rt = open_fixture("code-block-titled.md");
+    let on_disk = fixture_text("code-block-titled.md");
+    let elements = rt.elements();
+
+    // Second fence writes `{1,3}` before `title="route.rs"`: both orders are accepted.
+    let route_card = code_card(&elements, "route.rs");
+    assert!(route_card.radius >= 16.0 - 0.05);
+    let route_title = text_exact(&elements, "route.rs");
+    let route_tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("rust"))
+        .find(|element| rect_contains(route_card.rect, element.rect))
+        .expect("route.rs language tag");
+    assert_eq!(route_title.text_color, Some(color("#e6f1ea")));
+    assert_eq!(route_tag.text_color, Some(color("#8fae9f")));
+
+    let rows: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| {
+            element.fill == color("#1c3d30") && rect_contains(route_card.rect, element.rect)
+        })
+        .collect();
+    assert_eq!(rows.len(), 2, "lines 1 and 3 highlight in route.rs");
+    for (line, expected_highlight) in [
+        ("let start = 0;", true),
+        ("let middle = 1;", false),
+        ("let end = 2;", true),
+    ] {
+        let line_text = text_exact(&elements, line);
+        assert!(
+            rect_contains(route_card.rect, line_text.rect),
+            "{line:?} in route.rs card"
+        );
+        let highlighted = rows
+            .iter()
+            .any(|row| rect_contains(row.rect, line_text.rect));
+        assert_eq!(
+            highlighted, expected_highlight,
+            "line {line:?} highlight state"
+        );
+        assert_eq!(line_text.text_color, Some(color("#e6f1ea")));
+    }
+
+    // Third fence has a title but no braces: no highlighted rows, still an enhanced card.
+    let notes_card = code_card(&elements, "notes.rs");
+    assert!(notes_card.radius >= 16.0 - 0.05);
+    let notes_title = text_exact(&elements, "notes.rs");
+    assert!(rect_contains(notes_card.rect, notes_title.rect));
+    let notes_tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("rust"))
+        .find(|element| rect_contains(notes_card.rect, element.rect))
+        .expect("notes.rs language tag");
+    assert!(rect_contains(notes_card.rect, notes_tag.rect));
+    assert!(
+        elements.iter().all(|element| {
+            !(element.fill == color("#1c3d30") && rect_contains(notes_card.rect, element.rect))
+        }),
+        "omitted braces means no highlighted rows"
+    );
+    let notes_code = text_exact(&elements, "fn main() {}");
+    assert!(rect_contains(notes_card.rect, notes_code.rect));
+    assert_eq!(notes_code.text_color, Some(color("#e6f1ea")));
+
+    assert_eq!(rt.state.source(), on_disk);
+}
+
+#[test]
+fn language_only_block_shows_tag_without_filename_and_plain_fence_stays_builtin() {
+    let rt = open_fixture("code-block-language.md");
+    let on_disk = fixture_text("code-block-language.md");
+    let elements = rt.elements();
+
+    // `rust {2}` (title omitted): enhanced card with language tag + highlighted line 2.
+    let card = code_card(&elements, "fn greet() {");
+    assert!(
+        card.radius >= 16.0 - 0.05,
+        "enhanced card radius {}",
+        card.radius
+    );
+    let tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("rust"))
+        .find(|element| rect_contains(card.rect, element.rect))
+        .expect("language tag inside enhanced card");
+    assert_eq!(tag.text_color, Some(color("#8fae9f")));
+    let mut card_texts: Vec<&str> = elements
+        .iter()
+        .filter(|element| rect_contains(card.rect, element.rect))
+        .filter_map(|element| element.text.as_deref())
+        .collect();
+    card_texts.sort_unstable();
+    let mut expected = vec!["fn greet() {", "    println!(\"hi\");", "}", "rust"];
+    expected.sort_unstable();
+    assert_eq!(
+        card_texts, expected,
+        "header shows only the language tag (no filename) plus all code lines"
+    );
+    let rows: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| {
+            element.fill == color("#1c3d30") && rect_contains(card.rect, element.rect)
+        })
+        .collect();
+    assert_eq!(rows.len(), 1, "only line 2 highlighted");
+    let line2 = text_exact(&elements, "    println!(\"hi\");");
+    assert!(rect_contains(rows[0].rect, line2.rect));
+    assert!(!rect_contains(
+        rows[0].rect,
+        text_exact(&elements, "fn greet() {").rect
+    ));
+    assert!(card.rect[0] <= tag.rect[0]);
+
+    // The second fence is a plain ```rust fence with no metadata: built-in Markdown path.
+    let plain_text = text_containing(&elements, "fn plain()");
+    assert!(
+        plain_text.text.as_deref().unwrap().contains("let x = 1;"),
+        "plain fence keeps built-in multi-line code rendering"
+    );
+    assert_eq!(plain_text.text_color, Some(color("#e6f1ea")));
+    let plain_panel = elements
+        .iter()
+        .find(|element| {
+            element.role == "code"
+                && element.fill == color("#10231c")
+                && rect_contains(element.rect, plain_text.rect)
+        })
+        .expect("plain fence code panel");
+    assert!(
+        near(plain_panel.radius, 14.0),
+        "plain fence keeps built-in code radius 14, got {}",
+        plain_panel.radius
+    );
+    assert!(
+        !rect_contains(card.rect, plain_text.rect),
+        "plain fence is a separate panel from the enhanced card"
+    );
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| element.text.as_deref() == Some("rust"))
+            .count(),
+        1,
+        "only the enhanced block renders a visible language tag text"
+    );
+
+    assert_eq!(rt.state.source(), on_disk);
+}
+
+#[test]
+fn malformed_code_fences_fall_back_to_ordinary_fenced_code_blocks() {
+    let rt = open_fixture("code-block-malformed.md");
+    let on_disk = fixture_text("code-block-malformed.md");
+    assert_eq!(rt.state.source(), on_disk);
+    let elements = rt.elements();
+
+    assert_eq!(text_exact(&elements, "畸形围栏").role, "heading");
+    let bodies = [
+        "fn broken() {}",
+        "fn zero() {}",
+        "fn negative() {}",
+        "fn word() {}",
+        "fn open() {}",
+        "fn unquoted() {}",
+    ];
+    for body in bodies {
+        let code = text_containing(&elements, body);
+        assert_eq!(
+            code.text_color,
+            Some(color("#e6f1ea")),
+            "fallback fence {body:?} uses code-block ink"
+        );
+    }
+    for bad_title in [
+        "broken.rs",
+        "bad.rs",
+        "neg.rs",
+        "txt.rs",
+        "extra.rs",
+        "plain.rs",
+    ] {
+        assert!(
+            !has_text(&elements, bad_title),
+            "malformed title {bad_title:?} must not leak as a filename header"
+        );
+    }
+    let panels: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+        .collect();
+    assert_eq!(
+        panels.len(),
+        6,
+        "six malformed fences become ordinary code blocks"
+    );
+    for panel in &panels {
+        assert!(
+            near(panel.radius, 14.0),
+            "ordinary built-in code panel radius, got {}",
+            panel.radius
+        );
+    }
+    assert!(
+        elements
+            .iter()
+            .all(|element| element.fill != color("#1c3d30")),
+        "no enhanced highlight rows appear on the fallback path"
+    );
+    assert_eq!(rt.state.source(), on_disk);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Temp-root edge cases: out-of-range lines, unknown language.
+// ---------------------------------------------------------------------------------------------
+
+struct TempRoot {
+    path: PathBuf,
+}
+
+impl TempRoot {
+    fn new(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "amarkdown-code-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create temp notes root");
+        Self { path }
+    }
+
+    fn file(&self, name: &str, content: &str) {
+        std::fs::write(self.path.join(name), content).expect("write note");
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Launches the real app on a temp notes root and opens one note.
+fn open_in(root: &Path, name: &str) -> Runtime<State> {
+    let mut rt = Runtime::new(State::new(root), view, WINDOW, Env::new(false, 2.0));
+    pump(&mut rt);
+    rt.click_by_role("button", name);
+    pump(&mut rt);
+    rt
+}
+
+#[test]
+fn out_of_range_highlight_lines_are_ignored() {
+    let root = TempRoot::new("out-of-range");
+    let source = "# 越界行号\n\n```rust title=\"short.rs\" {2,99,999999999999999999999999999999999999}\nfn a() {\n    let b = 2;\n}\n```\n";
+    root.file("short.md", source);
+    let rt = open_in(root.path(), "short.md");
+    assert_eq!(rt.state.source(), source);
+    let elements = rt.elements();
+
+    let card = code_card(&elements, "short.rs");
+    assert!(card.radius >= 16.0 - 0.05);
+    let tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("rust"))
+        .find(|element| rect_contains(card.rect, element.rect))
+        .expect("language tag");
+    assert!(rect_contains(card.rect, tag.rect));
+    let rows: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| {
+            element.fill == color("#1c3d30") && rect_contains(card.rect, element.rect)
+        })
+        .collect();
+    assert_eq!(rows.len(), 1, "line 99 is out of range and ignored");
+    let line2 = text_exact(&elements, "    let b = 2;");
+    assert!(rect_contains(rows[0].rect, line2.rect));
+    for other in ["fn a() {", "}"] {
+        assert!(!rect_contains(
+            rows[0].rect,
+            text_exact(&elements, other).rect
+        ));
+    }
+    assert_eq!(rt.state.source(), source);
+}
+
+#[test]
+fn unknown_language_with_valid_metadata_renders_enhanced_without_syntax_colors() {
+    let root = TempRoot::new("unknown-lang");
+    let source = "# 未知语言\n\n```mysterylang title=\"mystery.xyz\" {2}\nfn mystery() {\n    let secret = 42;\n}\n```\n";
+    root.file("mystery.md", source);
+    let rt = open_in(root.path(), "mystery.md");
+    assert_eq!(rt.state.source(), source);
+    let elements = rt.elements();
+
+    let card = code_card(&elements, "mystery.xyz");
+    assert!(card.radius >= 16.0 - 0.05);
+    let tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("mysterylang"))
+        .find(|element| rect_contains(card.rect, element.rect))
+        .expect("language tag for unknown language");
+    assert_eq!(tag.text_color, Some(color("#8fae9f")));
+    let row = elements
+        .iter()
+        .find(|element| element.fill == color("#1c3d30") && rect_contains(card.rect, element.rect))
+        .expect("highlighted row despite unknown language");
+    let line2 = text_exact(&elements, "    let secret = 42;");
+    assert!(rect_contains(row.rect, line2.rect));
+    for line in ["fn mystery() {", "    let secret = 42;", "}"] {
+        assert_eq!(
+            text_exact(&elements, line).text_color,
+            Some(color("#e6f1ea")),
+            "unknown language keeps plain code ink"
+        );
+    }
+    assert_eq!(rt.state.source(), source);
+}
+
+#[test]
+fn enhanced_code_lines_are_selectable_and_accessible() {
+    let mut rt = open_fixture("code-block-titled.md");
+    let elements = rt.elements();
+
+    // Hovering a code line shows the text I-beam (selectable body).
+    let line = text_exact(&elements, "    let ready = seatbelt && true;").clone();
+    let (x, y) = (
+        line.rect[0] + line.rect[2] * 0.5,
+        line.rect[1] + line.rect[3] * 0.5,
+    );
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), rune::Cursor::Text);
+
+    // Each enhanced card is role=code inside a role=group named by its language;
+    // filename and language tag are text nodes; the a11y tree carries them.
+    let cards: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+        .collect();
+    assert_eq!(cards.len(), 3, "three enhanced code cards");
+    for card in &cards {
+        assert!(card.radius >= 16.0 - 0.05);
+        assert!(
+            elements.iter().any(|group| {
+                group.role == "group"
+                    && group.label.as_deref() == Some("rust")
+                    && rect_contains(group.rect, card.rect)
+            }),
+            "code card sits inside a language-named group"
+        );
+    }
+    for filename in ["safety.rs", "route.rs", "notes.rs"] {
+        let title = text_exact(&elements, filename);
+        assert_eq!(title.role, "text");
+        let group = elements
+            .iter()
+            .find(|group| {
+                group.role == "group"
+                    && group.label.as_deref() == Some("rust")
+                    && rect_contains(group.rect, title.rect)
+            })
+            .unwrap_or_else(|| panic!("{filename} inside a language group"));
+        assert!(group.rect[2] > 250.0);
+    }
+    let a11y = rt.accessibility_json().to_string();
+    assert!(a11y.contains("safety.rs"));
+    assert!(a11y.contains("rust"));
+    assert!(a11y.contains("code"));
+}
+
+#[test]
+fn duplicate_and_extra_malformed_metadata_falls_back_but_spaced_lists_work() {
+    let root = TempRoot::new("more-malformed");
+    let source = "# 更多畸形\n\n\
+```rust {1} {2}\nfn dup_braces() {}\n```\n\n\
+```rust title=\"a.rs\" title=\"b.rs\" {1}\nfn dup_title() {}\n```\n\n\
+```rust title=\"a.rs\" {1,,2}\nfn empty_item() {}\n```\n\n\
+```rust title=\"a.rs\" {}\nfn empty_braces() {}\n```\n\n\
+```rust title=\"a.rs\" {1} junk\nfn extra_token() {}\n```\n\n\
+```rust title=\"\" {1}\nfn empty_title() {}\n```\n\n\
+```rust { 1 , 3 }\nlet one = 1;\nlet two = 2;\nlet three = 3;\n```\n";
+    root.file("more.md", source);
+    let rt = open_in(root.path(), "more.md");
+    assert_eq!(rt.state.source(), source);
+    let elements = rt.elements();
+
+    for body in [
+        "fn dup_braces() {}",
+        "fn dup_title() {}",
+        "fn empty_item() {}",
+        "fn empty_braces() {}",
+        "fn extra_token() {}",
+        "fn empty_title() {}",
+    ] {
+        let code = text_containing(&elements, body);
+        assert_eq!(code.text_color, Some(color("#e6f1ea")));
+    }
+    let panels: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+        .collect();
+    assert_eq!(
+        panels.len(),
+        7,
+        "six malformed fallbacks + one enhanced card"
+    );
+    assert_eq!(
+        panels
+            .iter()
+            .filter(|panel| near(panel.radius, 14.0))
+            .count(),
+        6,
+        "malformed fences become built-in code panels"
+    );
+    // `{ 1 , 3 }` with whitespace around numbers is a valid line list.
+    let card = code_card(&elements, "let one = 1;");
+    assert!(card.radius >= 16.0 - 0.05);
+    let rows: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| {
+            element.fill == color("#1c3d30") && rect_contains(card.rect, element.rect)
+        })
+        .collect();
+    assert_eq!(rows.len(), 2, "lines 1 and 3 highlighted");
+    assert!(
+        rows.iter()
+            .any(|row| rect_contains(row.rect, text_exact(&elements, "let one = 1;").rect))
+    );
+    assert!(
+        rows.iter()
+            .any(|row| rect_contains(row.rect, text_exact(&elements, "let three = 3;").rect))
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| rect_contains(row.rect, text_exact(&elements, "let two = 2;").rect))
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Binary headless CLI: PNG pixels + element tree JSON for the three ticket fixtures.
+// ---------------------------------------------------------------------------------------------
+
+struct CliOutput {
+    dir: PathBuf,
+    png: PathBuf,
+    tree: Json,
+}
+
+impl Drop for CliOutput {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn run_cli(tag: &str, args: &[&str], envs: &[(&str, &str)]) -> CliOutput {
+    let dir = std::env::temp_dir().join(format!(
+        "amarkdown-code-cli-{tag}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir for headless run");
+    let png = dir.join("preview.png");
+    let tree_path = dir.join("tree.json");
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_amarkdown"));
+    command
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("AMARKDOWN_ROOT")
+        .env_remove("AMARKDOWN_OPEN");
+    command
+        .arg("--snap")
+        .arg(&png)
+        .arg("--tree")
+        .arg(&tree_path)
+        .args(args);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let output = command.output().expect("spawn amarkdown headless binary");
+    assert!(
+        output.status.success(),
+        "amarkdown {args:?} failed with {:?}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let tree_text = std::fs::read_to_string(&tree_path).expect("headless --tree writes tree.json");
+    let tree: Json = rune_json::parse_owned(&tree_text).expect("tree.json is valid JSON");
+    CliOutput { dir, png, tree }
+}
+
+fn png_rgba(path: &Path) -> (u32, u32, Vec<u8>) {
+    let bytes = std::fs::read(path).expect("PNG file readable");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "PNG signature");
+    let cache = rune::ImageCache::new(Arc::new(|| {}));
+    let image = cache.load(bytes);
+    let [width, height] = match image.wait() {
+        Ok(size) => size,
+        Err(_) => panic!("Rune's image decoder rejected the snapshot PNG"),
+    };
+    let (decoded_w, decoded_h, rgba) = image
+        .pixels()
+        .to_rgba()
+        .expect("decoded PNG pixels readable as RGBA");
+    assert_eq!((decoded_w, decoded_h), (width, height));
+    assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4);
+    (width, height, rgba)
+}
+
+fn rgb_from_color(color: rune::Color) -> [u8; 3] {
+    let encode = |v: f32| {
+        let linear = v.clamp(0.0, 1.0);
+        let srgb = if linear <= 0.003_130_8 {
+            12.92 * linear
+        } else {
+            1.055 * linear.powf(1.0 / 2.4) - 0.055
+        };
+        (srgb.clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    [encode(color.r), encode(color.g), encode(color.b)]
+}
+
+fn rgb(hex_color: &str) -> [u8; 3] {
+    let c = color(hex_color);
+    rgb_from_color(c)
+}
+
+fn count_rgb_in_rect(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    rect: [f64; 4],
+    target: [u8; 3],
+) -> usize {
+    let x0 = rect[0].floor().max(0.0) as usize;
+    let y0 = rect[1].floor().max(0.0) as usize;
+    let x1 = ((rect[0] + rect[2]).ceil().max(0.0) as usize).min(width as usize);
+    let y1 = ((rect[1] + rect[3]).ceil().max(0.0) as usize).min(height as usize);
+    let mut count = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * width as usize + x) * 4;
+            if rgba[i..i + 3] == target {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn count_near_rgb_in_rect(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    rect: [f64; 4],
+    target: [u8; 3],
+    tolerance: i32,
+) -> usize {
+    let x0 = rect[0].floor().max(0.0) as usize;
+    let y0 = rect[1].floor().max(0.0) as usize;
+    let x1 = ((rect[0] + rect[2]).ceil().max(0.0) as usize).min(width as usize);
+    let y1 = ((rect[1] + rect[3]).ceil().max(0.0) as usize).min(height as usize);
+    let mut count = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * width as usize + x) * 4;
+            if (0..3).all(|k| (rgba[i + k] as i32 - target[k] as i32).abs() <= tolerance) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn tree_elements(tree: &Json) -> &[Json] {
+    tree.get("elements")
+        .and_then(Json::as_array)
+        .expect("tree.json elements array")
+}
+
+fn j_rect(element: &Json) -> [f64; 4] {
+    let rect = element
+        .get("rect")
+        .and_then(Json::as_array)
+        .expect("element rect");
+    assert_eq!(rect.len(), 4);
+    let num = |v: &Json| match v {
+        Json::Int(n) => *n as f64,
+        Json::Uint(n) => *n as f64,
+        Json::Float(n) => *n,
+        other => panic!("rect number, got {other:?}"),
+    };
+    [num(&rect[0]), num(&rect[1]), num(&rect[2]), num(&rect[3])]
+}
+
+fn j_by_key<'a>(elements: &'a [Json], key: &str) -> &'a Json {
+    elements
+        .iter()
+        .find(|element| element.get("key").and_then(Json::as_str) == Some(key))
+        .unwrap_or_else(|| panic!("no element with key {key:?}"))
+}
+
+fn j_has_key(elements: &[Json], key: &str) -> bool {
+    elements
+        .iter()
+        .any(|element| element.get("key").and_then(Json::as_str) == Some(key))
+}
+
+fn j_str<'a>(element: &'a Json, field: &str) -> Option<&'a str> {
+    element.get(field).and_then(Json::as_str)
+}
+
+fn j_rect_contains(outer: [f64; 4], inner: [f64; 4]) -> bool {
+    inner[0] >= outer[0] - 0.6
+        && inner[1] >= outer[1] - 0.6
+        && inner[0] + inner[2] <= outer[0] + outer[2] + 0.6
+        && inner[1] + inner[3] <= outer[1] + outer[3] + 0.6
+}
+
+fn tree_a11y(tree: &Json) -> &Json {
+    tree.get("accessibility")
+        .expect("tree.json accessibility tree")
+}
+
+fn a11y_node<'a>(node: &'a Json, key: &str) -> Option<&'a Json> {
+    if node.get("key").and_then(Json::as_str) == Some(key) {
+        return Some(node);
+    }
+    for child in node
+        .get("children")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(found) = a11y_node(child, key) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+#[test]
+fn headless_cli_renders_titled_fixture_png_tree_syntax_colors_and_a11y() {
+    let on_disk = fixture_text("code-block-titled.md");
+    let run = run_cli(
+        "titled",
+        &["--size", "390x1000", "--scale", "1"],
+        &[("AMARKDOWN_OPEN", "code-block-titled.md")],
+    );
+    let (width, height, rgba) = png_rgba(&run.png);
+    assert_eq!((width, height), (390, 1000));
+    let elements = tree_elements(&run.tree);
+
+    // Element tree snapshot of the first three enhanced blocks.
+    let card = j_by_key(elements, "code-block-0");
+    assert_eq!(j_str(card, "role"), Some("code"));
+    assert_eq!(j_str(card, "fill"), Some("#10231cff"));
+    assert_eq!(j_str(card, "borderColor"), Some("#1c3d30ff"));
+    assert_eq!(card.get("radius").and_then(Json::as_f64), Some(16.0));
+    let header = j_by_key(elements, "code-header-0");
+    let title = j_by_key(elements, "code-title-0");
+    let tag = j_by_key(elements, "code-lang-0");
+    assert_eq!(j_str(title, "text"), Some("safety.rs"));
+    assert_eq!(j_str(tag, "role"), Some("group"));
+    assert!(j_rect_contains(j_rect(card), j_rect(title)));
+    assert!(j_rect_contains(j_rect(card), j_rect(tag)));
+    assert!(j_rect_contains(j_rect(header), j_rect(title)));
+    assert!(j_rect_contains(j_rect(header), j_rect(tag)));
+    assert!(j_rect(title)[0] < j_rect(tag)[0]);
+
+    let line1 = j_by_key(elements, "code-line-0-1");
+    let line2 = j_by_key(elements, "code-line-0-2");
+    let line3 = j_by_key(elements, "code-line-0-3");
+    let line4 = j_by_key(elements, "code-line-0-4");
+    assert_eq!(j_str(line1, "fill"), Some("#00000000"));
+    assert_eq!(j_str(line2, "fill"), Some("#1c3d30ff"));
+    assert_eq!(j_str(line3, "fill"), Some("#00000000"));
+    assert_eq!(j_str(line4, "fill"), Some("#00000000"));
+    let line2_text = j_by_key(elements, "code-text-0-2");
+    assert_eq!(
+        j_str(line2_text, "text"),
+        Some("    let ready = seatbelt && true;")
+    );
+    assert!(j_rect_contains(j_rect(line2), j_rect(line2_text)));
+    assert!((j_rect(line2)[2] - j_rect(card)[2]).abs() <= 3.0);
+    assert!(j_rect(line1)[1] < j_rect(line2)[1]);
+    assert!(j_rect(line2)[1] < j_rect(line3)[1]);
+
+    let route_card = j_by_key(elements, "code-block-1");
+    assert_eq!(
+        j_str(j_by_key(elements, "code-title-1"), "text"),
+        Some("route.rs")
+    );
+    for (n, highlighted) in [(1, true), (2, false), (3, true)] {
+        let line = j_by_key(elements, &format!("code-line-1-{n}"));
+        let expected = if highlighted {
+            "#1c3d30ff"
+        } else {
+            "#00000000"
+        };
+        assert_eq!(j_str(line, "fill"), Some(expected), "route.rs line {n}");
+        assert!(j_rect_contains(j_rect(route_card), j_rect(line)));
+    }
+    let notes_card = j_by_key(elements, "code-block-2");
+    assert_eq!(
+        j_str(j_by_key(elements, "code-title-2"), "text"),
+        Some("notes.rs")
+    );
+    assert!(
+        elements.iter().all(|element| {
+            !(j_rect_contains(j_rect(notes_card), j_rect(element))
+                && j_str(element, "fill") == Some("#1c3d30ff"))
+        }),
+        "notes.rs has no highlighted rows"
+    );
+
+    // Accessibility tree: language group carries the language name, filename is visible text.
+    let group =
+        a11y_node(tree_a11y(&run.tree), "code-group-0").expect("language group in a11y tree");
+    assert_eq!(j_str(group, "name"), Some("rust"));
+    let a11y_title = a11y_node(tree_a11y(&run.tree), "code-title-0").expect("title in a11y tree");
+    assert_eq!(j_str(a11y_title, "name"), Some("safety.rs"));
+    assert_eq!(j_str(a11y_title, "role"), Some("label"));
+
+    // PNG: deep-green card, highlight row, header ink/tag ink, and syntax colours from the
+    // same dark Study SyntaxTheme the built-in Markdown code blocks use.
+    let card_rect = j_rect(card);
+    let bg_px = count_rgb_in_rect(&rgba, width, height, card_rect, rgb("#10231c"));
+    assert!(bg_px > 15_000, "card #10231c pixels: {bg_px}");
+    let row_px = count_rgb_in_rect(&rgba, width, height, j_rect(line2), rgb("#1c3d30"));
+    assert!(row_px > 3_000, "highlight row #1c3d30 pixels: {row_px}");
+    let ink_px = count_near_rgb_in_rect(&rgba, width, height, card_rect, rgb("#e6f1ea"), 30);
+    assert!(ink_px > 100, "code/title ink pixels: {ink_px}");
+    let tag_px = count_near_rgb_in_rect(&rgba, width, height, j_rect(tag), rgb("#8fae9f"), 35);
+    assert!(tag_px > 10, "language tag muted ink pixels: {tag_px}");
+
+    let syntax = SyntaxTheme::from_kit(&theme::study_kit(true));
+    let keyword = rgb_from_color(syntax.color(Syntax::Keyword));
+    let string = rgb_from_color(syntax.color(Syntax::String));
+    let keyword_px = count_near_rgb_in_rect(&rgba, width, height, card_rect, keyword, 28);
+    let string_px = count_near_rgb_in_rect(&rgba, width, height, card_rect, string, 28);
+    assert!(
+        keyword_px > 20,
+        "keyword syntax pixels {keyword:?}: {keyword_px}"
+    );
+    assert!(
+        string_px > 10,
+        "string syntax pixels {string:?}: {string_px}"
+    );
+    assert_eq!(fixture_text("code-block-titled.md"), on_disk);
+}
+
+#[test]
+fn headless_cli_renders_language_only_fixture_png_and_tree() {
+    let run = run_cli(
+        "language-only",
+        &["--size", "390x800", "--scale", "1"],
+        &[("AMARKDOWN_OPEN", "code-block-language.md")],
+    );
+    let (width, height, rgba) = png_rgba(&run.png);
+    assert_eq!((width, height), (390, 800));
+    let elements = tree_elements(&run.tree);
+
+    let card = j_by_key(elements, "code-block-0");
+    assert_eq!(j_str(card, "role"), Some("code"));
+    assert_eq!(j_str(card, "fill"), Some("#10231cff"));
+    assert_eq!(card.get("radius").and_then(Json::as_f64), Some(16.0));
+    assert!(
+        !j_has_key(elements, "code-title-0"),
+        "omitted title shows no filename"
+    );
+    let tag = j_by_key(elements, "code-lang-0");
+    assert!(j_rect_contains(j_rect(card), j_rect(tag)));
+    let tag_texts: Vec<&Json> = elements
+        .iter()
+        .filter(|element| {
+            j_str(element, "text") == Some("rust") && j_rect_contains(j_rect(card), j_rect(element))
+        })
+        .collect();
+    assert_eq!(
+        tag_texts.len(),
+        1,
+        "language tag text inside the enhanced card"
+    );
+    assert!(j_has_key(elements, "code-line-0-1"));
+    assert_eq!(
+        j_str(j_by_key(elements, "code-line-0-1"), "fill"),
+        Some("#00000000")
+    );
+    assert_eq!(
+        j_str(j_by_key(elements, "code-line-0-2"), "fill"),
+        Some("#1c3d30ff")
+    );
+    assert_eq!(
+        j_str(j_by_key(elements, "code-line-0-3"), "fill"),
+        Some("#00000000")
+    );
+    let line2_text = j_by_key(elements, "code-text-0-2");
+    assert_eq!(j_str(line2_text, "text"), Some("    println!(\"hi\");"));
+
+    // The plain fence stays a built-in code panel (radius 14, no header keys).
+    let panels: Vec<&Json> = elements
+        .iter()
+        .filter(|element| {
+            j_str(element, "role") == Some("code") && j_str(element, "fill") == Some("#10231cff")
+        })
+        .collect();
+    assert_eq!(panels.len(), 2, "enhanced card + plain built-in code panel");
+    assert!(
+        panels
+            .iter()
+            .any(|panel| panel.get("radius").and_then(Json::as_f64) == Some(14.0))
+    );
+    assert!(elements.iter().any(|element| {
+        j_str(element, "role") == Some("text")
+            && j_str(element, "text").is_some_and(|text| text.contains("fn plain()"))
+    }));
+
+    let card_rect = j_rect(card);
+    let bg_px = count_rgb_in_rect(&rgba, width, height, card_rect, rgb("#10231c"));
+    assert!(bg_px > 8_000, "card #10231c pixels: {bg_px}");
+    let row_px = count_rgb_in_rect(
+        &rgba,
+        width,
+        height,
+        j_rect(j_by_key(elements, "code-line-0-2")),
+        rgb("#1c3d30"),
+    );
+    assert!(row_px > 3_000, "highlight row #1c3d30 pixels: {row_px}");
+    let syntax = SyntaxTheme::from_kit(&theme::study_kit(true));
+    let keyword_px = count_near_rgb_in_rect(
+        &rgba,
+        width,
+        height,
+        card_rect,
+        rgb_from_color(syntax.color(Syntax::Keyword)),
+        28,
+    );
+    assert!(keyword_px > 10, "keyword syntax pixels: {keyword_px}");
+}
+
+#[test]
+fn headless_cli_renders_malformed_fixture_png_and_tree() {
+    let on_disk = fixture_text("code-block-malformed.md");
+    let run = run_cli(
+        "malformed",
+        &["--size", "390x1000", "--scale", "1"],
+        &[("AMARKDOWN_OPEN", "code-block-malformed.md")],
+    );
+    let (width, height, rgba) = png_rgba(&run.png);
+    assert_eq!((width, height), (390, 1000));
+    let elements = tree_elements(&run.tree);
+
+    let panels: Vec<&Json> = elements
+        .iter()
+        .filter(|element| {
+            j_str(element, "role") == Some("code") && j_str(element, "fill") == Some("#10231cff")
+        })
+        .collect();
+    assert_eq!(
+        panels.len(),
+        6,
+        "six malformed fences fall back to built-in code blocks"
+    );
+    for panel in &panels {
+        assert_eq!(panel.get("radius").and_then(Json::as_f64), Some(14.0));
+    }
+    assert!(
+        elements
+            .iter()
+            .all(|element| j_str(element, "fill") != Some("#1c3d30ff")),
+        "no enhanced highlight row fill on the fallback path"
+    );
+    assert!(
+        elements
+            .iter()
+            .all(|element| !j_has_key_prefix(element, "code-")),
+        "no enhanced block keys on the fallback path"
+    );
+    let all_text = elements
+        .iter()
+        .filter_map(|element| j_str(element, "text"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "畸形围栏",
+        "fn broken() {}",
+        "fn zero() {}",
+        "fn negative() {}",
+        "fn word() {}",
+        "fn open() {}",
+        "fn unquoted() {}",
+    ] {
+        assert!(
+            all_text.contains(expected),
+            "malformed tree text missing {expected:?}"
+        );
+    }
+    for bad_title in [
+        "broken.rs",
+        "bad.rs",
+        "neg.rs",
+        "txt.rs",
+        "extra.rs",
+        "plain.rs",
+    ] {
+        assert!(
+            !all_text.contains(bad_title),
+            "{bad_title:?} must not render as filename"
+        );
+    }
+    let bg_px: usize = panels
+        .iter()
+        .map(|panel| count_rgb_in_rect(&rgba, width, height, j_rect(panel), rgb("#10231c")))
+        .sum();
+    assert!(bg_px > 15_000, "fallback dark code panel pixels: {bg_px}");
+    assert_eq!(fixture_text("code-block-malformed.md"), on_disk);
+}
+
+fn j_has_key_prefix(element: &Json, prefix: &str) -> bool {
+    j_str(element, "key").is_some_and(|key| key.starts_with(prefix))
+}
+
+#[test]
+fn headless_cli_unknown_language_paints_plain_ink_without_syntax_colors() {
+    let root = TempRoot::new("unknown-cli");
+    let source = "# 未知语言\n\n```mysterylang title=\"mystery.xyz\" {2}\nfn mystery() {\n    let secret = 42;\n}\n```\n";
+    root.file("mystery.md", source);
+    let root_str = root.path().to_str().expect("utf-8 temp root");
+    let run = run_cli(
+        "unknown",
+        &["--size", "390x700", "--scale", "1"],
+        &[
+            ("AMARKDOWN_ROOT", root_str),
+            ("AMARKDOWN_OPEN", "mystery.md"),
+        ],
+    );
+    let (width, height, rgba) = png_rgba(&run.png);
+    assert_eq!((width, height), (390, 700));
+    let elements = tree_elements(&run.tree);
+
+    let card = j_by_key(elements, "code-block-0");
+    assert_eq!(j_str(card, "role"), Some("code"));
+    assert_eq!(card.get("radius").and_then(Json::as_f64), Some(16.0));
+    assert_eq!(
+        j_str(j_by_key(elements, "code-title-0"), "text"),
+        Some("mystery.xyz")
+    );
+    let tag_text = elements
+        .iter()
+        .find(|element| {
+            j_str(element, "text") == Some("mysterylang")
+                && j_rect_contains(j_rect(card), j_rect(element))
+        })
+        .expect("unknown language tag text");
+    assert_eq!(j_str(tag_text, "color"), Some("#8fae9fff"));
+    assert_eq!(
+        j_str(j_by_key(elements, "code-line-0-2"), "fill"),
+        Some("#1c3d30ff")
+    );
+    let line2 = j_by_key(elements, "code-text-0-2");
+    assert_eq!(j_str(line2, "text"), Some("    let secret = 42;"));
+    assert_eq!(j_str(line2, "color"), Some("#e6f1eaff"));
+
+    let card_rect = j_rect(card);
+    let bg_px = count_rgb_in_rect(&rgba, width, height, card_rect, rgb("#10231c"));
+    assert!(bg_px > 8_000, "card #10231c pixels: {bg_px}");
+    let row_px = count_rgb_in_rect(
+        &rgba,
+        width,
+        height,
+        j_rect(j_by_key(elements, "code-line-0-2")),
+        rgb("#1c3d30"),
+    );
+    assert!(row_px > 3_000, "highlight row #1c3d30 pixels: {row_px}");
+    let syntax = SyntaxTheme::from_kit(&theme::study_kit(true));
+    for kind in [
+        Syntax::Keyword,
+        Syntax::String,
+        Syntax::Number,
+        Syntax::Function,
+    ] {
+        let target = rgb_from_color(syntax.color(kind));
+        let px = count_near_rgb_in_rect(&rgba, width, height, card_rect, target, 20);
+        assert_eq!(
+            px, 0,
+            "unknown language must not paint {kind:?} syntax colour {target:?}"
+        );
+    }
+}
