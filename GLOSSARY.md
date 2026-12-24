@@ -11,3 +11,7 @@ _Avoid_: editor state, document controller, session manager, autosave helper.
 **Block view**:
 The ordered blocks recognised in an open document's source together with their per-block view state (selected tab, expanded fold).
 _Avoid_: parsed blocks, block state, block controller.
+
+**Image session**:
+The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
+_Avoid_: image controller, image picker state, embed helper.
