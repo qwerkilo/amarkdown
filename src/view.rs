@@ -12,7 +12,7 @@ use rune_kit::syntax::{Highlighter, SyntaxTheme};
 use rune_kit::{Kit, Markdown, MarkdownStyle, MissingImage, root};
 
 use crate::app::{SaveStatus, Screen, State};
-use crate::blocks::{Block, BlockKind, CodeBlock, TabsBlock};
+use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
 use crate::library;
 use crate::root::FolderState;
 use crate::strings;
@@ -30,6 +30,20 @@ pub static ICON_MORE: Icon = Icon {
     name: "am-more",
     view: 24.0,
     body: r#"<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>"#,
+};
+
+/// 1.8px line icon: chevron pointing right (collapsed fold block).
+pub static ICON_CHEVRON_RIGHT: Icon = Icon {
+    name: "am-chevron-right",
+    view: 24.0,
+    body: r#"<path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// 1.8px line icon: chevron pointing down (expanded fold block).
+pub static ICON_CHEVRON_DOWN: Icon = Icon {
+    name: "am-chevron-down",
+    view: 24.0,
+    body: r#"<path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
 /// 1.8px line icon: pencil (the preview screen's 「编辑」 FAB).
@@ -258,6 +272,7 @@ fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) 
                         markdown_chunk(text, s, k, md_style, format!("preview-markdown-{index}"))
                     }
                     BlockKind::Tabs { id, tabs } => tabs_block(s, k, p, md_style, *id, tabs),
+                    BlockKind::Fold { id, fold } => fold_block(s, k, p, md_style, *id, fold),
                     BlockKind::Code { id, code } => code_block(p, *id, code),
                 }),
         )
@@ -478,6 +493,120 @@ fn tabs_block(
         .gap(10.0)
         .child(strip)
         .child(panel)
+}
+
+/// Maximum number of Unicode scalar values kept in a collapsed fold summary before appending
+/// `…`. The Rune text element is also single-line `.truncate()`d, so narrower layouts ellipsize
+/// even earlier; this deterministic cap keeps the summary text itself bounded and testable.
+const FOLD_SUMMARY_MAX_CHARS: usize = 24;
+
+/// Collapsed fold summary: the first body line, cut to [`FOLD_SUMMARY_MAX_CHARS`] and suffixed
+/// with `…` when overlong.
+fn fold_summary_text(summary: &str) -> String {
+    if summary.chars().count() <= FOLD_SUMMARY_MAX_CHARS {
+        return summary.to_owned();
+    }
+    let mut cut: String = summary.chars().take(FOLD_SUMMARY_MAX_CHARS).collect();
+    let trimmed = cut.trim_end().len();
+    cut.truncate(trimmed);
+    cut.push('…');
+    cut
+}
+
+/// A `fold` block in 书房 style: white paper rounded card with a hairline border, an accent icon
+/// square with a state chevron and a single-line summary row (button role, `expanded` state).
+/// Tapping the row toggles this block's UI state only; expanded bodies show the full fence body
+/// (including its first line) rendered as standard Markdown via the shared chunk renderer.
+fn fold_block(
+    s: &State,
+    k: &Kit,
+    p: StudyPalette,
+    md_style: &MarkdownStyle,
+    id: usize,
+    fold: &FoldBlock,
+) -> El {
+    let open = s.fold_expanded(id);
+    let summary = fold_summary_text(&fold.summary);
+    let toggle = row()
+        .key(format!("fold-toggle-{id}"))
+        .role("button")
+        .label(fold.summary.clone())
+        .help(strings::FOLD_TOGGLE_HELP)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .gap(10.0)
+        .px(14.0)
+        .py(12.0)
+        .child(
+            row()
+                .key(format!("fold-icon-{id}"))
+                .size(28.0, 28.0)
+                .center()
+                .radius(8.0)
+                .fill(p.accent_surface)
+                .child(
+                    icon(
+                        if open {
+                            &ICON_CHEVRON_DOWN
+                        } else {
+                            &ICON_CHEVRON_RIGHT
+                        },
+                        16.0,
+                    )
+                    .key(if open {
+                        format!("fold-chevron-down-{id}")
+                    } else {
+                        format!("fold-chevron-right-{id}")
+                    })
+                    .color(p.accent),
+                ),
+        )
+        .child(
+            text(summary)
+                .key(format!("fold-summary-{id}"))
+                .font(TextStyle::new(13.5, if open { 600.0 } else { 500.0 }).lh(20.0))
+                .color(p.ink)
+                .grow(1.0)
+                .min_w(0.0)
+                .nowrap()
+                .truncate(),
+        )
+        .on_press(move |s: &mut State| s.toggle_fold(id));
+    let mut card = col()
+        .key(format!("fold-block-{id}"))
+        .w_full()
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .radius(16.0)
+        .child(toggle);
+    if open {
+        card = card.child(
+            col()
+                .key(format!("fold-body-{id}"))
+                .role("region")
+                .label(strings::FOLD)
+                .w_full()
+                .px(14.0)
+                .pb(13.0)
+                .pl(52.0)
+                .child(markdown_chunk(
+                    &fold.body,
+                    s,
+                    k,
+                    md_style,
+                    format!("fold-markdown-{id}"),
+                )),
+        );
+    }
+    col()
+        .key(format!("fold-wrapper-{id}"))
+        .w_full()
+        .pt(4.0)
+        .pb(14.0)
+        .child(card)
 }
 
 /// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls

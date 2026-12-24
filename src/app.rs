@@ -134,6 +134,9 @@ pub struct State {
     /// Selected tab index of each `tabs` block, keyed by its custom-block id. UI-only view
     /// state: switching tabs never edits the open document's `source`.
     pub active_tabs: HashMap<usize, usize>,
+    /// Expanded/collapsed state of each `fold` block, keyed by its custom-block id; missing ids
+    /// default to collapsed. UI-only view state: toggling never edits `source`.
+    pub expanded_folds: HashMap<usize, bool>,
 }
 
 impl State {
@@ -159,6 +162,7 @@ impl State {
             autosave: Autosave::default(),
             last_folder_poll: f64::NEG_INFINITY,
             active_tabs: HashMap::new(),
+            expanded_folds: HashMap::new(),
         };
         if state.folder_state() == FolderState::Ready {
             state.reload_library();
@@ -220,6 +224,7 @@ impl State {
                 self.screen = Screen::Preview;
                 self.open_error = None;
                 self.active_tabs.clear();
+                self.expanded_folds.clear();
                 true
             }
             Err(error) => {
@@ -359,6 +364,17 @@ impl State {
     /// Records the selected tab of a `tabs` block (pure view state; `source` is untouched).
     pub fn select_tab(&mut self, id: usize, tab: usize) {
         self.active_tabs.insert(id, tab);
+    }
+
+    /// Whether the `fold` block with custom-block id `id` is expanded; defaults to collapsed.
+    pub fn fold_expanded(&self, id: usize) -> bool {
+        self.expanded_folds.get(&id).copied().unwrap_or(false)
+    }
+
+    /// Toggles the expanded/collapsed UI state of a `fold` block (never edits `source`).
+    pub fn toggle_fold(&mut self, id: usize) {
+        let expanded = !self.fold_expanded(id);
+        self.expanded_folds.insert(id, expanded);
     }
 
     /// `AMARKDOWN_ROOT` when set, otherwise the repository's `fixtures/` directory.
