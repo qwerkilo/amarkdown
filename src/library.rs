@@ -8,7 +8,7 @@ use crate::app::State;
 use crate::files::{Entry, FileError, FileProvider};
 use crate::root::FolderState;
 use crate::strings;
-use crate::theme::StudyPalette;
+use crate::theme::StudyTheme;
 use crate::view as app_view;
 
 /// 1.8px line icon: folder.
@@ -243,7 +243,8 @@ pub fn format_date(seconds: u64) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// Path pill shared by the library and folder-gate headers.
-fn library_path_pill(p: StudyPalette) -> El {
+fn library_path_pill(theme: &StudyTheme) -> El {
+    let p = theme.palette;
     row()
         .key("library-path-pill")
         .radius(999.0)
@@ -259,7 +260,8 @@ fn library_path_pill(p: StudyPalette) -> El {
 
 /// Header shared by the library and folder-gate surfaces: big title plus a path-pill row. The
 /// library variant adds the 「更多」 round button and autosave status next to the path pill.
-fn library_header(s: &State, p: StudyPalette, show_more: bool, show_status: bool) -> El {
+fn library_header(s: &State, theme: &StudyTheme, show_more: bool, show_status: bool) -> El {
+    let p = theme.palette;
     let mut title_row = row().w_full().items_center().justify_between().child(
         text(strings::LIB_TITLE)
             .key("library-title")
@@ -270,7 +272,7 @@ fn library_header(s: &State, p: StudyPalette, show_more: bool, show_status: bool
     );
     if show_more {
         title_row = title_row.child(app_view::round_button(
-            p,
+            theme,
             "library-more",
             strings::MORE,
             &app_view::ICON_MORE,
@@ -282,12 +284,12 @@ fn library_header(s: &State, p: StudyPalette, show_more: bool, show_status: bool
         .w_full()
         .items_center()
         .gap(10.0)
-        .child(library_path_pill(p));
+        .child(library_path_pill(theme));
     if show_status {
         // Push the autosave status to the right edge, aligned with the path pill.
         path_row = path_row
             .justify_between()
-            .child(app_view::save_status(s, p));
+            .child(app_view::save_status(s, theme));
     }
     col()
         .key("library-header")
@@ -306,7 +308,7 @@ fn library_header(s: &State, p: StudyPalette, show_more: bool, show_status: bool
 /// extras (error banner, action button) appended below.
 #[allow(clippy::too_many_arguments)]
 fn state_panel(
-    p: StudyPalette,
+    theme: &StudyTheme,
     key: &'static str,
     role: &'static str,
     label: &'static str,
@@ -317,6 +319,7 @@ fn state_panel(
     pt: f32,
     extras: Vec<El>,
 ) -> El {
+    let p = theme.palette;
     let title_el = if title_is_heading {
         text(title)
             .role("heading")
@@ -362,9 +365,8 @@ fn state_panel(
 /// The library screen: 书房 header (title, path pill, more) over the virtualized grouped cards.
 /// First-run onboarding and revoked-folder prompt shown when the notes folder is not authorized.
 /// The action button asks the platform to open its folder picker (SAF folder picker on Android).
-pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
-    let p = StudyPalette::for_theme(dark);
+pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
     let revoked = s.folder_state() == FolderState::Revoked;
     let (key, role, glyph, title, body, action) = if revoked {
@@ -387,7 +389,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
         )
     };
 
-    let header = library_header(s, p, false, false);
+    let header = library_header(s, theme, false, false);
 
     let action_button = row()
         .key("pick-folder")
@@ -431,7 +433,9 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
         );
     }
     extras.push(action_button);
-    let panel = state_panel(p, key, role, title, glyph, title, true, body, 52.0, extras);
+    let panel = state_panel(
+        theme, key, role, title, glyph, title, true, body, 52.0, extras,
+    );
 
     let scroller = col()
         .key("folder-gate-scroll")
@@ -460,12 +464,11 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>) -> El {
     root(body, layer)
 }
 
-pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
-    let p = StudyPalette::for_theme(dark);
+pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
 
-    let header = library_header(s, p, true, true);
+    let header = library_header(s, theme, true, true);
 
     let mut scroller = col()
         .key("library-scroll")
@@ -484,11 +487,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         });
 
     if let Some(error) = s.library.error {
-        scroller = scroller.child(error_state(p, error));
+        scroller = scroller.child(error_state(theme, error));
     } else if s.library.is_empty() {
-        scroller = scroller.child(empty_state(p));
+        scroller = scroller.child(empty_state(theme));
     } else {
-        let palette = p;
+        let row_theme = theme.clone();
         scroller = scroller.child(
             col()
                 .key("library-list")
@@ -499,7 +502,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     s.rows.len(),
                     62.0,
                     |s: &State, i| s.rows[i].row_key().into(),
-                    move |s: &State, i| row_view(s, i, palette),
+                    move |s: &State, i| row_view(s, i, &row_theme),
                 ),
         );
     }
@@ -517,7 +520,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(header);
     // The open-error banner sits above the scroll viewport so it stays visible at any depth.
     if s.open_error.is_some() {
-        body = body.child(error_banner(s, p));
+        body = body.child(error_banner(s, theme));
     }
     let body = body.child(scroller);
 
@@ -535,15 +538,16 @@ impl LibraryRow {
     }
 }
 
-fn row_view(s: &State, index: usize, p: StudyPalette) -> El {
+fn row_view(s: &State, index: usize, theme: &StudyTheme) -> El {
     match s.rows[index] {
-        LibraryRow::Folder(folder) => folder_header_row(&s.library.folders[folder], p),
-        LibraryRow::Note { folder, file } => file_row(s, folder, file, p),
-        LibraryRow::FolderEmpty(folder) => folder_empty_row(&s.library.folders[folder], p),
+        LibraryRow::Folder(folder) => folder_header_row(&s.library.folders[folder], theme),
+        LibraryRow::Note { folder, file } => file_row(s, folder, file, theme),
+        LibraryRow::FolderEmpty(folder) => folder_empty_row(&s.library.folders[folder], theme),
     }
 }
 
-fn folder_header_row(folder: &Folder, p: StudyPalette) -> El {
+fn folder_header_row(folder: &Folder, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let header = row()
         .key(format!("folder-header-{}", folder.name))
         .role("heading")
@@ -571,7 +575,8 @@ fn folder_header_row(folder: &Folder, p: StudyPalette) -> El {
     col().w_full().pt(14.0).pb(8.0).child(header)
 }
 
-fn file_row(s: &State, folder_index: usize, file_index: usize, p: StudyPalette) -> El {
+fn file_row(s: &State, folder_index: usize, file_index: usize, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let note = &s.library.folders[folder_index].files[file_index];
     let current = s
         .session
@@ -649,7 +654,8 @@ fn file_row(s: &State, folder_index: usize, file_index: usize, p: StudyPalette) 
         }))
 }
 
-fn folder_empty_row(folder: &Folder, p: StudyPalette) -> El {
+fn folder_empty_row(folder: &Folder, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let (message, is_error) = match folder.error {
         Some(error) => (strings::folder_error(error), true),
         None => (strings::FOLDER_EMPTY.to_owned(), false),
@@ -673,9 +679,9 @@ fn folder_empty_row(folder: &Folder, p: StudyPalette) -> El {
     col().w_full().pb(8.0).child(row)
 }
 
-fn empty_state(p: StudyPalette) -> El {
+fn empty_state(theme: &StudyTheme) -> El {
     state_panel(
-        p,
+        theme,
         "library-empty",
         "status",
         strings::LIB_EMPTY_TITLE,
@@ -688,7 +694,8 @@ fn empty_state(p: StudyPalette) -> El {
     )
 }
 
-fn error_state(p: StudyPalette, error: FileError) -> El {
+fn error_state(theme: &StudyTheme, error: FileError) -> El {
+    let p = theme.palette;
     let message = strings::library_error(error);
     let retry = row()
         .key("library-retry")
@@ -707,7 +714,7 @@ fn error_state(p: StudyPalette, error: FileError) -> El {
         )
         .on_press(|s: &mut State| s.reload_library());
     state_panel(
-        p,
+        theme,
         "library-error-state",
         "alert",
         strings::LIB_ERROR_TITLE,
@@ -720,7 +727,8 @@ fn error_state(p: StudyPalette, error: FileError) -> El {
     )
 }
 
-fn error_banner(s: &State, p: StudyPalette) -> El {
+fn error_banner(s: &State, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let Some(open_error) = &s.open_error else {
         return col().key("library-error-slot");
     };

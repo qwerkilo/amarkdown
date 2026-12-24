@@ -141,9 +141,11 @@ cargo test --offline --test offline_audit
   状态），以及图片操作切片为 `src/image_session.rs` 的 `ImageSession`（拥有选择器 seam、
   异步平台选择器等待状态、后台最新优先的 JPEG 重编码作业与错误文案，经 `ImageEffect` 由
   `State` 应用插入/面板焦点/重绘；不接触 `Tx`/`Screen`/`Document`/`EditingSession`）。
-  `State` 只保留应用级编排与副作用。更早还抽取了 `wire` 模块、库头部/状态面板、palette
-  元数据表；未做完整控制器拆分以避免在 v1 收尾引入大范围重构；后续若继续增长可按文件夹
-  控制器拆分。
+  主题令牌切片为 `src/theme.rs` 的 `StudyTheme`（按系统明暗一次解析 palette、surface/editor
+  `Kit`、`MarkdownStyle` 与暗色语法主题；预览、编辑器、库页与斜杠面板共享同一实例，不再各自
+  重建 Kit 或逐代码块重建语法主题）。`State` 只保留应用级编排与副作用。更早还抽取了 `wire`
+  模块、库头部/状态面板、palette 元数据表；未做完整控制器拆分（`State` 路由/生命周期控制的
+  完整拆分仍推迟）以避免在 v1 收尾引入大范围重构；后续若继续增长可按文件夹控制器拆分。
 
 ## 8. 评审修复后的复验（本环境）
 

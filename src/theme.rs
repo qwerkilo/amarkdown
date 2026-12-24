@@ -170,29 +170,50 @@ pub fn study_kit(dark: bool) -> Kit {
 /// Source editor text padding inside the paper card (also reserved in the height budget).
 pub const EDITOR_TEXT_PADDING: f32 = 12.0;
 
-/// 书房 source editor tokens: the Study palette with a monospace `TextArea` metric so the
-/// Markdown source is clearly legible on the paper card.
-pub fn editor_kit(dark: bool) -> Kit {
-    let mut k = study_kit(dark);
-    k.metrics.text_area = Some(TextAreaMetrics {
-        style: TextStyle::new(13.5, 400.0).lh(24.0).mono(),
-        padding: EDITOR_TEXT_PADDING,
-    });
-    k
+/// The resolved 书房 appearance tokens for one system appearance, shared by the library,
+/// preview, editor and slash palette. Built once per frame from the system appearance; no
+/// setters, so every surface reads the same resolved theme.
+#[derive(Clone)]
+pub struct StudyTheme {
+    /// The Study palette's raw colours.
+    pub palette: StudyPalette,
+    /// Rune kit's semantic tokens for surfaces and components.
+    pub kit: Kit,
+    /// Editor tokens: [`StudyTheme::kit`] with monospace `TextArea` metrics.
+    pub editor_kit: Kit,
+    /// The 书房 Markdown look (fonts, spacing, code panels, link/quote inks).
+    pub markdown: MarkdownStyle,
+    /// Syntax colours for the dark code panels, from the dark Study kit.
+    pub syntax: SyntaxTheme,
 }
 
-/// Syntax colours for 书房 code panels. Code panels stay dark in both themes, so the dark
-/// Study tokens drive the highlighter in both light and dark appearances.
-pub fn syntax_theme() -> SyntaxTheme {
-    SyntaxTheme::from_kit(&study_kit(true))
+impl StudyTheme {
+    /// Resolves every appearance token for the given system appearance.
+    pub fn for_theme(dark: bool) -> Self {
+        let palette = StudyPalette::for_theme(dark);
+        let kit = study_kit(dark);
+        let mut editor_kit = kit.clone();
+        editor_kit.metrics.text_area = Some(TextAreaMetrics {
+            style: TextStyle::new(13.5, 400.0).lh(24.0).mono(),
+            padding: EDITOR_TEXT_PADDING,
+        });
+        // Code panels stay dark in both themes, so the highlighter uses the dark Study kit.
+        let syntax = SyntaxTheme::from_kit(&study_kit(true));
+        // `SyntaxTheme` is `Copy`, so markdown and the syntax field share the same theme by value.
+        let markdown = markdown_style(&kit, palette, syntax);
+        Self {
+            palette,
+            kit,
+            editor_kit,
+            markdown,
+            syntax,
+        }
+    }
 }
 
 /// The 书房 Markdown look: 15pt body with airy line height, 30/800 titles, deep-green link
 /// ink, dark ink-green code/diff panels (with a dark-legible syntax palette) and tinted pills.
-pub fn markdown_style(k: &Kit, dark: bool) -> MarkdownStyle {
-    let p = StudyPalette::for_theme(dark);
-    // Code panels stay dark in both themes, so token colours come from the dark Study kit.
-    let syntax = syntax_theme();
+fn markdown_style(k: &Kit, p: StudyPalette, syntax: SyntaxTheme) -> MarkdownStyle {
     MarkdownStyle::from_kit(k)
         .syntax_theme(syntax)
         .body_font(TextStyle::new(15.0, 400.0).lh(26.7))
