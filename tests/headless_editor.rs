@@ -310,11 +310,12 @@ fn preview_edit_fab_opens_monospace_editor_and_preview_fab_returns() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Slice 2: Enter inserts a newline, `/` stays literal, source survives preview ↔ edit toggles.
+// Slice 2: Enter inserts a newline, source survives preview ↔ edit toggles. (`/` opens the slash
+// palette instead of inserting a literal slash; covered by tests/headless_palette.rs.)
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn enter_inserts_newline_slash_is_literal_and_toggling_preserves_edits() {
+fn enter_inserts_newline_and_toggling_preserves_edits() {
     let root = TempRoot::new("typing");
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
@@ -322,25 +323,23 @@ fn enter_inserts_newline_slash_is_literal_and_toggling_preserves_edits() {
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
 
-    // Plain Enter inserts a newline (does not submit/close the editor); `/` is ordinary text.
+    // Plain Enter inserts a newline (does not submit/close the editor).
     type_text(&mut rt, "第一行");
     press_key(&mut rt, Key::Enter);
-    type_text(&mut rt, "/第二行");
+    type_text(&mut rt, "第二行");
     press_key(&mut rt, Key::Enter);
     type_text(&mut rt, "第三行");
-    let edited = "# 标题\n\n正文。第一行\n/第二行\n第三行";
+    let edited = "# 标题\n\n正文。第一行\n第二行\n第三行";
     assert_eq!(rt.state.source(), edited);
     assert_eq!(rt.state.screen, Screen::Edit, "Enter keeps the editor open");
     assert!(
         rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok(),
         "editor still visible after Enter"
     );
-    // `/` did not open any palette overlay or get swallowed.
     let elements = rt.elements();
     assert!(
-        elements
-            .iter()
-            .all(|e| e.label.as_deref() != Some("插入块"))
+        rt.find_by_role("dialog", "插入块").is_err(),
+        "no palette opened without typing `/`"
     );
 
     // Toggle to preview: the latest source is rendered (heading + edited lines).
@@ -349,17 +348,11 @@ fn enter_inserts_newline_slash_is_literal_and_toggling_preserves_edits() {
     let elements = rt.elements();
     assert!(rt.find_by_role("heading", "标题").is_ok());
     let edited_text = text_containing(&elements, "第一行");
+    let rendered = edited_text.text.as_deref().unwrap();
     assert!(
-        edited_text.text.as_deref().unwrap().contains("第三行"),
+        rendered.contains("第二行") && rendered.contains("第三行"),
         "rendered preview uses the edited source: {:?}",
         edited_text.text
-    );
-    assert!(
-        elements.iter().any(|element| element
-            .text
-            .as_deref()
-            .is_some_and(|text| text.contains("/第二行"))),
-        "literal slash text renders in preview"
     );
 
     // Toggle back to edit: every edit is still there, and typing continues from the latest text.
