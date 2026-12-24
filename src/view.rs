@@ -132,12 +132,17 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
         )
         .child(card);
 
-    let edit_fab = fab_button(p, "edit-fab", strings::EDIT, &ICON_PENCIL, bottom_inset).on_press(
-        |s: &mut State, tx: &mut Tx| {
-            s.enter_edit();
-            tx.focus_when_shown("source-editor", false);
-        },
-    );
+    let edit_fab = row()
+        .key("edit-fab-slot")
+        .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
+        .child(
+            fab_button(p, "edit-fab", strings::EDIT, &ICON_PENCIL).on_press(
+                |s: &mut State, tx: &mut Tx| {
+                    s.enter_edit();
+                    tx.focus_when_shown("source-editor", false);
+                },
+            ),
+        );
 
     let body = col()
         .key("app")
@@ -164,7 +169,6 @@ pub(crate) fn fab_button(
     key: &'static str,
     label: &'static str,
     glyph: &'static Icon,
-    bottom_inset: f32,
 ) -> El {
     row()
         .key(key)
@@ -172,7 +176,6 @@ pub(crate) fn fab_button(
         .label(label)
         .focusable(true)
         .press_on_return()
-        .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
         .h(54.0)
         .px(20.0)
         .gap(8.0)

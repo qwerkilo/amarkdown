@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rune::{AppSpec, TextEdit, Tx};
+use rune::{AppSpec, Key, KeyEvent, TextEdit, Tx};
 
 use crate::files::{FileError, FileProvider, LocalDir};
 use crate::images::ImageStore;
 use crate::library::{self, Library, LibraryRow};
+use crate::palette::SlashCommand;
 use crate::root::{FolderState, NotesRoot};
 use crate::strings;
 use crate::view;
@@ -137,6 +138,8 @@ pub struct State {
     /// Expanded/collapsed state of each `fold` block, keyed by its custom-block id; missing ids
     /// default to collapsed. UI-only view state: toggling never edits `source`.
     pub expanded_folds: HashMap<usize, bool>,
+    /// Whether the slash command palette is showing over the edit screen.
+    pub palette_open: bool,
 }
 
 impl State {
@@ -163,6 +166,7 @@ impl State {
             last_folder_poll: f64::NEG_INFINITY,
             active_tabs: HashMap::new(),
             expanded_folds: HashMap::new(),
+            palette_open: false,
         };
         if state.folder_state() == FolderState::Ready {
             state.reload_library();
@@ -257,6 +261,69 @@ impl State {
         if self.doc.is_some() {
             self.screen = Screen::Preview;
         }
+    }
+
+    /// Opens the slash command palette over the editor without touching `source`.
+    pub fn open_palette(&mut self) {
+        if self.screen == Screen::Edit && self.doc.is_some() {
+            self.palette_open = true;
+        }
+    }
+
+    /// Closes the slash command palette without touching `source`.
+    pub fn close_palette(&mut self) {
+        self.palette_open = false;
+    }
+
+    /// Inserts the standard fenced snippet for `command` at the editor caret (or appends it to
+    /// the end of `source` when the editor has no usable caret/edit state), mirrors the result
+    /// into the open document so the existing autosave path runs, closes the palette and returns
+    /// focus to the editor with the caret at the end of the inserted snippet.
+    pub fn insert_command(&mut self, command: SlashCommand, tx: &mut Tx) {
+        self.insert_snippet(command.snippet(), tx);
+    }
+
+    /// Inserts `snippet` at the current caret/selection (`TextEdit::insert` replaces any
+    /// selection and moves the caret past the snippet), with an append-at-end fallback.
+    pub fn insert_snippet(&mut self, snippet: &str, tx: &mut Tx) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        let source = doc.source.clone();
+        let synced = self.editor.text == source;
+        let len = self.editor.text.len();
+        let caret_usable = synced
+            && self.editor.anchor <= len
+            && self.editor.focus <= len
+            && self.editor.text.is_char_boundary(self.editor.anchor)
+            && self.editor.text.is_char_boundary(self.editor.focus);
+        if caret_usable {
+            self.editor.insert(snippet);
+        } else {
+            let mut text = source;
+            text.push_str(snippet);
+            self.editor.replace_text(text);
+        }
+        self.on_editor_change(tx);
+        self.palette_open = false;
+        tx.focus("source-editor", false);
+    }
+
+    /// TextArea key-preview hook: a plain `/` typed outside an IME composition opens the slash
+    /// palette and is consumed before the editor inserts it, so the slash never enters `source`
+    /// and the caret stays where it was.
+    pub fn on_editor_key_preview(&mut self, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+        let plain_slash = matches!(&ev.key, Key::Text(text) if text == "/")
+            && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo);
+        if plain_slash
+            && !self.editor.is_composing()
+            && self.screen == Screen::Edit
+            && self.doc.is_some()
+        {
+            self.palette_open = true;
+            return true;
+        }
+        false
     }
 
     /// Mirrors the editor's text into the open document after a user edit and arms the debounced

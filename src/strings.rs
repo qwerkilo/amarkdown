@@ -63,12 +63,23 @@ pub const DISMISS: &str = "知道了";
 
 /// Accessible name of the Markdown source editor.
 pub const EDITOR_LABEL: &str = "Markdown 源码";
-/// Static hint above the source editor (the slash palette arrives with ticket 08).
+/// Static hint above the source editor.
 pub const EDIT_HINT: &str = "输入斜杠插入标签页、折叠块或代码块";
 /// The `/` keycap shown at the start of the editor hint line.
 pub const EDIT_HINT_SLASH: &str = "/";
-/// Label of the preview screen's primary FAB that opens editing.
+/// Accessible name of the preview screen's primary FAB that opens editing.
 pub const EDIT: &str = "编辑";
+/// Title and accessible name of the slash command palette.
+pub const PALETTE_TITLE: &str = "插入块";
+/// Accessible name of the round `/` button that opens the slash command palette.
+pub const PALETTE_OPEN: &str = "插入块";
+/// Slash palette command names and accessible descriptions.
+pub const PALETTE_TABS_NAME: &str = "内容标签";
+pub const PALETTE_TABS_DESC: &str = "用标签页收拢多组清单或步骤";
+pub const PALETTE_FOLD_NAME: &str = "折叠块";
+pub const PALETTE_FOLD_DESC: &str = "默认收起的补充备注，点开看全文";
+pub const PALETTE_CODE_NAME: &str = "增强代码块";
+pub const PALETTE_CODE_DESC: &str = "带文件名与高亮行的围栏代码";
 /// Label of the edit screen's primary FAB that returns to the rendered preview.
 pub const PREVIEW: &str = "预览";
 /// Autosave status copy: a debounced write is pending.

@@ -1,10 +1,11 @@
 //! 书房 document edit screen: document name + autosave status top bar, a white source card with
 //! the static `/` hint and monospace `TextArea`, and the bottom-right 「预览」 FAB.
 
-use rune::{Cx, El, TextStyle, Tx, col, row, text};
-use rune_kit::TextArea;
+use rune::{Color, Cx, El, KeyEvent, Shadow, TextStyle, Tx, col, row, text};
+use rune_kit::{Placement, Popover, PopoverMetrics, TextArea};
 
 use crate::app::State;
+use crate::palette;
 use crate::strings;
 use crate::theme::{self, StudyPalette};
 use crate::view::{ICON_BACK, ICON_EYE, ICON_MORE, fab_button, round_button, save_status};
@@ -104,6 +105,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .reveal_caret_on_focus(true)
         .on_edit(|s: &mut State| &mut s.editor)
         .on_change(|s: &mut State, tx: &mut Tx| s.on_editor_change(tx))
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_editor_key_preview(ev, tx))
         .build(&k)
         .key("source-editor");
 
@@ -131,8 +133,73 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .pb(96.0)
         .child(card);
 
-    let preview_fab = fab_button(p, "preview-fab", strings::PREVIEW, &ICON_EYE, bottom_inset)
+    let preview_fab = fab_button(p, "preview-fab", strings::PREVIEW, &ICON_EYE)
         .on_press(|s: &mut State, _tx: &mut Tx| s.show_preview());
+
+    let mut palette_kit = k.clone();
+    palette_kit.popover_escape = true;
+    palette_kit.radius.md = 18.0;
+    palette_kit.metrics.popover = Some(PopoverMetrics {
+        border_color: Some(p.border),
+        ..PopoverMetrics::kit(&palette_kit)
+    });
+    let mut layer: Vec<El> = Vec::new();
+    let slash_button = row()
+        .key("slash-button")
+        .role("button")
+        .label(strings::PALETTE_OPEN)
+        .focusable(true)
+        .press_on_return()
+        .size(46.0, 46.0)
+        .center()
+        .radius(999.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 4.0,
+            blur: 12.0,
+            spread: 0.0,
+            color: Color::BLACK.alpha(0.18),
+            inset: false,
+        })
+        .child(
+            text("/")
+                .key("slash-button-glyph")
+                .font(TextStyle::new(19.0, 500.0).lh(24.0).mono())
+                .color(p.ink),
+        )
+        .on_press(|s: &mut State| s.open_palette());
+    let slash_trigger = Popover::new("slash-palette")
+        .trigger(slash_button)
+        .anchor_key("preview-fab")
+        .open(s.palette_open)
+        .placement(Placement::TopEnd)
+        .gutter(12.0)
+        .width(248.0)
+        .padding(0.0)
+        .label(strings::PALETTE_TITLE)
+        .close_on_escape(true)
+        .focus_return(false)
+        .surface_fill(p.paper)
+        .shadows(vec![Shadow {
+            x: 0.0,
+            y: 8.0,
+            blur: 24.0,
+            spread: 0.0,
+            color: Color::BLACK.alpha(0.18),
+            inset: false,
+        }])
+        .child(palette::body(p))
+        .on_close(|s: &mut State| s.close_palette())
+        .build(&palette_kit, &mut layer);
+    let actions = row()
+        .key("edit-actions")
+        .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
+        .items_center()
+        .gap(12.0)
+        .child(slash_trigger)
+        .child(preview_fab);
 
     let body = col()
         .key("app")
@@ -146,8 +213,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .pl(left)
         .child(topbar)
         .child(content)
-        .child(preview_fab);
+        .child(actions);
 
-    let layer: Vec<El> = Vec::new();
     rune_kit::root(body, layer)
 }

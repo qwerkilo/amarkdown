@@ -10,6 +10,7 @@ pub mod editor;
 pub mod files;
 pub mod images;
 pub mod library;
+pub mod palette;
 pub mod root;
 pub mod saf;
 pub mod strings;
