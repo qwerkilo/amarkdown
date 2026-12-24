@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 文件库与文档导航
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 预览页右下角有主色「编辑」FAB（铅笔图标 + 文字）；点击进入编辑态。
 - [ ] 编辑态右下角 FAB 变为「预览」（眼睛图标 + 文字）；点击回到预览并渲染最新的 `source`。
@@ -16,3 +16,7 @@
 - [ ] 写入不会把原文件截成空文件或半截内容（临时文件后替换或等价的不截断策略）。
 - [ ] 重新打开该文件时看到的是最后一次保存的内容。
 - [ ] 退后台/暂停时立即 flush 留在真机手动验收；其余场景由 headless 覆盖。
+
+## Comments
+
+- Resolved on `integration/amarkdown-v1` (ticket branch merged; code-review fixes in `163b04c`). Final verification: `cargo test --offline` → 130 passed across 18 suites. Device-only Android checks remain unverified in this environment — see `docs/android-saf-manual-verification.md` and `.scratch/amarkdown/reviews/`.

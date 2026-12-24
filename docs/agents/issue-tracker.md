@@ -27,4 +27,12 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 - **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
 - **Frontier**: scan `.scratch/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
 - **Claim**: set `Status: claimed` and save before any work.
-- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then add a context pointer (gist + link) under the `## Decisions so far` heading in `map.md`.
+- Resolve: append the answer under an `## Answer` heading, set `Status: resolved`, then add a context pointer (gist + link) under the `## Decisions so far` heading in `map.md`.
+
+## Spec builds and closing implementation tickets
+
+Used by `/to-spec`, `/to-tickets`, `/implement-spec` and `/code-review`.
+
+- **Closing a ticket**: change the ticket's `**Status:** ready-for-agent` line to `**Status:** resolved`, then append a `## Comments` entry naming the integration merge, the code-review fix commit (if any), and the verification result (e.g. test count). Device-only items that remain unverified are called out with a pointer to `docs/android-saf-manual-verification.md`.
+- **Integration branch**: a spec build lands on `integration/<feature-slug>` (for example `integration/amarkdown-v1`); the base is `main`. Individual ticket branches merge into it; nothing is pushed unless the user asks.
+- **Code review fixed point**: unless the user names another fixed point, `/code-review` for a spec build diffs against `main` (the commit the integration branch started from). Store the review reports under `.scratch/<feature-slug>/reviews/` so they live beside the spec and tickets.

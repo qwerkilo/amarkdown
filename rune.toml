@@ -1,0 +1,9 @@
+[dev]
+patch = ["src/view.rs", "src/ui/**/*.rs"]
+features = []
+bin = "amarkdown"
+
+[android]
+sources = ["android/src"]
+activity = "dev.amarkdown.MainActivity"
+lib_name = "amarkdown"

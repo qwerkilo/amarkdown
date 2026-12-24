@@ -1,0 +1,346 @@
+//! Ticket 03 provider-protocol tests: the Android SAF bridge speaks a plain-Rust transport
+//! protocol (status strings, UTF-8 JSON listings, byte arrays). These tests run that protocol
+//! against a fake transport on the host; on-device JNI transport and SAF itself are verified
+//! manually (docs/android-saf-manual-verification.md), not here.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use amarkdown::files::{FileError, FileProvider};
+use amarkdown::root::{FolderError, FolderState, RootBackend};
+use amarkdown::saf::{SafProvider, SafTransport};
+
+#[derive(Default)]
+struct FakeData {
+    status: String,
+    pick: String,
+    pick_error: Option<String>,
+    listings: HashMap<String, String>,
+    files: HashMap<String, Vec<u8>>,
+    last_error: String,
+    write_result: String,
+    calls: Vec<String>,
+}
+
+struct FakeTransport {
+    data: Mutex<FakeData>,
+}
+
+impl FakeTransport {
+    fn new() -> Self {
+        Self {
+            data: Mutex::new(FakeData {
+                status: "ready".to_owned(),
+                pick: "ok".to_owned(),
+                last_error: "unreadable".to_owned(),
+                write_result: "ok".to_owned(),
+                ..FakeData::default()
+            }),
+        }
+    }
+
+    fn set_status(&self, status: &str) {
+        self.data.lock().unwrap().status = status.to_owned();
+    }
+
+    fn set_pick(&self, pick: &str) {
+        self.data.lock().unwrap().pick = pick.to_owned();
+    }
+
+    fn set_pick_error(&self, error: Option<&str>) {
+        self.data.lock().unwrap().pick_error = error.map(str::to_owned);
+    }
+
+    fn set_listing(&self, path: &str, json: &str) {
+        self.data
+            .lock()
+            .unwrap()
+            .listings
+            .insert(path.to_owned(), json.to_owned());
+    }
+
+    fn set_file(&self, path: &str, bytes: &[u8]) {
+        self.data
+            .lock()
+            .unwrap()
+            .files
+            .insert(path.to_owned(), bytes.to_vec());
+    }
+
+    fn set_last_error(&self, error: &str) {
+        self.data.lock().unwrap().last_error = error.to_owned();
+    }
+
+    fn set_write_result(&self, result: &str) {
+        self.data.lock().unwrap().write_result = result.to_owned();
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.data.lock().unwrap().calls.clone()
+    }
+}
+
+impl SafTransport for FakeTransport {
+    fn root_status(&self) -> String {
+        self.data.lock().unwrap().status.clone()
+    }
+
+    fn pick_folder(&self) -> String {
+        self.data.lock().unwrap().pick.clone()
+    }
+
+    fn take_pick_error(&self) -> Option<String> {
+        self.data.lock().unwrap().pick_error.take()
+    }
+
+    fn list_dir(&self, path: &str) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("list:{path}"));
+        data.listings
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| r#"{"ok":false,"error":"not_found"}"#.to_owned())
+    }
+
+    fn read_file(&self, path: &str) -> Option<Vec<u8>> {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("read:{path}"));
+        data.files.get(path).cloned()
+    }
+
+    fn last_error(&self) -> String {
+        self.data.lock().unwrap().last_error.clone()
+    }
+
+    fn write_file(&self, path: &str, bytes: &[u8]) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("write:{path}"));
+        let result = data.write_result.clone();
+        if result == "ok" {
+            data.files.insert(path.to_owned(), bytes.to_vec());
+        }
+        result
+    }
+}
+
+/// Lets tests keep a handle on the fake after handing it to the provider.
+#[derive(Clone)]
+struct SharedFake(Arc<FakeTransport>);
+
+impl SafTransport for SharedFake {
+    fn root_status(&self) -> String {
+        self.0.root_status()
+    }
+    fn pick_folder(&self) -> String {
+        self.0.pick_folder()
+    }
+    fn take_pick_error(&self) -> Option<String> {
+        self.0.take_pick_error()
+    }
+    fn list_dir(&self, path: &str) -> String {
+        self.0.list_dir(path)
+    }
+    fn read_file(&self, path: &str) -> Option<Vec<u8>> {
+        self.0.read_file(path)
+    }
+    fn last_error(&self) -> String {
+        self.0.last_error()
+    }
+    fn write_file(&self, path: &str, bytes: &[u8]) -> String {
+        self.0.write_file(path, bytes)
+    }
+}
+
+#[test]
+fn maps_root_status_and_picker_result() {
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    let provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
+
+    for (raw, expected) in [
+        ("none", FolderState::Unselected),
+        ("ready", FolderState::Ready),
+        ("revoked", FolderState::Revoked),
+        ("unexpected", FolderState::Revoked),
+    ] {
+        fake.set_status(raw);
+        assert_eq!(provider.root_state(), expected, "status {raw:?}");
+    }
+
+    fake.set_pick("ok");
+    assert!(provider.pick_folder());
+    fake.set_pick("unavailable");
+    assert!(!provider.pick_folder());
+
+    // One-shot folder-picker failures map to distinct gate errors and are consumed once.
+    fake.set_pick_error(Some("permission_denied"));
+    assert_eq!(
+        provider.take_folder_error(),
+        Some(FolderError::PermissionDenied)
+    );
+    assert_eq!(provider.take_folder_error(), None);
+    fake.set_pick_error(Some("failed"));
+    assert_eq!(
+        provider.take_folder_error(),
+        Some(FolderError::PickerFailed)
+    );
+}
+
+#[test]
+fn lists_entries_from_saf_json_sorted_by_name() {
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    fake.set_listing(
+        "",
+        r#"{"ok":true,"entries":[
+            {"name":"周末.md","is_dir":false,"size":12,"modified":1700000000},
+            {"name":"旅行","is_dir":true,"size":0,"modified":null},
+            {"name":"a.md","is_dir":false,"size":3}
+        ]}"#,
+    );
+    let provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
+
+    let entries = provider.list_dir("").expect("root listing");
+    let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["a.md", "周末.md", "旅行"]);
+    assert_eq!(entries[0].size, 3);
+    assert_eq!(entries[0].modified, None);
+    assert_eq!(entries[1].size, 12);
+    assert_eq!(entries[1].modified, Some(1_700_000_000));
+    assert!(entries[2].is_dir);
+    assert_eq!(entries[2].modified, None);
+    assert_eq!(fake.calls(), ["list:"]);
+}
+
+#[test]
+fn reads_writes_and_reads_back_bytes_through_bridge() {
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    fake.set_file("旅行/周末.md", b"old bytes".as_slice());
+    let provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
+
+    assert_eq!(provider.read("旅行/周末.md").unwrap(), b"old bytes");
+    provider
+        .write("旅行/周末.md", "# 周末\n\n新内容。\n".as_bytes())
+        .expect("write succeeds");
+    assert_eq!(
+        provider.read("旅行/周末.md").unwrap(),
+        "# 周末\n\n新内容。\n".as_bytes(),
+        "bytes written through the bridge read back identically"
+    );
+    assert_eq!(
+        provider.read_text("旅行/周末.md").unwrap(),
+        "# 周末\n\n新内容。\n"
+    );
+    assert_eq!(
+        fake.calls(),
+        [
+            "read:旅行/周末.md",
+            "write:旅行/周末.md",
+            "read:旅行/周末.md",
+            "read:旅行/周末.md"
+        ]
+    );
+}
+
+#[test]
+fn maps_transport_errors_to_displayable_file_errors() {
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    let provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
+
+    for (code, expected) in [
+        ("not_found", FileError::NotFound),
+        ("revoked", FileError::PermissionLost),
+        ("unreadable", FileError::Unreadable),
+        ("invalid_name", FileError::InvalidName),
+    ] {
+        fake.set_listing("", &format!(r#"{{"ok":false,"error":"{code}"}}"#));
+        assert_eq!(provider.list_dir("").unwrap_err(), expected, "list {code}");
+    }
+    fake.set_listing("", "not json");
+    assert_eq!(provider.list_dir("").unwrap_err(), FileError::Unreadable);
+
+    for (code, expected) in [
+        ("not_found", FileError::NotFound),
+        ("revoked", FileError::PermissionLost),
+        ("unwritable", FileError::Unwritable),
+        ("too_large", FileError::TooLarge),
+    ] {
+        fake.set_last_error(code);
+        assert_eq!(
+            provider.read("missing.md").unwrap_err(),
+            expected,
+            "read {code}"
+        );
+    }
+
+    for (code, expected) in [
+        ("not_found", FileError::NotFound),
+        ("revoked", FileError::PermissionLost),
+        ("unwritable", FileError::Unwritable),
+        ("invalid_name", FileError::InvalidName),
+        ("too_large", FileError::TooLarge),
+        ("anything_else", FileError::Unreadable),
+    ] {
+        fake.set_write_result(code);
+        assert_eq!(
+            provider.write("note.md", b"x").unwrap_err(),
+            expected,
+            "write {code}"
+        );
+    }
+}
+
+#[test]
+fn rejects_escaping_or_malformed_paths_before_reaching_the_bridge() {
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    fake.set_listing("", r#"{"ok":true,"entries":[]}"#);
+    let provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
+
+    assert_eq!(provider.list_dir("").unwrap(), []);
+    for path in ["/abs", "../escape", "a/../b", "a//b", "a/", "..", "."] {
+        assert_eq!(
+            provider.list_dir(path).unwrap_err(),
+            FileError::InvalidName,
+            "list_dir({path:?})"
+        );
+    }
+    for path in ["", "/abs", "../escape", "a/../b", "a//b", ".", ".."] {
+        assert_eq!(
+            provider.read(path).unwrap_err(),
+            FileError::InvalidName,
+            "read({path:?})"
+        );
+        assert_eq!(
+            provider.write(path, b"x").unwrap_err(),
+            FileError::InvalidName,
+            "write({path:?})"
+        );
+    }
+    assert_eq!(
+        fake.calls(),
+        ["list:"],
+        "invalid paths never cross the bridge"
+    );
+}
+
+#[test]
+fn notes_root_reports_saf_state_changes_from_the_transport() {
+    use amarkdown::root::NotesRoot;
+
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    fake.set_status("none");
+    let mut root = NotesRoot::new(SafProvider::new(SharedFake(Arc::clone(&fake))));
+    assert_eq!(root.state(), FolderState::Unselected);
+    assert!(!root.sync(), "unchanged status is not a transition");
+
+    fake.set_status("ready");
+    assert!(root.sync());
+    assert_eq!(root.state(), FolderState::Ready);
+    fake.set_pick_error(Some("permission_denied"));
+    assert_eq!(
+        root.take_folder_error(),
+        Some(FolderError::PermissionDenied)
+    );
+
+    fake.set_status("revoked");
+    assert!(root.sync());
+    assert_eq!(root.state(), FolderState::Revoked);
+}

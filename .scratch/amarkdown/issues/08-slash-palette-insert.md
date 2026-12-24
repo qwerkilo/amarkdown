@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 编辑 ↔ 预览与自动保存；05 自定义块渲染管道 + 内容标签（tabs）；06 折叠块（fold）；07 增强代码块
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 在编辑器里键入 `/` 时该字符不留在 `source` 中，斜杠命令面板打开。
 - [ ] 编辑态有圆形 `/` 按钮（位于主色 FAB 左侧），点击打开同一面板。
@@ -14,3 +14,7 @@
 - [ ] 插入的 `tabs` 与 `fold` 片段切到预览后能正常渲染，且插入会触发自动保存。
 - [ ] 插入时若没有可用光标位置（如刚切进编辑态），退化为在 `source` 末尾插入并可继续编辑。
 - [ ] headless 覆盖：键入 `/` 打开、圆钮打开、选择三项后的 `source` 变化与光标行为、关闭不改内容。
+
+## Comments
+
+- Resolved on `integration/amarkdown-v1` (ticket branch merged; code-review fixes in `163b04c`). Final verification: `cargo test --offline` → 130 passed across 18 suites. Device-only Android checks remain unverified in this environment — see `docs/android-saf-manual-verification.md` and `.scratch/amarkdown/reviews/`.

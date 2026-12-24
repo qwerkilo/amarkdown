@@ -1,0 +1,25 @@
+//! AMarkdown — a single-file Markdown editor and viewer built on Rust + Rune.
+
+#![cfg_attr(not(target_os = "android"), forbid(unsafe_code))]
+
+#[cfg(target_os = "android")]
+mod android;
+pub mod app;
+pub mod blocks;
+pub mod editor;
+pub mod files;
+pub mod image_picker;
+pub mod images;
+pub mod library;
+pub mod palette;
+pub mod root;
+pub mod saf;
+pub mod strings;
+pub mod theme;
+pub mod view;
+pub mod wire;
+
+pub use app::{State, app, app_spec, app_with_state};
+pub use view::view;
+
+rune::android_main!(app::start);

@@ -1,0 +1,210 @@
+//! Central zh-CN UI copy. Views read every user-facing string from here so the interface
+//! language lives in one catalogue.
+
+use crate::files::FileError;
+
+/// BCP 47 tag the app's interface and document text are marked with.
+pub const LANG: &str = "zh-Hans-CN";
+/// App title (window switcher, headless tree metadata).
+pub const APP_TITLE: &str = "AMarkdown";
+/// Accessible name of the back button in the document top bar.
+pub const BACK: &str = "返回";
+/// Accessible name of the "more" button in the document top bar.
+pub const MORE: &str = "更多";
+/// Accessible name of the document top bar landmark.
+pub const DOC_NAV: &str = "文档工具栏";
+/// Accessible name of a content-tabs pill strip.
+pub const TABLIST: &str = "内容标签";
+/// Accessible name of the panel holding the selected tab's content.
+pub const TAB_PANEL: &str = "标签内容";
+/// Accessible name of an expanded fold block's content region.
+pub const FOLD: &str = "折叠块";
+/// Accessible description on a fold block's expand/collapse toggle row.
+pub const FOLD_TOGGLE_HELP: &str = "点击展开或收起";
+
+/// Library page title and its accessibility heading name.
+pub const LIB_TITLE: &str = "我的笔记";
+/// Path pill under the library title.
+pub const LIB_PATH: &str = "设备 · 我的笔记";
+/// Accessible name of the library header landmark.
+pub const LIB_NAV: &str = "文件库工具栏";
+/// Accessible name of the library's main scroll region.
+pub const LIB_MAIN: &str = "文件库内容";
+/// Accessible name of the folder-gate's main scroll region.
+pub const GATE_MAIN: &str = "文件夹授权";
+/// Accessible name of the preview's main scroll region.
+pub const PREVIEW_MAIN: &str = "文档预览";
+/// Accessible name of the edit screen's main scroll region.
+pub const EDIT_MAIN: &str = "源码编辑";
+/// Name of the folder group that holds files sitting directly in the notes root.
+pub const ROOT_GROUP: &str = "根目录";
+/// Accessible marker on the check dot of the currently open file card.
+pub const CURRENT_FILE: &str = "当前打开";
+/// Library empty state (no notes anywhere in the root).
+pub const LIB_EMPTY_TITLE: &str = "还没有笔记";
+pub const LIB_EMPTY_BODY: &str = "把 Markdown 文件放进「我的笔记」文件夹，它们会显示在这里。";
+/// Empty state inside one folder group that has no notes.
+pub const FOLDER_EMPTY: &str = "这个文件夹还没有笔记";
+/// Root listing failure state.
+pub const LIB_ERROR_TITLE: &str = "无法读取文件夹";
+pub const LIB_ERROR_MISSING: &str = "「我的笔记」文件夹不存在或已被移动。";
+pub const LIB_ERROR_UNREADABLE: &str = "没有权限读取「我的笔记」文件夹。";
+pub const LIB_ERROR_INVALID: &str = "「我的笔记」路径无效。";
+/// One subfolder that could not be listed.
+pub const FOLDER_ERROR: &str = "无法读取这个文件夹";
+/// Transient banner shown when a file card cannot be opened.
+pub const OPEN_ERROR_TITLE: &str = "无法打开文件";
+/// First-run onboarding shown when no 「我的笔记」 folder has been authorized yet.
+pub const ONBOARD_TITLE: &str = "选择「我的笔记」文件夹";
+pub const ONBOARD_BODY: &str =
+    "笔记会保存在你选择的文件夹里。点下面的按钮，在系统文件选择器里选一个文件夹作为「我的笔记」。";
+/// Revoked / unreachable folder prompt shown instead of the library.
+pub const REVOKED_TITLE: &str = "无法访问「我的笔记」文件夹";
+pub const REVOKED_BODY: &str =
+    "之前选择的文件夹授权已失效，或文件夹已不存在。请重新选择「我的笔记」文件夹。";
+/// Folder picker actions.
+pub const PICK_FOLDER: &str = "选择文件夹";
+pub const RESELECT_FOLDER: &str = "重新选择文件夹";
+/// Button copy.
+pub const RETRY: &str = "重试";
+pub const DISMISS: &str = "知道了";
+
+/// Accessible name of the Markdown source editor.
+pub const EDITOR_LABEL: &str = "Markdown 源码";
+/// Static hint above the source editor.
+pub const EDIT_HINT: &str = "输入斜杠插入标签页、折叠块或代码块";
+/// The `/` keycap shown at the start of the editor hint line.
+pub const EDIT_HINT_SLASH: &str = "/";
+/// Accessible name of the preview screen's primary FAB that opens editing.
+pub const EDIT: &str = "编辑";
+/// Title and accessible name of the slash command palette.
+pub const PALETTE_TITLE: &str = "插入块";
+/// Accessible name of the round `/` button that opens the slash command palette.
+pub const PALETTE_OPEN: &str = "插入块";
+/// Slash palette command names and accessible descriptions.
+pub const PALETTE_TABS_NAME: &str = "内容标签";
+pub const PALETTE_TABS_DESC: &str = "用标签页收拢多组清单或步骤";
+pub const PALETTE_FOLD_NAME: &str = "折叠块";
+pub const PALETTE_FOLD_DESC: &str = "默认收起的补充备注，点开看全文";
+pub const PALETTE_CODE_NAME: &str = "增强代码块";
+pub const PALETTE_CODE_DESC: &str = "带文件名与高亮行的围栏代码";
+pub const PALETTE_IMAGE_NAME: &str = "嵌入图片";
+pub const PALETTE_IMAGE_DESC: &str = "从相册选图或粘贴图片，以内嵌图片写入文档";
+/// Default Markdown alt text for embedded images when the source has no usable file name.
+pub const IMAGE_ALT_DEFAULT: &str = "图片";
+/// Standard `tabs` fence with two sections, inserted by the palette command: a closed fence
+/// with a trailing newline. The headings and list bodies are document sample content.
+pub const SNIPPET_TABS: &str = "\n\n```tabs\n## 标签一\n- 内容一\n\n## 标签二\n- 内容二\n```\n";
+/// Standard `fold` fence with a non-empty summary line, inserted by the palette command.
+pub const SNIPPET_FOLD: &str = "\n\n```fold\n补充备注…\n```\n";
+/// Standard enhanced code fence with a filename title and a highlighted line.
+pub const SNIPPET_CODE: &str =
+    "\n\n```rust title=\"demo.rs\" {1}\nfn main() {\n    println!(\"hi\");\n}\n```\n";
+/// Non-blocking editor error when a chosen/pasted image cannot be decoded or encoded.
+pub const IMAGE_ERROR_INVALID: &str = "无法嵌入图片：文件已损坏或格式不受支持。";
+/// Non-blocking editor error when a valid image cannot be compressed under the size cap.
+pub const IMAGE_ERROR_TOO_LARGE: &str = "无法嵌入图片：图片过大，无法压缩到上限以内。";
+/// Non-blocking editor error when the system image picker could not be launched.
+pub const IMAGE_ERROR_PICKER: &str = "无法打开系统相册选择器。";
+/// Non-blocking editor error when the chosen image URI could not be read.
+pub const IMAGE_ERROR_READ: &str = "无法读取所选图片文件。";
+/// Non-blocking folder-gate error when the system folder picker could not be launched.
+pub const FOLDER_PICK_ERROR: &str = "无法打开文件夹选择器，请稍后重试。";
+/// Non-blocking folder-gate error when the system refused persistable folder permission.
+pub const FOLDER_PERMISSION_ERROR: &str = "系统未授予文件夹读写授权，请重新选择文件夹。";
+/// Label of the edit screen's primary FAB that returns to the rendered preview.
+pub const PREVIEW: &str = "预览";
+/// Autosave status copy: a debounced write is pending.
+pub const SAVING: &str = "保存中…";
+/// Autosave status copy: the latest source is on disk.
+pub const SAVED: &str = "已自动保存";
+/// Autosave status copy: the last write failed.
+pub const SAVE_FAILED: &str = "保存失败";
+/// Accessible name of the retry action shown next to a failed autosave.
+pub const RETRY_SAVE: &str = "重试保存";
+
+/// Count label of a folder group header, e.g. `2 个文件`.
+pub fn folder_count(count: usize) -> String {
+    format!("{count} 个文件")
+}
+
+/// Human-readable size metadata, e.g. `660 B` or `2.8 KB`.
+pub fn size_label(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (bytes as f64) < MB {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else {
+        format!("{:.1} MB", bytes as f64 / MB)
+    }
+}
+
+/// Metadata line of a file card: size plus modification date when known.
+pub fn file_meta(size: u64, date: Option<&str>) -> String {
+    let size = size_label(size);
+    match date {
+        Some(date) => format!("{size} · {date}"),
+        None => size,
+    }
+}
+
+/// Metadata line of the currently open file card: size, date (when known) and autosave status.
+pub fn current_file_meta(size: u64, date: Option<&str>, status: &str) -> String {
+    format!("{} · {status}", file_meta(size, date))
+}
+
+/// Sub-info in the preview meta row: root-relative path plus real document size.
+pub fn preview_meta(rel_path: &str, bytes: usize) -> String {
+    format!("{rel_path} · {}", size_label(bytes as u64))
+}
+
+/// Accessible name of an enhanced code block: its filename (when given) and language.
+pub fn code_block_label(language: &str, title: Option<&str>) -> String {
+    match title.map(str::trim).filter(|title| !title.is_empty()) {
+        Some(title) => format!("{title} · {language} 代码块"),
+        None => format!("{language} 代码块"),
+    }
+}
+
+/// Single shared error→reason copy mapping used by file-open and folder-list messages.
+pub fn file_error_reason(err: FileError) -> &'static str {
+    match err {
+        FileError::InvalidName => "路径无效",
+        FileError::NotFound => "文件不存在或已被移动",
+        FileError::Unreadable => "没有读取权限或文件已损坏",
+        FileError::PermissionLost => "文件夹授权已失效，请重新选择文件夹",
+        FileError::Unwritable => "无法写入文件",
+        FileError::TooLarge => "文件过大，无法读取",
+    }
+}
+
+/// Message shown when opening a file card failed.
+pub fn open_error(name: &str, err: FileError) -> String {
+    format!("无法读取「{name}」：{}。", file_error_reason(err))
+}
+
+/// Message shown when a subfolder could not be listed.
+pub fn folder_error(err: FileError) -> String {
+    format!("{FOLDER_ERROR}：{}。", file_error_reason(err))
+}
+
+/// Message shown when the notes root itself could not be listed.
+pub fn library_error(err: FileError) -> &'static str {
+    match err {
+        FileError::InvalidName => LIB_ERROR_INVALID,
+        FileError::NotFound => LIB_ERROR_MISSING,
+        FileError::Unreadable => LIB_ERROR_UNREADABLE,
+        FileError::PermissionLost => REVOKED_BODY,
+        FileError::Unwritable | FileError::TooLarge => LIB_ERROR_UNREADABLE,
+    }
+}
+
+/// Message shown on the folder gate when picking or persisting a folder failed.
+pub fn folder_pick_error(err: crate::root::FolderError) -> &'static str {
+    match err {
+        crate::root::FolderError::PickerFailed => FOLDER_PICK_ERROR,
+        crate::root::FolderError::PermissionDenied => FOLDER_PERMISSION_ERROR,
+    }
+}

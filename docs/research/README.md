@@ -1,0 +1,28 @@
+# Rune research notes
+
+Verified notes from the initial AMarkdown build (2026-12-24) against `anomalyco/rune`
+`dev` @ `fe9b5cfd5409a32d66958d3ecad4645197ae2c75` — the rev pinned by `Cargo.toml` /
+`Cargo.lock`. The Rune source snapshot used for reading lived outside the repo at
+`/mnt/sdcard/Download/rune-src` (plain archive extract, no `.git`); the notes are kept here so
+future sessions do not have to re-derive the framework behaviour or lose it with `/tmp`.
+
+- [`rune-setup-headless.md`](rune-setup-headless.md) — toolchain requirements (Rust 1.99.1),
+  building a downstream app against Rune, offline/cached cargo setup, the headless CLI flags
+  (`--snap`, `--tree`, `--script`, …), `Runtime` / `App::headless_runtime` test APIs, and the
+  probe log showing what was actually executed on this aarch64 host.
+- [`rune-kit-and-android.md`](rune-kit-and-android.md) — `Kit`/theme tokens (书房 mapping),
+  `Markdown` component + `fence_renderer` findings and the info-string first-word limitation,
+  `TextArea`/`TextEdit` editing APIs, shell widgets/Popover/accessibility, and Rune's
+  Gradle-free Android build pipeline + JNI notes.
+- [`examples/`](examples/) — the small probe crates / snippets referenced by the notes
+  (`rune-kit-demo`, `rune-setup-demo`). They are reference-only; AMarkdown's real code lives in
+  `src/` and `android/`.
+
+## Caveats
+
+- Host paths, timings and "present on this machine" lines in the notes are host-specific;
+  facts about Rune APIs are tied to the pinned rev. Re-verify after bumping Rune.
+- Some assumptions in `docs/amarkdown-design.md` were corrected during implementation (for
+  example Rune kit does ship a Markdown component with a stateless custom-fence hook, and the
+  app parses enhanced-code info strings itself in the block pipeline). The implementation and
+  `docs/amarkdown-audit.md` are the source of truth for how AMarkdown actually works.

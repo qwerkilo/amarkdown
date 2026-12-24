@@ -1,0 +1,441 @@
+//! Shared integration-test harness: temp notes roots, headless app launchers, element-tree and
+//! PNG queries, and deterministic polling helpers. Kept in one place so every headless suite
+//! asserts the same external behavior through the same seam.
+
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use amarkdown::files::LocalDir;
+use amarkdown::root::NotesRoot;
+use amarkdown::{State, app_with_state, strings};
+use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
+use rune_json::Value as Json;
+
+pub const WINDOW: (f32, f32) = (390.0, 844.0);
+
+// ---------------------------------------------------------------------------------------------
+// Virtual clock and deterministic polling.
+// ---------------------------------------------------------------------------------------------
+
+pub fn advance(rt: &mut Runtime<State>, seconds: f64) {
+    let step: f64 = 1.0 / 60.0;
+    let mut remaining = seconds;
+    while remaining > 1e-9 {
+        let dt = step.min(remaining);
+        rt.frame(dt);
+        remaining -= dt;
+    }
+}
+
+pub fn pump(rt: &mut Runtime<State>) {
+    rt.frame(0.0);
+    advance(rt, 0.7);
+}
+
+/// Pumps the runtime (frame 0) while a real background worker runs, sleeping briefly on the host
+/// thread until `done` observes the result; then advances a short virtual step to settle UI.
+pub fn pump_until(rt: &mut Runtime<State>, what: &str, done: impl Fn(&State) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        rt.frame(0.0);
+        if done(&rt.state) {
+            advance(rt, 0.1);
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Headless app launchers.
+// ---------------------------------------------------------------------------------------------
+
+pub fn launch_in(root: &Path) -> Runtime<State> {
+    let mut rt = app_with_state(State::new(root)).headless_runtime(WINDOW, Env::new(false, 2.0));
+    pump(&mut rt);
+    rt
+}
+
+pub fn launch_with_local(root: &Path) -> (Runtime<State>, LocalDir) {
+    let dir = LocalDir::new(root);
+    let handle = dir.clone();
+    let state = State::with_root(NotesRoot::local(dir));
+    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(false, 2.0));
+    pump(&mut rt);
+    (rt, handle)
+}
+
+pub fn launch_state(state: State, dark: bool) -> Runtime<State> {
+    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(dark, 2.0));
+    pump(&mut rt);
+    rt
+}
+
+pub fn launch_local(root: &Path, dark: bool) -> Runtime<State> {
+    launch_state(State::new(root), dark)
+}
+
+pub fn launch_theme(root: &Path, dark: bool) -> Runtime<State> {
+    launch_state(State::new(root), dark)
+}
+
+pub fn launch_default() -> Runtime<State> {
+    let mut rt = app_with_state(State::default()).headless_runtime(WINDOW, Env::new(false, 2.0));
+    pump(&mut rt);
+    rt
+}
+
+// ---------------------------------------------------------------------------------------------
+// Temp notes roots and fixture paths.
+// ---------------------------------------------------------------------------------------------
+
+pub fn fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+}
+
+pub fn fixture_path(name: &str) -> PathBuf {
+    fixtures_dir().join(name)
+}
+
+pub fn fixture_text(name: &str) -> String {
+    std::fs::read_to_string(fixture_path(name)).expect("fixture readable")
+}
+
+pub struct TempRoot {
+    path: PathBuf,
+}
+
+impl TempRoot {
+    pub fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "amarkdown-test-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create temp notes root");
+        Self { path }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn file(&self, rel: &str, content: &str) {
+        self.write_bytes(rel, content.as_bytes());
+    }
+
+    pub fn write(&self, rel: &str, content: &str) {
+        self.file(rel, content);
+    }
+
+    pub fn write_bytes(&self, rel: &str, content: &[u8]) {
+        let path = self.path.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dir");
+        }
+        std::fs::write(path, content).expect("write temp file");
+    }
+
+    pub fn bytes_file(&self, rel: &str, content: &[u8]) -> PathBuf {
+        let path = self.path.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dir");
+        }
+        std::fs::write(&path, content).expect("write temp bytes file");
+        path
+    }
+
+    pub fn dir(&self, rel: &str) {
+        std::fs::create_dir_all(self.path.join(rel)).expect("create fixture dir");
+    }
+
+    pub fn copy_fixture(&self, name: &str) {
+        std::fs::copy(fixtures_dir().join(name), self.path.join(name))
+            .expect("copy fixture into temp root");
+    }
+
+    pub fn bytes(&self, rel: &str) -> Vec<u8> {
+        std::fs::read(self.path.join(rel)).expect("read temp bytes")
+    }
+
+    pub fn read_text(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.path.join(rel)).expect("read temp text")
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Element-tree queries (live elements only).
+// ---------------------------------------------------------------------------------------------
+
+pub fn color(hex_color: &str) -> rune::Color {
+    rune::color::hex(hex_color).expect("valid test hex colour")
+}
+
+pub fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.05
+}
+
+pub fn by_key<'a>(elements: &'a [ElementInfo], key: &str) -> &'a ElementInfo {
+    elements
+        .iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no live element with key {key:?}"))
+}
+
+pub fn text_exact<'a>(elements: &'a [ElementInfo], exact: &str) -> &'a ElementInfo {
+    elements
+        .iter()
+        .find(|element| !element.exiting && element.text.as_deref() == Some(exact))
+        .unwrap_or_else(|| panic!("no live text element equal to {exact:?}"))
+}
+
+pub fn text_containing<'a>(elements: &'a [ElementInfo], needle: &str) -> &'a ElementInfo {
+    elements
+        .iter()
+        .find(|element| {
+            !element.exiting
+                && element
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains(needle))
+        })
+        .unwrap_or_else(|| panic!("no live text element containing {needle:?}"))
+}
+
+pub fn has_text(elements: &[ElementInfo], exact: &str) -> bool {
+    elements
+        .iter()
+        .any(|element| !element.exiting && element.text.as_deref() == Some(exact))
+}
+
+pub fn has_text_containing(elements: &[ElementInfo], needle: &str) -> bool {
+    elements.iter().any(|element| {
+        !element.exiting
+            && element
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains(needle))
+    })
+}
+
+pub fn text_count(elements: &[ElementInfo], exact: &str) -> usize {
+    elements
+        .iter()
+        .filter(|element| !element.exiting && element.text.as_deref() == Some(exact))
+        .count()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scripted input.
+// ---------------------------------------------------------------------------------------------
+
+pub fn type_text(rt: &mut Runtime<State>, text: &str) {
+    for ch in text.chars() {
+        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
+        rt.frame(0.0);
+    }
+}
+
+pub fn press_key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent::from(key));
+    rt.frame(0.0);
+}
+
+pub fn ensure_editor_focused(rt: &mut Runtime<State>) {
+    let focused = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .map(|element| element.focused)
+        .unwrap_or(false);
+    if !focused {
+        rt.focus_by_role("textbox", strings::EDITOR_LABEL);
+        rt.frame(0.0);
+        advance(rt, 0.1);
+    }
+}
+
+pub fn textbox_text(rt: &Runtime<State>) -> String {
+    rt.find_by_role("textbox", strings::EDITOR_LABEL)
+        .ok()
+        .and_then(|element| element.text)
+        .unwrap_or_default()
+}
+
+pub fn tap(rt: &mut Runtime<State>, key: &str) {
+    rt.click(key);
+    advance(rt, 0.2);
+}
+
+pub fn open_doc(rt: &mut Runtime<State>, name: &str) {
+    rt.click_by_role("button", name);
+    advance(rt, 0.2);
+}
+
+pub fn open_card(rt: &mut Runtime<State>, name: &str) {
+    rt.click_by_role("button", name);
+    pump(rt);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Headless CLI + PNG/JSON helpers.
+// ---------------------------------------------------------------------------------------------
+
+pub struct CliRun {
+    pub dir: PathBuf,
+    pub png: PathBuf,
+    pub tree: Json,
+}
+
+impl Drop for CliRun {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub fn run_cli(tag: &str, args: &[&str], envs: &[(&str, &str)], script: Option<&str>) -> CliRun {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "amarkdown-cli-{tag}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir for headless CLI");
+    let png = dir.join("snap.png");
+    let tree_path = dir.join("tree.json");
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_amarkdown"));
+    command
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("AMARKDOWN_ROOT")
+        .env_remove("AMARKDOWN_OPEN");
+    command
+        .arg("--snap")
+        .arg(&png)
+        .arg("--tree")
+        .arg(&tree_path);
+    if let Some(script) = script {
+        let script_path = dir.join("script.json");
+        std::fs::write(&script_path, script).expect("write snapshot script");
+        command.arg("--script").arg(&script_path);
+    }
+    command.args(args);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let output = command.output().expect("spawn amarkdown headless binary");
+    assert!(
+        output.status.success(),
+        "amarkdown {args:?} failed with {:?}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tree_text = std::fs::read_to_string(&tree_path).expect("--tree writes tree.json");
+    let tree = rune_json::parse_owned(&tree_text).expect("tree.json is valid JSON");
+    CliRun { dir, png, tree }
+}
+
+pub fn png_rgba(path: &Path) -> (u32, u32, Vec<u8>) {
+    let bytes = std::fs::read(path).expect("PNG file readable");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "PNG signature");
+    let cache = rune::ImageCache::new(Arc::new(|| {}));
+    let image = cache.load(bytes);
+    let [width, height] = match image.wait() {
+        Ok(size) => size,
+        Err(_) => panic!("Rune's image decoder rejected PNG"),
+    };
+    let (decoded_w, decoded_h, rgba) = image
+        .pixels()
+        .to_rgba()
+        .expect("decoded PNG pixels readable as RGBA");
+    assert_eq!((decoded_w, decoded_h), (width, height));
+    assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4);
+    (width, height, rgba)
+}
+
+pub fn tree_elements(tree: &Json) -> &[Json] {
+    tree.get("elements")
+        .and_then(Json::as_array)
+        .expect("tree elements array")
+}
+
+pub fn j_str<'a>(element: &'a Json, field: &str) -> Option<&'a str> {
+    element.get(field).and_then(Json::as_str)
+}
+
+pub fn j_rect(element: &Json) -> [f64; 4] {
+    let rect = element
+        .get("rect")
+        .and_then(Json::as_array)
+        .expect("tree element rect");
+    let mut out = [0.0; 4];
+    for (slot, value) in out.iter_mut().zip(rect) {
+        *slot = match value {
+            Json::Int(n) => *n as f64,
+            Json::Uint(n) => *n as f64,
+            Json::Float(n) => *n,
+            _ => panic!("rect component is numeric"),
+        };
+    }
+    out
+}
+
+pub fn j_by_key<'a>(elements: &'a [Json], key: &str) -> &'a Json {
+    elements
+        .iter()
+        .find(|element| j_str(element, "key") == Some(key))
+        .unwrap_or_else(|| panic!("no tree element with key {key:?}"))
+}
+
+pub fn j_by_key_prefix<'a>(elements: &'a [Json], prefix: &str) -> &'a Json {
+    elements
+        .iter()
+        .find(|element| j_str(element, "key").is_some_and(|key| key.starts_with(prefix)))
+        .unwrap_or_else(|| panic!("no tree element with key prefix {prefix:?}"))
+}
+
+pub fn j_text<'a>(elements: &'a [Json], exact: &str) -> &'a Json {
+    elements
+        .iter()
+        .find(|element| j_str(element, "text") == Some(exact))
+        .unwrap_or_else(|| panic!("no tree text element equal to {exact:?}"))
+}
+
+/// Recursively lists files under `dir` with the given extension, sorted for determinism.
+pub fn files_with_ext(dir: &Path, ext: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&current)
+            .unwrap_or_else(|err| panic!("read dir {}: {err}", current.display()))
+            .map(|entry| entry.expect("dir entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|e| e.to_str()) == Some(ext) {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}

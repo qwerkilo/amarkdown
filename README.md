@@ -1,0 +1,150 @@
+# AMarkdown
+
+An Android-first, single-file Markdown editor and viewer built with Rust + Rune. Notes live as
+plain `.md` files in a folder you own; images are embedded as data URLs so one file travels whole.
+
+## Status
+
+Tickets 01–11 are merged on the integration branch:
+
+- **Library & navigation**: full-screen 「我的笔记」 library grouped by folder into 书房 cards,
+  virtualized list for large folders, current-file accent border + check dot, scroll restoration,
+  empty/unreadable states, non-blocking banners, and autosave status beside the path pill.
+- **Rune preview**: CommonMark + GFM tables, syntax-highlighted code, built-in diff/Mermaid
+  fences, selectable text, full-width 20pt-radius images with a themed hairline border, and
+  missing/corrupt image fallbacks.
+- **Extension fences**: `tabs` (pill strip + sectioned Markdown), `fold` (collapsed summary /
+  expanded Markdown), enhanced code blocks (filename header, language tag, highlighted lines).
+  Nested standard code fences inside `tabs`/`fold` (including same-length fences) stay inside the
+  block; strict `tabs`/`fold` info strings and malformed/unclosed fences degrade to ordinary code.
+- **Editor & autosave**: preview ↔ edit FABs, monospace `TextArea` (Enter inserts newline),
+  ~600 ms debounced writes, background/focus/close flush, serialized latest-wins writes,
+  non-truncating temp+fsync+rename local writer, 「保存失败」 + retry, and failed saves block
+  navigation so in-memory edits are never discarded.
+- **Slash palette**: typing `/` or tapping the round `/` button opens the four-item 书房 bubble
+  (`tabs` / `fold` / `rust` / `image`); inserts at the caret, closes and refocuses the editor.
+- **Image embedding**: gallery picker / clipboard paste, re-encode to JPEG ≤ 2,000,000 bytes,
+  embedded as a single-file `![alt](data:image/jpeg;base64,…)`; distinct error copy for picker
+  launch vs read failure vs oversize input vs corrupt image. Image work runs off the UI thread.
+- **Android shell & SAF bridge**: thin Kotlin `MainActivity` / `SafBridge` / `ImageBridge` over
+  JNI (documented in `docs/android-wire-protocol.md`); persisted folder tree URI, optional SAF
+  columns tolerated, bounded reads, cached doc-id resolutions, best-effort non-truncating SAF
+  write, folder errors surfaced on the gate, lifecycle-driven authorization sync (no timer poll),
+  background picker byte read. **Real-device flows remain unverified in this environment** — see
+  `docs/android-saf-manual-verification.md`.
+- **Theme, language, offline**: auto system light/dark 书房 palettes (no manual toggle), zh-CN
+  copy centralized in `src/strings.rs`, accessibility labels/roles audited, no network
+  permissions/dependencies/calls, empty/long/multi-block/malformed fixtures covered.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
+| `src/lib.rs` | Library exports and `rune::android_main!`. |
+| `src/app.rs` | `State`, launchers, navigation, autosave, image picker/job flow, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/library.rs` | Grouped library model, shared header/state panels, virtualized card list, folder gate. |
+| `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size + autosave status), paper card, tabs/fold/code blocks, image frame hook. |
+| `src/editor.rs` | Edit screen: top bar, source card/`TextArea`, slash popover, image error banner. |
+| `src/blocks.rs` | Block pipeline: nested-fence-aware scanner, strict `tabs`/`fold` parsers, enhanced-code parser, block UI-state shape. |
+| `src/palette.rs` | Four slash commands with one metadata table per command + bubble view. |
+| `src/theme.rs` | 书房 palette → Rune kit `Kit` tokens, editor metrics and `MarkdownStyle`. |
+| `src/files.rs` | `FileProvider` seam + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
+| `src/root.rs` | `NotesRoot`, folder authorization state and platform backend seam (`RootBackend`). |
+| `src/saf.rs` | `SafBridge` protocol provider (`SafProvider`/`SafTransport`) with wire status mapping. |
+| `src/android.rs` | Android-only JNI transport for `SafBridge`/`ImageBridge` (compiled only on Android). |
+| `src/image_picker.rs` | Image picker seam, `PickOutcome`/`ImagePickError`, host `FileImagePicker`. |
+| `src/images.rs` | Data-URL decoding cache and the re-encode-to-2 MB JPEG pipeline. |
+| `src/wire.rs` | Shared Rust wire status/error constants mirrored by Kotlin `Wire.kt`. |
+| `src/strings.rs` | Central zh-CN copy, shared error→reason mapping and metadata formatters. |
+| `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `Wire.kt`. |
+| `fixtures/` | Document-type corpus: preview, tabs, fold, enhanced code, malformed fences, empty, multiple blocks, embedded/missing images. |
+| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks). |
+| `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers). |
+| `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport. |
+| `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
+| `tests/snapshots/theme/` | 8 light/dark PNG regression baselines + snapshot README. |
+| `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, terms. |
+| `docs/amarkdown-audit.md` | Edge/a11y/copy/offline audit; post-review changes and known limitations. |
+| `docs/android-wire-protocol.md` | Rust ↔ Kotlin JNI wire contract (status/error literals, one-shot rules). |
+| `docs/android-saf-manual-verification.md` | Real-device manual checklist (all device items **unverified** here). |
+| `docs/android-build.md` | Android APK prerequisites, build outline and **NP Manager signing** (`np_sign_apk`). |
+| `docs/research/` | Verified Rune framework notes (headless setup, kit/Markdown/TextArea/Android APIs) + probe examples. |
+| `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, draft-safe errors, non-truncating writes, wire sync). |
+| `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests, per-worktree target dir. |
+| `scripts/android-doctor.sh` | Read-only Android build/device/NP-signing readiness report. |
+| `.github/workflows/ci.yml` | CI: fmt, clippy, `cargo test --locked` on pinned Rust 1.99.1 (workflow unrun locally). |
+
+## Toolchain and build
+
+`rust-toolchain.toml` pins Rust 1.99.1 (Rune's manifest needs Cargo ≥ 1.99). Rune and Rune kit are
+pinned to `anomalyco/rune` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`; `Cargo.lock` is committed.
+
+```sh
+export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target   # /mnt/sdcard is noexec on this host
+CARGO_BUILD_JOBS=5 cargo build --offline
+```
+
+Host/headless builds read `fixtures/` by default. Host-only env overrides (never production
+Android behavior):
+
+- `AMARKDOWN_ROOT=<dir>` points the local directory provider at another notes root.
+- `AMARKDOWN_OPEN=<root-relative path>` opens a document directly in preview on launch (CLI
+  snapshots/tests). It is ignored on Android so production always starts library-first.
+
+`LocalDir::set_writable(false/true)` is a test-support hook used only by headless tests to
+simulate a read-only target (tests run as root so chmod alone cannot exercise failure).
+
+## Verification
+
+The one-shot local check is:
+
+```sh
+bash scripts/check.sh
+```
+
+It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber
+each other), then runs the commands below:
+
+```sh
+export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target
+CARGO_BUILD_JOBS=5 cargo test --offline
+cargo fmt --check
+cargo clippy --offline --all-targets -- -D warnings
+cargo check --target aarch64-linux-android --offline
+```
+
+The integration suite launches the real app through the headless Rune seam:
+
+- **In-process** via `app_with_state(state).headless_runtime((390, 844), Env::new(dark, 2.0))`:
+  asserts element trees, text styles, Study token fills/borders, image frames, accessibility
+  roles/names, input flows, autosave bytes and snapshots.
+- **Binary CLI** (`$CARGO_TARGET_DIR/debug/amarkdown`, no display/GPU needed):
+  `--snap out.png --tree tree.json --size 390x1420 --scale 1 --theme light|dark [--script s.json]`.
+  Theme baselines compare PNG bytes and audit contrast/colour tokens; see
+  `tests/snapshots/theme/README.md` for regeneration.
+- **Protocol/audit suites**: `tests/saf_protocol.rs` exercises the Rust SAF protocol against a
+  fake transport; `tests/offline_audit.rs` and `tests/zh_cn_strings_audit.rs` scan sources,
+  manifest and lockfile. These are documented supplementary checks alongside the single headless
+  feature seam (see `docs/amarkdown-audit.md`).
+
+Manual headless run:
+
+```sh
+BIN=$CARGO_TARGET_DIR/debug/amarkdown
+$BIN --snap /tmp/amarkdown-library.png --tree /tmp/amarkdown-library-tree.json
+AMARKDOWN_OPEN=preview.md $BIN --snap /tmp/amarkdown-preview.png --tree /tmp/amarkdown-tree.json --size 390x1420 --scale 1
+```
+
+## Android build and manual verification
+
+The Kotlin shell in `android/src/dev/amarkdown/` is compiled by Rune's Android host
+(`rune::android_main!`). Building an APK needs Rune's Android toolchain, Android SDK
+build-tools ≥ 35.0.0, NDK and JDK 17+ as listed in
+`docs/android-build.md`; run `bash scripts/android-doctor.sh` for a readiness report.
+**APK signing uses NP Manager** (`np_sign_apk` MCP tool; endpoint `http://127.0.0.1:8787/mcp`),
+not a repo keystore — steps are in `docs/android-build.md`.
+In this environment no Android device, `rune` CLI,
+APK or build-tools 35 is available, so all device checklist items are marked **UNVERIFIED**;
+local checks cover Rust compile/type-check, Kotlin type-check with Gradle's embedded
+`kotlin-compiler-embeddable-2.0.21.jar` against `android-34/android.jar`, and headless tests.
