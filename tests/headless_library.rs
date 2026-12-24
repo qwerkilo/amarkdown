@@ -157,7 +157,7 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
         "library replaced by preview"
     );
     assert_eq!(
-        rt.state.doc.as_ref().map(|d| d.rel_path.as_str()),
+        rt.state.session.doc().map(|d| d.rel_path.as_str()),
         Some("旅行/周末露营清单.md")
     );
     assert!(rt.find_by_role("button", strings::BACK).is_ok());
@@ -168,7 +168,7 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
     assert!(
         sub_info.text.as_deref().is_some_and(|text| {
             text.starts_with("旅行/周末露营清单.md · ")
-                && text.ends_with(&strings::size_label(rt.state.source().len() as u64))
+                && text.ends_with(&strings::size_label(rt.state.session.source().len() as u64))
         }),
         "preview sub-info shows real path and size: {:?}",
         sub_info.text
@@ -377,7 +377,7 @@ fn missing_file_on_tap_shows_non_blocking_banner_and_library_stays_usable() {
     assert!(has_text_containing(&elements, "京都四日.md"));
     assert!(rt.find_by_role("button", strings::DISMISS).is_ok());
     assert_eq!(rt.state.screen, amarkdown::app::Screen::Library);
-    assert!(rt.state.doc.is_none());
+    assert!(rt.state.session.doc().is_none());
 
     // Other cards still work while the banner is up; opening one clears the banner.
     rt.click_by_role("button", "周末露营清单.md");
@@ -559,7 +559,10 @@ fn large_folder_is_virtualized_with_bounded_element_tree_and_scrolling() {
     rt.click(deep_card.key.as_deref().expect("card key"));
     pump(&mut rt);
     let preview = rt.elements();
-    assert_eq!(rt.state.doc_name(), Some(name.as_str()));
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some(name.as_str())
+    );
     let heading = format!("笔记 {index}");
     assert!(
         has_text(&preview, &heading),
@@ -598,7 +601,10 @@ fn returning_from_preview_restores_library_scroll_and_marks_current_card() {
     let preview = rt.elements();
     let heading = format!("笔记 {index}");
     assert!(has_text(&preview, &heading), "preview shows {heading:?}");
-    assert_eq!(rt.state.doc_name(), Some(name.as_str()));
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some(name.as_str())
+    );
 
     rt.click("nav-back");
     pump(&mut rt);

@@ -62,8 +62,11 @@ fn empty_document_previews_safely_and_edits_autosave_in_both_themes() {
 
         open_card(&mut rt, "空白.md");
         assert_eq!(rt.state.screen, Screen::Preview);
-        assert_eq!(rt.state.doc_name(), Some("空白.md"));
-        assert_eq!(rt.state.source(), "");
+        assert_eq!(
+            rt.state.session.doc().map(|doc| doc.name.as_str()),
+            Some("空白.md")
+        );
+        assert_eq!(rt.state.session.source(), "");
         assert!(rt.find("preview-card").is_some(), "preview surface renders");
         let edit_fab = rt
             .find_by_role("button", strings::EDIT)
@@ -92,7 +95,7 @@ fn empty_document_previews_safely_and_edits_autosave_in_both_themes() {
         press_key(&mut rt, Key::Enter);
         type_text(&mut rt, "第一行。");
         let expected = "# 空文档\n\n第一行。";
-        assert_eq!(rt.state.source(), expected);
+        assert_eq!(rt.state.session.source(), expected);
         assert!(has_role_named(&rt.elements(), "status", strings::SAVING));
 
         // Debounced autosave writes the real bytes to the temp file on disk.
@@ -110,7 +113,7 @@ fn empty_document_previews_safely_and_edits_autosave_in_both_themes() {
         let heading = text_exact(&elements, "空文档");
         assert_eq!(heading.role, "heading");
         assert!(has_text(&elements, "第一行。"));
-        assert_eq!(rt.state.source(), expected);
+        assert_eq!(rt.state.session.source(), expected);
     }
 }
 
@@ -147,7 +150,10 @@ fn long_document_renders_within_budget_with_bounded_tree_and_scrolls() {
     let render_elapsed = start.elapsed();
 
     assert_eq!(rt.state.screen, Screen::Preview);
-    assert_eq!(rt.state.doc_name(), Some("long.md"));
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("long.md")
+    );
     let elements = rt.elements();
     let first = elements
         .iter()
@@ -243,7 +249,11 @@ fn multiple_custom_blocks_render_in_source_order_without_missing_or_duplicates()
     root.file("order.md", source);
     let mut rt = launch_local(root.path(), false);
     open_card(&mut rt, "order.md");
-    assert_eq!(rt.state.source(), source, "rendering never rewrites source");
+    assert_eq!(
+        rt.state.session.source(),
+        source,
+        "rendering never rewrites source"
+    );
     let elements = rt.elements();
 
     // Exactly two of each custom block kind, with ids assigned in document order (0..6).
@@ -379,7 +389,10 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
     ] {
         open_card(&mut rt, fixture);
         assert_eq!(rt.state.screen, Screen::Preview, "{fixture}: preview opens");
-        assert_eq!(rt.state.doc_name(), Some(fixture));
+        assert_eq!(
+            rt.state.session.doc().map(|doc| doc.name.as_str()),
+            Some(fixture)
+        );
         let elements = rt.elements();
         assert!(rt.find("preview-card").is_some(), "{fixture}: preview card");
         let code_cards = elements
@@ -396,7 +409,7 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
             a11y_has(&rt, fallback_text),
             "{fixture}: fallback announced in a11y tree"
         );
-        assert!(!rt.state.source().is_empty());
+        assert!(!rt.state.session.source().is_empty());
         tap_key(&mut rt, "nav-back");
     }
 
@@ -410,7 +423,10 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
     let mut rt = launch_local(images.path(), false);
     open_card(&mut rt, "坏图.md");
     let elements = rt.elements();
-    assert_eq!(rt.state.doc_name(), Some("坏图.md"));
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("坏图.md")
+    );
     for alt in ["外链图片", "损坏数据", "非图片"] {
         assert!(
             elements.iter().any(|element| {
@@ -440,7 +456,10 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
     // Still usable: opening a healthy note works.
     open_card(&mut rt, "正常.md");
     assert_eq!(rt.state.screen, Screen::Preview);
-    assert_eq!(rt.state.doc_name(), Some("正常.md"));
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("正常.md")
+    );
     let elements = rt.elements();
     assert_eq!(text_exact(&elements, "正常").role, "heading");
 }
@@ -495,7 +514,7 @@ fn full_fixture_regression_passes_in_light_and_dark() {
             let scene = format!("{theme}/{name}");
             assert_eq!(rt.state.screen, Screen::Preview, "{scene}: preview screen");
             assert_eq!(
-                rt.state.doc_name(),
+                rt.state.session.doc().map(|doc| doc.name.as_str()),
                 Some(name.as_str()),
                 "{scene}: doc name"
             );

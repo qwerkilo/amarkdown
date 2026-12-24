@@ -202,7 +202,7 @@ fn palette_lists_fourth_embed_image_command_with_icon_name_and_syntax_hint() {
         );
     }
     assert_eq!(rt.state.screen, Screen::Edit);
-    assert_eq!(rt.state.source(), "# 标题\n\n正文。");
+    assert_eq!(rt.state.session.source(), "# 标题\n\n正文。");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -225,13 +225,13 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
     // Caret between 开头 and 结尾.
     press_key(&mut rt, rune::Key::Left);
     press_key(&mut rt, rune::Key::Left);
-    assert_eq!(rt.state.source(), "开头结尾");
+    assert_eq!(rt.state.session.source(), "开头结尾");
 
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
     pump_until(&mut rt, "inserted image", |s| {
-        s.source().contains("开头![holiday photo.png](")
+        s.session.source().contains("开头![holiday photo.png](")
     });
 
     assert!(
@@ -246,7 +246,7 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
         "focus returns to the editor"
     );
 
-    let source = rt.state.source().to_owned();
+    let source = rt.state.session.source().to_owned();
     let open = "开头![holiday photo.png](";
     let close = ")结尾";
     assert!(
@@ -277,7 +277,7 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
     // Caret sits at the end of the inserted image markdown, before 结尾.
     type_text(&mut rt, "续");
     let final_source = source.replacen(")结尾", ")续结尾", 1);
-    assert_eq!(rt.state.source(), final_source);
+    assert_eq!(rt.state.session.source(), final_source);
 
     advance(&mut rt, 0.7);
     assert_eq!(
@@ -316,11 +316,11 @@ fn large_image_is_reencoded_under_the_size_cap() {
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
     pump_until(&mut rt, "large image encoding", |s| {
-        s.source().starts_with("前![big.bmp](")
+        s.session.source().starts_with("前![big.bmp](")
     });
     assert!(rt.find_by_role("dialog", "插入块").is_err());
 
-    let source = rt.state.source().to_owned();
+    let source = rt.state.session.source().to_owned();
     let open = "前![big.bmp](";
     assert!(source.starts_with(open), "starts with image markdown");
     assert!(source.ends_with(')'));
@@ -375,14 +375,14 @@ fn cancelled_picker_leaves_document_and_autosave_untouched() {
         "palette closes after the picker is cancelled"
     );
     assert_eq!(rt.state.screen, Screen::Edit);
-    assert_eq!(rt.state.source(), "原文");
+    assert_eq!(rt.state.session.source(), "原文");
     assert_eq!(textbox_text(&rt), "原文");
     assert!(
         rt.find_by_role("textbox", "Markdown 源码")
             .expect("editor still present")
             .focused
     );
-    assert!(!rt.state.is_dirty(), "cancel schedules no autosave");
+    assert!(!rt.state.session.is_dirty(), "cancel schedules no autosave");
     let elements = rt.elements();
     assert!(has_text(&elements, "已自动保存"));
     assert!(!has_text(&elements, "保存中…"));
@@ -397,7 +397,7 @@ fn cancelled_picker_leaves_document_and_autosave_untouched() {
     assert!(has_text(&rt.elements(), "已自动保存"));
 
     type_text(&mut rt, "续");
-    assert_eq!(rt.state.source(), "原文续");
+    assert_eq!(rt.state.session.source(), "原文续");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -426,9 +426,12 @@ fn corrupt_image_shows_nonblocking_error_and_keeps_document_untouched() {
         "a failed embed still closes the palette"
     );
     assert_eq!(rt.state.screen, Screen::Edit);
-    assert_eq!(rt.state.source(), "原文");
+    assert_eq!(rt.state.session.source(), "原文");
     assert_eq!(textbox_text(&rt), "原文");
-    assert!(!rt.state.is_dirty(), "failure schedules no autosave");
+    assert!(
+        !rt.state.session.is_dirty(),
+        "failure schedules no autosave"
+    );
 
     let elements = rt.elements();
     let banner = elements
@@ -460,7 +463,7 @@ fn corrupt_image_shows_nonblocking_error_and_keeps_document_untouched() {
     advance(&mut rt, 1.0);
     assert_eq!(root.bytes("note.md"), "原文".as_bytes());
     type_text(&mut rt, "续");
-    assert_eq!(rt.state.source(), "原文续");
+    assert_eq!(rt.state.session.source(), "原文续");
     advance(&mut rt, 0.7);
     assert_eq!(root.bytes("note.md"), "原文续".as_bytes());
     assert!(has_text(&rt.elements(), "已自动保存"));
@@ -482,17 +485,17 @@ fn pasting_clipboard_image_uses_image_pipeline_and_text_paste_still_works() {
     tap(&mut rt, "edit-fab");
     ensure_editor_focused(&mut rt);
     press_key(&mut rt, rune::Key::Left);
-    assert_eq!(rt.state.source(), "甲乙");
+    assert_eq!(rt.state.session.source(), "甲乙");
 
     let clip = rune::ClipboardImage::from_png(small_png()).expect("valid PNG clipboard image");
     board.set_content(rune::ClipboardContent::new("").with_image(clip));
     rt.update(|_, tx| tx.request_paste());
     rt.frame(0.0);
     pump_until(&mut rt, "pasted image", |s| {
-        s.source().contains("甲![图片](")
+        s.session.source().contains("甲![图片](")
     });
 
-    let source = rt.state.source().to_owned();
+    let source = rt.state.session.source().to_owned();
     let open = "甲![图片](";
     let close = ")乙";
     assert!(
@@ -530,7 +533,7 @@ fn pasting_clipboard_image_uses_image_pipeline_and_text_paste_still_works() {
     advance(&mut rt, 0.1);
     let with_text = format!("{}文字乙", &source[..source.len() - "乙".len()]);
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         with_text,
         "plain clipboard text is inserted unchanged at the caret"
     );
@@ -556,9 +559,9 @@ fn inserted_image_renders_in_preview_as_decoded_data_url_image() {
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
     pump_until(&mut rt, "inserted image", |s| {
-        s.source().contains("开头![camp.png](")
+        s.session.source().contains("开头![camp.png](")
     });
-    let source = rt.state.source().to_owned();
+    let source = rt.state.session.source().to_owned();
     assert!(source.starts_with("开头![camp.png](data:image/jpeg;base64,"));
     assert!(source.ends_with(')'));
     assert_eq!(source.matches("![").count(), 1, "one embedded image");
@@ -592,7 +595,7 @@ fn inserted_image_renders_in_preview_as_decoded_data_url_image() {
         "decoded image must not show the missing-image alt placeholder"
     );
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         source,
         "rendering the preview never rewrites the source"
     );
@@ -613,9 +616,9 @@ fn webp_input_reencodes_to_jpeg_data_url_and_renders_in_preview() {
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
     pump_until(&mut rt, "webp image", |s| {
-        s.source().contains("图![shot.webp](")
+        s.session.source().contains("图![shot.webp](")
     });
-    let source = rt.state.source().to_owned();
+    let source = rt.state.session.source().to_owned();
     assert!(
         source.starts_with("图![shot.webp](data:image/jpeg;base64,"),
         "WebP input is decoded and re-encoded as JPEG"
@@ -673,7 +676,7 @@ fn picker_read_and_input_cap_failures_use_distinct_error_copy() {
         .expect("read-failure banner");
     assert_eq!(banner.label.as_deref(), Some(strings::IMAGE_ERROR_READ));
     assert_ne!(banner.label.as_deref(), Some(strings::IMAGE_ERROR_PICKER));
-    assert_eq!(rt.state.source(), "原文");
+    assert_eq!(rt.state.session.source(), "原文");
 
     // Launch failure vs 32 MiB source-cap failure carry their own distinct copy.
     for (outcome, expected) in [
@@ -704,8 +707,8 @@ fn picker_read_and_input_cap_failures_use_distinct_error_copy() {
             .find(|element| element.key.as_deref() == Some("image-error"))
             .expect("picker failure banner");
         assert_eq!(banner.label.as_deref(), Some(expected));
-        assert_eq!(rt.state.source(), "原文");
-        assert!(!rt.state.is_dirty());
+        assert_eq!(rt.state.session.source(), "原文");
+        assert!(!rt.state.session.is_dirty());
     }
 }
 
@@ -753,15 +756,19 @@ fn pending_platform_picker_result_is_embedded_when_polled() {
     advance(&mut rt, 0.05);
     assert!(rt.find_by_role("dialog", "插入块").is_err());
     assert_eq!(rt.state.screen, Screen::Edit);
-    assert_eq!(rt.state.source(), "原文", "still waiting for the picker");
+    assert_eq!(
+        rt.state.session.source(),
+        "原文",
+        "still waiting for the picker"
+    );
     assert!(rt.state.image_pick_pending);
-    assert!(!rt.state.is_dirty());
+    assert!(!rt.state.session.is_dirty());
 
     advance(&mut rt, 0.6);
     pump_until(&mut rt, "pending picker result", |s| {
-        !s.image_pick_pending && s.source().starts_with("原文![async.png](")
+        !s.image_pick_pending && s.session.source().starts_with("原文![async.png](")
     });
-    let source = rt.state.source().to_owned();
+    let source = rt.state.session.source().to_owned();
     assert!(
         source.starts_with("原文![async.png](data:image/jpeg;base64,"),
         "pending result embedded through the shared pipeline: {:?}",

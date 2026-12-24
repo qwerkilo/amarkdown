@@ -42,7 +42,8 @@ Tickets 01–11 are merged on the integration branch:
 | --- | --- |
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
-| `src/app.rs` | `State`, launchers, navigation, autosave, image picker/job flow, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/app.rs` | `State` (screen routing, library/folder authorization, image picker/job flow, slash palette/block UI state), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only. |
 | `src/library.rs` | Grouped library model, shared header/state panels, virtualized card list, folder gate. |
 | `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size + autosave status), paper card, tabs/fold/code blocks, image frame hook. |
 | `src/editor.rs` | Edit screen: top bar, source card/`TextArea`, slash popover, image error banner. |

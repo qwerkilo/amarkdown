@@ -11,10 +11,11 @@ use rune::{
 use rune_kit::syntax::Highlighter;
 use rune_kit::{Kit, Markdown, MarkdownStyle, MissingImage, root};
 
-use crate::app::{SaveStatus, Screen, State};
+use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
 use crate::library;
 use crate::root::FolderState;
+use crate::session::SaveStatus;
 use crate::strings;
 use crate::theme::{self, StudyPalette};
 
@@ -64,7 +65,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.folder_state() != FolderState::Ready {
         return library::folder_gate(s, cx);
     }
-    match (s.screen, s.doc.as_ref()) {
+    match (s.screen, s.session.doc()) {
         (Screen::Preview, Some(_)) => preview(s, cx),
         (Screen::Edit, Some(_)) => crate::editor::edit(s, cx),
         _ => library::view(s, cx),
@@ -110,7 +111,7 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
         .padding(18.0)
         .child(doc);
 
-    let (category, sub_info) = match s.doc.as_ref() {
+    let (category, sub_info) = match s.session.doc() {
         Some(doc) => (
             library::folder_group(&doc.rel_path),
             strings::preview_meta(&doc.rel_path, doc.source.len()),
@@ -230,7 +231,7 @@ pub(crate) fn fab_button(
 
 /// Autosave status line (dot + status copy, plus a 「重试」 action after a failed write).
 pub(crate) fn save_status(s: &State, p: StudyPalette) -> El {
-    let status = s.autosave.status;
+    let status = s.session.status();
     let label = status.label();
     let dot_color = match status {
         SaveStatus::Saved => p.accent,
@@ -256,7 +257,7 @@ pub(crate) fn save_status(s: &State, p: StudyPalette) -> El {
                 .font(TextStyle::new(11.0, 500.0).lh(15.0))
                 .color(p.muted),
         );
-    if status == SaveStatus::Failed && s.is_dirty() {
+    if status == SaveStatus::Failed && s.session.is_dirty() {
         widget = widget.child(
             row()
                 .key("save-retry")
@@ -269,7 +270,9 @@ pub(crate) fn save_status(s: &State, p: StudyPalette) -> El {
                 .radius(999.0)
                 .fill(p.accent_surface)
                 .on_press(|s: &mut State, tx: &mut Tx| {
-                    s.retry_save(tx);
+                    if let Some(due) = s.session.retry(tx.clock()) {
+                        tx.wake_at(due);
+                    }
                 })
                 .child(
                     text(strings::RETRY)
@@ -284,7 +287,7 @@ pub(crate) fn save_status(s: &State, p: StudyPalette) -> El {
 /// Renders the document through the block pipeline. Standard Markdown chunks keep using Rune
 /// kit's built-in `Markdown` component; recognised custom fences become isolated Rune elements.
 fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) -> El {
-    let blocks = crate::blocks::parse(s.source());
+    let blocks = crate::blocks::parse(s.session.source());
     if let [
         Block {
             kind: BlockKind::Markdown(text),

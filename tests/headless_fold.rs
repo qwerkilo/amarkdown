@@ -105,7 +105,7 @@ fn fold_collapsed_by_default_shows_single_line_summary() {
     }
 
     // Pure UI state: source is read verbatim and never rewritten.
-    assert_eq!(rt.state.source(), fixture_text("fold.md"));
+    assert_eq!(rt.state.session.source(), fixture_text("fold.md"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -118,7 +118,7 @@ const FIRST_FOLD_SUMMARY: &str =
 #[test]
 fn tapping_fold_expands_full_markdown_body_and_chevron() {
     let mut rt = open_fixture("fold.md");
-    let before = rt.state.source().to_owned();
+    let before = rt.state.session.source().to_owned();
     assert!(!rt.state.fold_expanded(0));
     assert!(!rt.state.fold_expanded(1));
     assert!(rt.find("fold-chevron-right-0").is_some());
@@ -195,7 +195,7 @@ fn tapping_fold_expands_full_markdown_body_and_chevron() {
     assert!(!has_text(&elements, "丢失的折叠图片"));
 
     // Pure UI state again: source unchanged in memory.
-    assert_eq!(rt.state.source(), before);
+    assert_eq!(rt.state.session.source(), before);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -205,7 +205,7 @@ fn tapping_fold_expands_full_markdown_body_and_chevron() {
 #[test]
 fn tapping_fold_again_collapses_and_folds_toggle_independently() {
     let mut rt = open_fixture("fold.md");
-    let before = rt.state.source().to_owned();
+    let before = rt.state.session.source().to_owned();
     let on_disk = fixture_text("fold.md");
 
     // Expand both folds, one tap each.
@@ -267,7 +267,7 @@ fn tapping_fold_again_collapses_and_folds_toggle_independently() {
     assert!(!has_text(&elements, "丢失的折叠图片"));
 
     // Pure UI state: in-memory source and the file on disk are byte-identical.
-    assert_eq!(rt.state.source(), before);
+    assert_eq!(rt.state.session.source(), before);
     assert_eq!(fixture_text("fold.md"), on_disk);
 }
 
@@ -280,7 +280,11 @@ fn tapping_fold_again_collapses_and_folds_toggle_independently() {
 fn malformed_empty_and_unclosed_fold_fences_fall_back_to_code_blocks() {
     let mut rt = open_fixture("fold-malformed.md");
     let on_disk = fixture_text("fold-malformed.md");
-    assert_eq!(rt.state.source(), on_disk, "source is never rewritten");
+    assert_eq!(
+        rt.state.session.source(),
+        on_disk,
+        "source is never rewritten"
+    );
 
     let elements = rt.elements();
     assert_eq!(text_exact(&elements, "折叠回退").role, "heading");
@@ -334,7 +338,7 @@ fn malformed_empty_and_unclosed_fold_fences_fall_back_to_code_blocks() {
     let elements = rt.elements();
     assert!(rt.state.fold_expanded(0));
     assert!(text_containing_any(&elements, "展开后可见正文。"));
-    assert_eq!(rt.state.source(), on_disk);
+    assert_eq!(rt.state.session.source(), on_disk);
 }
 
 #[test]
@@ -343,7 +347,7 @@ fn fold_info_string_is_strict_case_insensitive_and_rejects_trailing_tokens() {
     let source = "# 大小写\n\n```FOLD   \n  首行摘要  \n第二行正文。\n```\n\n~~~Fold\n波浪围栏摘要。\n波浪围栏正文。\n~~~\n\n```FOLD 备注=甲\n伪折叠\n```\n\n```fold extra\n伪折叠二\n```\n";
     root.file("fold-info.md", source);
     let mut rt = open_in(root.path(), "fold-info.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 
     let elements = rt.elements();
     let toggles: Vec<&ElementInfo> = elements
@@ -387,7 +391,7 @@ fn fold_info_string_is_strict_case_insensitive_and_rejects_trailing_tokens() {
     pump(&mut rt);
     let elements = rt.elements();
     assert!(text_containing_any(&elements, "第二行正文。"));
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 }
 
 #[test]
@@ -396,7 +400,7 @@ fn nested_equal_length_code_fence_inside_fold_keeps_fold_and_later_blocks() {
     let source = "# 折叠嵌套\n\n```fold\n折叠摘要\n```rust\nfn inside() {}\n```\n```\n\n```tabs\n## 后标签\n- 后内容\n```\n\n结尾段落。\n";
     root.file("fold-nested.md", source);
     let mut rt = open_in(root.path(), "fold-nested.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 
     let elements = rt.elements();
     assert_eq!(
@@ -424,7 +428,7 @@ fn nested_equal_length_code_fence_inside_fold_keeps_fold_and_later_blocks() {
         Some(color("#e6f1ea")),
         "nested equal-length code fence inside fold renders as code when expanded"
     );
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -540,7 +544,7 @@ fn expanded_fold_body_uses_embedded_image_hook() {
         !has_text(&elements, "营地示意"),
         "decoded picture shows no alt-text placeholder"
     );
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1055,7 +1059,10 @@ fn fold_state_resets_when_opening_another_note() {
     pump(&mut rt);
     rt.click_by_role("button", "second.md");
     pump(&mut rt);
-    assert_eq!(rt.state.doc_name(), Some("second.md"));
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("second.md")
+    );
     assert!(!rt.state.fold_expanded(0));
 
     rt.click_by_role("button", strings::BACK);

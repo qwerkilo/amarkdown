@@ -57,7 +57,11 @@ fn code_card<'a>(elements: &'a [ElementInfo], contains_text: &str) -> &'a Elemen
 fn titled_code_block_renders_filename_language_tag_and_highlighted_line() {
     let rt = open_fixture("code-block-titled.md");
     let on_disk = fixture_text("code-block-titled.md");
-    assert_eq!(rt.state.source(), on_disk, "source is never rewritten");
+    assert_eq!(
+        rt.state.session.source(),
+        on_disk,
+        "source is never rewritten"
+    );
 
     let elements = rt.elements();
     let card = code_card(&elements, "safety.rs");
@@ -169,7 +173,7 @@ fn titled_code_block_renders_filename_language_tag_and_highlighted_line() {
     }
 
     assert_eq!(
-        rt.state.source(),
+        rt.state.session.source(),
         on_disk,
         "rendering enhanced code never mutates source"
     );
@@ -245,7 +249,7 @@ fn multiple_highlighted_lines_and_both_metadata_orders() {
     assert!(rect_contains(notes_card.rect, notes_code.rect));
     assert_eq!(notes_code.text_color, Some(color("#e6f1ea")));
 
-    assert_eq!(rt.state.source(), on_disk);
+    assert_eq!(rt.state.session.source(), on_disk);
 }
 
 #[test]
@@ -327,14 +331,14 @@ fn language_only_block_shows_tag_without_filename_and_plain_fence_stays_builtin(
         "only the enhanced block renders a visible language tag text"
     );
 
-    assert_eq!(rt.state.source(), on_disk);
+    assert_eq!(rt.state.session.source(), on_disk);
 }
 
 #[test]
 fn malformed_code_fences_fall_back_to_ordinary_fenced_code_blocks() {
     let rt = open_fixture("code-block-malformed.md");
     let on_disk = fixture_text("code-block-malformed.md");
-    assert_eq!(rt.state.source(), on_disk);
+    assert_eq!(rt.state.session.source(), on_disk);
     let elements = rt.elements();
 
     assert_eq!(text_exact(&elements, "畸形围栏").role, "heading");
@@ -389,7 +393,7 @@ fn malformed_code_fences_fall_back_to_ordinary_fenced_code_blocks() {
             .all(|element| element.fill != color("#1c3d30")),
         "no enhanced highlight rows appear on the fallback path"
     );
-    assert_eq!(rt.state.source(), on_disk);
+    assert_eq!(rt.state.session.source(), on_disk);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -402,7 +406,7 @@ fn out_of_range_highlight_lines_are_ignored() {
     let source = "# 越界行号\n\n```rust title=\"short.rs\" {2,99,999999999999999999999999999999999999}\nfn a() {\n    let b = 2;\n}\n```\n";
     root.file("short.md", source);
     let rt = open_in(root.path(), "short.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
     let elements = rt.elements();
 
     let card = code_card(&elements, "short.rs");
@@ -428,7 +432,7 @@ fn out_of_range_highlight_lines_are_ignored() {
             text_exact(&elements, other).rect
         ));
     }
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 }
 
 #[test]
@@ -437,7 +441,7 @@ fn unknown_language_with_valid_metadata_renders_enhanced_without_syntax_colors()
     let source = "# 未知语言\n\n```mysterylang title=\"mystery.xyz\" {2}\nfn mystery() {\n    let secret = 42;\n}\n```\n";
     root.file("mystery.md", source);
     let rt = open_in(root.path(), "mystery.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
     let elements = rt.elements();
 
     let card = code_card(&elements, "mystery.xyz");
@@ -461,7 +465,7 @@ fn unknown_language_with_valid_metadata_renders_enhanced_without_syntax_colors()
             "unknown language keeps plain code ink"
         );
     }
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
 }
 
 #[test]
@@ -529,7 +533,7 @@ fn duplicate_and_extra_malformed_metadata_falls_back_but_spaced_lists_work() {
 ```rust { 1 , 3 }\nlet one = 1;\nlet two = 2;\nlet three = 3;\n```\n";
     root.file("more.md", source);
     let rt = open_in(root.path(), "more.md");
-    assert_eq!(rt.state.source(), source);
+    assert_eq!(rt.state.session.source(), source);
     let elements = rt.elements();
 
     for body in [

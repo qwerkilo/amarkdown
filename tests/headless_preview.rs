@@ -42,8 +42,11 @@ fn app_opens_fixture_from_local_directory_and_renders_heading_and_topbar() {
     let on_disk =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/preview.md"))
             .unwrap();
-    assert_eq!(rt.state.doc_name(), Some("preview.md"));
-    assert_eq!(rt.state.source(), on_disk);
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("preview.md")
+    );
+    assert_eq!(rt.state.session.source(), on_disk);
     assert!(rt.state.root.root().ends_with("fixtures"));
 
     // Top bar: back and more buttons with zh-CN accessible names.
@@ -397,7 +400,7 @@ fn preview_renders_embedded_image_and_placeholders_for_missing_or_corrupt_images
 fn preview_meta_row_shows_category_subinfo_and_autosave_status() {
     let rt = launch();
     let elements = rt.elements();
-    let source_len = rt.state.source().len();
+    let source_len = rt.state.session.source().len();
     let meta = by_key(&elements, "preview-meta");
     let pill = by_key(&elements, "preview-category-pill");
     assert_eq!(
