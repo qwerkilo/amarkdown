@@ -13,6 +13,10 @@ pub const BACK: &str = "返回";
 pub const MORE: &str = "更多";
 /// Accessible name of the document top bar landmark.
 pub const DOC_NAV: &str = "文档工具栏";
+/// Accessible name of a content-tabs pill strip.
+pub const TABLIST: &str = "内容标签";
+/// Accessible name of the panel holding the selected tab's content.
+pub const TAB_PANEL: &str = "标签内容";
 
 /// Library page title and its accessibility heading name.
 pub const LIB_TITLE: &str = "我的笔记";
