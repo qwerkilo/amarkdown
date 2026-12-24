@@ -131,7 +131,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>) -> El {
         .child(row().key("editor-hint-rule").w_full().h(1.0).fill(p.border))
         .child(source);
 
-    let error_banner = s.image_error.map(|message| {
+    let error_banner = s.image_session.error().map(|message| {
         row()
             .key("image-error")
             .role("alert")

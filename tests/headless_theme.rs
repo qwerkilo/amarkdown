@@ -488,13 +488,21 @@ fn image_error_banner_uses_alert_accent_border_and_theme_surfaces() {
             "img-error-light"
         });
         root.copy_fixture("preview.md");
-        let mut rt = launch_theme(root.path(), dark);
+        root.write_bytes("broken.png", b"definitely not an image");
+        let state = State::new(root.path()).with_image_picker(Box::new(
+            amarkdown::image_picker::FileImagePicker::new(root.path().join("broken.png")),
+        ));
+        let mut rt = launch_state(state, dark);
         rt.click_by_role("button", "preview.md");
         pump(&mut rt);
         rt.click("edit-fab");
         pump(&mut rt);
-        rt.update(|s, _| s.image_error = Some(amarkdown::strings::IMAGE_ERROR_INVALID));
-        pump(&mut rt);
+        tap(&mut rt, "slash-button");
+        advance(&mut rt, 0.4);
+        rt.click_by_role("button", "嵌入图片");
+        pump_until(&mut rt, "image error banner", |s| {
+            s.image_session.error().is_some()
+        });
         let elements = rt.elements();
         let p = theme::StudyPalette::for_theme(dark);
         let banner = by_key(&elements, "image-error");

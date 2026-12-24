@@ -1,13 +1,13 @@
 //! Application state and `AppSpec` wiring for the real Rune app.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rune::{AppSpec, Key, KeyEvent, Tx};
 
 use crate::blocks::BlockView;
 use crate::files::{FileError, LocalDir};
-use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome};
+use crate::image_picker::ImagePicker;
+use crate::image_session::{ImageEffect, ImageSession};
 use crate::images::ImageStore;
 use crate::library::{self, Library, LibraryRow};
 use crate::palette::SlashCommand;
@@ -44,12 +44,6 @@ pub struct OpenError {
     pub error: FileError,
 }
 
-/// A background image decode/re-encode job whose result is collected by the app poll.
-struct ImageJob {
-    result: std::sync::mpsc::Receiver<Result<Vec<u8>, crate::images::EmbedError>>,
-    name: Option<String>,
-}
-
 /// Everything the current screen derives from: the notes root, the loaded library listing, the
 /// open document and the app's UI-local caches.
 pub struct State {
@@ -74,14 +68,8 @@ pub struct State {
     pub open_error: Option<OpenError>,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
-    /// Platform image picker seam (fixed local file on host/headless; system picker on Android).
-    pub image_picker: Box<dyn ImagePicker>,
-    /// True while an asynchronous platform picker is open and its result is polled.
-    pub image_pick_pending: bool,
-    /// Background decode/re-encode job for a picked or pasted image.
-    image_job: Option<ImageJob>,
-    /// Non-blocking image warning shown on the edit screen until the next successful embed.
-    pub image_error: Option<&'static str>,
+    /// In-progress image choice/preparation/embedding operation and its pending state/error.
+    pub image_session: ImageSession,
     /// Non-blocking error shown on the folder gate when picking/persisting the folder failed.
     pub folder_error: Option<FolderError>,
     /// Whether the slash command palette is showing over the edit screen.
@@ -108,10 +96,7 @@ impl State {
             library_scroll: 0.0,
             open_error: None,
             images: ImageStore::default(),
-            image_picker: default_image_picker(),
-            image_pick_pending: false,
-            image_job: None,
-            image_error: None,
+            image_session: ImageSession::new(default_image_picker()),
             folder_error: None,
             palette_open: false,
         };
@@ -119,6 +104,12 @@ impl State {
             state.reload_library();
         }
         state
+    }
+
+    /// Replaces the default platform image picker seam (constructor injection for tests).
+    pub fn with_image_picker(mut self, picker: Box<dyn ImagePicker>) -> Self {
+        self.image_session = ImageSession::new(picker);
+        self
     }
 
     /// Authorization state of the 「我的笔记」 folder.
@@ -204,9 +195,7 @@ impl State {
         match self.session.open(&self.root, rel_path) {
             Ok(()) => {
                 self.blocks.sync(self.session.source());
-                self.image_error = None;
-                self.image_pick_pending = false;
-                self.image_job = None;
+                self.image_session.reset();
                 self.screen = Screen::Preview;
                 self.open_error = None;
                 true
@@ -236,10 +225,9 @@ impl State {
             self.sync_folder_after_error();
             return;
         }
+        self.image_session.reset();
         self.screen = Screen::Library;
         self.open_error = None;
-        self.image_error = None;
-        self.image_pick_pending = false;
     }
 
     /// Switches the open document from preview to the source editor.
@@ -256,9 +244,14 @@ impl State {
         }
     }
 
+    /// True when the edit screen has an open document that image insertion can target.
+    fn can_embed(&self) -> bool {
+        self.screen == Screen::Edit && self.session.doc().is_some()
+    }
+
     /// Opens the slash command palette over the editor without touching `source`.
     pub fn open_palette(&mut self) {
-        if self.screen == Screen::Edit && self.session.doc().is_some() {
+        if self.can_embed() {
             self.palette_open = true;
         }
     }
@@ -272,151 +265,51 @@ impl State {
     /// the end of `source` when the editor has no usable caret/edit state), mirrors the result
     /// into the open document so the existing autosave path runs, closes the palette and returns
     /// focus to the editor with the caret at the end of the inserted snippet. The image command
-    /// instead starts the platform picker flow (`request_image_embed`).
+    /// instead starts the image session's platform picker flow.
     pub fn insert_command(&mut self, command: SlashCommand, tx: &mut Tx) {
         if let Some(snippet) = command.snippet() {
             let outcome = self.session.insert_snippet(snippet, tx.clock());
             self.apply_edit_outcome(outcome, tx);
             self.palette_open = false;
             tx.focus("source-editor", false);
-        } else {
-            self.request_image_embed(tx);
+        } else if self.can_embed() {
+            let effect = self.image_session.request_pick();
+            self.apply_image_effect(effect, tx);
         }
     }
 
-    /// Starts the platform image picker flow for the palette's 「嵌入图片」 command, clearing any
-    /// previous image warning. Cancelling or failing never mutates `source` or autosave state.
-    pub fn request_image_embed(&mut self, tx: &mut Tx) {
-        self.image_error = None;
-        let outcome = self.image_picker.pick();
-        self.handle_pick_outcome(outcome, tx);
-    }
-
-    /// Applies one picker outcome: picked bytes go through the shared re-encode pipeline, while
-    /// cancel/pending/failure only close the palette and return focus to the editor.
-    pub fn handle_pick_outcome(&mut self, outcome: PickOutcome, tx: &mut Tx) {
-        match outcome {
-            PickOutcome::Picked(image) => {
-                if self.screen != Screen::Edit || self.session.doc().is_none() {
-                    self.image_pick_pending = false;
-                    return;
-                }
-                self.embed_image_bytes(&image.bytes, image.name.as_deref(), tx);
-            }
-            PickOutcome::Pending => {
-                self.image_pick_pending = true;
-                self.palette_open = false;
-                tx.focus("source-editor", false);
-            }
-            PickOutcome::Cancelled => {
-                self.palette_open = false;
-                tx.focus("source-editor", false);
-            }
-            PickOutcome::Failed(error) => {
-                self.image_error = Some(match error {
-                    ImagePickError::PickerUnavailable => strings::IMAGE_ERROR_PICKER,
-                    ImagePickError::ReadFailed => strings::IMAGE_ERROR_READ,
-                    ImagePickError::TooLarge => strings::IMAGE_ERROR_TOO_LARGE,
-                });
-                self.palette_open = false;
-                tx.focus("source-editor", false);
-            }
-        }
-    }
-
-    /// Starts the unified image re-encode-to-cap pipeline off the UI thread. The worker owns the
-    /// raw bytes and sends the JPEG/error result back; [`poll`] collects it and inserts
-    /// `![alt](data:image/jpeg;base64,...)` at the caret through [`EditingSession::insert_snippet`]
-    /// (or shows the non-blocking error banner). Failures leave the document untouched.
-    pub fn embed_image_bytes(&mut self, bytes: &[u8], name: Option<&str>, tx: &mut Tx) {
-        if self.screen != Screen::Edit || self.session.doc().is_none() {
-            return;
-        }
-        let owned = bytes.to_vec();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let spawned = std::thread::Builder::new()
-            .name("amarkdown-image-encode".to_owned())
-            .spawn(move || {
-                let result = crate::images::encode_image_for_embed(&owned);
-                let _ = sender.send(result);
-            });
-        if spawned.is_err() {
-            // Thread creation failure: fall back to the same pipeline synchronously rather than
-            // dropping the user's image.
-            let result = crate::images::encode_image_for_embed(bytes);
-            self.finish_image_job(result, name.map(str::to_owned), tx);
-            return;
-        }
-        self.image_job = Some(ImageJob {
-            result: receiver,
-            name: name.map(str::to_owned),
-        });
-    }
-
-    /// Applies a finished background image job: success inserts the markdown image at the caret,
-    /// failure shows the distinct non-blocking error banner and refocuses the editor.
-    fn finish_image_job(
-        &mut self,
-        result: Result<Vec<u8>, crate::images::EmbedError>,
-        name: Option<String>,
-        tx: &mut Tx,
-    ) {
-        if self.screen != Screen::Edit || self.session.doc().is_none() {
-            return;
-        }
-        match result {
-            Ok(jpeg) => {
-                let alt = crate::images::sanitize_alt(name.as_deref());
-                let data_url = crate::images::jpeg_data_url(&jpeg);
-                let markdown = crate::images::markdown_image(&alt, &data_url);
-                self.image_error = None;
+    /// Applies an image-session effect to app UI state. Insertion and palette/focus changes only
+    /// happen while the edit screen can embed into the open document; returns the redraw flag.
+    fn apply_image_effect(&mut self, effect: ImageEffect, tx: &mut Tx) -> bool {
+        let ImageEffect {
+            changed,
+            close_palette_focus,
+            insert_markdown,
+        } = effect;
+        if self.can_embed() {
+            if let Some(markdown) = insert_markdown {
                 let outcome = self.session.insert_snippet(&markdown, tx.clock());
                 self.apply_edit_outcome(outcome, tx);
-                self.palette_open = false;
-                tx.focus("source-editor", false);
             }
-            Err(error) => {
-                self.image_error = Some(error.message());
+            if close_palette_focus {
                 self.palette_open = false;
                 tx.focus("source-editor", false);
             }
         }
-    }
-
-    /// Polls the background image job for a one-shot result. Returns true when state changed.
-    fn poll_image_job(&mut self, tx: &mut Tx) -> bool {
-        let Some(job) = self.image_job.as_ref() else {
-            return false;
-        };
-        match job.result.try_recv() {
-            Ok(result) => {
-                let job = self.image_job.take().expect("checked above");
-                self.finish_image_job(result, job.name, tx);
-                true
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => false,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                let job = self.image_job.take().expect("checked above");
-                self.finish_image_job(Err(crate::images::EmbedError::InvalidImage), job.name, tx);
-                true
-            }
-        }
-    }
-
-    /// True while a picked/pasted image is still being decoded and re-encoded in the background.
-    pub fn image_job_pending(&self) -> bool {
-        self.image_job.is_some()
+        changed
     }
 
     /// Editor paste hook: clipboard images go through the same pipeline as picked images; any
     /// other clipboard content returns `false` so the editor's normal text paste still runs.
+    /// Image content returns `true` even if the current state cannot embed.
     pub fn on_editor_paste(&mut self, content: &rune::ClipboardContent, tx: &mut Tx) -> bool {
         let Some(image) = content.image() else {
             return false;
         };
-        let bytes = image.png().to_vec();
-        self.image_error = None;
-        self.embed_image_bytes(&bytes, None, tx);
+        if self.can_embed() {
+            let effect = self.image_session.embed_bytes(image.png(), None);
+            self.apply_image_effect(effect, tx);
+        }
         true
     }
 
@@ -426,11 +319,7 @@ impl State {
     pub fn on_editor_key_preview(&mut self, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         let plain_slash = matches!(&ev.key, Key::Text(text) if text == "/")
             && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo);
-        if plain_slash
-            && !self.session.editor().is_composing()
-            && self.screen == Screen::Edit
-            && self.session.doc().is_some()
-        {
+        if plain_slash && !self.session.editor().is_composing() && self.can_embed() {
             self.palette_open = true;
             return true;
         }
@@ -501,25 +390,19 @@ impl Default for State {
 }
 
 /// Per-frame poll: performs the debounced autosave write when due and collects one-shot results
-/// from asynchronous platform image pickers. Folder authorization is never timer-polled; it is
-/// synced on lifecycle transitions and after permission/list/read/write errors instead.
+/// from the image session (asynchronous platform pickers and encode jobs). Folder authorization
+/// is never timer-polled; it is synced on lifecycle transitions and after permission/list/read/
+/// write errors instead.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let outcome = s.session.poll(t, &s.root);
     if outcome.error.is_some() {
         s.sync_folder_after_error();
     }
     let mut changed = outcome.changed;
-    if s.image_pick_pending {
-        tx.wake_after(Duration::from_millis(250));
-        if let Some(outcome) = s.image_picker.take_result() {
-            s.image_pick_pending = false;
-            s.handle_pick_outcome(outcome, tx);
-            changed = true;
-        }
-    }
-    if s.image_job.is_some() {
-        tx.wake_after(Duration::from_millis(50));
-        changed |= s.poll_image_job(tx);
+    let effect = s.image_session.poll();
+    changed |= s.apply_image_effect(effect, tx);
+    if let Some(interval) = s.image_session.poll_interval() {
+        tx.wake_after(interval);
     }
     changed
 }
