@@ -287,12 +287,12 @@ pub(crate) fn save_status(s: &State, p: StudyPalette) -> El {
 /// Renders the document through the block pipeline. Standard Markdown chunks keep using Rune
 /// kit's built-in `Markdown` component; recognised custom fences become isolated Rune elements.
 fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) -> El {
-    let blocks = crate::blocks::parse(s.session.source());
+    let blocks = s.blocks.blocks();
     if let [
         Block {
             kind: BlockKind::Markdown(text),
         },
-    ] = blocks.as_slice()
+    ] = blocks
     {
         return markdown_chunk(text, s, k, p, md_style, "preview-markdown");
     }
@@ -477,8 +477,8 @@ fn code_block(p: StudyPalette, id: usize, code: &CodeBlock) -> El {
 }
 
 /// A `tabs` block in 书房 style: horizontal pill strip over a white bordered panel that holds
-/// the selected section rendered as standard Markdown. Selection is per-block UI state in
-/// `State`; tapping a pill never mutates the document source.
+/// the selected section rendered as standard Markdown. Selection is per-block UI state in the
+/// block view; tapping a pill never mutates the document source.
 fn tabs_block(
     s: &State,
     k: &Kit,
@@ -487,7 +487,10 @@ fn tabs_block(
     id: usize,
     tabs: &TabsBlock,
 ) -> El {
-    let selected = s.active_tab(id).min(tabs.sections.len().saturating_sub(1));
+    let selected = s
+        .blocks
+        .active_tab(id)
+        .min(tabs.sections.len().saturating_sub(1));
     let strip = row()
         .key(format!("tabs-tablist-{id}"))
         .role("tablist")
@@ -515,7 +518,7 @@ fn tabs_block(
                         .font(TextStyle::new(12.5, 700.0).lh(18.0))
                         .color(if active { p.on_accent } else { p.accent }),
                 )
-                .on_press(move |s: &mut State| s.select_tab(id, index))
+                .on_press(move |s: &mut State| s.blocks.select_tab(id, index))
         }));
     let body = tabs
         .sections
@@ -573,7 +576,7 @@ fn fold_block(
     id: usize,
     fold: &FoldBlock,
 ) -> El {
-    let open = s.fold_expanded(id);
+    let open = s.blocks.fold_expanded(id);
     let summary = fold_summary_text(&fold.summary);
     let toggle = row()
         .key(format!("fold-toggle-{id}"))
@@ -622,7 +625,7 @@ fn fold_block(
                 .nowrap()
                 .truncate(),
         )
-        .on_press(move |s: &mut State| s.toggle_fold(id));
+        .on_press(move |s: &mut State| s.blocks.toggle_fold(id));
     let mut card = col()
         .key(format!("fold-block-{id}"))
         .w_full()

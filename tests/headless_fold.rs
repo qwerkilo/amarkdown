@@ -119,16 +119,16 @@ const FIRST_FOLD_SUMMARY: &str =
 fn tapping_fold_expands_full_markdown_body_and_chevron() {
     let mut rt = open_fixture("fold.md");
     let before = rt.state.session.source().to_owned();
-    assert!(!rt.state.fold_expanded(0));
-    assert!(!rt.state.fold_expanded(1));
+    assert!(!rt.state.blocks.fold_expanded(0));
+    assert!(!rt.state.blocks.fold_expanded(1));
     assert!(rt.find("fold-chevron-right-0").is_some());
     assert!(rt.find("fold-chevron-down-0").is_none());
 
     rt.click_by_role("button", FIRST_FOLD_SUMMARY);
     pump(&mut rt);
 
-    assert!(rt.state.fold_expanded(0));
-    assert!(!rt.state.fold_expanded(1));
+    assert!(rt.state.blocks.fold_expanded(0));
+    assert!(!rt.state.blocks.fold_expanded(1));
     let elements = rt.elements();
     let toggle = by_key(&elements, "fold-toggle-0");
     assert_eq!(toggle.role, "button");
@@ -213,8 +213,8 @@ fn tapping_fold_again_collapses_and_folds_toggle_independently() {
     pump(&mut rt);
     rt.click_by_role("button", "第二段折叠内容的首行。");
     pump(&mut rt);
-    assert!(rt.state.fold_expanded(0));
-    assert!(rt.state.fold_expanded(1));
+    assert!(rt.state.blocks.fold_expanded(0));
+    assert!(rt.state.blocks.fold_expanded(1));
     let elements = rt.elements();
     assert!(rt.find("fold-body-0").is_some());
     assert!(rt.find("fold-body-1").is_some());
@@ -238,8 +238,8 @@ fn tapping_fold_again_collapses_and_folds_toggle_independently() {
     // Collapse the first fold only; the second stays expanded.
     rt.click_by_role("button", FIRST_FOLD_SUMMARY);
     pump(&mut rt);
-    assert!(!rt.state.fold_expanded(0));
-    assert!(rt.state.fold_expanded(1));
+    assert!(!rt.state.blocks.fold_expanded(0));
+    assert!(rt.state.blocks.fold_expanded(1));
     let elements = rt.elements();
     assert!(rt.find("fold-body-0").is_none());
     assert!(rt.find("fold-body-1").is_some());
@@ -256,8 +256,8 @@ fn tapping_fold_again_collapses_and_folds_toggle_independently() {
     // Collapse the second fold too: back to both collapsed.
     rt.click_by_role("button", "第二段折叠内容的首行。");
     pump(&mut rt);
-    assert!(!rt.state.fold_expanded(0));
-    assert!(!rt.state.fold_expanded(1));
+    assert!(!rt.state.blocks.fold_expanded(0));
+    assert!(!rt.state.blocks.fold_expanded(1));
     let elements = rt.elements();
     assert!(rt.find("fold-body-0").is_none());
     assert!(rt.find("fold-body-1").is_none());
@@ -336,7 +336,7 @@ fn malformed_empty_and_unclosed_fold_fences_fall_back_to_code_blocks() {
     rt.click_by_role("button", "唯一有效的折叠块。");
     pump(&mut rt);
     let elements = rt.elements();
-    assert!(rt.state.fold_expanded(0));
+    assert!(rt.state.blocks.fold_expanded(0));
     assert!(text_containing_any(&elements, "展开后可见正文。"));
     assert_eq!(rt.state.session.source(), on_disk);
 }
@@ -1051,7 +1051,7 @@ fn fold_state_resets_when_opening_another_note() {
     let mut rt = open_in(root.path(), "first.md");
     rt.click_by_role("button", "折叠摘要。");
     pump(&mut rt);
-    assert!(rt.state.fold_expanded(0));
+    assert!(rt.state.blocks.fold_expanded(0));
     assert!(rt.find("fold-body-0").is_some());
 
     // Returning to the library and opening another note clears fold view state.
@@ -1063,14 +1063,14 @@ fn fold_state_resets_when_opening_another_note() {
         rt.state.session.doc().map(|doc| doc.name.as_str()),
         Some("second.md")
     );
-    assert!(!rt.state.fold_expanded(0));
+    assert!(!rt.state.blocks.fold_expanded(0));
 
     rt.click_by_role("button", strings::BACK);
     pump(&mut rt);
     rt.click_by_role("button", "first.md");
     pump(&mut rt);
     assert!(
-        !rt.state.fold_expanded(0),
+        !rt.state.blocks.fold_expanded(0),
         "reopened fold defaults to collapsed"
     );
     assert!(rt.find("fold-body-0").is_none());

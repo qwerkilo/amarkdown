@@ -134,11 +134,13 @@ cargo test --offline --test offline_audit
   / `wire::MAX_ANDROID_INPUT_BYTES`），超限有独立 `too_large` 状态与文案；重编码输出上限仍为
   2,000,000 字节 JPEG。该上限在 README、wire 协议与手动清单中记录。
 - **标准 #14 Divergent Change**：`State` 仍是应用协调器（屏幕路由、生命周期、库、文件夹授权、
-  图片作业、面板、块 UI 状态）；已抽取编辑/自动保存切片为 `src/session.rs` 的 `EditingSession`
+  图片作业、面板）；已抽取编辑/自动保存切片为 `src/session.rs` 的 `EditingSession`
   （拥有打开文档、源码缓冲与自动保存状态，经 `FileProvider` 读写，不接触 `Tx`/唤醒/焦点），
-  `State` 只保留应用级编排与副作用。更早还抽取了 `ImageJob`、`wire` 模块、库头部/状态面板、
-  palette 元数据表；未做完整控制器拆分以避免在 v1 收尾引入大范围重构；后续若继续增长可按文件夹
-  控制器 / 图片控制器拆分。
+  以及块解析/块视图状态切片为 `src/blocks.rs` 的 `BlockView`（拥有解析块、每块选中 tab/折叠
+  展开状态、最近同步源码与块种类序列；`sync` 对相同源码幂等，种类序列变化时清空每块视图
+  状态）。`State` 只保留应用级编排与副作用。更早还抽取了 `ImageJob`、`wire` 模块、库头部/状态
+  面板、palette 元数据表；未做完整控制器拆分以避免在 v1 收尾引入大范围重构；后续若继续增长
+  可按文件夹控制器 / 图片控制器拆分。
 
 ## 8. 评审修复后的复验（本环境）
 

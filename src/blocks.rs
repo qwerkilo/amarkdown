@@ -49,6 +49,8 @@
 //! chunking stay unchanged. The surrounding Markdown remains one contiguous slice either side
 //! of a custom block, so custom blocks never alter source bytes.
 
+use std::collections::HashMap;
+
 /// One item of the ordered render pipeline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -121,19 +123,77 @@ pub struct TabsSection {
     pub body: String,
 }
 
+/// Block view: the ordered blocks recognised in an open document's source together with their
+/// per-block view state (selected tab, expanded fold).
+#[derive(Default)]
+pub struct BlockView {
+    /// Last source synchronised into this view; `None` before the first sync.
+    synced_source: Option<String>,
+    blocks: Vec<Block>,
+    shape: Vec<CustomKind>,
+    active_tabs: HashMap<usize, usize>,
+    expanded_folds: HashMap<usize, bool>,
+}
+
+impl BlockView {
+    /// Synchronises the block view with `source`. An identical source is a no-op; a changed
+    /// source is re-parsed once. If the custom-block kind sequence changed, per-block view state
+    /// is cleared so it cannot migrate to another block; otherwise it is preserved.
+    pub fn sync(&mut self, source: &str) {
+        if self.synced_source.as_deref() == Some(source) {
+            return;
+        }
+        let blocks = parse(source);
+        let shape = custom_shape(&blocks);
+        if shape != self.shape {
+            self.active_tabs.clear();
+            self.expanded_folds.clear();
+        }
+        self.shape = shape;
+        self.blocks = blocks;
+        self.synced_source = Some(source.to_owned());
+    }
+
+    /// Ordered blocks recognised in the last synced source.
+    pub fn blocks(&self) -> &[Block] {
+        &self.blocks
+    }
+
+    /// Selected tab index of the `tabs` block with custom-block id `id`; defaults to the first.
+    pub fn active_tab(&self, id: usize) -> usize {
+        self.active_tabs.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Records the selected tab of a `tabs` block (pure view state; `source` is untouched).
+    pub fn select_tab(&mut self, id: usize, tab: usize) {
+        self.active_tabs.insert(id, tab);
+    }
+
+    /// Whether the `fold` block with custom-block id `id` is expanded; defaults to collapsed.
+    pub fn fold_expanded(&self, id: usize) -> bool {
+        self.expanded_folds.get(&id).copied().unwrap_or(false)
+    }
+
+    /// Toggles the expanded/collapsed UI state of a `fold` block (never edits `source`).
+    pub fn toggle_fold(&mut self, id: usize) {
+        let expanded = !self.fold_expanded(id);
+        self.expanded_folds.insert(id, expanded);
+    }
+}
+
 /// Kind of a recognised custom block, without its payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CustomKind {
+enum CustomKind {
     Tabs,
     Fold,
     Code,
 }
 
-/// Ordered sequence of custom-block kinds in `source`. Used to detect when editing inserts,
+/// Ordered sequence of custom-block kinds in `blocks`. Used to detect when editing inserts,
 /// removes or reorders custom blocks so per-block UI state does not migrate to another block.
-pub fn custom_shape(source: &str) -> Vec<CustomKind> {
-    parse(source)
-        .into_iter()
+fn custom_shape(blocks: &[Block]) -> Vec<CustomKind> {
+    blocks
+        .iter()
         .filter_map(|block| match block.kind {
             BlockKind::Markdown(_) => None,
             BlockKind::Tabs { .. } => Some(CustomKind::Tabs),
@@ -145,7 +205,7 @@ pub fn custom_shape(source: &str) -> Vec<CustomKind> {
 
 /// Splits `source` into ordered blocks. When no custom fence is recognised the whole source is
 /// returned as one `Markdown` block, so plain documents render exactly as before.
-pub fn parse(source: &str) -> Vec<Block> {
+fn parse(source: &str) -> Vec<Block> {
     let lines = source_lines(source);
     let mut blocks = Vec::new();
     let mut markdown_start = 0usize;

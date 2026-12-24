@@ -1,11 +1,11 @@
 //! Application state and `AppSpec` wiring for the real Rune app.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rune::{AppSpec, Key, KeyEvent, Tx};
 
+use crate::blocks::BlockView;
 use crate::files::{FileError, LocalDir};
 use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome};
 use crate::images::ImageStore;
@@ -61,6 +61,9 @@ pub struct State {
     /// The open document, its source buffer and autosave state, kept while browsing the library
     /// so its card stays marked.
     pub session: EditingSession,
+    /// Block view: ordered blocks recognised in the open document's source plus per-block tab
+    /// and fold view state.
+    pub blocks: BlockView,
     /// Grouped listing of the notes root.
     pub library: Library,
     /// Flattened rows of [`State::library`] for the virtualized list.
@@ -81,17 +84,8 @@ pub struct State {
     pub image_error: Option<&'static str>,
     /// Non-blocking error shown on the folder gate when picking/persisting the folder failed.
     pub folder_error: Option<FolderError>,
-    /// Selected tab index of each `tabs` block, keyed by its custom-block id. UI-only view
-    /// state: switching tabs never edits the open document's `source`.
-    pub active_tabs: HashMap<usize, usize>,
-    /// Expanded/collapsed state of each `fold` block, keyed by its custom-block id; missing ids
-    /// default to collapsed. UI-only view state: toggling never edits `source`.
-    pub expanded_folds: HashMap<usize, bool>,
     /// Whether the slash command palette is showing over the edit screen.
     pub palette_open: bool,
-    /// Custom-block kind sequence of the open document's source at the last edit/open; used to
-    /// clear per-block UI state whenever editing changes the sequence of custom blocks.
-    block_shape: Vec<crate::blocks::CustomKind>,
 }
 
 impl State {
@@ -108,6 +102,7 @@ impl State {
             root,
             screen: Screen::Library,
             session: EditingSession::default(),
+            blocks: BlockView::default(),
             library: Library::default(),
             rows: Vec::new(),
             library_scroll: 0.0,
@@ -118,10 +113,7 @@ impl State {
             image_job: None,
             image_error: None,
             folder_error: None,
-            active_tabs: HashMap::new(),
-            expanded_folds: HashMap::new(),
             palette_open: false,
-            block_shape: Vec::new(),
         };
         if state.folder_state() == FolderState::Ready {
             state.reload_library();
@@ -211,13 +203,10 @@ impl State {
         // write must block navigation so in-memory edits are never silently discarded.
         match self.session.open(&self.root, rel_path) {
             Ok(()) => {
-                let shape = crate::blocks::custom_shape(self.session.source());
+                self.blocks.sync(self.session.source());
                 self.image_error = None;
                 self.image_pick_pending = false;
                 self.image_job = None;
-                self.active_tabs.clear();
-                self.expanded_folds.clear();
-                self.block_shape = shape;
                 self.screen = Screen::Preview;
                 self.open_error = None;
                 true
@@ -455,43 +444,16 @@ impl State {
         self.apply_edit_outcome(outcome, tx);
     }
 
-    /// Applies a session edit outcome to State-owned UI state: clears per-block UI state when the
-    /// custom-block shape changed and arms the debounce wake when a write is pending.
+    /// Applies a session edit outcome to State-owned UI state: syncs the block view (which clears
+    /// per-block UI state when the custom-block shape changed) and arms the debounce wake when a
+    /// write is pending.
     fn apply_edit_outcome(&mut self, outcome: EditOutcome, tx: &mut Tx) {
         if outcome.source_changed {
-            let shape = crate::blocks::custom_shape(self.session.source());
-            if shape != self.block_shape {
-                // Blocks were inserted, removed or reordered: old ordinals may now point at a
-                // different block, so drop per-block UI state rather than migrate it.
-                self.block_shape = shape;
-                self.active_tabs.clear();
-                self.expanded_folds.clear();
-            }
+            self.blocks.sync(self.session.source());
         }
         if let Some(due) = outcome.due {
             tx.wake_at(due);
         }
-    }
-
-    /// Selected tab index of the `tabs` block with custom-block id `id`; defaults to the first.
-    pub fn active_tab(&self, id: usize) -> usize {
-        self.active_tabs.get(&id).copied().unwrap_or(0)
-    }
-
-    /// Records the selected tab of a `tabs` block (pure view state; `source` is untouched).
-    pub fn select_tab(&mut self, id: usize, tab: usize) {
-        self.active_tabs.insert(id, tab);
-    }
-
-    /// Whether the `fold` block with custom-block id `id` is expanded; defaults to collapsed.
-    pub fn fold_expanded(&self, id: usize) -> bool {
-        self.expanded_folds.get(&id).copied().unwrap_or(false)
-    }
-
-    /// Toggles the expanded/collapsed UI state of a `fold` block (never edits `source`).
-    pub fn toggle_fold(&mut self, id: usize) {
-        let expanded = !self.fold_expanded(id);
-        self.expanded_folds.insert(id, expanded);
     }
 
     /// `AMARKDOWN_ROOT` when set, otherwise the repository's `fixtures/` directory.
