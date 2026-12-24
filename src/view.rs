@@ -2,10 +2,13 @@
 //! scrollable paper card that shows Rune kit's built-in Markdown rendering of the document
 //! source.
 
-use rune::{Color, Cx, El, Icon, ScrollSpec, Shadow, TextStyle, Tx, col, icon, row, text};
-use rune_kit::{Markdown, MissingImage, root};
+use rune::{
+    Color, Cx, El, Icon, Orientation, ScrollSpec, Shadow, TextStyle, Tx, col, icon, row, text,
+};
+use rune_kit::{Kit, Markdown, MarkdownStyle, MissingImage, root};
 
 use crate::app::{SaveStatus, Screen, State};
+use crate::blocks::{Block, BlockKind, TabsBlock};
 use crate::library;
 use crate::strings;
 use crate::theme::{self, StudyPalette};
@@ -56,14 +59,7 @@ fn preview(s: &State, cx: &mut Cx<State>) -> El {
     let [top, right, bottom, left] = cx.safe_area();
     let bottom_inset = bottom.max(cx.keyboard_inset());
 
-    let images = s.images.clone();
-    let doc = Markdown::new(s.source().to_owned())
-        .key("preview-markdown")
-        .style(md_style)
-        .selectable(true)
-        .missing_image(MissingImage::AltText)
-        .images(move |src: &str| images.get(src))
-        .build(&k);
+    let doc = render_blocks(s, &k, p, &md_style);
 
     let topbar = row()
         .key("topbar")
@@ -228,6 +224,120 @@ pub(crate) fn save_status(s: &State, p: StudyPalette) -> El {
         );
     }
     widget
+}
+
+/// Renders the document through the block pipeline. Standard Markdown chunks keep using Rune
+/// kit's built-in `Markdown` component; recognised custom fences become isolated Rune elements.
+fn render_blocks(s: &State, k: &Kit, p: StudyPalette, md_style: &MarkdownStyle) -> El {
+    let blocks = crate::blocks::parse(s.source());
+    if let [
+        Block {
+            kind: BlockKind::Markdown(text),
+        },
+    ] = blocks.as_slice()
+    {
+        return markdown_chunk(text, s, k, md_style, "preview-markdown");
+    }
+    col()
+        .key("preview-document")
+        .w_full()
+        .children(
+            blocks
+                .iter()
+                .enumerate()
+                .map(|(index, block)| match &block.kind {
+                    BlockKind::Markdown(text) => {
+                        markdown_chunk(text, s, k, md_style, format!("preview-markdown-{index}"))
+                    }
+                    BlockKind::Tabs { id, tabs } => tabs_block(s, k, p, md_style, *id, tabs),
+                }),
+        )
+}
+
+/// One standard Markdown chunk rendered by the built-in component with selectable text,
+/// embedded data-URL images and the missing-image fallback.
+fn markdown_chunk(
+    text: &str,
+    s: &State,
+    k: &Kit,
+    md_style: &MarkdownStyle,
+    key: impl Into<String>,
+) -> El {
+    let images = s.images.clone();
+    Markdown::new(text.to_owned())
+        .key(key)
+        .style(md_style.clone())
+        .selectable(true)
+        .missing_image(MissingImage::AltText)
+        .images(move |src: &str| images.get(src))
+        .build(k)
+}
+
+/// A `tabs` block in 书房 style: horizontal pill strip over a white bordered panel that holds
+/// the selected section rendered as standard Markdown. Selection is per-block UI state in
+/// `State`; tapping a pill never mutates the document source.
+fn tabs_block(
+    s: &State,
+    k: &Kit,
+    p: StudyPalette,
+    md_style: &MarkdownStyle,
+    id: usize,
+    tabs: &TabsBlock,
+) -> El {
+    let selected = s.active_tab(id).min(tabs.sections.len().saturating_sub(1));
+    let strip = row()
+        .key(format!("tabs-tablist-{id}"))
+        .role("tablist")
+        .label(strings::TABLIST)
+        .orientation(Orientation::Horizontal)
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .scroll_x()
+        .children(tabs.sections.iter().enumerate().map(|(index, section)| {
+            let active = index == selected;
+            row()
+                .key(format!("tabs-tab-{id}-{index}"))
+                .role("tab")
+                .label(section.title.clone())
+                .focusable(true)
+                .press_on_return()
+                .focus_selected(active)
+                .radius(999.0)
+                .px(15.0)
+                .py(8.0)
+                .fill(if active { p.accent } else { p.accent_surface })
+                .child(
+                    text(section.title.clone())
+                        .font(TextStyle::new(12.5, 700.0).lh(18.0))
+                        .color(if active { p.on_accent } else { p.accent }),
+                )
+                .on_press(move |s: &mut State| s.select_tab(id, index))
+        }));
+    let body = tabs
+        .sections
+        .get(selected)
+        .map(|section| markdown_chunk(&section.body, s, k, md_style, format!("tabs-body-{id}")))
+        .unwrap_or_else(|| col().key(format!("tabs-body-{id}")));
+    let panel = col()
+        .key(format!("tabs-panel-{id}"))
+        .role("tabpanel")
+        .label(strings::TAB_PANEL)
+        .w_full()
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .radius(16.0)
+        .px(16.0)
+        .py(12.0)
+        .child(body);
+    col()
+        .key(format!("tabs-block-{id}"))
+        .w_full()
+        .pt(4.0)
+        .pb(16.0)
+        .gap(10.0)
+        .child(strip)
+        .child(panel)
 }
 
 /// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls

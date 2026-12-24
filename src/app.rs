@@ -1,5 +1,6 @@
 //! Application state and `AppSpec` wiring for the real Rune app.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rune::AppSpec;
@@ -124,6 +125,9 @@ pub struct State {
     pub editor: TextEdit,
     /// Autosave status for the open document.
     pub autosave: Autosave,
+    /// Selected tab index of each `tabs` block, keyed by its custom-block id. UI-only view
+    /// state: switching tabs never edits the open document's `source`.
+    pub active_tabs: HashMap<usize, usize>,
 }
 
 impl State {
@@ -140,6 +144,7 @@ impl State {
             images: ImageStore::default(),
             editor: TextEdit::default(),
             autosave: Autosave::default(),
+            active_tabs: HashMap::new(),
         };
         state.reload_library();
         state
@@ -168,6 +173,7 @@ impl State {
                 });
                 self.screen = Screen::Preview;
                 self.open_error = None;
+                self.active_tabs.clear();
                 true
             }
             Err(error) => {
@@ -297,6 +303,16 @@ impl State {
             .as_ref()
             .map(|doc| doc.source.as_str())
             .unwrap_or("")
+    }
+
+    /// Selected tab index of the `tabs` block with custom-block id `id`; defaults to the first.
+    pub fn active_tab(&self, id: usize) -> usize {
+        self.active_tabs.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Records the selected tab of a `tabs` block (pure view state; `source` is untouched).
+    pub fn select_tab(&mut self, id: usize, tab: usize) {
+        self.active_tabs.insert(id, tab);
     }
 
     /// `AMARKDOWN_ROOT` when set, otherwise the repository's `fixtures/` directory.
