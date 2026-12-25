@@ -32,6 +32,10 @@ _Avoid_: word counter, stats cache, analysis pane.
 A chrome-free preview of the open document that hides navigation, metadata, and editing affordances until dismissed; entering it also closes any open outline overlay, and it never edits the document.
 _Avoid_: distraction-free mode, immersive view, focus mode.
 
+**App surface**:
+The active main screen together with the modal/transient overlays and document notice shown above it. Overlay commands are legal only on their screen (outline and share on a document preview/edit, settings on the library, palette on edit, reading mode on preview); opening one dismisses the others, and changing screens or entering/leaving the library clears all overlays, reading mode and any notice.
+_Avoid_: screen manager, navigation controller, overlay state.
+
 **Image session**:
 The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
 _Avoid_: image controller, image picker state, embed helper.
