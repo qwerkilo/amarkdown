@@ -13,7 +13,7 @@
 - **P0 扩展语法兼容**：上游 `tabs`、`fold`、增强代码块，启用 Rune 原生 math。
 - **P1 阅读与导航（已实现）**：文档大纲/TOC、查找替换、文档统计（字数/字符）。
 - **P2 写作工具（已实现）**：选择格式工具栏、扩展 slash/快捷插入、阅读/专注模式（可控时）。
-- **P3 文件管理**：新建/重命名/删除笔记、嵌套文件夹树/库内搜索。
+- **P3 文件管理（已实现）**：新建/重命名/删除笔记与文件夹（含递归删除）、嵌套文件夹树、库内搜索。
 - **P4 设置与分享**：外观模式（跟随系统/浅/深）、字体/换行设置、复制/分享 Markdown；导出延后。
 
 ## P0 规范（已确认）
@@ -89,5 +89,40 @@
 ### 验证与文档
 
 - 验收：`tests/headless_format.rs`、`tests/headless_palette.rs`、`tests/headless_reading.rs` 经单一 headless seam 覆盖全部 actions、空/非空选区、自包裹/外包围 toggle（含删除线/行内代码/行内公式）、相邻 `*` 标记与错配/三连标记配对、块操作/编号/缩进/单行局部选区/空行/CRLF、链接占位符选区、自动保存字节、失败草稿安全、几何 390×844/360×640、12 项面板真实语法提示/heading/separator/滚动插入、阅读模式按钮/Return/Esc/重置/关闭大纲浮层/链接/待办/图片内容交互；`tests/headless_a11y.rs` 与 `tests/headless_theme.rs` 覆盖明暗主题无障碍与 token 对比度。
-- 主题基线：6 张非 library 基线在 P1/P2 落地时有意重新生成（`light/dark-preview`、`light/dark-edit-palette`、`light/dark-blocks`），`light/dark-library` 保持逐字节不变；P2 评审修复仅因斜杠面板右侧语法提示改为真实 Markdown 标记而重新生成 `light/dark-edit-palette` 两张，其余 6 张不变；当前审计 234 文字 / 86 边框区域（见 `tests/snapshots/theme/README.md`）。
+- 主题基线：6 张非 library 基线在 P1/P2 落地时有意重新生成（`light/dark-preview`、`light/dark-edit-palette`、`light/dark-blocks`），`light/dark-library` 保持逐字节不变；P2 评审修复仅因斜杠面板右侧语法提示改为真实 Markdown 标记而重新生成 `light/dark-edit-palette` 两张，其余 6 张不变；P2 落地时审计 234 文字 / 86 边框区域（P3 后见下，见 `tests/snapshots/theme/README.md`）。
 - 同步更新 `docs/amarkdown-design.md`、`.scratch/amarkdown/spec.md`、`README.md` 与 `GLOSSARY.md`（**Reading mode**）；不写 ADR。
+
+## P3 规范（已确认并实现）
+
+### 递归文件夹树与懒加载
+
+- `Library` 为递归树（根节点 + 文件夹 `files`/`children`/`loaded`/`error`）：根级笔记仍显示为最后的「根目录」组；顶级文件夹默认展开并预先加载一层，更深层默认收起、首次展开经 provider 同步加载并缓存。隐藏条目（`.` 开头）与非 `.md` 跳过；文件夹按名称排序，笔记按名称排序。
+- 文件夹行保留书房分组卡片外观：`role=button` 展开/收起圆钮（无障碍名「展开文件夹：{name}」/「收起文件夹：{name}」）、文件夹图标 + `role=heading` level 2 文件夹名 + 加载后直接计数 `N 个文件`、行尾 `⋯` 操作圆钮；深度每层缩进 16pt。空文件夹（无直接笔记且无子文件夹）展开显示「这个文件夹还没有笔记」；仅有子文件夹而无直接笔记不显示空提示；加载失败显示行内 `role=alert` 错误行 +「重试」按钮。当前文件主色边框 + 勾选标记保留；大嵌套树保持扁平 `virtual_rows` 虚拟化（有界元素树）。
+- `LibrarySession` 拥有树、展开集合、懒加载缓存、扁平 `rows`、滚动与错误状态；`toggle_folder`/`retry_folder`/`reload` 等命令刷新 rows 并返回 `LibraryEffect`（含权限同步标记）。
+
+### 库内搜索
+
+- 授权后的库页在路径行下方提供搜索栏：`TextInput` 标签/占位「搜索笔记」、前置搜索图标、非空时尾部 `role=button`「清除搜索」；搜索输入层在所有表面保持挂载但仅在授权库页可见/可交互。
+- 输入即时过滤，查询 trim；空/空白恢复树与先前展开状态。匹配笔记文件名或 `/` 相对路径，使用 Rune kit `search::Fold` Unicode 全文大小写折叠（ß/ẞ→ss、重音/全角等折叠，中文精确）。
+- 首个非空查询递归加载全部尚未加载目录（缓存；单目录错误记录在该文件夹且不阻断其它目录）。结果以扁平笔记卡呈现并按相对路径排序：卡片名称 + 含相对文件夹路径的元信息（当前笔记保留主色边框/勾选与保存状态），`role=status` 显示 `N 个匹配`，无匹配显示「没有匹配的笔记」；点卡片打开笔记；查询与结果在打开/返回后保留，在文件夹授权变更/撤销时清空；390×844 与 360×640（含软键盘 inset）不裁剪，结果列表保持虚拟化。
+
+### 操作、对话框与当前文档同步
+
+- 顶栏右侧主色圆钮「新建」（替换旧「更多」）打开 `Dialog` 菜单（「新建笔记」「新建文件夹」，目标根）；每个笔记/文件夹行尾 `role=button` 圆钮（无障碍名「操作：{name}」）打开菜单：文件夹「在此新建笔记」「在此新建文件夹」「重命名」「删除」，笔记「重命名」「删除」，根目录组仅在此新建；菜单含「取消」并支持遮罩/Esc 关闭与焦点归还。
+- 表单对话框标题「新建笔记」/「新建文件夹」/「重命名笔记」/「重命名文件夹」；单行 `TextInput` 自动聚焦，重命名预填完整当前名称（笔记含 `.md`）；默认唯一名：笔记 `未命名笔记`、`未命名笔记 2`…（字段不含 `.md`，确认时自动补 `.md`，大小写不敏感重名检查），文件夹 `新建文件夹`、`新建文件夹 2`…；按钮「取消」+「创建」/「保存」。
+- 校验 trim 后：空 →「名称不能为空」；含 `/`、`\`、`.`、`..`、前导 `.`、控制字符 →「名称无效」；存在性经内存预检与 provider `AlreadyExists` 判定（不只依赖内存列表）→ 行内 `role=alert`「同名文件已存在」/「同名文件夹已存在」；错误保持对话框打开且绝不写入。
+- 新建笔记创建 0 字节 `.md`，成功后打开该笔记并进入编辑、聚焦 `source-editor`；新建文件夹留在库并展开父级显示新行；重命名/删除成功后刷新树与搜索并关闭对话框。删除确认标题「删除笔记」/「删除文件夹」，正文指名目标并警告不可撤销（文件夹明确说明所有内容递归删除），按钮「取消」/「删除」；确认删除笔记/递归删除文件夹；失败按 `FileError` 映射行内 `role=alert`，权限失败同步 gate/错误横幅；取消/Esc/遮罩/Return 可用并归还焦点；对话框在 390×844 与 360×640 无溢出。
+- 当前打开文档：重命名当前笔记或祖先文件夹通过 `EditingSession::relocate` 更新路径/显示名（当前标记跟随；预览元信息同步）；删除当前笔记/祖先文件夹经 `EditingSession::close` 清除当前会话与派生状态（大纲/块/统计/查找/图片/阅读/当前标记）；无关目标不触碰当前会话；失败保持当前会话、树、搜索不变。
+
+### 文件提供者与 SAF 协议
+
+- `FileProvider` 新增 `create_file(name, bytes)`（独占、不覆盖）、`create_dir(name)`、`rename(from, to)`（文件/文件夹、不覆盖）、`delete(name)`（文件或递归目录）与 `FileError::AlreadyExists`；`write` 保持仅替换已有文件，不创建或复活已重命名/删除的文件。
+- `LocalDir`：相对路径校验；`create_file` 用 `OpenOptions::create_new` + `write_all` + `sync_all`，失败清理半成品，缺失父级 `NotFound`、已存在 `AlreadyExists`、不可写 `Unwritable`；`create_dir` 非递归独占；`rename` 验证源存在、目标不存在（`AlreadyExists`）、父级存在且为目录后 `std::fs::rename`，失败不改源/目标；`delete` 文件 `remove_file` / 目录 `remove_dir_all`。`NotesRoot` 与 `LibrarySession` 转发全部新方法。
+- SAF：`SafTransport`/`SafProvider` 新增 `create_file`/`create_dir`/`rename`/`delete`（`"ok"` 或错误码）；Kotlin `SafBridge` 新增 `@JvmStatic` `createFile`（`.md` mime `text/markdown`，`createDocument` 后 `writeAndSync`，写失败清理半成品）、`createDir`（`MIME_TYPE_DIR`）、`rename`（同父目录、源存在、目标不存在预检、`renameDocument`）、`delete`（递归子项后 `deleteDocument`，错误如实返回）；变更/出错时失效或更新 `childCache` 与可达性；`SecurityException`/`FileNotFoundException`/其它异常一致映射；`src/android.rs` 绑定 JNI 方法；`Wire.kt`/`src/wire.rs` 同步 `already_exists` 字面量；`docs/android-wire-protocol.md` 与 `docs/android-saf-manual-verification.md` 更新；无新权限/类型；真机行为 **UNVERIFIED**。
+
+### 验证与文档
+
+- 验收：`tests/headless_library_tree.rs`、`tests/headless_library_search.rs`、`tests/headless_library_actions.rs` 经单一 headless seam 覆盖全部树/搜索/操作与当前文档同步场景，测试只断言可观察 role/名称/可见文本/几何/焦点/真实键盘输入/磁盘字节/PNG，不使用内部元素 key 或私有状态；`tests/headless_library.rs` 更新旧「更多」断言为「新建」/搜索/嵌套夹具并保留空态/错误/大目录/当前标记覆盖；`tests/headless_a11y.rs`、`tests/headless_theme.rs` 覆盖新树/搜索/菜单/对话框的明暗无障碍与书房 token。
+- `tests/saf_protocol.rs` 扩展 fake transport 覆盖 `create_file`/`create_dir`/`rename`/`delete` 调用与 `already_exists`/其它错误映射及路径校验；作为 `docs/amarkdown-audit.md` 列出的补充协议测试。
+- 主题基线：P3 有意仅重新生成 `light/dark-library.png`（主色「新建」按钮、路径行下搜索栏、默认展开的 `旅行/` 嵌套夹具中的文件夹行控件、行尾操作钮），其余 6 张逐字节不变；当前 8 张基线审计 **234 文字 / 110 边框区域**。
+- 同步更新 `docs/amarkdown-design.md`、`.scratch/amarkdown/spec.md`、`README.md`、`GLOSSARY.md`（**Library folder tree** / **Library search** / **Library session**）、`docs/amarkdown-audit.md`、wire 协议、手动清单与快照 README；不写 ADR、不改历史 ticket。

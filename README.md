@@ -5,7 +5,7 @@ plain `.md` files in a folder you own; images are embedded as data URLs so one f
 
 ## Status
 
-Tickets 01–11 plus the P1/P2 writing and navigation milestones are implemented:
+Tickets 01–11 plus the P1/P2/P3 navigation, writing and file-management milestones are implemented:
 
 - **Library & navigation**: full-screen 「我的笔记」 library grouped by folder into 书房 cards,
   virtualized list for large folders, current-file accent border + check dot, scroll restoration,
@@ -58,6 +58,21 @@ Tickets 01–11 plus the P1/P2 writing and navigation milestones are implemented
   edit FAB (closing any open outline overlay) while keeping document content, links, task
   checkboxes and images interactive, exits via the floating 「退出阅读」 button (click or focused
   Return) or Escape, and resets on opening a note, returning to the library or entering edit.
+- **File management (P3)**: recursive 书房 folder tree with default-expanded top-level folders,
+  on-demand nested folder loading with inline error/retry, direct `N 个文件` counts, empty-folder
+  copy and 16pt depth indentation while staying virtualized for large nested trees; library search
+  under the path row (`搜索笔记` / `清除搜索`) filtering note names or `/` relative paths live
+  with Rune kit `search::Fold` Unicode case folding (Chinese exact), recursive loading of unloaded
+  folders, path-sorted result cards with relative folder metadata, `N 个匹配` / `没有匹配的笔记`
+  status, persistence across open/back and clearing on authorization changes; header primary
+  `新建` button plus per-row `操作：{name}` menus opening `Dialog` menus/form dialogs for creating
+  0-byte notes (opens Edit focused), creating folders, renaming notes/folders and recursive delete
+  with confirmation and inline validation/conflict/permission errors; current open document follows
+  rename of its note/ancestor folder and clears derived state when deleted; `FileProvider` gains
+  exclusive `create_file`/`create_dir`, non-overwriting `rename` and recursive `delete` across
+  `LocalDir`, `SafProvider` (new Kotlin `SafBridge` JNI methods + `already_exists` wire literal)
+  and `NotesRoot`, with `write` remaining replace-only. Device SAF create/rename/delete flows are
+  **unverified** (see `docs/android-saf-manual-verification.md`).
 - **Slash palette**: typing `/` or tapping the round `/` button opens the scrollable 12-command
   书房 bubble in 「上游块」/「标准 Markdown」 groups; inserts standard templates at the caret,
   closes and refocuses the editor, while 「嵌入图片」 still starts the image picker.
@@ -67,9 +82,10 @@ Tickets 01–11 plus the P1/P2 writing and navigation milestones are implemented
 - **Android shell & SAF bridge**: thin Kotlin `MainActivity` / `SafBridge` / `ImageBridge` over
   JNI (documented in `docs/android-wire-protocol.md`); persisted folder tree URI, optional SAF
   columns tolerated, bounded reads, cached doc-id resolutions, best-effort non-truncating SAF
-  write, folder errors surfaced on the gate, lifecycle-driven authorization sync (no timer poll),
-  background picker byte read. **Real-device flows remain unverified in this environment** — see
-  `docs/android-saf-manual-verification.md`.
+  write, exclusive create file/folder, same-parent non-overwriting rename and recursive delete
+  (cache/reachability refreshed on changes and errors), folder errors surfaced on the gate,
+  lifecycle-driven authorization sync (no timer poll), background picker byte read. **Real-device
+  flows remain unverified in this environment** — see `docs/android-saf-manual-verification.md`.
 - **Theme, language, offline**: auto system light/dark 书房 palettes (no manual toggle), zh-CN
   copy centralized in `src/strings.rs`, accessibility labels/roles audited, no network
   permissions/dependencies/calls, empty/long/multi-block/malformed fixtures covered.
@@ -80,24 +96,24 @@ Tickets 01–11 plus the P1/P2 writing and navigation milestones are implemented
 | --- | --- |
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
-| `src/app.rs` | `State` (screen routing, outline sheet, find/replace orchestration, slash palette, selection formatting, reading mode, image-session effects, library-session outcome application, Rune math client), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/app.rs` | `State` (screen routing, outline sheet, find/replace orchestration, slash palette, selection formatting, reading mode, image-session effects, library-session outcome/effect application including relocating or clearing the open document and opening created notes in Edit, Rune math client), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
 | `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text (literal `_`/`*`, links/references/autolinks), source offsets and stable content-derived preview anchor keys. |
 | `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode full-case-fold matching (`rune_kit::search::Fold`) or `Aa` exact matching, current/total match state, and find/replace commands returning `FindEffect`. |
 | `src/format.rs` | `FormatAction` (11 toolbar actions) and pure `apply(source, selection, action) -> FormatEdit` UTF-8-safe wrap/toggle/link/block transformations plus toolbar-only line icons. |
 | `src/icons.rs` | Shared line icons used by both the selection format toolbar and the slash palette. |
 | `src/stats.rs` | `DocumentStats`: pure CJK-aware word, character (with/without whitespace) and paragraph statistics. |
-| `src/library_session.rs` | `LibrarySession`: notes-root authorization, loaded listing/rows, scroll and error state, pick/sync/reload/reconcile commands returning `LibraryOutcome`, and `FileProvider` forwarding to the root. |
-| `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only. |
+| `src/library_session.rs` | `LibrarySession`: notes-root authorization, recursive tree with expansion/lazy-load cache, flattened rows, scroll/search/dialog state and error banners; pick/sync/reload/reconcile commands returning `LibraryOutcome`, tree/search/dialog commands returning `LibraryEffect` (created note, rename/delete effects), and `FileProvider` forwarding to the root. |
+| `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only, plus narrow `relocate` / `close` methods for library rename/delete reconciliation. |
 | `src/image_session.rs` | `ImageSession`: image picker seam, background encode job with latest-wins replacement, pending state, zh-CN error copy and `ImageEffect` for app wiring. |
-| `src/library.rs` | Grouped library model (`Library`, `Folder`, `Note`, `LibraryRow`), shared header/state panels, virtualized card list, folder gate. |
+| `src/library.rs` | Recursive library tree model (`Library`, `Folder`, `Note`, `LibraryRow`), pure name/search helpers, shared header/state panels, persistent search field, virtualized tree/search lists, row menus, form/delete `Dialog`s, folder gate. |
 | `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size/字 count + autosave status), paper card, reading mode chrome/exit FAB, tabs/fold/code blocks (preamble, max-lines toggle), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline sheet, image frame hook. |
 | `src/editor.rs` | Edit screen: top bar (back/查找/大纲), horizontally scrollable 11-action format toolbar, inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, scrollable slash popover, image error banner. |
 | `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`. |
 | `src/palette.rs` | Twelve slash commands in two groups (上游块 four + 标准 Markdown eight) with one metadata table per command, icons and vertically scrollable bubble view. |
 | `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
-| `src/files.rs` | `FileProvider` seam + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
+| `src/files.rs` | `FileProvider` seam (list/read/replace-only write, exclusive `create_file`/`create_dir`, non-overwriting `rename`, recursive `delete`) + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
 | `src/root.rs` | `NotesRoot`, folder authorization state and platform backend seam (`RootBackend`). |
-| `src/saf.rs` | `SafBridge` protocol provider (`SafProvider`/`SafTransport`) with wire status mapping. |
+| `src/saf.rs` | `SafBridge` protocol provider (`SafProvider`/`SafTransport`) with wire status/error mapping including `AlreadyExists` and create/rename/delete operations. |
 | `src/android.rs` | Android-only JNI transport for `SafBridge`/`ImageBridge` (compiled only on Android). |
 | `src/image_picker.rs` | Image picker seam, `PickOutcome`/`ImagePickError`, host `FileImagePicker`. |
 | `src/images.rs` | Data-URL decoding cache and the re-encode-to-2 MB JPEG pipeline. |
@@ -105,9 +121,9 @@ Tickets 01–11 plus the P1/P2 writing and navigation milestones are implemented
 | `src/strings.rs` | Central zh-CN copy, shared error→reason mapping and metadata formatters. |
 | `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
-| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs` and P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`). |
+| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`) and P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`. |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers). |
-| `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport. |
+| `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport (including P3 create/rename/delete protocol and error mapping; listed in `docs/amarkdown-audit.md`). |
 | `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation and format-edit range validation (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
 | `tests/snapshots/theme/` | 8 light/dark PNG regression baselines + snapshot README. |
@@ -171,9 +187,10 @@ The integration suite launches the real app through the headless Rune seam:
   Theme baselines compare PNG bytes and audit contrast/colour tokens; see
   `tests/snapshots/theme/README.md` for regeneration.
 - **Protocol/audit suites**: `tests/saf_protocol.rs` exercises the Rust SAF protocol against a
-  fake transport; `tests/offline_audit.rs` and `tests/zh_cn_strings_audit.rs` scan sources,
-  manifest and lockfile. These are documented supplementary checks alongside the single headless
-  feature seam (see `docs/amarkdown-audit.md`).
+  fake transport (including create/rename/delete, `AlreadyExists` mapping and path validation);
+  `tests/offline_audit.rs` and `tests/zh_cn_strings_audit.rs` scan sources, manifest and
+  lockfile. These are documented supplementary checks alongside the single headless feature seam
+  (see `docs/amarkdown-audit.md`).
 
 Manual headless run:
 

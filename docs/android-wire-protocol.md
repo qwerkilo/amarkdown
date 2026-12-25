@@ -2,7 +2,7 @@
 
 The Rust core talks to the thin Kotlin shell only through two JNI bridge objects:
 
-- `dev.amarkdown.SafBridge` — persisted SAF folder status, listing, read and write.
+- `dev.amarkdown.SafBridge` — persisted SAF folder status, listing, read, write and file-management operations (create file/folder, rename, delete).
 - `dev.amarkdown.ImageBridge` — system image picker launch and one-shot picked bytes.
 
 All literals live in one place on each side:
@@ -23,15 +23,23 @@ errors (`Revoked` / `Unreadable` / picker failure), never silently succeed.
 | `listDir(path): ByteArray` | UTF-8 JSON envelope | `{"ok":true,"entries":[{"name":"…","is_dir":false,"size":123,"modified":1700000000}]}` or `{"ok":false,"error":"<code>"}`. `modified` is seconds or `null`; `size` is 0 for directories and when the provider omits `COLUMN_SIZE`. Missing optional columns are tolerated via `getColumnIndex`; malformed rows are skipped. |
 | `readFile(path): ByteArray?` | bytes or `null` | `null` failure code is recorded in `lastError()`. Reads are bounded to 32 MiB (`too_large`). |
 | `lastError(): String` | error code | Error from the last failed `readFile`. |
-| `writeFile(path, bytes): String` | `"ok"` or error code | Best-effort non-truncating replacement of an existing file: create sibling temp document, write + flush + `fd.sync`, rename target to hidden backup, rename temp to original name, delete backup (restore backup if the swap fails). Never opens the target with `"wt"`. Providers without `createDocument` / `renameDocument` / `deleteDocument` fail with `"unwritable"` and leave the target untouched; swap restoring is best-effort if a provider fails mid-rename. |
+| `writeFile(path, bytes): String` | `"ok"` or error code | Best-effort non-truncating **replacement of an existing file only** (never creates or resurrects a missing/renamed/deleted file): create sibling temp document, write + flush + `fd.sync`, rename target to hidden backup, rename temp to original name, delete backup (restore backup if the swap fails). Never opens the target with `"wt"`. Providers without `createDocument` / `renameDocument` / `deleteDocument` fail with `"unwritable"` and leave the target untouched; swap restoring is best-effort if a provider fails mid-rename. |
+| `createFile(path, bytes): String` | `"ok"` or error code | Exclusive create of a new Markdown document (`text/markdown`) under an existing parent; prechecks destination absence (`already_exists`), creates via `DocumentsContract.createDocument`, writes + flush + `fd.sync`, and deletes the partial document on write failure. Updates cached doc id/reachability on success, invalidates cache on errors. |
+| `createDir(path): String` | `"ok"` or error code | Exclusive non-recursive directory create (`MIME_TYPE_DIR`) under an existing parent; existing destination returns `already_exists`, missing parent `not_found`. |
+| `rename(from, to): String` | `"ok"` or error code | Renames a file or directory in the same tree parent without overwriting: source must exist, destination must be absent (`already_exists`), parent must be the same directory; uses `DocumentsContract.renameDocument` and refreshes cache. Failures preserve source and destination. |
+| `delete(path): String` | `"ok"` or error code | Deletes a document, or a directory after recursively deleting its children (`deleteDocument`); returns errors honestly if any child deletion fails, and invalidates the cache. |
 
-Error codes: `not_found`, `revoked`, `invalid_name`, `unwritable`, `unreadable`, `too_large`.
-`too_large` maps to Rust `FileError::TooLarge`; all others map to their named `FileError`.
+Error codes: `not_found`, `already_exists`, `revoked`, `invalid_name`, `unwritable`, `unreadable`, `too_large`.
+`too_large` maps to Rust `FileError::TooLarge`; `already_exists` maps to `FileError::AlreadyExists`;
+all others map to their named `FileError`. Unknown codes fall back to `Unreadable` (or the failing
+method's documented fallback), never success.
 
 Path arguments are `/`-separated, root-relative UTF-8 strings; `""` names the root for
-`listDir` only. Kotlin rejects empty segments, `.` and `..`. Kotlin resolves document ids through
-a small cache populated by listings/child queries (cleared on errors/changes) to avoid repeated
-path-walk `ContentResolver` queries.
+`listDir` only, and create/rename/delete require non-root paths. Kotlin rejects empty segments,
+`.` and `..`; Rust `SafProvider` validates paths before crossing JNI. Kotlin resolves document
+ids through a small cache populated by listings/child queries (cleared on errors/changes) to
+avoid repeated path-walk `ContentResolver` queries; mutations invalidate/update it and lost
+permissions are surfaced as `revoked`.
 
 ## ImageBridge
 
