@@ -757,8 +757,8 @@ fn library_header(s: &State, theme: &StudyTheme, show_new: bool, show_status: bo
 pub(crate) fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
     let [top, right, _, left] = cx.safe_area();
     let window = cx.window_size();
-    let visible =
-        s.library.folder_state() == FolderState::Ready && s.screen == crate::app::Screen::Library;
+    let visible = s.library.folder_state() == FolderState::Ready
+        && s.surface.screen() == crate::app::Screen::Library;
     let width = (window.0 - left - right - 2.0 * LIB_HEADER_PX).max(0.0);
     library_search_field(s, theme)
         .pin(
@@ -779,8 +779,8 @@ pub(crate) fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) ->
 fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
     let [top, right, _, _] = cx.safe_area();
     let window = cx.window_size();
-    let visible =
-        s.library.folder_state() == FolderState::Ready && s.screen == crate::app::Screen::Library;
+    let visible = s.library.folder_state() == FolderState::Ready
+        && s.surface.screen() == crate::app::Screen::Library;
     let left =
         (window.0 - right - LIB_HEADER_PX - 2.0 * app_view::ROUND_BUTTON_SIZE - LIB_HEADER_GAP)
             .max(0.0);
@@ -794,7 +794,7 @@ fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El 
     .help(strings::SETTINGS_HELP)
     .pin(Some(left), Some(top + LIB_HEADER_PT), None, None)
     .hidden(!visible)
-    .on_press(|s: &mut State| s.open_settings())
+    .on_press(|s: &mut State| s.surface.open_settings())
 }
 
 /// Base overlay layers shared by every screen root: the persistent, conditionally hidden search
@@ -1851,7 +1851,7 @@ fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
 }
 
 fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
-    if !s.settings_open {
+    if !s.surface.settings_open() {
         return;
     }
     let p = theme.palette;
@@ -1881,7 +1881,7 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
                 &app_view::ICON_CLOSE,
                 16.0,
             )
-            .on_press(|s: &mut State| s.close_settings()),
+            .on_press(|s: &mut State| s.surface.close_settings()),
         );
     let appearance = settings_row_group([
         settings_radio_row(
@@ -1968,7 +1968,7 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
         .close_button(false)
         .click_outside(true)
         .focus_return("library-settings")
-        .on_close(|s: &mut State| s.close_settings())
+        .on_close(|s: &mut State| s.surface.close_settings())
         .child(body)
         .build(&kit, &mut dialog_layer);
     if let Some(container) = dialog_layer.pop() {

@@ -484,7 +484,7 @@ fn preview_blocks_images_and_missing_images_pass_accessibility_audit_in_both_the
         let mut rt = launch_local(&fixtures, dark);
         open_card(&mut rt, "preview.md");
         assert_a11y_clean(&rt, &format!("preview-{theme}"));
-        assert_eq!(rt.state.screen, Screen::Preview);
+        assert_eq!(rt.state.surface.screen(), Screen::Preview);
         assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
         assert!(rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok());
         let edit_fab = rt

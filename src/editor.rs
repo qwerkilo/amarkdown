@@ -107,12 +107,12 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         )
         .child(
             round_button(theme, "edit-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
-                .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+                .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_outline()),
         )
         .child(
             round_button(theme, "edit-share", strings::SHARE, &ICON_SHARE, 18.0)
                 .help(strings::SHARE_HELP)
-                .on_press(|s: &mut State, _tx: &mut Tx| s.open_share_sheet()),
+                .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_share_sheet()),
         );
 
     let hint = row()
@@ -247,12 +247,12 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .font(TextStyle::new(19.0, 500.0).lh(24.0).mono())
                 .color(p.ink),
         )
-        .on_press(|s: &mut State| s.open_palette());
+        .on_press(|s: &mut State| s.surface.open_palette());
     let palette_max_h = (window.1 - top - bottom_inset - PALETTE_VERTICAL_RESERVE).max(160.0);
     let slash_trigger = Popover::new("slash-palette")
         .trigger(slash_button)
         .anchor_key("preview-fab")
-        .open(s.palette_open)
+        .open(s.surface.palette_open())
         .placement(Placement::TopEnd)
         .gutter(12.0)
         .width(248.0)
@@ -270,7 +270,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
             inset: false,
         }])
         .child(palette::body(theme, palette_max_h))
-        .on_close(|s: &mut State| s.close_palette())
+        .on_close(|s: &mut State| s.surface.close_palette())
         .build(&palette_kit, &mut layer);
     let actions = row()
         .key("edit-actions")

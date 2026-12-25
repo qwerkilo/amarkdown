@@ -58,7 +58,7 @@ fn typing_slash_opens_palette_without_inserting_slash_and_keeps_caret() {
         before,
         "slash must not enter editor text"
     );
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     let palette = rt
         .find_by_role("dialog", "插入块")
         .expect("palette opens on /");
@@ -152,7 +152,7 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
     // Tapping it opens the palette above the FAB, bottom-right, 248pt wide, without editing.
     tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     assert_eq!(rt.state.session.source(), original);
     assert_eq!(textbox_text(&rt), original);
     let palette = rt
@@ -187,7 +187,7 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "outside press closes the palette"
     );
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     assert_eq!(rt.state.session.source(), original);
     assert_eq!(textbox_text(&rt), original);
 
@@ -737,7 +737,11 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "selection closes the palette"
     );
-    assert_eq!(rt.state.screen, Screen::Edit, "stays on edit screen");
+    assert_eq!(
+        rt.state.surface.screen(),
+        Screen::Edit,
+        "stays on edit screen"
+    );
     let inserted = format!("开头{TABS_SNIPPET}结尾");
     assert_eq!(
         rt.state.session.source(),
@@ -800,7 +804,7 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
     rt.click_by_role("button", "折叠块");
     advance(&mut rt, 0.1);
     assert!(rt.find_by_role("dialog", "插入块").is_err());
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     let after_fold = format!("内容{FOLD_SNIPPET}");
     assert_eq!(rt.state.session.source(), after_fold);
     assert_eq!(textbox_text(&rt), after_fold);

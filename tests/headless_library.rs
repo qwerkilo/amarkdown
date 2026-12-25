@@ -379,7 +379,7 @@ fn missing_file_on_tap_shows_non_blocking_banner_and_library_stays_usable() {
     );
     assert!(has_text_containing(&elements, "京都四日.md"));
     assert!(rt.find_by_role("button", strings::DISMISS).is_ok());
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Library);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Library);
     assert!(rt.state.session.doc().is_none());
 
     // Other cards still work while the banner is up; opening one clears the banner.

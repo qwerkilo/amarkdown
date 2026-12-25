@@ -206,7 +206,7 @@ fn palette_lists_fourth_embed_image_command_with_icon_name_and_syntax_hint() {
             "palette accessibility tree missing {expected:?}"
         );
     }
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     assert_eq!(rt.state.session.source(), "# 标题\n\n正文。");
 }
 
@@ -242,7 +242,11 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "choosing 嵌入图片 closes the palette after the image is inserted"
     );
-    assert_eq!(rt.state.screen, Screen::Edit, "stays on the edit screen");
+    assert_eq!(
+        rt.state.surface.screen(),
+        Screen::Edit,
+        "stays on the edit screen"
+    );
     assert!(
         rt.find_by_role("textbox", "Markdown 源码")
             .expect("editor still present")
@@ -376,7 +380,7 @@ fn cancelled_picker_leaves_document_and_autosave_untouched() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "palette closes after the picker is cancelled"
     );
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     assert_eq!(rt.state.session.source(), "原文");
     assert_eq!(textbox_text(&rt), "原文");
     assert!(
@@ -428,7 +432,7 @@ fn corrupt_image_shows_nonblocking_error_and_keeps_document_untouched() {
         rt.find_by_role("dialog", "插入块").is_err(),
         "a failed embed still closes the palette"
     );
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     assert_eq!(rt.state.session.source(), "原文");
     assert_eq!(textbox_text(&rt), "原文");
     assert!(
@@ -576,7 +580,7 @@ fn inserted_image_renders_in_preview_as_decoded_data_url_image() {
 
     tap(&mut rt, "preview-fab");
     advance(&mut rt, 0.3);
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     let elements = rt.elements();
     let picture = elements
         .iter()
@@ -751,7 +755,7 @@ fn pending_platform_picker_result_is_embedded_when_polled() {
     rt.click_by_role("button", "嵌入图片");
     advance(&mut rt, 0.05);
     assert!(rt.find_by_role("dialog", "插入块").is_err());
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     assert_eq!(
         rt.state.session.source(),
         "原文",
@@ -886,12 +890,12 @@ fn back_to_library_resets_pending_pick_and_in_flight_job() {
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "嵌入图片");
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     assert!(rt.state.image_session.pick_pending());
     assert!(!rt.state.session.is_dirty());
 
     rt.update(|s, _| s.back_to_library());
-    assert_eq!(rt.state.screen, Screen::Library);
+    assert_eq!(rt.state.surface.screen(), Screen::Library);
     assert!(!rt.state.image_session.pick_pending());
     assert!(!rt.state.image_session.encoding());
     assert!(rt.state.image_session.error().is_none());
@@ -924,7 +928,7 @@ fn back_to_library_resets_pending_pick_and_in_flight_job() {
         assert!(!s.image_session.encoding());
         assert!(s.image_session.poll_interval().is_none());
     });
-    assert_eq!(rt.state.screen, Screen::Library);
+    assert_eq!(rt.state.surface.screen(), Screen::Library);
     std::thread::sleep(std::time::Duration::from_millis(50));
     advance(&mut rt, 0.3);
     open_doc(&mut rt, "note.md");
@@ -964,7 +968,7 @@ fn opening_another_note_resets_pending_pick_and_in_flight_job() {
     assert!(rt.state.image_session.pick_pending());
 
     rt.update(|s, _| assert!(s.open_note("other.md")));
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     assert!(!rt.state.image_session.pick_pending());
     assert!(!rt.state.image_session.encoding());
     assert!(rt.state.image_session.error().is_none());
@@ -991,7 +995,7 @@ fn opening_another_note_resets_pending_pick_and_in_flight_job() {
         assert!(!s.image_session.encoding());
         assert!(s.image_session.poll_interval().is_none());
     });
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     std::thread::sleep(std::time::Duration::from_millis(50));
     advance(&mut rt, 0.3);
     tap(&mut rt, "edit-fab");

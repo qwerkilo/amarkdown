@@ -55,7 +55,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   headings, the group divider is a separator, and right-hand hints show real Markdown/upstream
   tokens such as `- `, `1. `, `- [ ] `, `> `, `| --- |`, `---`, `$$`, `mermaid`); and preview
   **reading mode** from the new 「阅读」 top-bar button that hides the top bar, preview meta row and
-  edit FAB (closing any open outline overlay) while keeping document content, links, task
+  edit FAB (closing any open overlay and notice) while keeping document content, links, task
   checkboxes and images interactive, exits via the floating 「退出阅读」 button (click or focused
   Return) or Escape, and resets on opening a note, returning to the library or entering edit.
 - **File management (P3)**: recursive 书房 folder tree with default-expanded top-level folders,
@@ -132,7 +132,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | --- | --- |
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
-| `src/app.rs` | `State` (screen routing, outline/share sheets, settings dialog state, bottom notice toast, find/replace orchestration, slash palette, selection formatting, reading mode, image-session effects, library-session outcome/effect application including relocating or clearing the open document and opening created notes in Edit, Rune math client), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/app.rs` | `State`: orchestrates `state.surface` with the library/editing/find/image sessions, app settings/sharer seams and Rune math client; high-level navigation (open/back/edit/preview/reading/outline entries), find/replace and selection formatting, image-session effects, library-session outcome/effect application (relocating or clearing the open document, opening created notes in Edit, returning to the library gate when authorization is not ready), launchers, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. Re-exports `Screen` from `surface`. |
+| `src/surface.rs` | `AppSurface` (`Screen`, mutually exclusive outline/share/settings/palette overlays, reading mode, `DocumentNotice`/`DocumentNoticeKind`/`NOTICE_SECONDS`): narrow read API plus silent no-op screen-gated transitions (`show_library`/`open_document`/`enter_edit`/`show_preview`/`enter_reading`/`exit_reading`/`open_*`/`close_*`), notice deadline and `poll_notice`. |
 | `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text (literal `_`/`*`, links/references/autolinks), source offsets and stable content-derived preview anchor keys. |
 | `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode full-case-fold matching (`rune_kit::search::Fold`) or `Aa` exact matching, current/total match state, and find/replace commands returning `FindEffect`. |
 | `src/format.rs` | `FormatAction` (11 toolbar actions) and pure `apply(source, selection, action) -> FormatEdit` UTF-8-safe wrap/toggle/link/block transformations plus toolbar-only line icons. |
@@ -147,7 +148,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`. |
 | `src/palette.rs` | Twelve slash commands in two groups (上游块 four + 标准 Markdown eight) with one metadata table per command, icons and vertically scrollable bubble view. |
 | `src/settings.rs` | P4 settings model (`AppSettings`, `AppearanceMode`, `FontSize`, code wrapping), per-field parse/serialize fallback, `SettingsStore` seam with `MemorySettings`, and wire result mapping. |
-| `src/share.rs` | P4 document actions model (`DocumentNotice` / notice kinds, 2s deadline for the bottom toast), `Sharer` seam with host `UnavailableSharer`, and wire result mapping. |
+| `src/share.rs` | Platform sharing seam (`Sharer`/`ShareError`, host `UnavailableSharer`) and wire result mapping. |
 | `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens (including font-size-scaled editor/markdown tokens), `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
 | `src/files.rs` | `FileProvider` seam (list/read/replace-only write, exclusive `create_file`/`create_dir`, non-overwriting `rename`, recursive `delete`) + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
 | `src/root.rs` | `NotesRoot`, folder authorization state and platform backend seam (`RootBackend`). |
@@ -180,6 +181,16 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `scripts/clean-targets.sh` | Read-only target/worktree report by default; `--yes`/`--all` remove stale `/tmp/opencode/amarkdown-target-*` directories and prune worktrees. |
 | `scripts/android-doctor.sh` | Read-only Android build/device/NP-signing readiness report. |
 | `.github/workflows/ci.yml` | CI: fmt, clippy, `cargo test --locked` on pinned Rust 1.99.1 (workflow unrun locally). |
+
+### Architecture notes
+
+`AppSurface` (`src/surface.rs`) owns the active main screen, the four mutually exclusive
+modal/popover overlays, reading mode and the document notice; every command is a silent no-op on
+an illegal screen or while reading, and screen/reading/library transitions clear transient
+overlays and notices. `State` keeps only high-level orchestration and the session seams around it
+(`EditingSession`, `BlockView`, `FindSession`, `ImageSession`, `LibrarySession`, `Tx`), views and
+tests address `state.surface.*` directly, and `State::show_document_notice` still wakes the poll
+deadline through `Tx::wake_at` while `poll` merges `surface.poll_notice(t)`.
 
 ## Toolchain and build
 

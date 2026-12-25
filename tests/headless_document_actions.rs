@@ -501,7 +501,7 @@ fn no_open_document_means_no_share_or_copy_action() {
         "library has no share trigger"
     );
     rt.update(|s: &mut State, tx: &mut rune::Tx| {
-        s.open_share_sheet();
+        s.surface.open_share_sheet();
         s.copy_markdown(tx);
         s.share_markdown(tx);
     });

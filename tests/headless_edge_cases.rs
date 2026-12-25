@@ -61,7 +61,7 @@ fn empty_document_previews_safely_and_edits_autosave_in_both_themes() {
         let mut rt = launch_local(root.path(), dark);
 
         open_card(&mut rt, "空白.md");
-        assert_eq!(rt.state.screen, Screen::Preview);
+        assert_eq!(rt.state.surface.screen(), Screen::Preview);
         assert_eq!(
             rt.state.session.doc().map(|doc| doc.name.as_str()),
             Some("空白.md")
@@ -82,7 +82,7 @@ fn empty_document_previews_safely_and_edits_autosave_in_both_themes() {
 
         // Enter edit: the source editor is empty and focused, ready for typing.
         tap_key(&mut rt, "edit-fab");
-        assert_eq!(rt.state.screen, Screen::Edit);
+        assert_eq!(rt.state.surface.screen(), Screen::Edit);
         let editor = rt
             .find_by_role("textbox", strings::EDITOR_LABEL)
             .expect("source editor on an empty document");
@@ -108,7 +108,7 @@ fn empty_document_previews_safely_and_edits_autosave_in_both_themes() {
 
         // Returning to preview renders what was typed.
         tap_key(&mut rt, "preview-fab");
-        assert_eq!(rt.state.screen, Screen::Preview);
+        assert_eq!(rt.state.surface.screen(), Screen::Preview);
         let elements = rt.elements();
         let heading = text_exact(&elements, "空文档");
         assert_eq!(heading.role, "heading");
@@ -149,7 +149,7 @@ fn long_document_renders_within_budget_with_bounded_tree_and_scrolls() {
     pump(&mut rt);
     let render_elapsed = start.elapsed();
 
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     assert_eq!(
         rt.state.session.doc().map(|doc| doc.name.as_str()),
         Some("long.md")
@@ -350,7 +350,11 @@ fn multiple_custom_blocks_render_in_source_order_without_missing_or_duplicates()
 // ---------------------------------------------------------------------------------------------
 
 fn expect_open_error_banner(rt: &Runtime<State>, file: &str, reason: &str) {
-    assert_eq!(rt.state.screen, Screen::Library, "{file}: stays in library");
+    assert_eq!(
+        rt.state.surface.screen(),
+        Screen::Library,
+        "{file}: stays in library"
+    );
     let elements = rt.elements();
     let banner = by_key(&elements, "library-error");
     assert_eq!(banner.role, "alert");
@@ -388,7 +392,11 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
         ("code-block-malformed.md", "fn broken() {}", true),
     ] {
         open_card(&mut rt, fixture);
-        assert_eq!(rt.state.screen, Screen::Preview, "{fixture}: preview opens");
+        assert_eq!(
+            rt.state.surface.screen(),
+            Screen::Preview,
+            "{fixture}: preview opens"
+        );
         assert_eq!(
             rt.state.session.doc().map(|doc| doc.name.as_str()),
             Some(fixture)
@@ -462,7 +470,7 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
 
     // Still usable: opening a healthy note works.
     open_card(&mut rt, "正常.md");
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     assert_eq!(
         rt.state.session.doc().map(|doc| doc.name.as_str()),
         Some("正常.md")
@@ -519,7 +527,11 @@ fn full_fixture_regression_passes_in_light_and_dark() {
         for name in &names {
             open_card_scrolling(&mut rt, name);
             let scene = format!("{theme}/{name}");
-            assert_eq!(rt.state.screen, Screen::Preview, "{scene}: preview screen");
+            assert_eq!(
+                rt.state.surface.screen(),
+                Screen::Preview,
+                "{scene}: preview screen"
+            );
             assert_eq!(
                 rt.state.session.doc().map(|doc| doc.name.as_str()),
                 Some(name.as_str()),
@@ -561,7 +573,11 @@ fn full_fixture_regression_passes_in_light_and_dark() {
                 );
             }
             tap_key(&mut rt, "nav-back");
-            assert_eq!(rt.state.screen, Screen::Library, "{scene}: back to library");
+            assert_eq!(
+                rt.state.surface.screen(),
+                Screen::Library,
+                "{scene}: back to library"
+            );
         }
     }
 }

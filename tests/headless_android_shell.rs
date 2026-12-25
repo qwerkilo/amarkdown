@@ -288,7 +288,7 @@ fn sync_while_folder_ready_keeps_preview_and_edit_screens() {
     rt.frame(0.0);
     rt.window_focus(true);
     pump(&mut rt);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
     let elements = rt.elements();
     assert_eq!(text_exact(&elements, "欢迎").role, "heading");
     assert!(!has_text(&elements, strings::LIB_TITLE));
@@ -301,7 +301,7 @@ fn sync_while_folder_ready_keeps_preview_and_edit_screens() {
     rt.frame(0.0);
     rt.window_focus(true);
     pump(&mut rt);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
     assert!(rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok());
     assert!(!has_text(&rt.elements(), strings::LIB_TITLE));
 }
@@ -325,7 +325,7 @@ fn open_failure_while_folder_not_ready_keeps_gate_without_library_banner() {
         });
         pump(&mut rt);
         let elements = rt.elements();
-        assert_eq!(rt.state.screen, amarkdown::app::Screen::Library);
+        assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Library);
         assert!(rt.state.session.doc().is_none());
         assert!(
             rt.find("library-error").is_none(),

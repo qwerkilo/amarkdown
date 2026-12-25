@@ -117,7 +117,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.library.folder_state() != FolderState::Ready {
         return library::folder_gate(s, cx, &theme);
     }
-    match (s.screen, s.session.doc()) {
+    match (s.surface.screen(), s.session.doc()) {
         (Screen::Preview, Some(_)) => preview(s, cx, &theme),
         (Screen::Edit, Some(_)) => crate::editor::edit(s, cx, &theme),
         _ => library::view(s, cx, &theme),
@@ -129,7 +129,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let [top, right, bottom, left] = cx.safe_area();
     let bottom_inset = bottom.max(cx.keyboard_inset());
     let window = cx.window_size();
-    let reading = s.reading_mode;
+    let reading = s.surface.is_reading();
 
     let doc = render_blocks(s, theme);
 
@@ -157,16 +157,16 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .gap(8.0)
                 .child(
                     round_button(theme, "nav-reading", strings::READING, &ICON_READ, 18.0)
-                        .on_press(|s: &mut State, _tx: &mut Tx| s.enter_reading_mode()),
+                        .on_press(|s: &mut State, _tx: &mut Tx| s.surface.enter_reading()),
                 )
                 .child(
                     round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
-                        .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+                        .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_outline()),
                 )
                 .child(
                     round_button(theme, "preview-share", strings::SHARE, &ICON_SHARE, 18.0)
                         .help(strings::SHARE_HELP)
-                        .on_press(|s: &mut State, _tx: &mut Tx| s.open_share_sheet()),
+                        .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_share_sheet()),
                 ),
         );
 
@@ -240,7 +240,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
             .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
             .child(
                 fab_button(theme, "reading-exit", strings::READING_EXIT, &ICON_CLOSE)
-                    .on_press(|s: &mut State, _tx: &mut Tx| s.exit_reading_mode()),
+                    .on_press(|s: &mut State, _tx: &mut Tx| s.surface.exit_reading()),
             )
     } else {
         row()
@@ -701,11 +701,11 @@ fn markdown_chunk(
 /// Choosing an entry closes the sheet and jumps to the heading in preview or editor; close
 /// button / Escape / scrim tap dismiss it and return focus to the trigger.
 pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) {
-    if !s.outline_open {
+    if !s.surface.outline_open() {
         return;
     }
     let p = theme.palette;
-    let trigger = if s.screen == Screen::Edit {
+    let trigger = if s.surface.screen() == Screen::Edit {
         "edit-outline"
     } else {
         "nav-outline"
@@ -771,7 +771,7 @@ pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) 
         .close_label(strings::CLOSE)
         .focus_return(trigger)
         .click_outside(true)
-        .on_close(|s: &mut State| s.close_outline())
+        .on_close(|s: &mut State| s.surface.close_outline())
         .child(body)
         .build(&kit, layer);
 }
@@ -1263,7 +1263,7 @@ pub(crate) fn document_notice(
     safe_area: [f32; 4],
     bottom_inset: f32,
 ) -> Option<El> {
-    let notice = s.document_notice.as_ref()?;
+    let notice = s.surface.notice()?;
     let p = theme.palette;
     let [_, right, _, left] = safe_area;
     let max_w = ((window.0 - left - right) * 0.5 - 8.0).max(120.0);
@@ -1339,11 +1339,11 @@ pub(crate) fn share_sheet(
     bottom_inset: f32,
     layer: &mut Vec<El>,
 ) {
-    if !s.share_sheet_open {
+    if !s.surface.share_sheet_open() {
         return;
     }
     let p = theme.palette;
-    let trigger = if s.screen == Screen::Edit {
+    let trigger = if s.surface.screen() == Screen::Edit {
         "edit-share"
     } else {
         "preview-share"
@@ -1392,7 +1392,7 @@ pub(crate) fn share_sheet(
             "share-cancel",
             strings::CANCEL,
             false,
-            |s, _tx| s.close_share_sheet(),
+            |s, _tx| s.surface.close_share_sheet(),
         ));
     let width = (window.0 - 48.0).clamp(260.0, 342.0);
     let mut kit = theme.kit.clone();
@@ -1407,7 +1407,7 @@ pub(crate) fn share_sheet(
         .close_button(false)
         .click_outside(true)
         .focus_return(trigger)
-        .on_close(|s: &mut State| s.close_share_sheet())
+        .on_close(|s: &mut State| s.surface.close_share_sheet())
         .child(body)
         .build(&kit, &mut dialog_layer);
     let [top, right, _, left] = safe_area;
