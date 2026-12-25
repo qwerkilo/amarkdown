@@ -22,6 +22,7 @@ object Wire {
 
     const val RESULT_OK = "ok"
     const val ERROR_NOT_FOUND = "not_found"
+    const val ERROR_ALREADY_EXISTS = "already_exists"
     const val ERROR_REVOKED = "revoked"
     const val ERROR_INVALID_NAME = "invalid_name"
     const val ERROR_UNWRITABLE = "unwritable"

@@ -19,6 +19,10 @@ struct FakeData {
     files: HashMap<String, Vec<u8>>,
     last_error: String,
     write_result: String,
+    create_file_result: String,
+    create_dir_result: String,
+    rename_result: String,
+    delete_result: String,
     calls: Vec<String>,
 }
 
@@ -34,6 +38,10 @@ impl FakeTransport {
                 pick: "ok".to_owned(),
                 last_error: "unreadable".to_owned(),
                 write_result: "ok".to_owned(),
+                create_file_result: "ok".to_owned(),
+                create_dir_result: "ok".to_owned(),
+                rename_result: "ok".to_owned(),
+                delete_result: "ok".to_owned(),
                 ..FakeData::default()
             }),
         }
@@ -73,6 +81,22 @@ impl FakeTransport {
 
     fn set_write_result(&self, result: &str) {
         self.data.lock().unwrap().write_result = result.to_owned();
+    }
+
+    fn set_create_file_result(&self, result: &str) {
+        self.data.lock().unwrap().create_file_result = result.to_owned();
+    }
+
+    fn set_create_dir_result(&self, result: &str) {
+        self.data.lock().unwrap().create_dir_result = result.to_owned();
+    }
+
+    fn set_rename_result(&self, result: &str) {
+        self.data.lock().unwrap().rename_result = result.to_owned();
+    }
+
+    fn set_delete_result(&self, result: &str) {
+        self.data.lock().unwrap().delete_result = result.to_owned();
     }
 
     fn calls(&self) -> Vec<String> {
@@ -121,6 +145,40 @@ impl SafTransport for FakeTransport {
         }
         result
     }
+
+    fn create_file(&self, path: &str, bytes: &[u8]) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("create_file:{path}"));
+        let result = data.create_file_result.clone();
+        if result == "ok" {
+            data.files.insert(path.to_owned(), bytes.to_vec());
+        }
+        result
+    }
+
+    fn create_dir(&self, path: &str) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("create_dir:{path}"));
+        data.create_dir_result.clone()
+    }
+
+    fn rename(&self, from: &str, to: &str) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("rename:{from}->{to}"));
+        let result = data.rename_result.clone();
+        if result == "ok"
+            && let Some(bytes) = data.files.remove(from)
+        {
+            data.files.insert(to.to_owned(), bytes);
+        }
+        result
+    }
+
+    fn delete(&self, path: &str) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("delete:{path}"));
+        data.delete_result.clone()
+    }
 }
 
 /// Lets tests keep a handle on the fake after handing it to the provider.
@@ -148,6 +206,18 @@ impl SafTransport for SharedFake {
     }
     fn write_file(&self, path: &str, bytes: &[u8]) -> String {
         self.0.write_file(path, bytes)
+    }
+    fn create_file(&self, path: &str, bytes: &[u8]) -> String {
+        self.0.create_file(path, bytes)
+    }
+    fn create_dir(&self, path: &str) -> String {
+        self.0.create_dir(path)
+    }
+    fn rename(&self, from: &str, to: &str) -> String {
+        self.0.rename(from, to)
+    }
+    fn delete(&self, path: &str) -> String {
+        self.0.delete(path)
     }
 }
 
@@ -247,6 +317,7 @@ fn maps_transport_errors_to_displayable_file_errors() {
 
     for (code, expected) in [
         ("not_found", FileError::NotFound),
+        ("already_exists", FileError::AlreadyExists),
         ("revoked", FileError::PermissionLost),
         ("unreadable", FileError::Unreadable),
         ("invalid_name", FileError::InvalidName),
@@ -273,6 +344,7 @@ fn maps_transport_errors_to_displayable_file_errors() {
 
     for (code, expected) in [
         ("not_found", FileError::NotFound),
+        ("already_exists", FileError::AlreadyExists),
         ("revoked", FileError::PermissionLost),
         ("unwritable", FileError::Unwritable),
         ("invalid_name", FileError::InvalidName),
@@ -284,6 +356,78 @@ fn maps_transport_errors_to_displayable_file_errors() {
             provider.write("note.md", b"x").unwrap_err(),
             expected,
             "write {code}"
+        );
+    }
+}
+
+#[test]
+fn creates_renames_and_deletes_documents_through_the_bridge() {
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    let provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
+
+    provider
+        .create_file("旅行/新笔记.md", b"")
+        .expect("exclusive create");
+    assert_eq!(provider.read("旅行/新笔记.md").unwrap(), b"");
+    provider.create_dir("旅行/新文件夹").expect("create dir");
+    provider
+        .rename("旅行/新笔记.md", "旅行/改名.md")
+        .expect("rename file");
+    assert_eq!(provider.read("旅行/改名.md").unwrap(), b"");
+    provider
+        .rename("旅行/新文件夹", "旅行/改名文件夹")
+        .expect("rename folder");
+    provider.delete("旅行/改名文件夹").expect("delete");
+    assert_eq!(
+        fake.calls(),
+        [
+            "create_file:旅行/新笔记.md",
+            "read:旅行/新笔记.md",
+            "create_dir:旅行/新文件夹",
+            "rename:旅行/新笔记.md->旅行/改名.md",
+            "read:旅行/改名.md",
+            "rename:旅行/新文件夹->旅行/改名文件夹",
+            "delete:旅行/改名文件夹",
+        ]
+    );
+
+    for (code, expected, label) in [
+        ("already_exists", FileError::AlreadyExists, "already exists"),
+        ("not_found", FileError::NotFound, "not found"),
+        ("revoked", FileError::PermissionLost, "revoked"),
+        ("unwritable", FileError::Unwritable, "unwritable"),
+        ("invalid_name", FileError::InvalidName, "invalid name"),
+    ] {
+        fake.set_create_file_result(code);
+        assert_eq!(
+            provider.create_file("a.md", b"x").unwrap_err(),
+            expected,
+            "create file {label}"
+        );
+    }
+    for (code, expected, label) in [
+        ("already_exists", FileError::AlreadyExists, "already exists"),
+        ("not_found", FileError::NotFound, "not found"),
+        ("revoked", FileError::PermissionLost, "revoked"),
+        ("unwritable", FileError::Unwritable, "unwritable"),
+    ] {
+        fake.set_create_dir_result(code);
+        assert_eq!(
+            provider.create_dir("a").unwrap_err(),
+            expected,
+            "create dir {label}"
+        );
+        fake.set_rename_result(code);
+        assert_eq!(
+            provider.rename("a", "b").unwrap_err(),
+            expected,
+            "rename {label}"
+        );
+        fake.set_delete_result(code);
+        assert_eq!(
+            provider.delete("a").unwrap_err(),
+            expected,
+            "delete {label}"
         );
     }
 }
@@ -312,6 +456,31 @@ fn rejects_escaping_or_malformed_paths_before_reaching_the_bridge() {
             provider.write(path, b"x").unwrap_err(),
             FileError::InvalidName,
             "write({path:?})"
+        );
+        assert_eq!(
+            provider.create_file(path, b"x").unwrap_err(),
+            FileError::InvalidName,
+            "create_file({path:?})"
+        );
+        assert_eq!(
+            provider.create_dir(path).unwrap_err(),
+            FileError::InvalidName,
+            "create_dir({path:?})"
+        );
+        assert_eq!(
+            provider.delete(path).unwrap_err(),
+            FileError::InvalidName,
+            "delete({path:?})"
+        );
+        assert_eq!(
+            provider.rename(path, "ok.md").unwrap_err(),
+            FileError::InvalidName,
+            "rename({path:?})"
+        );
+        assert_eq!(
+            provider.rename("ok.md", path).unwrap_err(),
+            FileError::InvalidName,
+            "rename(to {path:?})"
         );
     }
     assert_eq!(
