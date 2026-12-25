@@ -11,7 +11,8 @@ use std::process::Command;
 use std::sync::Arc;
 
 use amarkdown::app::Screen;
-use rune::{Key, KeyEvent, Mods, TextEdit};
+use amarkdown::strings;
+use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
 use rune_json::Value as Json;
 
 /// Standard snippets expected from each command (spec + tickets 05/06/07 grammars).
@@ -206,7 +207,7 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn palette_lists_four_study_commands_with_icons_names_and_syntax_hints() {
+fn palette_lists_twelve_commands_in_groups_with_icons_names_and_syntax_hints() {
     let root = TempRoot::new("items");
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
@@ -215,11 +216,12 @@ fn palette_lists_four_study_commands_with_icons_names_and_syntax_hints() {
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
 
-    let elements = rt.elements();
-    let palette = by_key(&elements, "slash-palette-content").clone();
+    let palette = rt
+        .find_by_role("dialog", strings::PALETTE_TITLE)
+        .expect("slash palette dialog");
     let palette_path = format!("{}/", palette.path);
     assert_eq!(palette.role, "dialog");
-    assert_eq!(palette.label.as_deref(), Some("插入块"));
+    assert_eq!(palette.label.as_deref(), Some(strings::PALETTE_TITLE));
     assert_eq!(palette.fill, color("#fbfcf9"), "paper bubble fill");
     assert_eq!(
         palette.border_color,
@@ -231,62 +233,136 @@ fn palette_lists_four_study_commands_with_icons_names_and_syntax_hints() {
         "bubble radius {}",
         palette.radius
     );
+    assert!(
+        near(palette.rect[2], 248.0),
+        "palette stays 248pt wide: {}",
+        palette.rect[2]
+    );
 
-    // Small muted title inside the bubble.
-    let title = elements
-        .iter()
-        .find(|element| {
-            element.text.as_deref() == Some("插入块") && element.path.starts_with(&palette_path)
-        })
-        .expect("palette title text");
-    assert_eq!(title.text_color, Some(color("#69766f")));
+    // Title and both group headers are visible muted copy inside the bubble, in order.
+    let find_copy = |needle: &str| {
+        let elements = rt.elements();
+        elements
+            .iter()
+            .find(|element| {
+                !element.exiting
+                    && element.text.as_deref() == Some(needle)
+                    && element.path.starts_with(&palette_path)
+            })
+            .unwrap_or_else(|| panic!("palette copy {needle:?}"))
+            .clone()
+    };
+    let title = find_copy(strings::PALETTE_TITLE);
+    let upstream = find_copy(strings::PALETTE_GROUP_UPSTREAM);
+    let markdown = find_copy(strings::PALETTE_GROUP_MARKDOWN);
+    for header in [&title, &upstream, &markdown] {
+        assert_eq!(header.text_color, Some(color("#69766f")));
+    }
+    assert!(title.rect[1] < upstream.rect[1]);
+    assert!(upstream.rect[1] < markdown.rect[1]);
 
     let expected = [
         (
-            "palette-item-tabs",
-            "内容标签",
-            "tabs",
-            "用标签页收拢多组清单或步骤",
+            strings::PALETTE_TABS_NAME,
+            strings::PALETTE_TABS_SYNTAX,
+            strings::PALETTE_TABS_DESC,
         ),
         (
-            "palette-item-fold",
-            "折叠块",
-            "fold",
-            "默认收起的补充备注，点开看全文",
+            strings::PALETTE_FOLD_NAME,
+            strings::PALETTE_FOLD_SYNTAX,
+            strings::PALETTE_FOLD_DESC,
         ),
         (
-            "palette-item-code",
-            "增强代码块",
-            "rust",
-            "带文件名与高亮行的围栏代码",
+            strings::PALETTE_CODE_NAME,
+            strings::PALETTE_CODE_SYNTAX,
+            strings::PALETTE_CODE_DESC,
         ),
         (
-            "palette-item-image",
-            "嵌入图片",
-            "image",
-            "从相册选图或粘贴图片，以内嵌图片写入文档",
+            strings::PALETTE_IMAGE_NAME,
+            strings::PALETTE_IMAGE_SYNTAX,
+            strings::PALETTE_IMAGE_DESC,
+        ),
+        (
+            strings::PALETTE_UNORDERED_LIST_NAME,
+            strings::PALETTE_UNORDERED_LIST_SYNTAX,
+            strings::PALETTE_UNORDERED_LIST_DESC,
+        ),
+        (
+            strings::PALETTE_ORDERED_LIST_NAME,
+            strings::PALETTE_ORDERED_LIST_SYNTAX,
+            strings::PALETTE_ORDERED_LIST_DESC,
+        ),
+        (
+            strings::PALETTE_TASK_LIST_NAME,
+            strings::PALETTE_TASK_LIST_SYNTAX,
+            strings::PALETTE_TASK_LIST_DESC,
+        ),
+        (
+            strings::PALETTE_QUOTE_NAME,
+            strings::PALETTE_QUOTE_SYNTAX,
+            strings::PALETTE_QUOTE_DESC,
+        ),
+        (
+            strings::PALETTE_TABLE_NAME,
+            strings::PALETTE_TABLE_SYNTAX,
+            strings::PALETTE_TABLE_DESC,
+        ),
+        (
+            strings::PALETTE_DIVIDER_NAME,
+            strings::PALETTE_DIVIDER_SYNTAX,
+            strings::PALETTE_DIVIDER_DESC,
+        ),
+        (
+            strings::PALETTE_MATH_NAME,
+            strings::PALETTE_MATH_SYNTAX,
+            strings::PALETTE_MATH_DESC,
+        ),
+        (
+            strings::PALETTE_MERMAID_NAME,
+            strings::PALETTE_MERMAID_SYNTAX,
+            strings::PALETTE_MERMAID_DESC,
         ),
     ];
+    let elements = rt.elements();
+    let order: Vec<String> = elements
+        .iter()
+        .filter(|element| {
+            !element.exiting && element.role == "button" && element.path.starts_with(&palette_path)
+        })
+        .filter_map(|element| element.accessible_name.clone())
+        .collect();
+    assert_eq!(
+        order,
+        expected
+            .iter()
+            .map(|(name, _, _)| (*name).to_owned())
+            .collect::<Vec<_>>(),
+        "twelve commands in fixed display order, upstream four then standard Markdown eight"
+    );
+
     let mut previous_y = f32::NEG_INFINITY;
-    for (key, name, syntax, help) in expected {
-        let item = by_key(&elements, key).clone();
+    for (name, syntax, help) in expected {
+        let item = rt
+            .find_by_role_in(&palette.path, "button", name)
+            .unwrap_or_else(|err| panic!("palette command {name:?}: {err}"));
         let item_path = format!("{}/", item.path);
-        assert!(item.path.starts_with(&palette_path), "{key} inside palette");
         assert_eq!(item.role, "button");
         assert_eq!(item.label.as_deref(), Some(name));
         assert_eq!(item.accessible_name.as_deref(), Some(name));
         assert_eq!(item.help.as_deref(), Some(help));
         assert!(item.focusable);
         assert!(
-            item.rect[0] >= palette.rect[0]
+            item.rect[0] >= palette.rect[0] - 0.1
                 && item.rect[0] + item.rect[2] <= palette.rect[0] + palette.rect[2] + 0.1
-                && item.rect[1] >= palette.rect[1]
+                && item.rect[1] >= palette.rect[1] - 0.1
                 && item.rect[1] + item.rect[3] <= palette.rect[1] + palette.rect[3] + 0.1,
-            "{key} inside the bubble"
+            "{name} lies inside the 248pt bubble on the default viewport: {:?} in {:?}",
+            item.rect,
+            palette.rect
         );
         assert!(
             item.rect[1] > previous_y,
-            "items are stacked in fixed order"
+            "palette items stack in fixed order: {name}"
         );
         previous_y = item.rect[1];
 
@@ -299,7 +375,7 @@ fn palette_lists_four_study_commands_with_icons_names_and_syntax_hints() {
                     && near(element.rect[2], 32.0)
                     && near(element.rect[3], 32.0)
             })
-            .unwrap_or_else(|| panic!("{key} tinted icon square"));
+            .unwrap_or_else(|| panic!("{name} tinted icon square"));
         assert!(near(icon_square.radius, 10.0));
         let icon = elements
             .iter()
@@ -307,23 +383,23 @@ fn palette_lists_four_study_commands_with_icons_names_and_syntax_hints() {
                 element.role == "icon"
                     && element.path.starts_with(&format!("{}/", icon_square.path))
             })
-            .unwrap_or_else(|| panic!("{key} vector icon"));
+            .unwrap_or_else(|| panic!("{name} vector icon"));
         assert!(near(icon.rect[2], 16.0) && near(icon.rect[3], 16.0));
 
-        // Name in ink, then the literal syntax token in muted monospace on the right.
+        // Name in ink and the literal syntax token in muted monospace on the right.
         let name_text = elements
             .iter()
             .find(|element| {
                 element.path.starts_with(&item_path) && element.text.as_deref() == Some(name)
             })
-            .unwrap_or_else(|| panic!("{key} name text"));
+            .unwrap_or_else(|| panic!("{name} name text"));
         assert_eq!(name_text.text_color, Some(color("#14201b")));
         let hint = elements
             .iter()
             .find(|element| {
                 element.path.starts_with(&item_path) && element.text.as_deref() == Some(syntax)
             })
-            .unwrap_or_else(|| panic!("{key} syntax hint {syntax:?}"));
+            .unwrap_or_else(|| panic!("{name} syntax hint {syntax:?}"));
         assert_eq!(hint.text_color, Some(color("#69766f")));
         let hint_style = hint.text_style.as_ref().expect("syntax hint text style");
         let family = hint_style.family.as_deref().unwrap_or("").to_lowercase();
@@ -335,41 +411,275 @@ fn palette_lists_four_study_commands_with_icons_names_and_syntax_hints() {
         assert!(near(hint_style.size, 10.0), "hint size {}", hint_style.size);
         assert!(
             hint.rect[0] > name_text.rect[0] + name_text.rect[2] - 0.5,
-            "hint sits to the right of the name: hint {:?}, name {:?}",
-            hint.rect,
-            name_text.rect
+            "hint sits to the right of the name"
         );
     }
 
-    // Exactly four command buttons; no search field.
-    let palette_buttons = elements
-        .iter()
-        .filter(|element| element.role == "button" && element.path.starts_with(&palette_path))
-        .count();
-    assert_eq!(palette_buttons, 4, "fixed four items, no close/search");
+    // The first four commands sit under 上游块, the new eight under 标准 Markdown, with a
+    // hairline group separator between them.
+    let image = rt
+        .find_by_role_in(&palette.path, "button", strings::PALETTE_IMAGE_NAME)
+        .expect("image command");
+    let first_new = rt
+        .find_by_role_in(
+            &palette.path,
+            "button",
+            strings::PALETTE_UNORDERED_LIST_NAME,
+        )
+        .expect("unordered-list command");
     assert!(
-        elements
+        upstream.rect[1]
+            < rt.find_by_role_in(&palette.path, "button", strings::PALETTE_TABS_NAME)
+                .unwrap()
+                .rect[1]
+    );
+    assert!(image.rect[1] + image.rect[3] <= markdown.rect[1] + 0.5);
+    assert!(markdown.rect[1] < first_new.rect[1]);
+    let divider = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.path.starts_with(&palette_path)
+                && element.fill == color("#dde4dc")
+                && near(element.rect[3], 1.0)
+                && element.rect[1] >= image.rect[1] + image.rect[3] - 0.5
+                && element.rect[1] <= markdown.rect[1]
+        })
+        .expect("group divider between 上游块 and 标准 Markdown");
+    assert!(
+        divider.rect[2] > 150.0,
+        "group divider spans the bubble body"
+    );
+
+    // Exactly twelve command buttons; no close/search controls.
+    let palette_buttons = rt
+        .elements()
+        .into_iter()
+        .filter(|element| {
+            !element.exiting && element.role == "button" && element.path.starts_with(&palette_path)
+        })
+        .count();
+    assert_eq!(palette_buttons, 12, "twelve commands, no close/search");
+    assert!(
+        rt.elements()
             .iter()
             .all(|element| !(element.role == "textbox" && element.path.starts_with(&palette_path))),
         "no search filter in the palette"
     );
 
-    // Accessibility names are present in the tree.
     let a11y = rt.accessibility_json().to_string();
     for expected in [
-        "插入块",
-        "内容标签",
-        "折叠块",
-        "增强代码块",
-        "嵌入图片",
-        "用标签页收拢多组清单或步骤",
-        "从相册选图或粘贴图片，以内嵌图片写入文档",
+        strings::PALETTE_TITLE,
+        strings::PALETTE_GROUP_UPSTREAM,
+        strings::PALETTE_GROUP_MARKDOWN,
+        strings::PALETTE_TABS_NAME,
+        strings::PALETTE_FOLD_NAME,
+        strings::PALETTE_CODE_NAME,
+        strings::PALETTE_IMAGE_NAME,
+        strings::PALETTE_UNORDERED_LIST_NAME,
+        strings::PALETTE_ORDERED_LIST_NAME,
+        strings::PALETTE_TASK_LIST_NAME,
+        strings::PALETTE_QUOTE_NAME,
+        strings::PALETTE_TABLE_NAME,
+        strings::PALETTE_DIVIDER_NAME,
+        strings::PALETTE_MATH_NAME,
+        strings::PALETTE_MERMAID_NAME,
+        strings::PALETTE_TABLE_DESC,
+        strings::PALETTE_MERMAID_DESC,
     ] {
         assert!(
             a11y.contains(expected),
             "palette accessibility tree missing {expected:?}"
         );
     }
+}
+
+fn reveal_palette_command(rt: &mut Runtime<amarkdown::State>, viewport: (f32, f32), name: &str) {
+    for _ in 0..10 {
+        let dialog = rt
+            .find_by_role("dialog", strings::PALETTE_TITLE)
+            .expect("palette dialog");
+        let item = rt
+            .find_by_role("button", name)
+            .unwrap_or_else(|err| panic!("palette command {name:?}: {err}"));
+        let dialog_bottom = dialog.rect[1] + dialog.rect[3];
+        if item.rect[1] >= dialog.rect[1] - 0.5
+            && item.rect[1] + item.rect[3] <= dialog_bottom + 0.5
+        {
+            return;
+        }
+        let x = dialog.rect[0] + dialog.rect[2] / 2.0;
+        if item.rect[1] + item.rect[3] > dialog_bottom {
+            swipe(rt, (x, dialog_bottom - 24.0), (x, dialog.rect[1] + 24.0));
+        } else {
+            swipe(rt, (x, dialog.rect[1] + 24.0), (x, dialog_bottom - 24.0));
+        }
+    }
+    panic!("could not scroll palette to reveal {name:?} on {viewport:?}");
+}
+
+#[test]
+fn palette_scrolls_vertically_to_insert_each_new_command_on_narrow_and_keyboard_viewports() {
+    let cases = [
+        (
+            strings::PALETTE_UNORDERED_LIST_NAME,
+            strings::SNIPPET_UNORDERED_LIST,
+        ),
+        (
+            strings::PALETTE_ORDERED_LIST_NAME,
+            strings::SNIPPET_ORDERED_LIST,
+        ),
+        (strings::PALETTE_TASK_LIST_NAME, strings::SNIPPET_TASK_LIST),
+        (strings::PALETTE_QUOTE_NAME, strings::SNIPPET_QUOTE),
+        (strings::PALETTE_TABLE_NAME, strings::SNIPPET_TABLE),
+        (strings::PALETTE_DIVIDER_NAME, strings::SNIPPET_DIVIDER),
+        (strings::PALETTE_MATH_NAME, strings::SNIPPET_MATH),
+        (strings::PALETTE_MERMAID_NAME, strings::SNIPPET_MERMAID),
+    ];
+    for (name, snippet) in cases {
+        let root = TempRoot::new("palette-new-command");
+        root.file("note.md", "前");
+        let mut rt = launch_in_viewport(root.path(), (360.0, 640.0));
+        open_doc(&mut rt, "note.md");
+        tap(&mut rt, "edit-fab");
+        ensure_editor_focused(&mut rt);
+        tap(&mut rt, "slash-button");
+        advance(&mut rt, 0.4);
+        let dialog = rt
+            .find_by_role("dialog", strings::PALETTE_TITLE)
+            .expect("palette dialog");
+        assert!(
+            near(dialog.rect[2], 248.0),
+            "palette stays 248pt wide on the short viewport: {}",
+            dialog.rect[2]
+        );
+        assert!(
+            dialog.rect[0] >= -0.5
+                && dialog.rect[1] >= -0.5
+                && dialog.rect[0] + dialog.rect[2] <= 360.5
+                && dialog.rect[1] + dialog.rect[3] <= 640.5,
+            "palette bubble fits the 360x640 viewport: {:?}",
+            dialog.rect
+        );
+        // On a short viewport the bottom commands start scrolled out of view.
+        let mermaid = rt
+            .find_by_role("button", strings::PALETTE_MERMAID_NAME)
+            .expect("mermaid command exists in the scrollable list");
+        assert!(
+            mermaid.rect[1] + mermaid.rect[3] > dialog.rect[1] + dialog.rect[3] - 1.0,
+            "bottom command is below the visible scroll viewport before scrolling: {:?} in {:?}",
+            mermaid.rect,
+            dialog.rect
+        );
+        reveal_palette_command(&mut rt, (360.0, 640.0), name);
+        let item = rt.find_by_role("button", name).expect("revealed command");
+        assert!(
+            item.rect[1] >= dialog.rect[1] - 0.5
+                && item.rect[1] + item.rect[3] <= dialog.rect[1] + dialog.rect[3] + 0.5,
+            "{name} is scrolled into the palette viewport: {:?} in {:?}",
+            item.rect,
+            dialog.rect
+        );
+        rt.click_by_role("button", name);
+        advance(&mut rt, 0.15);
+        assert!(
+            rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err(),
+            "selecting {name} closes the palette"
+        );
+        let inserted = format!("前{snippet}");
+        assert_eq!(textbox_text(&rt), inserted, "{name} inserts its template");
+        assert!(
+            rt.find_by_role("textbox", strings::EDITOR_LABEL)
+                .expect("editor")
+                .focused,
+            "{name} returns focus to the editor"
+        );
+        assert!(has_text(&rt.elements(), strings::SAVING));
+        assert_eq!(
+            root.bytes("note.md"),
+            "前".as_bytes(),
+            "{name} write is debounced"
+        );
+        advance(&mut rt, 0.7);
+        assert_eq!(root.bytes("note.md"), inserted.as_bytes());
+        assert!(has_text(&rt.elements(), strings::SAVED));
+    }
+
+    // With the software keyboard open the palette stays above the keyboard/FAB and scrolls.
+    let root = TempRoot::new("palette-keyboard");
+    root.file("note.md", "前");
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    rt.set_keyboard_inset(300.0);
+    rt.frame(0.0);
+    advance(&mut rt, 0.1);
+    tap(&mut rt, "slash-button");
+    advance(&mut rt, 0.4);
+    let dialog = rt
+        .find_by_role("dialog", strings::PALETTE_TITLE)
+        .expect("palette dialog above keyboard");
+    assert!(
+        dialog.rect[1] >= -0.5 && dialog.rect[1] + dialog.rect[3] <= 844.0 - 300.0 + 0.5,
+        "palette stays above the 300pt keyboard: {:?}",
+        dialog.rect
+    );
+    reveal_palette_command(&mut rt, (390.0, 844.0), strings::PALETTE_MERMAID_NAME);
+    rt.click_by_role("button", strings::PALETTE_MERMAID_NAME);
+    advance(&mut rt, 0.15);
+    assert_eq!(textbox_text(&rt), format!("前{}", strings::SNIPPET_MERMAID));
+}
+
+#[test]
+fn palette_commands_are_keyboard_activatable_and_a11y_grouped() {
+    let root = TempRoot::new("palette-keyboard-action");
+    root.file("note.md", "前");
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    tap(&mut rt, "edit-fab");
+    ensure_editor_focused(&mut rt);
+    tap(&mut rt, "slash-button");
+    advance(&mut rt, 0.4);
+    let a11y = rt.accessibility_json().to_string();
+    for expected in [
+        strings::PALETTE_GROUP_UPSTREAM,
+        strings::PALETTE_GROUP_MARKDOWN,
+        strings::PALETTE_TABLE_NAME,
+        strings::PALETTE_MERMAID_NAME,
+        strings::PALETTE_TABLE_DESC,
+        strings::PALETTE_MERMAID_DESC,
+    ] {
+        assert!(
+            a11y.contains(expected),
+            "accessibility tree missing {expected:?}"
+        );
+    }
+    let table = rt
+        .find_by_role("button", strings::PALETTE_TABLE_NAME)
+        .expect("table command");
+    assert!(table.focusable);
+    rt.focus_by_role("button", strings::PALETTE_TABLE_NAME);
+    advance(&mut rt, 0.1);
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.15);
+    assert!(rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err());
+    assert_eq!(
+        textbox_text(&rt),
+        format!("前{}", strings::SNIPPET_TABLE),
+        "Return on a focused palette command inserts its template"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL)
+            .expect("editor")
+            .focused
+    );
+    advance(&mut rt, 0.7);
+    assert_eq!(
+        root.bytes("note.md"),
+        format!("前{}", strings::SNIPPET_TABLE).as_bytes()
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

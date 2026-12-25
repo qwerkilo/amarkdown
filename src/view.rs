@@ -90,6 +90,13 @@ pub static ICON_EYE: Icon = Icon {
     body: r#"<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
 };
 
+/// 1.8px line icon: open book (the preview top bar's 「阅读」 button).
+pub static ICON_READ: Icon = Icon {
+    name: "am-read",
+    view: 24.0,
+    body: r#"<path d="M12 6.5C10 5 7 4.8 4 5.5v12c3-.7 6-.5 8 1 2-1.5 5-1.7 8-1v-12c-3-.7-6-.5-8 1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 6.5v12" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
+};
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let theme = StudyTheme::for_theme(cx.system_dark());
     if s.library.folder_state() != FolderState::Ready {
@@ -106,6 +113,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
     let bottom_inset = bottom.max(cx.keyboard_inset());
+    let reading = s.reading_mode;
 
     let doc = render_blocks(s, theme);
 
@@ -127,8 +135,18 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
             ),
         )
         .child(
-            round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
-                .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+            row()
+                .key("nav-actions")
+                .items_center()
+                .gap(8.0)
+                .child(
+                    round_button(theme, "nav-reading", strings::READING, &ICON_READ, 18.0)
+                        .on_press(|s: &mut State, _tx: &mut Tx| s.enter_reading_mode()),
+                )
+                .child(
+                    round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
+                        .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+                ),
         );
 
     let card = col()
@@ -178,7 +196,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         )
         .child(save_status(s, theme));
 
-    let content = col()
+    let mut content = col()
         .key("preview-scroll")
         .role("main")
         .label(strings::PREVIEW_MAIN)
@@ -188,23 +206,35 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .scroll(ScrollSpec::default())
         .px(20.0)
         .pt(8.0)
-        .pb(96.0)
-        .child(meta_row)
-        .child(card);
+        .pb(if reading { 24.0 } else { 96.0 });
+    if !reading {
+        content = content.child(meta_row);
+    }
+    let content = content.child(card);
 
-    let edit_fab = row()
-        .key("edit-fab-slot")
-        .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
-        .child(
-            fab_button(theme, "edit-fab", strings::EDIT, &ICON_PENCIL).on_press(
-                |s: &mut State, tx: &mut Tx| {
-                    s.enter_edit();
-                    tx.focus_when_shown("source-editor", false);
-                },
-            ),
-        );
+    let floating = if reading {
+        row()
+            .key("reading-exit-slot")
+            .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
+            .child(
+                fab_button(theme, "reading-exit", strings::READING_EXIT, &ICON_CLOSE)
+                    .on_press(|s: &mut State, _tx: &mut Tx| s.exit_reading_mode()),
+            )
+    } else {
+        row()
+            .key("edit-fab-slot")
+            .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
+            .child(
+                fab_button(theme, "edit-fab", strings::EDIT, &ICON_PENCIL).on_press(
+                    |s: &mut State, tx: &mut Tx| {
+                        s.enter_edit();
+                        tx.focus_when_shown("source-editor", false);
+                    },
+                ),
+            )
+    };
 
-    let body = col()
+    let mut body = col()
         .key("app")
         .lang(strings::LANG)
         .w_full()
@@ -213,10 +243,11 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .pt(top)
         .pr(right)
         .pb(bottom_inset)
-        .pl(left)
-        .child(topbar)
-        .child(content)
-        .child(edit_fab);
+        .pl(left);
+    if !reading {
+        body = body.child(topbar);
+    }
+    body = body.child(content).child(floating);
 
     let mut layer: Vec<El> = Vec::new();
     outline_sheet(s, theme, &mut layer);

@@ -185,12 +185,12 @@ fn palette_lists_fourth_embed_image_command_with_icon_name_and_syntax_hint() {
     assert!(near(hint_style.size, 10.0));
     assert!(hint.rect[0] > name.rect[0] + name.rect[2] - 0.5);
 
-    // Exactly four fixed command buttons and no search field in the bubble.
+    // Exactly twelve fixed command buttons and no search field in the bubble.
     let palette_buttons = elements
         .iter()
         .filter(|element| element.role == "button" && element.path.starts_with(&palette_path))
         .count();
-    assert_eq!(palette_buttons, 4, "fixed four items, no close/search");
+    assert_eq!(palette_buttons, 12, "twelve commands, no close/search");
     assert!(
         elements
             .iter()

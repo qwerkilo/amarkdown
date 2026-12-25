@@ -9,6 +9,10 @@ pub const LANG: &str = "zh-Hans-CN";
 pub const APP_TITLE: &str = "AMarkdown";
 /// Accessible name of the preview/edit 「大纲」 button and the outline sheet title.
 pub const OUTLINE: &str = "大纲";
+/// Accessible name of the preview top bar's 「阅读」 button.
+pub const READING: &str = "阅读";
+/// Label and accessible name of the floating button that leaves reading mode.
+pub const READING_EXIT: &str = "退出阅读";
 /// Accessible name of the edit top bar's 「查找」 button.
 pub const FIND: &str = "查找";
 /// Close action copy (outline sheet close button etc.).
@@ -126,6 +130,34 @@ pub const DISMISS: &str = "知道了";
 
 /// Accessible name of the Markdown source editor.
 pub const EDITOR_LABEL: &str = "Markdown 源码";
+/// Accessible name of the edit screen's selection formatting toolbar landmark.
+pub const FORMAT_BAR: &str = "格式工具栏";
+/// Formatting toolbar action labels and accessible help descriptions.
+pub const FORMAT_BOLD: &str = "加粗";
+pub const FORMAT_BOLD_DESC: &str = "用 ** 包裹选中文字";
+pub const FORMAT_ITALIC: &str = "斜体";
+pub const FORMAT_ITALIC_DESC: &str = "用 * 包裹选中文字";
+pub const FORMAT_STRIKETHROUGH: &str = "删除线";
+pub const FORMAT_STRIKETHROUGH_DESC: &str = "用 ~~ 包裹选中文字";
+pub const FORMAT_INLINE_CODE: &str = "行内代码";
+pub const FORMAT_INLINE_CODE_DESC: &str = "用反引号包裹选中文字";
+pub const FORMAT_INLINE_MATH: &str = "行内公式";
+pub const FORMAT_INLINE_MATH_DESC: &str = "用 $ 包裹选中文字";
+pub const FORMAT_LINK: &str = "链接";
+pub const FORMAT_LINK_DESC: &str = "为选中文字插入链接并选中地址占位符";
+/// Default link text and URL placeholder inserted when formatting with an empty selection.
+pub const FORMAT_LINK_TEXT: &str = "链接";
+pub const FORMAT_LINK_URL: &str = "url";
+pub const FORMAT_HEADING: &str = "标题";
+pub const FORMAT_HEADING_DESC: &str = "在目标行首添加二级标题标记";
+pub const FORMAT_QUOTE: &str = "引用块";
+pub const FORMAT_QUOTE_DESC: &str = "在目标行首添加引用标记";
+pub const FORMAT_BULLET_LIST: &str = "项目符号";
+pub const FORMAT_BULLET_LIST_DESC: &str = "在目标行首添加无序列表标记";
+pub const FORMAT_ORDERED_LIST: &str = "编号列表";
+pub const FORMAT_ORDERED_LIST_DESC: &str = "为目标行添加连续编号";
+pub const FORMAT_TASK_LIST: &str = "待办列表";
+pub const FORMAT_TASK_LIST_DESC: &str = "在目标行首添加待办复选框";
 /// Static hint above the source editor.
 pub const EDIT_HINT: &str = "输入斜杠插入标签页、折叠块或代码块";
 /// The `/` keycap shown at the start of the editor hint line.
@@ -136,15 +168,46 @@ pub const EDIT: &str = "编辑";
 pub const PALETTE_TITLE: &str = "插入块";
 /// Accessible name of the round `/` button that opens the slash command palette.
 pub const PALETTE_OPEN: &str = "插入块";
-/// Slash palette command names and accessible descriptions.
+/// Slash palette group headers.
+pub const PALETTE_GROUP_UPSTREAM: &str = "上游块";
+pub const PALETTE_GROUP_MARKDOWN: &str = "标准 Markdown";
+/// Slash palette command names, syntax tokens and accessible descriptions.
 pub const PALETTE_TABS_NAME: &str = "内容标签";
 pub const PALETTE_TABS_DESC: &str = "用标签页收拢多组清单或步骤";
+pub const PALETTE_TABS_SYNTAX: &str = "tabs";
 pub const PALETTE_FOLD_NAME: &str = "折叠块";
 pub const PALETTE_FOLD_DESC: &str = "默认收起的补充备注，点开看全文";
+pub const PALETTE_FOLD_SYNTAX: &str = "fold";
 pub const PALETTE_CODE_NAME: &str = "增强代码块";
 pub const PALETTE_CODE_DESC: &str = "带文件名与高亮行的围栏代码";
+pub const PALETTE_CODE_SYNTAX: &str = "rust";
 pub const PALETTE_IMAGE_NAME: &str = "嵌入图片";
 pub const PALETTE_IMAGE_DESC: &str = "从相册选图或粘贴图片，以内嵌图片写入文档";
+pub const PALETTE_IMAGE_SYNTAX: &str = "image";
+pub const PALETTE_UNORDERED_LIST_NAME: &str = "无序列表";
+pub const PALETTE_UNORDERED_LIST_DESC: &str = "用短横线列出并列要点";
+pub const PALETTE_UNORDERED_LIST_SYNTAX: &str = "list";
+pub const PALETTE_ORDERED_LIST_NAME: &str = "有序列表";
+pub const PALETTE_ORDERED_LIST_DESC: &str = "用连续编号列出步骤";
+pub const PALETTE_ORDERED_LIST_SYNTAX: &str = "olist";
+pub const PALETTE_TASK_LIST_NAME: &str = "任务列表";
+pub const PALETTE_TASK_LIST_DESC: &str = "带复选框的待办清单";
+pub const PALETTE_TASK_LIST_SYNTAX: &str = "task";
+pub const PALETTE_QUOTE_NAME: &str = "引用";
+pub const PALETTE_QUOTE_DESC: &str = "缩进强调一段引文";
+pub const PALETTE_QUOTE_SYNTAX: &str = "quote";
+pub const PALETTE_TABLE_NAME: &str = "表格";
+pub const PALETTE_TABLE_DESC: &str = "插入两行两列的标准表格";
+pub const PALETTE_TABLE_SYNTAX: &str = "table";
+pub const PALETTE_DIVIDER_NAME: &str = "分割线";
+pub const PALETTE_DIVIDER_DESC: &str = "用横线分隔上下内容";
+pub const PALETTE_DIVIDER_SYNTAX: &str = "rule";
+pub const PALETTE_MATH_NAME: &str = "数学公式";
+pub const PALETTE_MATH_DESC: &str = "插入独立成块的 LaTeX 公式";
+pub const PALETTE_MATH_SYNTAX: &str = "math";
+pub const PALETTE_MERMAID_NAME: &str = "Mermaid 图表";
+pub const PALETTE_MERMAID_DESC: &str = "插入可渲染的 Mermaid 流程图";
+pub const PALETTE_MERMAID_SYNTAX: &str = "mermaid";
 /// Default Markdown alt text for embedded images when the source has no usable file name.
 pub const IMAGE_ALT_DEFAULT: &str = "图片";
 /// Upstream content-tabs group with two marked-heading tabs, inserted by the palette command.
@@ -157,6 +220,16 @@ pub const SNIPPET_FOLD: &str =
 /// Standard enhanced code fence with a filename title and a highlighted line.
 pub const SNIPPET_CODE: &str =
     "\n\n```rust title=\"demo.rs\" {1}\nfn main() {\n    println!(\"hi\");\n}\n```\n";
+/// Standard Markdown templates inserted by the expanded palette commands.
+pub const SNIPPET_UNORDERED_LIST: &str = "\n\n- 列表项\n";
+pub const SNIPPET_ORDERED_LIST: &str = "\n\n1. 列表项\n";
+pub const SNIPPET_TASK_LIST: &str = "\n\n- [ ] 待办事项\n";
+pub const SNIPPET_QUOTE: &str = "\n\n> 引用\n";
+pub const SNIPPET_TABLE: &str =
+    "\n\n| 名称 | 说明 |\n| --- | --- |\n| 项目一 | 内容一 |\n| 项目二 | 内容二 |\n";
+pub const SNIPPET_DIVIDER: &str = "\n\n---\n\n";
+pub const SNIPPET_MATH: &str = "\n\n$$\nE = mc^2\n$$\n";
+pub const SNIPPET_MERMAID: &str = "\n\n```mermaid\ngraph TD\n  A[开始] --> B[结束]\n```\n";
 /// Non-blocking editor error when a chosen/pasted image cannot be decoded or encoded.
 pub const IMAGE_ERROR_INVALID: &str = "无法嵌入图片：文件已损坏或格式不受支持。";
 /// Non-blocking editor error when a valid image cannot be compressed under the size cap.

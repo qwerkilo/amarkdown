@@ -351,6 +351,42 @@ impl EditingSession {
         }
     }
 
+    /// Applies a pure formatting edit through the editor buffer and autosave path while keeping
+    /// the edit's resulting selection/caret (so toolbar wrapping leaves the inner text selected
+    /// and block toggles keep their target selection). Invalid edit ranges are a no-op.
+    pub fn apply_format_edit(&mut self, edit: &crate::format::FormatEdit, now: f64) -> EditOutcome {
+        let unchanged = EditOutcome {
+            source_changed: false,
+            due: None,
+        };
+        let Some(source) = self.doc.as_ref().map(|doc| doc.source.clone()) else {
+            return unchanged;
+        };
+        let Range { start, end } = edit.range.clone();
+        if start > end
+            || end > source.len()
+            || !source.is_char_boundary(start)
+            || !source.is_char_boundary(end)
+        {
+            return unchanged;
+        }
+        let mut next = String::with_capacity(source.len() - (end - start) + edit.replacement.len());
+        next.push_str(&source[..start]);
+        next.push_str(&edit.replacement);
+        next.push_str(&source[end..]);
+        self.sync_editor_with_source();
+        if self.editor.text == source {
+            self.editor.set_selection(start, end);
+            self.editor.insert(&edit.replacement);
+        } else {
+            self.editor.replace_text(next.clone());
+        }
+        let sel_start = floor_char_boundary(&next, edit.selection.0);
+        let sel_end = floor_char_boundary(&next, edit.selection.1);
+        self.editor.set_selection(sel_start, sel_end);
+        self.edit_changed(now)
+    }
+
     /// Replaces `range` through the editor buffer and autosave path, collapsing the caret at the
     /// end of `replacement`. Invalid ranges are a no-op.
     pub fn replace_range(
