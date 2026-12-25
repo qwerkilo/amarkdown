@@ -29,7 +29,7 @@ Pure counts derived from the open document's source: CJK-aware word count, chara
 _Avoid_: word counter, stats cache, analysis pane.
 
 **Reading mode**:
-A chrome-free preview of the open document that hides navigation, metadata, and editing affordances until dismissed.
+A chrome-free preview of the open document that hides navigation, metadata, and editing affordances until dismissed; entering it also closes any open outline overlay, and it never edits the document.
 _Avoid_: distraction-free mode, immersive view, focus mode.
 
 **Image session**:

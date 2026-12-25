@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use amarkdown::app::Screen;
 use amarkdown::strings;
+use amarkdown::theme::StudyPalette;
 use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
 use rune_json::Value as Json;
 
@@ -33,7 +34,7 @@ fn typing_slash_opens_palette_without_inserting_slash_and_keeps_caret() {
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
     type_text(&mut rt, "甲");
@@ -98,21 +99,27 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
 
+    let p = StudyPalette::for_theme(false);
     let elements = rt.elements();
-    let fab = by_key(&elements, "preview-fab").clone();
-    let slash = by_key(&elements, "slash-button").clone();
+    let fab = rt
+        .find_by_role("button", strings::PREVIEW)
+        .expect("preview FAB")
+        .clone();
+    let slash = rt
+        .find_by_role("button", strings::PALETTE_OPEN)
+        .expect("slash button")
+        .clone();
     assert_eq!(slash.role, "button");
-    assert_eq!(slash.label.as_deref(), Some("插入块"));
-    assert_eq!(slash.accessible_name.as_deref(), Some("插入块"));
-    assert!(slash.focusable);
-    assert_eq!(slash.fill, color("#fbfcf9"), "paper fill");
+    assert_eq!(slash.label.as_deref(), Some(strings::PALETTE_OPEN));
     assert_eq!(
-        slash.border_color,
-        Some(color("#dde4dc")),
-        "hairline border"
+        slash.accessible_name.as_deref(),
+        Some(strings::PALETTE_OPEN)
     );
+    assert!(slash.focusable);
+    assert_eq!(slash.fill, p.paper, "paper fill");
+    assert_eq!(slash.border_color, Some(p.border), "hairline border");
     assert!(slash.radius >= 22.95, "round pill: radius {}", slash.radius);
     assert!(
         near(slash.rect[2], 46.0) && near(slash.rect[3], 46.0),
@@ -142,22 +149,18 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
         })
         .expect("`/` text inside the round button");
     assert_eq!(glyph.text, Some("/".to_owned()));
-    // Accessible lookup by role + label resolves to the same button.
-    let by_role = rt
-        .find_by_role("button", "插入块")
-        .expect("slash button by role + label");
-    assert_eq!(by_role.key.as_deref(), Some("slash-button"));
-
     // Tapping it opens the palette above the FAB, bottom-right, 248pt wide, without editing.
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     assert_eq!(rt.state.screen, Screen::Edit);
     assert_eq!(rt.state.session.source(), original);
     assert_eq!(textbox_text(&rt), original);
-    let elements = rt.elements();
-    let palette = by_key(&elements, "slash-palette-content").clone();
+    let palette = rt
+        .find_by_role("dialog", strings::PALETTE_TITLE)
+        .expect("slash palette dialog")
+        .clone();
     assert_eq!(palette.role, "dialog");
-    assert_eq!(palette.label.as_deref(), Some("插入块"));
+    assert_eq!(palette.label.as_deref(), Some(strings::PALETTE_TITLE));
     assert!(
         near(palette.rect[2], 248.0),
         "palette width {}",
@@ -189,7 +192,7 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
     assert_eq!(textbox_text(&rt), original);
 
     // Opening via the button and pressing Esc also closes with source untouched.
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     assert!(rt.find_by_role("dialog", "插入块").is_ok());
     press_key(&mut rt, Key::Escape);
     advance(&mut rt, 0.1);
@@ -203,7 +206,8 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Slice 3: fixed four-item 书房 bubble: title, icon squares, names, mono syntax hints; no search.
+// Slice 3: fixed twelve-item 书房 bubble in two groups: title, group headings, divider, icon
+// squares, names, mono syntax hints; no search.
 // ---------------------------------------------------------------------------------------------
 
 #[test]
@@ -212,20 +216,21 @@ fn palette_lists_twelve_commands_in_groups_with_icons_names_and_syntax_hints() {
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
 
+    let p = StudyPalette::for_theme(false);
     let palette = rt
         .find_by_role("dialog", strings::PALETTE_TITLE)
         .expect("slash palette dialog");
     let palette_path = format!("{}/", palette.path);
     assert_eq!(palette.role, "dialog");
     assert_eq!(palette.label.as_deref(), Some(strings::PALETTE_TITLE));
-    assert_eq!(palette.fill, color("#fbfcf9"), "paper bubble fill");
+    assert_eq!(palette.fill, p.paper, "paper bubble fill");
     assert_eq!(
         palette.border_color,
-        Some(color("#dde4dc")),
+        Some(p.border),
         "hairline bubble border"
     );
     assert!(
@@ -256,7 +261,22 @@ fn palette_lists_twelve_commands_in_groups_with_icons_names_and_syntax_hints() {
     let upstream = find_copy(strings::PALETTE_GROUP_UPSTREAM);
     let markdown = find_copy(strings::PALETTE_GROUP_MARKDOWN);
     for header in [&title, &upstream, &markdown] {
-        assert_eq!(header.text_color, Some(color("#69766f")));
+        assert_eq!(header.text_color, Some(p.muted));
+    }
+    for (header, label) in [
+        (&upstream, strings::PALETTE_GROUP_UPSTREAM),
+        (&markdown, strings::PALETTE_GROUP_MARKDOWN),
+    ] {
+        assert_eq!(
+            header.role, "heading",
+            "group header {label:?} is a heading"
+        );
+        assert_eq!(header.level, Some(2), "group header {label:?} level");
+        assert_eq!(
+            header.accessible_name.as_deref(),
+            Some(label),
+            "group header {label:?} accessible name"
+        );
     }
     assert!(title.rect[1] < upstream.rect[1]);
     assert!(upstream.rect[1] < markdown.rect[1]);
@@ -371,7 +391,7 @@ fn palette_lists_twelve_commands_in_groups_with_icons_names_and_syntax_hints() {
             .iter()
             .find(|element| {
                 element.path.starts_with(&item_path)
-                    && element.fill == color("#e1eee7")
+                    && element.fill == p.accent_surface
                     && near(element.rect[2], 32.0)
                     && near(element.rect[3], 32.0)
             })
@@ -393,14 +413,14 @@ fn palette_lists_twelve_commands_in_groups_with_icons_names_and_syntax_hints() {
                 element.path.starts_with(&item_path) && element.text.as_deref() == Some(name)
             })
             .unwrap_or_else(|| panic!("{name} name text"));
-        assert_eq!(name_text.text_color, Some(color("#14201b")));
+        assert_eq!(name_text.text_color, Some(p.ink));
         let hint = elements
             .iter()
             .find(|element| {
                 element.path.starts_with(&item_path) && element.text.as_deref() == Some(syntax)
             })
             .unwrap_or_else(|| panic!("{name} syntax hint {syntax:?}"));
-        assert_eq!(hint.text_color, Some(color("#69766f")));
+        assert_eq!(hint.text_color, Some(p.muted));
         let hint_style = hint.text_style.as_ref().expect("syntax hint text style");
         let family = hint_style.family.as_deref().unwrap_or("").to_lowercase();
         assert!(
@@ -441,12 +461,16 @@ fn palette_lists_twelve_commands_in_groups_with_icons_names_and_syntax_hints() {
         .find(|element| {
             !element.exiting
                 && element.path.starts_with(&palette_path)
-                && element.fill == color("#dde4dc")
+                && element.fill == p.border
                 && near(element.rect[3], 1.0)
                 && element.rect[1] >= image.rect[1] + image.rect[3] - 0.5
                 && element.rect[1] <= markdown.rect[1]
         })
         .expect("group divider between 上游块 and 标准 Markdown");
+    assert_eq!(
+        divider.role, "separator",
+        "group divider separator semantics"
+    );
     assert!(
         divider.rect[2] > 150.0,
         "group divider spans the bubble body"
@@ -542,9 +566,9 @@ fn palette_scrolls_vertically_to_insert_each_new_command_on_narrow_and_keyboard_
         root.file("note.md", "前");
         let mut rt = launch_in_viewport(root.path(), (360.0, 640.0));
         open_doc(&mut rt, "note.md");
-        tap(&mut rt, "edit-fab");
+        tap_button(&mut rt, strings::EDIT);
         ensure_editor_focused(&mut rt);
-        tap(&mut rt, "slash-button");
+        tap_button(&mut rt, strings::PALETTE_OPEN);
         advance(&mut rt, 0.4);
         let dialog = rt
             .find_by_role("dialog", strings::PALETTE_TITLE)
@@ -611,12 +635,12 @@ fn palette_scrolls_vertically_to_insert_each_new_command_on_narrow_and_keyboard_
     root.file("note.md", "前");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
     rt.set_keyboard_inset(300.0);
     rt.frame(0.0);
     advance(&mut rt, 0.1);
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     let dialog = rt
         .find_by_role("dialog", strings::PALETTE_TITLE)
@@ -638,9 +662,9 @@ fn palette_commands_are_keyboard_activatable_and_a11y_grouped() {
     root.file("note.md", "前");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     let a11y = rt.accessibility_json().to_string();
     for expected in [
@@ -693,7 +717,7 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
     root.file("note.md", "开头结尾");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
     // Move the caret between 开头 and 结尾 (caret starts at end after opening the document).
@@ -762,15 +786,16 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
 
 #[test]
 fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
+    let p = StudyPalette::for_theme(false);
     let root = TempRoot::new("insert-fold-code");
     root.file("note.md", "内容");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
     // Open via the round button (no slash input) and pick 折叠块.
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "折叠块");
     advance(&mut rt, 0.1);
@@ -786,7 +811,7 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
     );
 
     // Open again and pick 增强代码块.
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "增强代码块");
     advance(&mut rt, 0.1);
@@ -808,32 +833,33 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
     assert_eq!(root.bytes("note.md"), final_source.as_bytes());
 
     // Preview renders both inserted fences: collapsed fold summary and enhanced rust block.
-    tap(&mut rt, "preview-fab");
+    tap_button(&mut rt, strings::PREVIEW);
     advance(&mut rt, 0.2);
-    let elements = rt.elements();
-    let fold_toggle = by_key(&elements, "fold-toggle-0").clone();
+    let fold_toggle = rt
+        .find_by_role("button", "补充备注…")
+        .expect("inserted fold summary toggle");
     assert_eq!(fold_toggle.role, "button");
     assert_eq!(fold_toggle.label.as_deref(), Some("补充备注…"));
     assert_eq!(fold_toggle.expanded, Some(false));
-    assert!(by_key(&elements, "fold-block-0").rect[2] > 0.0);
+    assert!(fold_toggle.rect[2] > 0.0);
     assert!(
-        elements
-            .iter()
-            .all(|element| element.key.as_deref() != Some("fold-body-0")),
+        rt.find_by_role("region", strings::FOLD).is_err(),
         "fold starts collapsed"
     );
-    rt.click("fold-toggle-0");
-    advance(&mut rt, 0.2);
+    tap_button(&mut rt, "补充备注…");
     assert!(
         rt.elements()
             .iter()
-            .any(|element| element.key.as_deref() == Some("fold-body-0")),
+            .any(|element| element.role == "region"
+                && element.label.as_deref() == Some(strings::FOLD)),
         "tapping the inserted fold expands its body"
     );
 
     // Enhanced code block grammar: title demo.rs, language rust, line 1 highlighted.
     let elements = rt.elements();
-    let code_block = by_key(&elements, "code-block-1");
+    let code_block = rt
+        .find_by_role("code", &strings::code_block_label("rust", Some("demo.rs")))
+        .expect("inserted enhanced code block");
     assert_eq!(code_block.role, "code");
     assert!(has_text(&elements, "demo.rs"));
     assert!(has_text(&elements, "rust"));
@@ -847,10 +873,25 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
             .iter()
             .any(|element| element.text.as_deref() == Some("    println!(\"hi\");"))
     );
-    let line1 = by_key(&elements, "code-line-1-1");
-    let line2 = by_key(&elements, "code-line-1-2");
-    assert_eq!(line1.fill, color("#1c3d30"), "line 1 highlighted by {{1}}");
-    assert_ne!(line2.fill, color("#1c3d30"));
+    let line_highlighted = |needle: &str| {
+        let idx = elements
+            .iter()
+            .position(|element| element.text.as_deref() == Some(needle))
+            .unwrap_or_else(|| panic!("code line {needle:?}"));
+        let mut current = Some(idx);
+        while let Some(index) = current {
+            if elements[index].fill == p.code_highlight {
+                return true;
+            }
+            current = elements[index].parent;
+        }
+        false
+    };
+    assert!(
+        line_highlighted("fn main() {"),
+        "line 1 highlighted by {{1}}"
+    );
+    assert!(!line_highlighted("    println!(\"hi\");"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -860,12 +901,13 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
 
 #[test]
 fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_collapsed() {
+    let p = StudyPalette::for_theme(false);
     let root = TempRoot::new("preview-inserted");
     let original = "# 笔记\n\n正文。";
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
     // Insert 内容标签 by typing `/` at the caret, then 折叠块 via the round button.
@@ -873,7 +915,7 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     advance(&mut rt, 0.05);
     rt.click_by_role("button", "内容标签");
     advance(&mut rt, 0.1);
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "折叠块");
     advance(&mut rt, 0.1);
@@ -881,20 +923,28 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     assert_eq!(rt.state.session.source(), source);
 
     // Switch to preview: the inserted fences parse into real custom blocks.
-    tap(&mut rt, "preview-fab");
+    tap_button(&mut rt, strings::PREVIEW);
     advance(&mut rt, 0.3);
     let elements = rt.elements();
-    assert_eq!(by_key(&elements, "tabs-tablist-0").role, "tablist");
-    let tab1 = by_key(&elements, "tabs-tab-0-0");
-    let tab2 = by_key(&elements, "tabs-tab-0-1");
+    let tablist = rt
+        .find_by_role("tablist", strings::TABLIST)
+        .expect("inserted tabs tablist");
+    assert_eq!(tablist.role, "tablist");
+    let tab1 = rt.find_by_role("tab", "标签一").expect("first tab");
+    let tab2 = rt.find_by_role("tab", "标签二").expect("second tab");
     assert_eq!(tab1.role, "tab");
     assert_eq!(tab1.label.as_deref(), Some("标签一"));
     assert_eq!(tab2.role, "tab");
     assert_eq!(tab2.label.as_deref(), Some("标签二"));
     // First tab is active by default; its section body renders as Markdown list items.
-    assert_eq!(tab1.fill, color("#0e6b4f"), "first tab selected");
-    assert_eq!(tab2.fill, color("#e1eee7"), "second tab idle");
-    assert_eq!(by_key(&elements, "tabs-panel-0").role, "tabpanel");
+    assert_eq!(tab1.fill, p.accent, "first tab selected");
+    assert_eq!(tab2.fill, p.accent_surface, "second tab idle");
+    assert_eq!(
+        rt.find_by_role("tabpanel", strings::TAB_PANEL)
+            .expect("tab panel")
+            .role,
+        "tabpanel"
+    );
     assert!(
         has_text_containing(&elements, "内容一"),
         "first section body renders by default"
@@ -907,10 +957,12 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     advance(&mut rt, 0.5);
     let elements = rt.elements();
     assert_eq!(rt.state.blocks.active_tab(0), 1);
-    assert!(!by_key(&elements, "tabs-tab-0-0").item_selected);
-    assert!(by_key(&elements, "tabs-tab-0-1").item_selected);
-    assert_eq!(by_key(&elements, "tabs-tab-0-0").fill, color("#e1eee7"));
-    assert_eq!(by_key(&elements, "tabs-tab-0-1").fill, color("#0e6b4f"));
+    let tab1 = rt.find_by_role("tab", "标签一").expect("first tab");
+    let tab2 = rt.find_by_role("tab", "标签二").expect("second tab");
+    assert!(!tab1.item_selected);
+    assert!(tab2.item_selected);
+    assert_eq!(tab1.fill, p.accent_surface);
+    assert_eq!(tab2.fill, p.accent);
     assert!(has_text_containing(&elements, "内容二"));
     assert!(!has_text_containing(&elements, "内容一"));
     assert_eq!(
@@ -920,24 +972,28 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     );
 
     // The inserted fold block (second custom block) starts collapsed with its summary line.
-    let toggle = by_key(&elements, "fold-toggle-1").clone();
+    let toggle = rt
+        .find_by_role("button", "补充备注…")
+        .expect("inserted fold toggle");
     assert_eq!(toggle.role, "button");
     assert_eq!(toggle.label.as_deref(), Some("补充备注…"));
     assert_eq!(toggle.expanded, Some(false));
     assert!(has_text(&elements, "补充备注…"));
     assert!(
-        elements
-            .iter()
-            .all(|element| element.key.as_deref() != Some("fold-body-1")),
+        rt.find_by_role("region", strings::FOLD).is_err(),
         "inserted fold starts collapsed"
     );
 
     // Expanding shows the fold body; source stays untouched.
-    rt.click("fold-toggle-1");
-    advance(&mut rt, 0.2);
-    let elements = rt.elements();
-    assert_eq!(by_key(&elements, "fold-toggle-1").expanded, Some(true));
-    assert!(by_key(&elements, "fold-body-1").rect[2] > 0.0);
+    tap_button(&mut rt, "补充备注…");
+    let toggle = rt
+        .find_by_role("button", "补充备注…")
+        .expect("expanded fold toggle");
+    assert_eq!(toggle.expanded, Some(true));
+    let body = rt
+        .find_by_role("region", strings::FOLD)
+        .expect("expanded fold body region");
+    assert!(body.rect[2] > 0.0);
     assert_eq!(
         rt.state.session.source(),
         source,
@@ -957,7 +1013,7 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     root.file("note.md", "原文");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
     rt.update(|s, _| {
         *s.session.editor_mut() = TextEdit::default();
@@ -965,7 +1021,7 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     rt.frame(0.0);
     assert_eq!(rt.state.session.source(), "原文");
 
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "内容标签");
     advance(&mut rt, 0.1);
@@ -995,14 +1051,14 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     root.file("note.md", "原文");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
     rt.update(|s, _| {
         s.session.editor_mut().anchor = 99;
         s.session.editor_mut().focus = 99;
     });
     rt.frame(0.0);
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "折叠块");
     advance(&mut rt, 0.1);
@@ -1032,7 +1088,7 @@ fn selecting_command_replaces_current_selection_and_caret_follows_snippet() {
     root.file("note.md", "abcdef");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
     // Select the trailing "ef" with Shift+Left twice.
@@ -1072,12 +1128,12 @@ fn button_opened_palette_inserts_at_current_caret_without_typing_slash() {
     root.file("note.md", "甲乙");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
     // Put the caret between 甲 and 乙, then open the palette only with the round button.
     press_key(&mut rt, Key::Left);
-    tap(&mut rt, "slash-button");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
     rt.click_by_role("button", "内容标签");
     advance(&mut rt, 0.1);
@@ -1098,7 +1154,7 @@ fn extra_slash_while_open_and_pasted_slash_do_not_break_typing() {
     root.file("note.md", "x");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
     type_text(&mut rt, "/");
@@ -1139,7 +1195,7 @@ fn ime_composition_slash_does_not_open_palette() {
     root.file("note.md", "x");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
     // IME preedit during composition is not a plain slash key press.
@@ -1315,13 +1371,6 @@ fn j_rect(element: &Json) -> [f64; 4] {
     [num(&rect[0]), num(&rect[1]), num(&rect[2]), num(&rect[3])]
 }
 
-fn j_by_key<'a>(elements: &'a [Json], key: &str) -> &'a Json {
-    elements
-        .iter()
-        .find(|element| element.get("key").and_then(Json::as_str) == Some(key))
-        .unwrap_or_else(|| panic!("no element with key {key:?}"))
-}
-
 fn j_str<'a>(element: &'a Json, field: &str) -> Option<&'a str> {
     element.get(field).and_then(Json::as_str)
 }
@@ -1343,17 +1392,39 @@ fn headless_cli_renders_palette_bubble_pixels_tree_and_shadows() {
     let (width, height, rgba) = png_rgba(&run.png);
     assert_eq!((width, height), (390, 844));
     let elements = tree_elements(&run.tree);
+    let p = StudyPalette::for_theme(false);
+    let paper = p.paper.hex();
+    let border = p.border.hex();
+    let ink = p.ink.hex();
+    let muted = p.muted.hex();
+    let accent_surface = p.accent_surface.hex();
+    let accent = p.accent.hex();
 
     // Bubble surface in the element tree: 248pt paper bubble, hairline border, radius 18, shadow.
-    let palette = j_by_key(elements, "slash-palette-content");
-    assert_eq!(j_str(palette, "role"), Some("dialog"));
-    assert_eq!(j_str(palette, "label"), Some("插入块"));
-    assert_eq!(j_str(palette, "fill"), Some("#fbfcf9ff"));
-    assert_eq!(j_str(palette, "borderColor"), Some("#dde4dcff"));
+    let palette = elements
+        .iter()
+        .find(|element| {
+            j_str(element, "role") == Some("dialog")
+                && j_str(element, "label") == Some(strings::PALETTE_TITLE)
+        })
+        .expect("palette dialog by role + label");
+    assert_eq!(j_str(palette, "fill"), Some(paper.as_str()));
+    assert_eq!(j_str(palette, "borderColor"), Some(border.as_str()));
     assert_eq!(j_f64(palette, "radius"), Some(18.0));
     let rect = j_rect(palette);
+    let palette_path = format!(
+        "{}/",
+        j_str(palette, "path").expect("palette dialog has a tree path")
+    );
     assert!((rect[2] - 248.0).abs() < 0.2, "bubble width {}", rect[2]);
-    let fab_rect = j_rect(j_by_key(elements, "preview-fab"));
+    let fab = elements
+        .iter()
+        .find(|element| {
+            j_str(element, "role") == Some("button")
+                && j_str(element, "label") == Some(strings::PREVIEW)
+        })
+        .expect("preview FAB by role + label");
+    let fab_rect = j_rect(fab);
     assert!(
         (rect[0] + rect[2] - (fab_rect[0] + fab_rect[2])).abs() < 0.2,
         "bubble right edge aligns with FAB right edge"
@@ -1371,10 +1442,15 @@ fn headless_cli_renders_palette_bubble_pixels_tree_and_shadows() {
     assert_eq!(j_f64(&shadows[0], "blur"), Some(24.0));
 
     // Round `/` button: paper, hairline border, its own lighter elevation shadow, `/` glyph.
-    let slash = j_by_key(elements, "slash-button");
-    assert_eq!(j_str(slash, "label"), Some("插入块"));
-    assert_eq!(j_str(slash, "fill"), Some("#fbfcf9ff"));
-    assert_eq!(j_str(slash, "borderColor"), Some("#dde4dcff"));
+    let slash = elements
+        .iter()
+        .find(|element| {
+            j_str(element, "role") == Some("button")
+                && j_str(element, "label") == Some(strings::PALETTE_OPEN)
+        })
+        .expect("slash button by role + label");
+    assert_eq!(j_str(slash, "fill"), Some(paper.as_str()));
+    assert_eq!(j_str(slash, "borderColor"), Some(border.as_str()));
     let slash_shadows = slash
         .get("shadows")
         .and_then(Json::as_array)
@@ -1383,54 +1459,139 @@ fn headless_cli_renders_palette_bubble_pixels_tree_and_shadows() {
     assert_eq!(j_f64(&slash_shadows[0], "y"), Some(4.0));
     assert_eq!(j_f64(&slash_shadows[0], "blur"), Some(12.0));
 
-    // Fixed four commands: title, names and syntax hints in the tree.
-    assert_eq!(
-        j_str(j_by_key(elements, "palette-title"), "text"),
-        Some("插入块")
-    );
-    for (key, name, syntax) in [
-        ("tabs", "内容标签", "tabs"),
-        ("fold", "折叠块", "fold"),
-        ("code", "增强代码块", "rust"),
-        ("image", "嵌入图片", "image"),
+    // Fixed twelve commands in two groups: title, headings/separator, names and real Markdown
+    // syntax hints in the tree (located through roles, labels and text, not internal keys).
+    let in_palette = |element: &&Json| {
+        j_str(element, "path").is_some_and(|path| path.starts_with(&palette_path))
+    };
+    let title = elements
+        .iter()
+        .find(|element| {
+            j_str(element, "text") == Some(strings::PALETTE_TITLE) && in_palette(element)
+        })
+        .expect("palette title text");
+    assert_eq!(j_str(title, "text"), Some(strings::PALETTE_TITLE));
+    for (label, level) in [
+        (strings::PALETTE_GROUP_UPSTREAM, 2.0),
+        (strings::PALETTE_GROUP_MARKDOWN, 2.0),
     ] {
-        assert_eq!(
-            j_str(j_by_key(elements, &format!("palette-name-{key}")), "text"),
-            Some(name)
+        let header = elements
+            .iter()
+            .find(|element| j_str(element, "text") == Some(label) && in_palette(element))
+            .unwrap_or_else(|| panic!("palette group heading {label:?}"));
+        assert_eq!(j_str(header, "role"), Some("heading"));
+        assert_eq!(j_f64(header, "level"), Some(level));
+    }
+    let divider = elements
+        .iter()
+        .find(|element| j_str(element, "role") == Some("separator") && in_palette(element))
+        .expect("palette group separator");
+    assert_eq!(j_str(divider, "fill"), Some(border.as_str()));
+
+    let expected = [
+        (strings::PALETTE_TABS_NAME, strings::PALETTE_TABS_SYNTAX),
+        (strings::PALETTE_FOLD_NAME, strings::PALETTE_FOLD_SYNTAX),
+        (strings::PALETTE_CODE_NAME, strings::PALETTE_CODE_SYNTAX),
+        (strings::PALETTE_IMAGE_NAME, strings::PALETTE_IMAGE_SYNTAX),
+        (
+            strings::PALETTE_UNORDERED_LIST_NAME,
+            strings::PALETTE_UNORDERED_LIST_SYNTAX,
+        ),
+        (
+            strings::PALETTE_ORDERED_LIST_NAME,
+            strings::PALETTE_ORDERED_LIST_SYNTAX,
+        ),
+        (
+            strings::PALETTE_TASK_LIST_NAME,
+            strings::PALETTE_TASK_LIST_SYNTAX,
+        ),
+        (strings::PALETTE_QUOTE_NAME, strings::PALETTE_QUOTE_SYNTAX),
+        (strings::PALETTE_TABLE_NAME, strings::PALETTE_TABLE_SYNTAX),
+        (
+            strings::PALETTE_DIVIDER_NAME,
+            strings::PALETTE_DIVIDER_SYNTAX,
+        ),
+        (strings::PALETTE_MATH_NAME, strings::PALETTE_MATH_SYNTAX),
+        (
+            strings::PALETTE_MERMAID_NAME,
+            strings::PALETTE_MERMAID_SYNTAX,
+        ),
+    ];
+    let palette_buttons: Vec<&Json> = elements
+        .iter()
+        .filter(|element| j_str(element, "role") == Some("button") && in_palette(element))
+        .collect();
+    assert_eq!(palette_buttons.len(), 12, "twelve grouped commands");
+    let labels: Vec<&str> = palette_buttons
+        .iter()
+        .filter_map(|element| j_str(element, "label"))
+        .collect();
+    assert_eq!(
+        labels,
+        expected.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        "commands stay in upstream-four then standard-Markdown-eight order"
+    );
+    for (name, syntax) in expected {
+        let item = palette_buttons
+            .iter()
+            .find(|element| j_str(element, "label") == Some(name))
+            .unwrap_or_else(|| panic!("palette command button {name:?}"));
+        let item_path = format!(
+            "{}/",
+            j_str(item, "path").expect("palette command button has a path")
         );
-        assert_eq!(
-            j_str(j_by_key(elements, &format!("palette-syntax-{key}")), "text"),
-            Some(syntax)
+        assert!(
+            elements.iter().any(|element| {
+                j_str(element, "path").is_some_and(|path| path.starts_with(&item_path))
+                    && j_str(element, "text") == Some(name)
+            }),
+            "palette command {name:?} shows its name"
+        );
+        assert!(
+            elements.iter().any(|element| {
+                j_str(element, "path").is_some_and(|path| path.starts_with(&item_path))
+                    && j_str(element, "text") == Some(syntax)
+            }),
+            "palette command {name:?} shows syntax hint {syntax:?}"
         );
     }
 
     // PNG: paper bubble, hairline border, tinted icon squares, accent icons, text inks.
-    let paper_px = count_rgb_in_rect(&rgba, width, height, rect, rgb("#fbfcf9"));
+    let paper_px = count_rgb_in_rect(&rgba, width, height, rect, rgb(&paper));
     assert!(paper_px > 20_000, "paper bubble pixels: {paper_px}");
-    let border_px = count_rgb_in_rect(&rgba, width, height, rect, rgb("#dde4dc"));
+    let border_px = count_rgb_in_rect(&rgba, width, height, rect, rgb(&border));
     assert!(border_px > 150, "hairline border pixels: {border_px}");
-    let ink_px = count_rgb_in_rect(&rgba, width, height, rect, rgb("#14201b"));
+    let ink_px = count_rgb_in_rect(&rgba, width, height, rect, rgb(&ink));
     assert!(ink_px > 50, "item name ink pixels: {ink_px}");
-    let muted_px = count_rgb_in_rect(&rgba, width, height, rect, rgb("#69766f"));
+    let muted_px = count_rgb_in_rect(&rgba, width, height, rect, rgb(&muted));
     assert!(muted_px > 20, "title/syntax muted pixels: {muted_px}");
-    let icon_rect = j_rect(j_by_key(elements, "palette-icon-tabs"));
-    let tint_px = count_rgb_in_rect(&rgba, width, height, icon_rect, rgb("#e1eee7"));
+    let icon_rect = elements
+        .iter()
+        .find(|element| {
+            in_palette(element)
+                && j_str(element, "fill") == Some(accent_surface.as_str())
+                && (j_rect(element)[2] - 32.0).abs() < 0.5
+                && (j_rect(element)[3] - 32.0).abs() < 0.5
+        })
+        .map(j_rect)
+        .expect("tinted command icon square");
+    let tint_px = count_rgb_in_rect(&rgba, width, height, icon_rect, rgb(&accent_surface));
     assert!(tint_px > 400, "tinted icon square pixels: {tint_px}");
-    let accent_px = count_rgb_in_rect(&rgba, width, height, icon_rect, rgb("#0e6b4f"));
+    let accent_px = count_rgb_in_rect(&rgba, width, height, icon_rect, rgb(&accent));
     assert!(accent_px >= 4, "accent icon pixels: {accent_px}");
 
     // PNG: the round `/` button beside the FAB draws paper fill, hairline border and ink glyph.
     let slash_rect = j_rect(slash);
-    let slash_paper = count_rgb_in_rect(&rgba, width, height, slash_rect, rgb("#fbfcf9"));
+    let slash_paper = count_rgb_in_rect(&rgba, width, height, slash_rect, rgb(&paper));
     assert!(
         slash_paper > 500,
         "slash button paper pixels: {slash_paper}"
     );
-    let slash_border = count_rgb_in_rect(&rgba, width, height, slash_rect, rgb("#dde4dc"));
+    let slash_border = count_rgb_in_rect(&rgba, width, height, slash_rect, rgb(&border));
     assert!(
         slash_border > 0,
         "slash button hairline border pixels: {slash_border}"
     );
-    let slash_ink = count_rgb_in_rect(&rgba, width, height, slash_rect, rgb("#14201b"));
+    let slash_ink = count_rgb_in_rect(&rgba, width, height, slash_rect, rgb(&ink));
     assert!(slash_ink >= 4, "slash button glyph pixels: {slash_ink}");
 }

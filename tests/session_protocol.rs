@@ -8,6 +8,7 @@ mod common;
 use std::ops::Range;
 
 use amarkdown::files::LocalDir;
+use amarkdown::format::FormatEdit;
 use amarkdown::session::{EditingSession, SaveStatus};
 use common::TempRoot;
 
@@ -99,6 +100,62 @@ fn replace_range_rejects_invalid_ranges_as_noop_without_arming_autosave() {
         assert_eq!(session.status(), SaveStatus::Saved);
     }
     assert_eq!(root.read_text("note.md"), SOURCE);
+}
+
+#[test]
+fn apply_format_edit_rejects_invalid_ranges_as_noop_without_arming_autosave() {
+    let root = TempRoot::new("session-invalid-format-range");
+    let (mut session, _dir) = open(&root);
+    for range in [
+        rg(0, 9),
+        rg(5, 2),
+        rg(2, 3),
+        rg(1, 2),
+        rg(2, 4),
+        rg(4, 5),
+        rg(5, 5),
+    ] {
+        let edit = FormatEdit {
+            range: range.clone(),
+            replacement: "X".to_owned(),
+            selection: 0..0,
+        };
+        let outcome = session.apply_format_edit(&edit, 1.0);
+        assert!(
+            !outcome.source_changed && outcome.due.is_none(),
+            "invalid format range {range:?} is a no-op"
+        );
+        assert_eq!(session.source(), SOURCE);
+        assert_eq!(session.editor().text, SOURCE);
+        assert_eq!(session.status(), SaveStatus::Saved);
+    }
+    assert_eq!(root.read_text("note.md"), SOURCE);
+}
+
+#[test]
+fn apply_format_edit_selects_floored_selection_and_arms_autosave() {
+    let root = TempRoot::new("session-valid-format-range");
+    let (mut session, dir) = open(&root);
+    let edit = FormatEdit {
+        range: 0..1,
+        replacement: "X".to_owned(),
+        selection: 2..4,
+    };
+    let outcome = session.apply_format_edit(&edit, 3.0);
+    assert!(outcome.source_changed);
+    assert_eq!(
+        outcome.due,
+        Some(3.0 + amarkdown::session::AUTOSAVE_DEBOUNCE)
+    );
+    assert_eq!(session.source(), "Xé中b\n");
+    assert_eq!(session.editor().text, "Xé中b\n");
+    assert_eq!(
+        session.editor().range(),
+        (1, 3),
+        "format edit selection floors to UTF-8 char boundaries in the edited source"
+    );
+    assert!(session.flush(&dir).is_ok());
+    assert_eq!(root.read_text("note.md"), "Xé中b\n");
 }
 
 #[test]

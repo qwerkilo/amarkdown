@@ -13,6 +13,7 @@ use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
 use amarkdown::image_picker::FileImagePicker;
 use amarkdown::root::{FolderState, NotesRoot, RootBackend};
 use amarkdown::strings;
+use amarkdown::theme::StudyPalette;
 use rune::{ElementInfo, Key, KeyEvent, Runtime};
 
 /// Local-directory backend with a scripted authorization state and optional unreadable subfolder.
@@ -725,8 +726,7 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         let mut rt = launch_state(state, dark);
         writable.set_writable(true);
         open_card(&mut rt, "note.md");
-        tap_key(&mut rt, "edit-fab");
-        assert_eq!(rt.state.screen, Screen::Edit);
+        tap_button(&mut rt, strings::EDIT);
 
         // Edit surface: named top bar, format toolbar, main region, TextArea, status and FABs.
         assert_a11y_clean(&rt, &format!("edit-{theme}"));
@@ -764,7 +764,7 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         let main = rt
             .find_by_role("main", strings::EDIT_MAIN)
             .unwrap_or_else(|err| panic!("{theme}: edit main: {err}"));
-        assert_eq!(main.key.as_deref(), Some("edit-scroll"));
+        assert_eq!(main.role, "main");
         let editor = rt
             .find_by_role("textbox", strings::EDITOR_LABEL)
             .expect("labelled source editor");
@@ -790,17 +790,16 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
             );
             assert!(element.focusable, "{theme}: {name} focusable");
         }
-        let elements = rt.elements();
-        let status = by_key(&elements, "save-status");
-        assert_eq!(status.role, "status");
+        let status = rt
+            .find_by_role("status", strings::SAVED)
+            .expect("saved status");
         assert_eq!(status.accessible_name.as_deref(), Some(strings::SAVED));
         assert!(a11y_has(&rt, strings::EDITOR_LABEL));
         assert!(a11y_has(&rt, strings::EDIT_HINT));
         assert!(a11y_has(&rt, strings::EDIT_HINT_SLASH));
 
         // Slash palette: named dialog with twelve named, described command buttons in two groups.
-        tap_key(&mut rt, "slash-button");
-        assert!(rt.state.palette_open);
+        tap_button(&mut rt, strings::PALETTE_OPEN);
         assert_a11y_clean(&rt, &format!("palette-{theme}"));
         let dialog = rt
             .find_by_role("dialog", strings::PALETTE_TITLE)
@@ -843,24 +842,27 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         }
         rt.key(KeyEvent::from(Key::Escape));
         advance(&mut rt, 0.2);
-        assert!(!rt.state.palette_open, "Esc closes the palette");
+        assert!(
+            rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err(),
+            "Esc closes the palette"
+        );
         assert_a11y_clean(&rt, &format!("palette-closed-{theme}"));
 
         // Typing shows the named 保存中… status; blocking writes surfaces 保存失败 + named retry.
         rt.focus_by_role("textbox", strings::EDITOR_LABEL);
         advance(&mut rt, 0.05);
         type_text(&mut rt, "更新");
-        let elements = rt.elements();
-        let status = by_key(&elements, "save-status");
-        assert_eq!(status.role, "status");
+        let status = rt
+            .find_by_role("status", strings::SAVING)
+            .expect("saving status");
         assert_eq!(status.accessible_name.as_deref(), Some(strings::SAVING));
         assert_a11y_clean(&rt, &format!("edit-saving-{theme}"));
 
         writable.set_writable(false);
         advance(&mut rt, 0.8);
-        let elements = rt.elements();
-        let status = by_key(&elements, "save-status");
-        assert_eq!(status.role, "status");
+        let status = rt
+            .find_by_role("status", strings::SAVE_FAILED)
+            .expect("failed status");
         assert_eq!(
             status.accessible_name.as_deref(),
             Some(strings::SAVE_FAILED)
@@ -872,22 +874,23 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         assert_a11y_clean(&rt, &format!("edit-failed-{theme}"));
 
         writable.set_writable(true);
-        tap_key(&mut rt, "save-retry");
+        tap_button(&mut rt, strings::RETRY_SAVE);
         advance(&mut rt, 0.2);
-        let elements = rt.elements();
-        let status = by_key(&elements, "save-status");
+        let status = rt
+            .find_by_role("status", strings::SAVED)
+            .expect("saved status after retry");
         assert_eq!(status.accessible_name.as_deref(), Some(strings::SAVED));
         assert_a11y_clean(&rt, &format!("edit-retried-{theme}"));
 
         // Corrupt image embed: named alert banner, palette closes, editor stays usable.
-        tap_key(&mut rt, "slash-button");
+        tap_button(&mut rt, strings::PALETTE_OPEN);
         rt.click_by_role("button", strings::PALETTE_IMAGE_NAME);
         pump_until(&mut rt, "image error banner", |s| {
             s.image_session.error().is_some()
         });
-        let elements = rt.elements();
-        let banner = by_key(&elements, "image-error");
-        assert_eq!(banner.role, "alert");
+        let banner = rt
+            .find_by_role("alert", strings::IMAGE_ERROR_INVALID)
+            .expect("image error alert");
         assert_eq!(
             banner.accessible_name.as_deref(),
             Some(strings::IMAGE_ERROR_INVALID)
@@ -1156,6 +1159,7 @@ fn reading_mode_passes_accessibility_audit_in_both_themes() {
             "# 标题\n\n正文 [链接](https://example.test)\n\n- [ ] 待办事项\n",
         );
         let mut rt = launch_local(root.path(), dark);
+        let p = StudyPalette::for_theme(dark);
         open_card(&mut rt, "note.md");
 
         // The new 阅读 button is named, focusable and sits alongside 大纲.
@@ -1164,10 +1168,8 @@ fn reading_mode_passes_accessibility_audit_in_both_themes() {
             .unwrap_or_else(|err| panic!("{theme}: reading button: {err}"));
         assert!(reading.focusable);
         assert_eq!(reading.accessible_name.as_deref(), Some(strings::READING));
-        assert_eq!(
-            reading.fill,
-            color(if dark { "#111914" } else { "#fbfcf9" })
-        );
+        assert_eq!(reading.fill, p.paper);
+        assert_eq!(reading.border_color, Some(p.border));
         assert!(rt.find_by_role("button", strings::OUTLINE).is_ok());
         assert_a11y_clean(&rt, &format!("preview-reading-button-{theme}"));
 
@@ -1178,7 +1180,7 @@ fn reading_mode_passes_accessibility_audit_in_both_themes() {
             .unwrap_or_else(|err| panic!("{theme}: exit reading button: {err}"));
         assert!(exit.focusable);
         assert_eq!(exit.accessible_name.as_deref(), Some(strings::READING_EXIT));
-        assert_eq!(exit.fill, color(if dark { "#45c092" } else { "#0e6b4f" }));
+        assert_eq!(exit.fill, p.accent);
         assert!(rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok());
         assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_err());
         assert!(rt.find_by_role("button", strings::EDIT).is_err());

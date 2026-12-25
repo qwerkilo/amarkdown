@@ -8,7 +8,7 @@ PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。
 |---|---|---|
 | `light-library.png` / `dark-library.png` | 文件库（固定 mtime 的 fixtures 副本） | 390×844 |
 | `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲顶栏） | 390×1420 |
-| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项） | 390×844 |
+| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
 | `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/大纲顶栏） | 390×700 |
 
 ## 如何重新生成基线
@@ -58,3 +58,8 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   阅读按钮与阅读模式「退出阅读」按钮的明暗 token 与对比度审计由
   `contrast_audit_meets_documented_thresholds_in_both_themes` 与
   `format_toolbar_and_reading_mode_use_study_tokens_in_both_themes` 覆盖。
+- P2 评审修复后有意重新生成 `light-edit-palette.png` / `dark-edit-palette.png`：斜杠面板右侧语法
+  提示从编造占位词（`list`/`olist`/`task`/`quote`/`table`/`rule`/`math`）改为真实 Markdown/上游标记
+  （`- `/`1. `/`- [ ] `/`> `/`| --- |`/`---`/`$$`/`mermaid`，原有 `tabs`/`fold`/`rust`/`image` 不变）；
+  面板布局、字号/墨色 token 与其余场景未变，其余 6 张基线保持逐字节不变；审计区域计数仍为
+  234 文字 / 86 边框区域。

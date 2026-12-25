@@ -6,6 +6,7 @@ mod common;
 use common::*;
 
 use amarkdown::strings;
+use amarkdown::theme::StudyPalette;
 use rune::Key;
 
 const NOTE: &str = "# 标题\n\n正文 [链接](https://example.test)\n\n- [ ] 待办事项\n";
@@ -47,6 +48,7 @@ fn assert_normal_chrome(rt: &mut rune::Runtime<amarkdown::State>, scene: &str) {
 #[test]
 fn reading_button_hides_chrome_keeps_content_interactive_and_exit_restores_it() {
     let (root, mut rt) = open_preview("reading-toggle");
+    let p = StudyPalette::for_theme(false);
     let normal = rt.elements();
     let heading_normal = text_exact(&normal, "标题").rect;
 
@@ -57,10 +59,10 @@ fn reading_button_hides_chrome_keeps_content_interactive_and_exit_restores_it() 
     assert_eq!(reading.label.as_deref(), Some(strings::READING));
     assert_eq!(reading.accessible_name.as_deref(), Some(strings::READING));
     assert!(reading.focusable);
-    assert_eq!(reading.fill, color("#fbfcf9"), "paper round button fill");
+    assert_eq!(reading.fill, p.paper, "paper round button fill");
     assert_eq!(
         reading.border_color,
-        Some(color("#dde4dc")),
+        Some(p.border),
         "hairline round button border"
     );
     assert!(
@@ -154,7 +156,7 @@ fn reading_button_hides_chrome_keeps_content_interactive_and_exit_restores_it() 
     assert_eq!(exit.label.as_deref(), Some(strings::READING_EXIT));
     assert_eq!(exit.accessible_name.as_deref(), Some(strings::READING_EXIT));
     assert!(exit.focusable);
-    assert_eq!(exit.fill, color("#0e6b4f"), "accent exit FAB fill");
+    assert_eq!(exit.fill, p.accent, "accent exit FAB fill");
     assert!(
         exit.rect[2] >= 36.0 && exit.rect[3] >= 36.0,
         "exit button touch target: {:?}",
@@ -216,6 +218,87 @@ fn reading_button_hides_chrome_keeps_content_interactive_and_exit_restores_it() 
 }
 
 #[test]
+fn reading_exit_button_activates_with_keyboard_return() {
+    let (root, mut rt) = open_preview("reading-return");
+    tap_button(&mut rt, strings::READING);
+    advance(&mut rt, 0.2);
+    let exit = rt
+        .find_by_role("button", strings::READING_EXIT)
+        .expect("exit reading button");
+    assert!(exit.focusable);
+    rt.focus_by_role("button", strings::READING_EXIT);
+    advance(&mut rt, 0.1);
+    assert!(
+        rt.find_by_role("button", strings::READING_EXIT)
+            .expect("focused exit button")
+            .focused
+    );
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.3);
+    assert_normal_chrome(&mut rt, "after Return on exit button");
+    assert!(rt.find_by_role("button", strings::READING_EXIT).is_err());
+    assert_eq!(root.bytes("note.md"), NOTE.as_bytes());
+}
+
+#[test]
+fn reading_mode_keeps_embedded_image_content_and_click_unhijacked() {
+    let preview = fixture_text("preview.md");
+    let image_line = preview
+        .lines()
+        .find(|line| line.starts_with("![营地示意]("))
+        .expect("preview fixture embedded image markdown");
+    let note = format!("{NOTE}\n{image_line}\n");
+    let root = TempRoot::new("reading-image");
+    root.file("note.md", &note);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    let elements = pump_until_elements(&mut rt, "decoded embedded image", |elements| {
+        elements.iter().any(|element| {
+            !element.exiting
+                && element.role == "image"
+                && element.label.as_deref() == Some("营地示意")
+        })
+    });
+    let normal_image = elements
+        .iter()
+        .find(|element| !element.exiting && element.role == "image")
+        .expect("embedded image element")
+        .clone();
+    assert!(
+        normal_image.rect[2] > 100.0 && normal_image.rect[3] > 30.0,
+        "embedded image renders at content size: {:?}",
+        normal_image.rect
+    );
+
+    tap_button(&mut rt, strings::READING);
+    advance(&mut rt, 0.25);
+    let image = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "image"
+                && element.label.as_deref() == Some("营地示意")
+        })
+        .expect("embedded image remains in reading mode");
+    assert!(
+        image.rect[2] > 100.0 && image.rect[3] > 30.0,
+        "embedded image keeps its content size in reading mode: {:?}",
+        image.rect
+    );
+    assert!(
+        rt.try_click(&image.path).is_ok(),
+        "embedded image remains hit-testable/clickable in reading mode"
+    );
+    advance(&mut rt, 0.15);
+    assert!(
+        rt.find_by_role("button", strings::READING_EXIT).is_ok(),
+        "clicking an image does not leave reading mode"
+    );
+    assert_eq!(root.bytes("note.md"), note.as_bytes());
+}
+
+#[test]
 fn escape_exits_reading_mode_from_page_and_from_the_exit_button() {
     let (root, mut rt) = open_preview("reading-escape");
     tap_button(&mut rt, strings::READING);
@@ -250,7 +333,9 @@ fn reading_mode_resets_on_open_note_back_to_library_and_enter_edit() {
     root.file("b.md", "# 乙文档\n\n乙正文。\n");
     let mut rt = launch_in(root.path());
 
-    // open_note resets reading mode.
+    // Reading mode hides the back/edit/library controls, so these three destination transitions
+    // are unreachable through visible UI while reading is active. Exercise the minimal set of
+    // public State transitions directly and assert only observable chrome/content/file results.
     open_doc(&mut rt, "a.md");
     tap_button(&mut rt, strings::READING);
     advance(&mut rt, 0.2);
@@ -267,7 +352,6 @@ fn reading_mode_resets_on_open_note_back_to_library_and_enter_edit() {
     assert!(has_text_containing(&rt.elements(), "乙正文。"));
     assert_normal_chrome(&mut rt, "after open_note");
 
-    // back_to_library resets reading mode.
     tap_button(&mut rt, strings::READING);
     advance(&mut rt, 0.2);
     assert!(rt.find_by_role("button", strings::READING_EXIT).is_ok());
@@ -278,7 +362,6 @@ fn reading_mode_resets_on_open_note_back_to_library_and_enter_edit() {
     open_doc(&mut rt, "a.md");
     assert_normal_chrome(&mut rt, "after back_to_library");
 
-    // enter_edit resets reading mode; returning to preview stays in normal preview chrome.
     tap_button(&mut rt, strings::READING);
     advance(&mut rt, 0.2);
     assert!(rt.find_by_role("button", strings::READING_EXIT).is_ok());
@@ -296,4 +379,32 @@ fn reading_mode_resets_on_open_note_back_to_library_and_enter_edit() {
     assert!(has_text_containing(&rt.elements(), "甲文档"));
     assert_eq!(root.bytes("a.md"), "# 甲文档\n\n甲正文。\n".as_bytes());
     assert_eq!(root.bytes("b.md"), "# 乙文档\n\n乙正文。\n".as_bytes());
+}
+
+#[test]
+fn entering_reading_mode_closes_an_open_outline_overlay_intentionally() {
+    let (root, mut rt) = open_preview("reading-outline");
+    tap_button(&mut rt, strings::OUTLINE);
+    assert!(
+        rt.find_by_role("dialog", strings::OUTLINE).is_ok(),
+        "outline overlay opens before reading mode"
+    );
+    // The modal outline makes the background 阅读 button unreachable, so invoke the public
+    // transition directly to verify the intentional outline reset documented in the spec.
+    rt.update(|s, _| s.enter_reading_mode());
+    pump(&mut rt);
+    assert!(
+        rt.find_by_role("dialog", strings::OUTLINE).is_err(),
+        "entering reading mode closes the outline overlay"
+    );
+    assert!(rt.find_by_role("button", strings::READING_EXIT).is_ok());
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_err());
+    tap_button(&mut rt, strings::READING_EXIT);
+    advance(&mut rt, 0.25);
+    assert_normal_chrome(&mut rt, "after closing reading with outline");
+    assert!(
+        rt.find_by_role("dialog", strings::OUTLINE).is_err(),
+        "outline stays closed after leaving reading mode"
+    );
+    assert_eq!(root.bytes("note.md"), NOTE.as_bytes());
 }

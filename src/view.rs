@@ -1,6 +1,6 @@
-//! Top-level view dispatch and the document preview screen: 书房 top bar (back / more) over a
-//! scrollable paper card that shows Rune kit's built-in Markdown rendering of the document
-//! source.
+//! Top-level view dispatch and the document preview screen: 书房 top bar (back / 阅读 / 大纲) over
+//! a scrollable paper card that shows Rune kit's built-in Markdown rendering of the document
+//! source, plus chrome-free reading mode and its floating 退出阅读 button.
 
 use std::rc::Rc;
 

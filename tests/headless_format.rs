@@ -153,8 +153,11 @@ fn format_toolbar_shows_eleven_named_actions_above_the_card_at_both_viewports() 
                 button.rect
             );
             assert!(
-                button.rect[2] <= toolbar.rect[3] && button.rect[3] <= toolbar.rect[3],
-                "{name} fits vertically in the toolbar"
+                button.rect[1] >= toolbar.rect[1] - 0.5
+                    && button.rect[1] + button.rect[3] <= toolbar.rect[1] + toolbar.rect[3] + 0.5,
+                "{name} fits vertically inside the toolbar: button={:?} toolbar={:?}",
+                button.rect,
+                toolbar.rect
             );
         }
 
@@ -359,6 +362,79 @@ fn format_wraps_selected_text_and_toggles_self_and_surrounding_markers() {
 }
 
 #[test]
+fn inline_actions_wrap_and_toggle_strike_code_and_math() {
+    for (name, marker) in [
+        (strings::FORMAT_STRIKETHROUGH, "~~"),
+        (strings::FORMAT_INLINE_CODE, "`"),
+        (strings::FORMAT_INLINE_MATH, "$"),
+    ] {
+        let (root, mut rt) = open_edit_note("format-inline-wrap", "word");
+        select_all(&mut rt);
+        tap_format(&mut rt, WINDOW, name);
+        let wrapped = format!("{marker}word{marker}");
+        assert_eq!(
+            textbox_text(&rt),
+            wrapped,
+            "{name} wraps a non-empty selection"
+        );
+        type_text(&mut rt, "X");
+        assert_eq!(
+            textbox_text(&rt),
+            format!("{marker}X{marker}"),
+            "{name} keeps the inner text selected for typing"
+        );
+        advance(&mut rt, 0.7);
+        assert_eq!(
+            root.bytes("note.md"),
+            format!("{marker}X{marker}").as_bytes()
+        );
+
+        // Self-wrapped selection toggles off and keeps the inner text selected.
+        let (root, mut rt) = open_edit_note("format-inline-self", &wrapped);
+        select_all(&mut rt);
+        tap_format(&mut rt, WINDOW, name);
+        assert_eq!(textbox_text(&rt), "word", "{name} self-wrapped toggle off");
+        type_text(&mut rt, "X");
+        assert_eq!(textbox_text(&rt), "X");
+        advance(&mut rt, 0.7);
+        assert_eq!(root.bytes("note.md"), b"X");
+
+        // Markers immediately surrounding the selection toggle off too.
+        let (root, mut rt) = open_edit_note("format-inline-around", &wrapped);
+        press_repeat(&mut rt, Key::Left, Mods::default(), marker.len());
+        press_repeat(&mut rt, Key::Left, Mods::SHIFT, 4);
+        tap_format(&mut rt, WINDOW, name);
+        assert_eq!(
+            textbox_text(&rt),
+            "word",
+            "{name} removes surrounding marker pair"
+        );
+        type_text(&mut rt, "X");
+        assert_eq!(textbox_text(&rt), "X");
+        advance(&mut rt, 0.7);
+        assert_eq!(root.bytes("note.md"), b"X");
+    }
+}
+
+#[test]
+fn adjacent_marker_toggle_removes_only_the_pair_around_selection() {
+    // In `*a*b*` CommonMark pairs the opening `*` with the middle `*` around `a`; toggling
+    // italic off removes that pair and leaves the trailing literal `*`.
+    let (_, mut rt) = open_edit_note("format-adjacent-italic", "*a*b*");
+    press_repeat(&mut rt, Key::Left, Mods::default(), 3);
+    press_repeat(&mut rt, Key::Left, Mods::SHIFT, 1);
+    tap_format(&mut rt, WINDOW, strings::FORMAT_ITALIC);
+    assert_eq!(textbox_text(&rt), "ab*");
+
+    // The `**foo**` pair wraps the selection; the trailing `**` is an unmatched literal.
+    let (_, mut rt) = open_edit_note("format-adjacent-bold", "**foo**bar**");
+    press_repeat(&mut rt, Key::Left, Mods::default(), 7);
+    press_repeat(&mut rt, Key::Left, Mods::SHIFT, 3);
+    tap_format(&mut rt, WINDOW, strings::FORMAT_BOLD);
+    assert_eq!(textbox_text(&rt), "foobar**");
+}
+
+#[test]
 fn block_format_actions_prefix_selected_lines_and_toggle_off() {
     let cases = [
         (strings::FORMAT_HEADING, "甲\n乙\n", "## 甲\n## 乙\n"),
@@ -402,9 +478,77 @@ fn block_format_actions_prefix_selected_lines_and_toggle_off() {
     let (_, mut rt) = open_edit_note("format-ordered-indent", "  甲\n  乙");
     select_all(&mut rt);
     tap_format(&mut rt, WINDOW, strings::FORMAT_ORDERED_LIST);
-    assert_eq!(textbox_text(&rt), "1.   甲\n2.   乙");
+    assert_eq!(textbox_text(&rt), "  1. 甲\n  2. 乙");
     tap_format(&mut rt, WINDOW, strings::FORMAT_ORDERED_LIST);
     assert_eq!(textbox_text(&rt), "  甲\n  乙");
+
+    // Every block prefix is inserted after leading indentation and toggles off cleanly.
+    for (name, prefixed) in [
+        (strings::FORMAT_HEADING, "  ## 甲\n\t## 乙\n"),
+        (strings::FORMAT_QUOTE, "  > 甲\n\t> 乙\n"),
+        (strings::FORMAT_BULLET_LIST, "  - 甲\n\t- 乙\n"),
+        (strings::FORMAT_TASK_LIST, "  - [ ] 甲\n\t- [ ] 乙\n"),
+    ] {
+        let (_, mut rt) = open_edit_note("format-indented-prefix", "  甲\n\t乙\n");
+        select_all(&mut rt);
+        tap_format(&mut rt, WINDOW, name);
+        assert_eq!(
+            textbox_text(&rt),
+            prefixed,
+            "{name} inserts its prefix after leading indentation"
+        );
+        tap_format(&mut rt, WINDOW, name);
+        assert_eq!(
+            textbox_text(&rt),
+            "  甲\n\t乙\n",
+            "{name} toggles off while preserving indentation"
+        );
+    }
+}
+
+#[test]
+fn block_format_single_line_partial_selection_formats_whole_line_and_toggles() {
+    for (name, prefixed) in [
+        (strings::FORMAT_HEADING, "## hello world"),
+        (strings::FORMAT_QUOTE, "> hello world"),
+        (strings::FORMAT_BULLET_LIST, "- hello world"),
+        (strings::FORMAT_ORDERED_LIST, "1. hello world"),
+        (strings::FORMAT_TASK_LIST, "- [ ] hello world"),
+    ] {
+        let (root, mut rt) = open_edit_note("format-single-line", "hello world");
+        press_repeat(&mut rt, Key::Left, Mods::SHIFT, 5);
+        tap_format(&mut rt, WINDOW, name);
+        assert_eq!(
+            textbox_text(&rt),
+            prefixed,
+            "{name} formats the whole line intersecting a partial selection"
+        );
+        tap_format(&mut rt, WINDOW, name);
+        assert_eq!(
+            textbox_text(&rt),
+            "hello world",
+            "{name} toggles the whole line off"
+        );
+        advance(&mut rt, 0.7);
+        assert_eq!(root.bytes("note.md"), b"hello world");
+    }
+}
+
+#[test]
+fn format_actions_preserve_crlf_line_endings() {
+    let source = "  甲\r\n  乙\r\n";
+    let (root, mut rt) = open_edit_note("format-crlf", source);
+    select_all(&mut rt);
+    tap_format(&mut rt, WINDOW, strings::FORMAT_ORDERED_LIST);
+    assert_eq!(textbox_text(&rt), "  1. 甲\r\n  2. 乙\r\n");
+    tap_format(&mut rt, WINDOW, strings::FORMAT_ORDERED_LIST);
+    assert_eq!(textbox_text(&rt), source);
+    select_all(&mut rt);
+    tap_format(&mut rt, WINDOW, strings::FORMAT_HEADING);
+    let expected = "  ## 甲\r\n  ## 乙\r\n";
+    assert_eq!(textbox_text(&rt), expected);
+    advance(&mut rt, 0.7);
+    assert_eq!(root.bytes("note.md"), expected.as_bytes());
 }
 
 #[test]
