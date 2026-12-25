@@ -49,6 +49,41 @@ fn code_card<'a>(elements: &'a [ElementInfo], contains_text: &str) -> &'a Elemen
         .unwrap_or_else(|| panic!("no dark code card containing {contains_text:?}"))
 }
 
+/// Line background row of a visible enhanced-code line, found through the text element's parent.
+fn code_line_row<'a>(elements: &'a [ElementInfo], line: &str) -> &'a ElementInfo {
+    let text = text_exact(elements, line);
+    let parent = text
+        .parent
+        .unwrap_or_else(|| panic!("code line text {line:?} has no parent row"));
+    &elements[parent]
+}
+
+fn assert_line_highlighted(elements: &[ElementInfo], line: &str, highlighted: bool) {
+    let row = code_line_row(elements, line);
+    if highlighted {
+        assert_eq!(
+            row.fill,
+            color("#1c3d30"),
+            "line {line:?} has the highlighted row background"
+        );
+    } else {
+        assert_ne!(
+            row.fill,
+            color("#1c3d30"),
+            "line {line:?} has no highlighted row background"
+        );
+    }
+}
+
+fn named_button<'a>(elements: &'a [ElementInfo], label: &str) -> &'a ElementInfo {
+    elements
+        .iter()
+        .find(|element| {
+            !element.exiting && element.role == "button" && element.label.as_deref() == Some(label)
+        })
+        .unwrap_or_else(|| panic!("no live button labelled {label:?}"))
+}
+
 #[test]
 fn max_lines_clips_code_with_expand_collapse_toggle_and_none_stays_full() {
     let root = TempRoot::new("max-lines");
@@ -77,16 +112,14 @@ fn gamma() {}\n\
     for line in ["fn one() {}", "fn two() {}"] {
         let text = text_exact(&elements, line);
         assert!(rect_contains(card.rect, text.rect));
-        let row_key = format!("code-line-0-{}", if line.contains("one") { 1 } else { 2 });
-        assert_eq!(by_key(&elements, &row_key).fill, color("#1c3d30"));
+        assert_line_highlighted(&elements, line, true);
     }
-    let toggle = by_key(&elements, "code-toggle-0");
+    let toggle = named_button(&elements, strings::CODE_EXPAND);
     assert_eq!(toggle.role, "button");
     assert_eq!(toggle.label.as_deref(), Some(strings::CODE_EXPAND));
     assert_eq!(toggle.expanded, Some(false));
     assert!(toggle.focusable);
     assert!(rect_contains(card.rect, toggle.rect));
-    assert!(!rt.state.blocks.code_expanded(0));
     assert!(
         rt.find_by_role("button", strings::CODE_EXPAND).is_ok(),
         "expand toggle is exposed as a named button"
@@ -101,71 +134,81 @@ fn gamma() {}\n\
     assert!(has_text(&elements, "fn alpha() {}"));
     assert!(has_text(&elements, "fn beta() {}"));
     assert!(has_text(&elements, "fn gamma() {}"));
+    let full_card = code_card(&elements, "fn alpha() {}");
     assert!(
-        elements
-            .iter()
-            .all(|element| element.key.as_deref() != Some("code-toggle-1")),
+        elements.iter().all(|element| {
+            !(element.role == "button" && rect_contains(full_card.rect, element.rect))
+        }),
         "max-lines=none never clips or shows a toggle"
     );
     assert_eq!(
         elements
             .iter()
-            .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+            .filter(|element| {
+                element.role == "code"
+                    && element.fill == color("#10231c")
+                    && element.radius >= 16.0 - 0.05
+            })
             .count(),
         2,
         "both metadata fences render as enhanced cards"
     );
 
     // Expanding shows every line; the toggle flips its accessible name and expanded state.
-    rt.click("code-toggle-0");
+    rt.click_by_role("button", strings::CODE_EXPAND);
     pump(&mut rt);
     let elements = rt.elements();
-    assert!(rt.state.blocks.code_expanded(0));
     assert!(has_text(&elements, "fn three() {}"));
     assert!(has_text(&elements, "fn four() {}"));
-    let toggle = by_key(&elements, "code-toggle-0");
+    let toggle = named_button(&elements, strings::CODE_COLLAPSE);
     assert_eq!(toggle.label.as_deref(), Some(strings::CODE_COLLAPSE));
     assert_eq!(toggle.expanded, Some(true));
+    let expanded_card = code_card(&elements, "long.rs");
+    assert!(rect_contains(expanded_card.rect, toggle.rect));
     assert!(rt.find_by_role("button", strings::CODE_COLLAPSE).is_ok());
     assert_eq!(rt.state.session.source(), source);
 
     // Collapsing again hides the remainder once more.
-    rt.click("code-toggle-0");
+    rt.click_by_role("button", strings::CODE_COLLAPSE);
     pump(&mut rt);
     let elements = rt.elements();
-    assert!(!rt.state.blocks.code_expanded(0));
     assert!(!has_text(&elements, "fn three() {}"));
-    assert_eq!(
-        by_key(&elements, "code-toggle-0").label.as_deref(),
-        Some(strings::CODE_EXPAND)
-    );
+    assert!(!has_text(&elements, "fn four() {}"));
+    let toggle = named_button(&elements, strings::CODE_EXPAND);
+    assert_eq!(toggle.label.as_deref(), Some(strings::CODE_EXPAND));
+    assert_eq!(toggle.expanded, Some(false));
     assert_eq!(rt.state.session.source(), source);
 }
 
 #[test]
 fn code_expand_state_clears_when_custom_block_shape_changes() {
     let root = TempRoot::new("max-lines-reset");
-    let source =
-        "```rust title=\"long.rs\" max-lines=2\nfn one() {}\nfn two() {}\nfn three() {}\n```";
+    let source = "# 长代码\n\n```rust title=\"long.rs\" max-lines=2\nfn one() {}\nfn two() {}\nfn three() {}\n```\n";
     root.file("long.md", source);
+    root.file("plain.md", "# 普通笔记\n\n没有增强代码块。\n");
     let mut rt = open_in(root.path(), "long.md");
-    rt.click("code-toggle-0");
+    assert!(!has_text(&rt.elements(), "fn three() {}"));
+    rt.click_by_role("button", strings::CODE_EXPAND);
     pump(&mut rt);
-    assert!(rt.state.blocks.code_expanded(0));
-
-    rt.click("edit-fab");
-    pump(&mut rt);
-    ensure_editor_focused(&mut rt);
-    for _ in 0..source.chars().count() {
-        press_key(&mut rt, rune::Key::Backspace);
-    }
-    rt.click("preview-fab");
-    pump(&mut rt);
-    assert_eq!(rt.state.session.source(), "");
-    assert!(
-        !rt.state.blocks.code_expanded(0),
-        "removing the enhanced block clears its expand state"
+    assert!(has_text(&rt.elements(), "fn three() {}"));
+    assert_eq!(
+        named_button(&rt.elements(), strings::CODE_COLLAPSE).expanded,
+        Some(true)
     );
+
+    // Opening a note with a different custom-block shape clears per-block code view state.
+    rt.click_by_role("button", strings::BACK);
+    pump(&mut rt);
+    open_card(&mut rt, "plain.md");
+    assert!(rt.find_by_role("button", strings::CODE_EXPAND).is_err());
+    rt.click_by_role("button", strings::BACK);
+    pump(&mut rt);
+    open_card(&mut rt, "long.md");
+    let elements = rt.elements();
+    assert!(!has_text(&elements, "fn three() {}"));
+    let toggle = named_button(&elements, strings::CODE_EXPAND);
+    assert_eq!(toggle.expanded, Some(false));
+    assert_eq!(rt.state.session.source(), source);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -962,27 +1005,46 @@ fn headless_cli_renders_titled_fixture_png_tree_syntax_colors_and_a11y() {
     assert!(j_rect_contains(j_rect(header), j_rect(tag)));
     assert!(j_rect(title)[0] < j_rect(tag)[0]);
 
+    let highlight_rows: Vec<&Json> = elements
+        .iter()
+        .filter(|element| {
+            j_str(element, "fill") == Some("#1c3d30ff")
+                && j_rect_contains(j_rect(card), j_rect(element))
+        })
+        .collect();
+    assert_eq!(
+        highlight_rows.len(),
+        4,
+        "safety.rs lines 2, 3, 4 and 6 paint highlight rows"
+    );
     let mut previous_y = 0.0;
-    for (n, highlighted) in [
-        (1, false),
-        (2, true),
-        (3, true),
-        (4, true),
-        (5, false),
-        (6, true),
+    for (n, highlighted, text) in [
+        (1, false, "fn check(seatbelt: bool) {"),
+        (2, true, "    let ready = seatbelt && true;"),
+        (3, true, "    println!(\"ready = {ready}\");"),
+        (4, true, "    verify(ready);"),
+        (5, false, "    log(ready);"),
+        (6, true, "    finish();"),
     ] {
-        let line = j_by_key(elements, &format!("code-line-0-{n}"));
-        let expected = if highlighted {
-            "#1c3d30ff"
-        } else {
-            "#00000000"
-        };
-        assert_eq!(j_str(line, "fill"), Some(expected), "safety.rs line {n}");
-        assert!(j_rect_contains(j_rect(card), j_rect(line)));
+        let line = elements
+            .iter()
+            .find(|element| {
+                j_str(element, "text") == Some(text)
+                    && j_rect_contains(j_rect(card), j_rect(element))
+            })
+            .unwrap_or_else(|| panic!("safety.rs line {n} text element present"));
+        let line_rect = j_rect(line);
         if n > 1 {
-            assert!(previous_y < j_rect(line)[1]);
+            assert!(previous_y < line_rect[1]);
         }
-        previous_y = j_rect(line)[1];
+        previous_y = line_rect[1];
+        let highlighted_row = highlight_rows
+            .iter()
+            .any(|row| j_rect_contains(j_rect(row), line_rect));
+        assert_eq!(
+            highlighted_row, highlighted,
+            "safety.rs line {n} highlight state"
+        );
     }
     let line2 = j_by_key(elements, "code-line-0-2");
     let line2_text = j_by_key(elements, "code-text-0-2");
@@ -1340,36 +1402,37 @@ fn junk() {}
     // A huge inclusive range stays compact and clamps to the three code lines.
     let huge = code_card(&elements, "huge.rs");
     assert!(huge.radius >= 16.0 - 0.05);
-    for n in 1..=3 {
-        assert_eq!(
-            by_key(&elements, &format!("code-line-0-{n}")).fill,
-            color("#1c3d30"),
-            "huge range highlights line {n}"
-        );
+    for line in ["fn a() {}", "fn b() {}", "fn c() {}"] {
+        assert_line_highlighted(&elements, line, true);
+        assert!(rect_contains(huge.rect, text_exact(&elements, line).rect));
     }
     assert_eq!(
         elements
             .iter()
-            .filter(|element| element.key.as_deref() == Some("code-line-0-4"))
+            .filter(|element| {
+                !element.exiting
+                    && element.role == "text"
+                    && element
+                        .text
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("fn "))
+                    && rect_contains(huge.rect, element.rect)
+            })
             .count(),
-        0,
-        "only the three real code lines are rendered"
+        3,
+        "only the three real code lines are rendered inside the huge-range card"
     );
 
     // Mixed single/range selection with spaces around comma items.
-    let second = code_card(&elements, "four");
+    let second = code_card(&elements, "one");
     assert!(second.radius >= 16.0 - 0.05);
-    for (n, highlighted) in [(1, true), (2, true), (3, false), (4, true)] {
-        let expected = if highlighted {
-            color("#1c3d30")
-        } else {
-            color("#00000000")
-        };
-        assert_eq!(
-            by_key(&elements, &format!("code-line-1-{n}")).fill,
-            expected,
-            "mixed range line {n}"
-        );
+    for (line, highlighted) in [
+        ("one", true),
+        ("two", true),
+        ("three", false),
+        ("four", true),
+    ] {
+        assert_line_highlighted(&elements, line, highlighted);
     }
 
     // Duplicate/invalid max-lines and unknown trailing tokens fall back to built-in blocks.
@@ -1379,11 +1442,11 @@ fn junk() {}
         "fn bad_max() {}",
         "fn junk() {}",
     ] {
-        let code = text_containing(&elements, body);
-        assert_eq!(
-            code.text_color,
-            Some(color("#e6f1ea")),
-            "malformed fence {body:?} falls back to built-in code ink"
+        let card = code_card(&elements, body);
+        assert!(
+            near(card.radius, 14.0),
+            "malformed fence {body:?} falls back to a built-in code panel, got radius {}",
+            card.radius
         );
     }
     let all_code: Vec<&ElementInfo> = elements
@@ -1404,5 +1467,74 @@ fn junk() {}
             .as_deref()
             .is_some_and(|text| text.contains("x.rs"))),
         "junk trailing token rejects the title too"
+    );
+}
+
+#[test]
+fn max_lines_none_duplicate_and_invalid_attributes_keep_expected_fallbacks() {
+    let root = TempRoot::new("max-lines-attrs");
+    let source = r#"# 元数据边界
+
+```rust title="full.rs" max-lines=none
+fn full_one() {}
+fn full_two() {}
+fn full_three() {}
+```
+
+```rust max-lines=1 max-lines=2
+fn dup_attr() {}
+```
+
+```rust max-lines=0
+fn zero_attr() {}
+```
+
+```rust max-lines=notanumber
+fn word_attr() {}
+```
+"#;
+    root.file("attrs.md", source);
+    let rt = open_in(root.path(), "attrs.md");
+    assert_eq!(rt.state.session.source(), source);
+    let elements = rt.elements();
+
+    // max-lines=none is an enhanced card showing every line and no toggle.
+    let full = code_card(&elements, "full.rs");
+    assert!(full.radius >= 16.0 - 0.05);
+    assert_eq!(
+        full.accessible_name.as_deref(),
+        Some(strings::code_block_label("rust", Some("full.rs")).as_str())
+    );
+    for line in ["fn full_one() {}", "fn full_two() {}", "fn full_three() {}"] {
+        assert!(has_text(&elements, line));
+        assert!(rect_contains(full.rect, text_exact(&elements, line).rect));
+    }
+    assert!(
+        elements.iter().all(|element| {
+            !(element.role == "button" && rect_contains(full.rect, element.rect))
+        }),
+        "max-lines=none shows no expand/collapse toggle"
+    );
+
+    // Duplicate max-lines attributes and zero/non-numeric values fall back to built-in panels.
+    for body in ["fn dup_attr() {}", "fn zero_attr() {}", "fn word_attr() {}"] {
+        let card = code_card(&elements, body);
+        assert!(
+            near(card.radius, 14.0),
+            "malformed max-lines fence {body:?} falls back to built-in panel, got {}",
+            card.radius
+        );
+    }
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| {
+                element.role == "code"
+                    && element.fill == color("#10231c")
+                    && element.radius >= 16.0 - 0.05
+            })
+            .count(),
+        1,
+        "only the max-lines=none block renders as an enhanced card"
     );
 }

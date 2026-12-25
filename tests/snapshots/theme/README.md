@@ -47,4 +47,4 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
 - 当前 8 张基线共审计 198 个文字区域（27+37+15+20 每主题 ×2）、64 个边框区域（12+8+5+7 每主题 ×2），全部通过
   （已覆盖新增的预览元信息行/状态与图片边框；P0 上游语法迁移后 library 基线因 fixture 体积/新增
   `code-block-max-lines.md` 卡片、blocks 基线因 `blocks.md` 文档字节数变化而有意重新生成，其余
-  6 张基线保持逐字节不变）。
+  4 张基线保持逐字节不变）。

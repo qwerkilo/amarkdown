@@ -1290,3 +1290,112 @@ fn block_markers_inside_plain_fenced_code_are_ignored() {
     assert_eq!(code.text_color, Some(color("#e6f1ea")));
     assert!(has_text(&elements, "结尾段落。"));
 }
+
+#[test]
+fn tabs_do_not_split_on_headings_inside_list_items() {
+    let root = TempRoot::new("tabs-lists");
+    let source = r#"# 列表里的标题
+
+<!-- tabs -->
+# | 无序甲
+- 列表项
+  ## | 无序乙
+- 无序正文
+<!-- /tabs -->
+
+<!-- tabs -->
+# | 有序甲
+1. 有序项
+   # | 有序乙
+2. 有序正文
+<!-- /tabs -->
+
+<!-- tabs -->
+# | 嵌套甲
+- 外层项
+  - 内层项
+    内层续行
+  ## | 嵌套乙
+- 嵌套正文
+<!-- /tabs -->
+
+<!-- tabs -->
+# | 懒甲
+- 列表项
+懒续行
+  ## | 懒乙
+- 懒正文
+<!-- /tabs -->
+
+<!-- tabs -->
+# | 空行甲
+- 列表项
+
+  ## | 空行乙
+
+- 空行正文
+<!-- /tabs -->
+"#;
+    root.file("lists.md", source);
+    let rt = open_in(root.path(), "lists.md");
+    assert_eq!(rt.state.session.source(), source);
+
+    let elements = rt.elements();
+    let labels: Vec<&str> = tabs(&elements)
+        .iter()
+        .map(|pill| pill.label.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        ["无序甲", "有序甲", "嵌套甲", "懒甲", "空行甲"],
+        "list-continuation headings stay inside the current tab body"
+    );
+    for label in ["无序乙", "有序乙", "嵌套乙", "懒乙", "空行乙"] {
+        assert!(
+            rt.find_by_role("tab", label).is_err(),
+            "heading inside a list must not become a tab: {label:?}"
+        );
+    }
+    for body in ["无序正文", "有序正文", "嵌套正文", "懒正文", "空行正文"] {
+        assert!(
+            has_text(&elements, body),
+            "list body text stays visible in its tab: {body:?}"
+        );
+    }
+    assert_eq!(rt.state.session.source(), source);
+}
+
+#[test]
+fn tabs_still_split_on_top_level_leading_space_headings() {
+    let root = TempRoot::new("tabs-leading-spaces");
+    let source = r#"# 行首空格
+
+<!-- tabs -->
+   # | 三格甲
+三格正文
+
+  ## | 两格乙
+两格正文
+
+ # | 一格丙
+一格正文
+<!-- /tabs -->
+"#;
+    root.file("spaces.md", source);
+    let mut rt = open_in(root.path(), "spaces.md");
+    assert_eq!(rt.state.session.source(), source);
+    let elements = rt.elements();
+    let labels: Vec<&str> = tabs(&elements)
+        .iter()
+        .map(|pill| pill.label.as_deref().unwrap())
+        .collect();
+    assert_eq!(labels, ["三格甲", "两格乙", "一格丙"]);
+    assert!(has_text(&elements, "三格正文"));
+
+    rt.click_by_role("tab", "两格乙");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, "两格正文"));
+    assert!(!has_text(&elements, "三格正文"));
+    assert_eq!(rt.state.session.source(), source);
+}
