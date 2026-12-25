@@ -157,6 +157,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/images.rs` | Data-URL decoding cache and the re-encode-to-2 MB JPEG pipeline. |
 | `src/wire.rs` | Shared Rust wire status/error constants mirrored by Kotlin `Wire.kt`. |
 | `src/strings.rs` | Central zh-CN copy, shared error→reason mapping and metadata formatters. |
+| `res/` | Android resources: adaptive launcher icon (`mipmap-anydpi-v26`, `drawable/ic_launcher_foreground.png`, `mipmap-xxxhdpi` legacy PNG, `values/colors.xml`). |
 | `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt` (SharedPreferences settings), `ShareBridge.kt` (system share chooser), `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
 | `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs` and P4 `headless_settings.rs`, `headless_document_actions.rs`. |

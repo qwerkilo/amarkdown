@@ -11,6 +11,8 @@
     <!-- Notes are read and written only through the user-granted SAF folder tree: no storage permission. -->
     <application
         android:label="AMarkdown"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:hasCode="true">
         <uses-library
