@@ -28,15 +28,19 @@ Tickets 01–11 are merged on the integration branch:
   non-truncating temp+fsync+rename local writer, 「保存失败」 + retry, and failed saves block
   navigation so in-memory edits are never discarded.
 - **Reading & navigation (P1)**: document outline sheet opened from 「大纲」 in preview/edit top
-  bars — top-level ATX + Setext headings (code/comments/quotes/lists/tabs/fold excluded), plain
-  inline-cleaned text, level indentation, stats summary, empty 「没有标题」 state, scrim/close/Esc
-  dismissal, preview scroll (`Markdown::block_keys`) and editor caret/focus jumps; stateless
-  `[TOC]` blocks rendering the same clickable nested list (literal in edit source); edit-screen
-  find & replace panel (literal non-overlapping Unicode-lowercase case-insensitive matching,
-  `Aa` toggle, current/total or 「无匹配」 status, Enter/Shift+Enter/next/prev wrap-around,
-  selection prefill, replace current/all through the autosave path with draft-safe failures,
-  document-scoped state reset on note switch); document statistics (CJK-aware 字数, characters
-  with/without whitespace, paragraphs) in the outline sheet and ` · N 字` in the preview meta row.
+  bars — top-level ATX + Setext headings (code/comments/quotes/lists/tabs/fold/link-reference
+  definitions excluded), inline-cleaned plain text that preserves literal `_`/`*` and resolves
+  reference/autolink syntax, stable content-derived heading anchors, level indentation, stats
+  summary, empty 「没有标题」 state, scrim/close/Esc dismissal, preview scroll
+  (`Markdown::block_keys`) and editor caret/focus jumps; stateless table of contents blocks
+  (`[TOC]`) rendering a genuinely nested list/listitem tree by heading level (literal in edit
+  source, skipped levels handled gracefully); edit-screen find session (literal non-overlapping
+  Unicode full-case-fold matching via Rune kit `search::Fold`, `Aa` exact mode, current/total or
+  「无匹配」 status, Enter/Shift+Enter/next/prev wrap-around, selection prefill, replace current/all
+  through the autosave path with draft-safe failures, panel reflow that keeps the editor inside
+  its card, document-scoped state reset on note switch); document statistics (CJK-aware 字数,
+  characters with/without whitespace, paragraphs) in the outline sheet and ` · N 字` in the
+  preview meta row.
 - **Slash palette**: typing `/` or tapping the round `/` button opens the four-item 书房 bubble
   (`tabs` / `fold` / `rust` / `image`); inserts at the caret, closes and refocuses the editor.
 - **Image embedding**: gallery picker / clipboard paste, re-encode to JPEG ≤ 2,000,000 bytes,
@@ -59,15 +63,15 @@ Tickets 01–11 are merged on the integration branch:
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
 | `src/app.rs` | `State` (screen routing, outline sheet, find/replace orchestration, slash palette, image-session effects, library-session outcome application, Rune math client), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
-| `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text, heading source offsets and preview jump keys. |
-| `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode-lowercase matching, current/total match state, and find/replace commands returning `FindEffect`. |
+| `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text (literal `_`/`*`, links/references/autolinks), source offsets and stable content-derived preview anchor keys. |
+| `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode full-case-fold matching (`rune_kit::search::Fold`) or `Aa` exact matching, current/total match state, and find/replace commands returning `FindEffect`. |
 | `src/stats.rs` | `DocumentStats`: pure CJK-aware word, character (with/without whitespace) and paragraph statistics. |
 | `src/library_session.rs` | `LibrarySession`: notes-root authorization, loaded listing/rows, scroll and error state, pick/sync/reload/reconcile commands returning `LibraryOutcome`, and `FileProvider` forwarding to the root. |
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only. |
 | `src/image_session.rs` | `ImageSession`: image picker seam, background encode job with latest-wins replacement, pending state, zh-CN error copy and `ImageEffect` for app wiring. |
 | `src/library.rs` | Grouped library model (`Library`, `Folder`, `Note`, `LibraryRow`), shared header/state panels, virtualized card list, folder gate. |
-| `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size/字 count + autosave status), paper card, tabs/fold/code blocks (preamble, max-lines toggle), `[TOC]` list, heading block keys, outline sheet, image frame hook. |
-| `src/editor.rs` | Edit screen: top bar (back/查找/大纲), inline find & replace panel, source card/`TextArea`, slash popover, image error banner. |
+| `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size/字 count + autosave status), paper card, tabs/fold/code blocks (preamble, max-lines toggle), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline sheet, image frame hook. |
+| `src/editor.rs` | Edit screen: top bar (back/查找/大纲), inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, slash popover, image error banner. |
 | `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`. |
 | `src/palette.rs` | Four slash commands with one metadata table per command + bubble view. |
 | `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
@@ -84,6 +88,7 @@ Tickets 01–11 are merged on the integration branch:
 | `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs` and `headless_stats.rs`. |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport. |
+| `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping and replace-range validation (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
 | `tests/snapshots/theme/` | 8 light/dark PNG regression baselines + snapshot README. |
 | `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, terms. |

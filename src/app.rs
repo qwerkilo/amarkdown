@@ -133,9 +133,7 @@ impl State {
         // write must block navigation so in-memory edits are never silently discarded.
         match self.session.open(&self.library, rel_path) {
             Ok(()) => {
-                self.blocks.sync(self.session.source());
-                self.outline = crate::outline::Outline::from_source(self.session.source());
-                self.stats = DocumentStats::from_source(self.session.source());
+                self.refresh_document_derived();
                 self.outline_open = false;
                 self.find.reset();
                 self.image_session.reset();
@@ -202,11 +200,16 @@ impl State {
     /// Jumps to the outline heading at `index`: preview scrolls the heading into view; edit
     /// collapses the caret at the heading's source offset and focuses the source editor.
     pub fn jump_to_heading(&mut self, index: usize, tx: &mut Tx) {
-        let Some(offset) = self.outline.entries().get(index).map(|entry| entry.offset) else {
+        let Some(entry) = self.outline.entries().get(index) else {
             return;
         };
+        let offset = entry.offset;
         match self.screen {
-            Screen::Preview => tx.scroll_into_view(crate::outline::heading_key(index)),
+            Screen::Preview => {
+                if let Some(key) = self.outline.anchor_key(index) {
+                    tx.scroll_into_view(key.to_owned());
+                }
+            }
             Screen::Edit => {
                 self.session.set_caret(offset);
                 tx.focus("source-editor", false);
@@ -229,43 +232,39 @@ impl State {
             return;
         }
         let selected = self.session.editor().selected().to_owned();
-        let prefill = (!selected.is_empty()
-            && !selected.chars().any(|ch| ch == '\n' || ch == '\r'))
-        .then_some(selected.as_str());
-        let effect = self.find.open(self.session.source(), prefill);
-        if effect.changed {
-            self.select_find_match();
-        }
+        let effect = self
+            .find
+            .open(self.session.source(), Some(selected.as_str()));
+        self.reveal_find_effect(effect);
         tx.focus_when_shown("find-query", false);
     }
 
     /// Recomputes matches after the query buffer changed and reveals the first match.
     pub fn on_find_query_change(&mut self, _tx: &mut Tx) {
         let effect = self.find.query_changed(self.session.source());
-        if effect.changed {
-            self.select_find_match();
-        }
+        self.reveal_find_effect(effect);
     }
 
     /// Toggles `Aa` case sensitivity, recomputes matches and reveals the new active match.
     pub fn toggle_find_case(&mut self) {
         let effect = self.find.toggle_case(self.session.source());
-        if effect.changed {
-            self.select_find_match();
-        }
+        self.reveal_find_effect(effect);
     }
 
     /// Advances to the next match (wrapping) and selects it in the editor.
     pub fn find_next(&mut self) {
         let effect = self.find.next_match();
-        if effect.changed {
-            self.select_find_match();
-        }
+        self.reveal_find_effect(effect);
     }
 
     /// Steps to the previous match (wrapping) and selects it in the editor.
     pub fn find_prev(&mut self) {
         let effect = self.find.prev_match();
+        self.reveal_find_effect(effect);
+    }
+
+    /// Selects the active match in the source editor when a find command changed the view.
+    fn reveal_find_effect(&mut self, effect: FindEffect) {
         if effect.changed {
             self.select_find_match();
         }
@@ -309,11 +308,6 @@ impl State {
         false
     }
 
-    /// Replacement input key routing: bare Escape closes the panel and focuses the editor.
-    pub fn on_find_replace_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        self.on_find_panel_key(ev, tx)
-    }
-
     /// Replaces the active match through the editing session, preserving autosave/draft rules.
     pub fn replace_find_current(&mut self, tx: &mut Tx) {
         if self.screen != Screen::Edit {
@@ -342,13 +336,20 @@ impl State {
 
     fn apply_find_effect(&mut self, effect: FindEffect, tx: &mut Tx) {
         if effect.source_changed {
-            self.blocks.sync(self.session.source());
-            self.outline = crate::outline::Outline::from_source(self.session.source());
-            self.stats = DocumentStats::from_source(self.session.source());
+            self.refresh_document_derived();
         }
         if let Some(due) = effect.due {
             tx.wake_at(due);
         }
+    }
+
+    /// Recomputes every state slice derived from the open document's source: block view,
+    /// document outline and statistics.
+    fn refresh_document_derived(&mut self) {
+        let source = self.session.source();
+        self.blocks.sync(source);
+        self.outline = crate::outline::Outline::from_source(source);
+        self.stats = DocumentStats::from_source(source);
     }
 
     /// True when the edit screen has an open document that image insertion can target.
@@ -445,9 +446,7 @@ impl State {
     /// write is pending.
     fn apply_edit_outcome(&mut self, outcome: EditOutcome, tx: &mut Tx) {
         if outcome.source_changed {
-            self.blocks.sync(self.session.source());
-            self.outline = crate::outline::Outline::from_source(self.session.source());
-            self.stats = DocumentStats::from_source(self.session.source());
+            self.refresh_document_derived();
             let _ = self.find.source_changed(self.session.source());
         }
         if let Some(due) = outcome.due {

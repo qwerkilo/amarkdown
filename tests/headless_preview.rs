@@ -53,11 +53,11 @@ fn app_opens_fixture_from_local_directory_and_renders_heading_and_topbar() {
     let back = rt
         .find_by_role("button", strings::BACK)
         .expect("back button by role + name");
-    assert_eq!(back.key.as_deref(), Some("nav-back"));
+    assert!(back.focusable);
     let outline = rt
         .find_by_role("button", strings::OUTLINE)
         .expect("outline button by role + name");
-    assert_eq!(outline.key.as_deref(), Some("nav-outline"));
+    assert!(outline.focusable);
 
     // The heading from the fixture is rendered as a real level-1 heading.
     let elements = rt.elements();
@@ -400,7 +400,7 @@ fn preview_renders_embedded_image_and_placeholders_for_missing_or_corrupt_images
 fn preview_meta_row_shows_category_subinfo_and_autosave_status() {
     let rt = launch();
     let elements = rt.elements();
-    let source_len = rt.state.session.source().len();
+    let source_len = fixture_text("preview.md").len();
     let meta = by_key(&elements, "preview-meta");
     let pill = by_key(&elements, "preview-category-pill");
     assert_eq!(
@@ -415,20 +415,16 @@ fn preview_meta_row_shows_category_subinfo_and_autosave_status() {
         "fixture at the notes root is classified as 根目录"
     );
     assert_eq!(category.text_color, Some(color("#0e6b4f")));
-    let sub = by_key(&elements, "preview-meta-info");
-    let sub_text = sub.text.as_deref().expect("preview meta sub-info text");
-    let prefix = format!("preview.md · {}", strings::size_label(source_len as u64));
-    assert!(
-        sub_text.starts_with(&format!("{prefix} · ")),
-        "sub-info shows the real path/name and document size: {sub_text:?}"
+    let sub = text_containing(&elements, "preview.md · ");
+    let expected_meta = format!(
+        "preview.md · {} · {}",
+        strings::size_label(source_len as u64),
+        strings::word_count(244)
     );
-    let words = sub_text
-        .strip_prefix(&format!("{prefix} · "))
-        .and_then(|rest| rest.strip_suffix(" 字"))
-        .expect("meta appends the 字 word count");
-    assert!(
-        !words.is_empty() && words.chars().all(|ch| ch.is_ascii_digit()),
-        "compact word count is numeric: {words:?}"
+    assert_eq!(
+        sub.text.as_deref(),
+        Some(expected_meta.as_str()),
+        "sub-info shows the real path/name, document size and exact word count"
     );
     assert_eq!(sub.text_color, Some(color("#69766f")));
 
@@ -470,16 +466,22 @@ fn preview_uses_study_light_palette_and_shape_tokens() {
     );
 
     // Round top-bar controls: paper circles with hairline border.
-    for key in ["nav-back", "nav-outline"] {
-        let button = by_key(&elements, key);
+    for name in [strings::BACK, strings::OUTLINE] {
+        let button = rt
+            .find_by_role("button", name)
+            .unwrap_or_else(|err| panic!("round top-bar button {name}: {err}"));
         assert_eq!(button.fill, color("#fbfcf9"));
         assert_eq!(button.border_color, Some(color("#dde4dc")));
         assert!(
             near(button.rect[2], 38.0) && near(button.rect[3], 38.0),
-            "{key} size {:?}",
+            "{name} size {:?}",
             button.rect
         );
-        assert!(button.radius >= 19.0, "{key} pill radius {}", button.radius);
+        assert!(
+            button.radius >= 19.0,
+            "{name} pill radius {}",
+            button.radius
+        );
     }
 
     // Body ink, muted secondary text, single deep-green accent.
@@ -834,9 +836,12 @@ fn headless_cli_renders_element_tree_and_png_covering_every_fixture_block() {
             .any(|e| j_role(e) == "button"
                 && e.get("key").and_then(Json::as_str) == Some("nav-back"))
     );
-    assert!(elements.iter().any(
-        |e| j_role(e) == "button" && e.get("key").and_then(Json::as_str) == Some("nav-outline")
-    ));
+    assert!(
+        elements
+            .iter()
+            .any(|e| j_role(e) == "button" && j_label(e) == Some(strings::OUTLINE)),
+        "tree JSON has the named 大纲 button"
+    );
     let h1 = elements
         .iter()
         .find(|e| j_text(e) == Some("山间小记"))

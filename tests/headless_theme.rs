@@ -10,7 +10,7 @@ use std::path::Path;
 
 use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
 use amarkdown::root::{FolderState, NotesRoot, RootBackend};
-use amarkdown::{State, theme};
+use amarkdown::{State, strings, theme};
 use rune::ElementInfo;
 use rune_json::Value as Json;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
@@ -121,8 +121,10 @@ fn dark_preview_uses_dark_study_palette() {
         Some(color("#22312a")),
         "dark hairline border"
     );
-    for key in ["nav-back", "nav-outline"] {
-        let button = by_key(&elements, key);
+    for name in [strings::BACK, strings::OUTLINE] {
+        let button = rt
+            .find_by_role("button", name)
+            .unwrap_or_else(|err| panic!("dark preview button {name}: {err}"));
         assert_eq!(button.fill, color("#111914"));
         assert_eq!(button.border_color, Some(color("#22312a")));
     }

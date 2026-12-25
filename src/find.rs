@@ -1,9 +1,12 @@
 //! Find & replace state for the edit screen: the query and replacement buffers, literal
-//! Unicode-lowercase case-insensitive matching, current match index, and small command effects.
+//! Unicode full-case-folded case-insensitive matching (Rune kit `search::Fold`, with accents,
+//! widths and ligatures folded; CJK exact) or literal case-sensitive matching (`Aa`), the
+//! current match index, and small command effects.
 
 use std::ops::Range;
 
 use rune::TextEdit;
+use rune_kit::search::Fold;
 
 use crate::session::EditingSession;
 
@@ -16,10 +19,6 @@ pub struct FindEffect {
     pub source_changed: bool,
     /// Debounced autosave deadline to arm, when source changed.
     pub due: Option<f64>,
-    /// Focus the query input (panel opened).
-    pub focus_query: bool,
-    /// Focus the source editor (panel closed via Esc / close button).
-    pub focus_editor: bool,
 }
 
 /// Find & replace session over the edit screen. Owns pure search state and the query/replacement
@@ -70,11 +69,6 @@ impl FindSession {
         &self.query.text
     }
 
-    /// Replacement text currently typed.
-    pub fn replacement_text(&self) -> &str {
-        &self.replacement.text
-    }
-
     /// Computed non-overlapping literal match ranges in source byte offsets.
     pub fn matches(&self) -> &[Range<usize>] {
         &self.matches
@@ -95,9 +89,8 @@ impl FindSession {
     pub fn open(&mut self, source: &str, selection: Option<&str>) -> FindEffect {
         let mut changed = !self.open;
         self.open = true;
-        if let Some(selection) = selection.filter(|selection| {
-            !selection.is_empty() && !selection.chars().any(|ch| ch == '\n' || ch == '\r')
-        }) && self.query.text != selection
+        if let Some(selection) = usable_selection(selection)
+            && self.query.text != selection
         {
             self.query.replace_text(selection.to_owned());
             self.query.set_caret(selection.len());
@@ -106,7 +99,6 @@ impl FindSession {
         changed |= self.recompute(source, true);
         FindEffect {
             changed,
-            focus_query: true,
             ..FindEffect::default()
         }
     }
@@ -117,7 +109,6 @@ impl FindSession {
         self.open = false;
         FindEffect {
             changed,
-            focus_editor: true,
             ..FindEffect::default()
         }
     }
@@ -208,8 +199,6 @@ impl FindSession {
             changed: true,
             source_changed: outcome.source_changed,
             due: outcome.due,
-            focus_query: false,
-            focus_editor: false,
         }
     }
 
@@ -231,8 +220,6 @@ impl FindSession {
             changed: true,
             source_changed: outcome.source_changed,
             due: outcome.due,
-            focus_query: false,
-            focus_editor: false,
         }
     }
 
@@ -269,9 +256,19 @@ impl FindSession {
     }
 }
 
+/// Only a non-empty single-line selection is usable as a query prefill (the predicate lives
+/// here so app orchestration and find state share one definition).
+fn usable_selection(selection: Option<&str>) -> Option<&str> {
+    selection.filter(|selection| {
+        !selection.is_empty() && !selection.chars().any(|ch| ch == '\n' || ch == '\r')
+    })
+}
+
 /// Literal non-overlapping left-to-right matches of `query` in `source`. Case-insensitive
-/// matching uses Unicode lowercase folding (`char::to_lowercase`, with Greek final sigma `ς`
-/// folded to `σ`); CJK text matches exactly. Never regex or whole-word.
+/// matching uses Rune kit's Unicode full case folding (`Fold::default`): ß/ẞ → ss, İ → i,
+/// Greek sigma variants, accented Latin skeleton and full-width forms fold together while CJK
+/// text matches exactly. Never regex or whole-word. `case_sensitive` keeps exact literal
+/// substring matching (`Aa`).
 pub(crate) fn find_matches(source: &str, query: &str, case_sensitive: bool) -> Vec<Range<usize>> {
     if source.is_empty() || query.is_empty() {
         return Vec::new();
@@ -287,63 +284,5 @@ pub(crate) fn find_matches(source: &str, query: &str, case_sensitive: bool) -> V
         }
         return matches;
     }
-    let needle = fold_text(query);
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    // Folded chars with their source byte ranges: (folded_start, folded_end, src_start, src_end).
-    let mut folded = String::new();
-    let mut entries: Vec<(usize, usize, usize, usize)> = Vec::new();
-    for (src_start, ch) in source.char_indices() {
-        let src_end = src_start + ch.len_utf8();
-        let folded_start = folded.len();
-        push_folded(&mut folded, ch);
-        let folded_end = folded.len();
-        if folded_end > folded_start {
-            entries.push((folded_start, folded_end, src_start, src_end));
-        }
-    }
-    let mut matches = Vec::new();
-    let mut cursor = 0usize;
-    while cursor < folded.len() {
-        let Some(offset) = folded[cursor..].find(&needle) else {
-            break;
-        };
-        let start = cursor + offset;
-        let end = start + needle.len();
-        let start_index = entries.binary_search_by_key(&start, |entry| entry.0).ok();
-        let end_index = entries.binary_search_by_key(&end, |entry| entry.1).ok();
-        if let (Some(first), Some(last)) = (start_index, end_index) {
-            let source_start = entries[first].2;
-            let source_end = entries[last].3;
-            if source_start < source_end {
-                matches.push(source_start..source_end);
-                cursor = end;
-                continue;
-            }
-        }
-        match entries.iter().find(|entry| entry.0 > start) {
-            Some(next) => cursor = next.0,
-            None => break,
-        }
-    }
-    matches
-}
-
-fn fold_text(text: &str) -> String {
-    let mut folded = String::new();
-    for ch in text.chars() {
-        push_folded(&mut folded, ch);
-    }
-    folded
-}
-
-fn push_folded(folded: &mut String, ch: char) {
-    for lower in ch.to_lowercase() {
-        if lower == 'ς' {
-            folded.push('σ');
-        } else {
-            folded.push(lower);
-        }
-    }
+    Fold::default().find(source, query)
 }

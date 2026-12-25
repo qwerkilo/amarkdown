@@ -58,10 +58,12 @@ pub const STATS_PARAGRAPHS: &str = "段落数";
 
 /// Accessible name of the back button in the document top bar.
 pub const BACK: &str = "返回";
-/// Accessible name of the "more" button in the document top bar.
+/// Accessible name of the folder library's 「更多」 button.
 pub const MORE: &str = "更多";
 /// Accessible name of the document top bar landmark.
 pub const DOC_NAV: &str = "文档工具栏";
+/// Accessible name of the edit screen's source card region.
+pub const EDIT_CARD: &str = "源码卡片";
 /// Accessible name of a content-tabs pill strip.
 pub const TABLIST: &str = "内容标签";
 /// Accessible name of the panel holding the selected tab's content.
