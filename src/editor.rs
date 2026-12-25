@@ -32,7 +32,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let back = round_button(theme, "edit-back", strings::BACK, &ICON_BACK, 20.0).on_press(
         |s: &mut State, tx: &mut Tx| {
             s.back_to_library();
-            tx.scroll_to_instant_f64("library-scroll", 0.0, s.library_scroll as f64);
+            tx.scroll_to_instant_f64("library-scroll", 0.0, s.library.scroll() as f64);
         },
     );
 

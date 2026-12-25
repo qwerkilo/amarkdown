@@ -47,7 +47,7 @@ fn app_opens_fixture_from_local_directory_and_renders_heading_and_topbar() {
         Some("preview.md")
     );
     assert_eq!(rt.state.session.source(), on_disk);
-    assert!(rt.state.root.root().ends_with("fixtures"));
+    assert!(rt.state.library.local_root().ends_with("fixtures"));
 
     // Top bar: back and more buttons with zh-CN accessible names.
     let back = rt

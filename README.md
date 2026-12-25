@@ -42,10 +42,11 @@ Tickets 01–11 are merged on the integration branch:
 | --- | --- |
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
-| `src/app.rs` | `State` (screen routing, library/folder authorization, slash palette, image-session effects), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/app.rs` | `State` (screen routing, slash palette, image-session effects, library-session outcome application), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/library_session.rs` | `LibrarySession`: notes-root authorization, loaded listing/rows, scroll and error state, pick/sync/reload/reconcile commands returning `LibraryOutcome`, and `FileProvider` forwarding to the root. |
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only. |
 | `src/image_session.rs` | `ImageSession`: image picker seam, background encode job with latest-wins replacement, pending state, zh-CN error copy and `ImageEffect` for app wiring. |
-| `src/library.rs` | Grouped library model, shared header/state panels, virtualized card list, folder gate. |
+| `src/library.rs` | Grouped library model (`Library`, `Folder`, `Note`, `LibraryRow`), shared header/state panels, virtualized card list, folder gate. |
 | `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size + autosave status), paper card, tabs/fold/code blocks, image frame hook. |
 | `src/editor.rs` | Edit screen: top bar, source card/`TextArea`, slash popover, image error banner. |
 | `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold view state, source-shape sync); nested-fence-aware scanner, strict `tabs`/`fold` parsers, enhanced-code parser. |
