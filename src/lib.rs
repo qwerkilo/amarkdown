@@ -8,6 +8,7 @@ pub mod app;
 pub mod blocks;
 pub mod editor;
 pub mod files;
+pub mod find;
 pub mod image_picker;
 pub mod image_session;
 pub mod images;

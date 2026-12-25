@@ -21,6 +21,32 @@ pub const OUTLINE_LIST: &str = "标题列表";
 pub const TOC_LIST: &str = "目录";
 /// Help text on outline and `[TOC]` heading jump buttons.
 pub const TOC_JUMP_HELP: &str = "点击跳转到标题";
+/// Accessible name of the edit screen's inline find/replace landmark.
+pub const FIND_TITLE: &str = "查找替换";
+/// Accessible name of the query input.
+pub const FIND_QUERY_LABEL: &str = "查找内容";
+/// Placeholder of the query input.
+pub const FIND_QUERY_PLACEHOLDER: &str = "查找";
+/// Accessible name of the replacement input.
+pub const FIND_REPLACE_LABEL: &str = "替换为";
+/// Placeholder of the replacement input.
+pub const FIND_REPLACE_PLACEHOLDER: &str = "替换为…";
+/// Previous-match button copy and accessible name.
+pub const FIND_PREV: &str = "上一个";
+/// Next-match button copy and accessible name.
+pub const FIND_NEXT: &str = "下一个";
+/// Accessible name of the case-sensitivity toggle switch.
+pub const FIND_CASE: &str = "区分大小写";
+/// Visual glyph of the case-sensitivity toggle.
+pub const FIND_CASE_GLYPH: &str = "Aa";
+/// Accessible name of the find panel close button.
+pub const FIND_CLOSE: &str = "关闭查找";
+/// Replace-current-match button copy and accessible name.
+pub const FIND_REPLACE: &str = "替换";
+/// Replace-all-matches button copy and accessible name.
+pub const FIND_REPLACE_ALL: &str = "全部替换";
+/// Match status copy when a non-empty query has no matches.
+pub const FIND_NO_MATCHES: &str = "无匹配";
 
 /// Accessible name of the back button in the document top bar.
 pub const BACK: &str = "返回";
@@ -179,6 +205,11 @@ pub fn current_file_meta(size: u64, date: Option<&str>, status: &str) -> String 
 /// Sub-info in the preview meta row: root-relative path plus real document size.
 pub fn preview_meta(rel_path: &str, bytes: usize) -> String {
     format!("{rel_path} · {}", size_label(bytes as u64))
+}
+
+/// Find panel match status, e.g. `2/5` for the second of five matches (1-based).
+pub fn find_match_status(current: usize, total: usize) -> String {
+    format!("{}/{}", current.saturating_add(1).min(total.max(1)), total)
 }
 
 /// Accessible name of an enhanced code block: its filename (when given) and language.

@@ -55,7 +55,14 @@ pub static ICON_CLOSE: Icon = Icon {
     body: r#"<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
 };
 
-/// 1.8px line icon: chevron pointing right (collapsed fold block).
+/// 1.8px line icon: chevron pointing left (find previous).
+pub static ICON_CHEVRON_LEFT: Icon = Icon {
+    name: "am-chevron-left",
+    view: 24.0,
+    body: r#"<path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// 1.8px line icon: chevron pointing right (collapsed fold block / find next).
 pub static ICON_CHEVRON_RIGHT: Icon = Icon {
     name: "am-chevron-right",
     view: 24.0,

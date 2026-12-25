@@ -1,16 +1,16 @@
 //! 书房 document edit screen: document name + autosave status top bar, a white source card with
 //! the static `/` hint and monospace `TextArea`, and the bottom-right 「预览」 FAB.
 
-use rune::{Color, Cx, El, KeyEvent, Shadow, TextStyle, Tx, col, row, text};
-use rune_kit::{Placement, Popover, PopoverMetrics, TextArea};
+use rune::{Color, Cx, El, Icon, KeyEvent, Shadow, TextStyle, Tx, col, icon, row, text};
+use rune_kit::{Placement, Popover, PopoverMetrics, TextArea, TextInput};
 
 use crate::app::State;
 use crate::palette;
 use crate::strings;
 use crate::theme::{self, StudyTheme};
 use crate::view::{
-    ICON_BACK, ICON_EYE, ICON_OUTLINE, ICON_SEARCH, fab_button, outline_sheet, round_button,
-    save_status,
+    ICON_BACK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_EYE, ICON_OUTLINE,
+    ICON_SEARCH, fab_button, outline_sheet, round_button, save_status,
 };
 
 pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
@@ -72,13 +72,10 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .pb(8.0)
         .child(back)
         .child(info)
-        .child(round_button(
-            theme,
-            "edit-find",
-            strings::FIND,
-            &ICON_SEARCH,
-            18.0,
-        ))
+        .child(
+            round_button(theme, "edit-find", strings::FIND, &ICON_SEARCH, 18.0)
+                .on_press(|s: &mut State, tx: &mut Tx| s.open_find(tx)),
+        )
         .child(
             round_button(
                 theme,
@@ -176,6 +173,9 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .px(12.0)
         .pt(4.0)
         .pb(96.0);
+    if s.find.panel_open() {
+        content = content.gap(8.0).child(find_panel(s, theme));
+    }
     if let Some(banner) = error_banner {
         content = content.gap(8.0).child(banner);
     }
@@ -265,4 +265,218 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
 
     outline_sheet(s, theme, &mut layer);
     rune_kit::root(body, layer)
+}
+
+/// Inline find & replace panel below the edit top bar: query field with status, previous/next,
+/// `Aa` case switch and close on row 1; replacement field with 替换 / 全部替换 on row 2.
+fn find_panel(s: &State, theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    let query_nonempty = !s.find.query_text().is_empty();
+    let has_matches = !s.find.matches().is_empty();
+
+    let query = TextInput::new(s.find.query_edit())
+        .label(strings::FIND_QUERY_LABEL)
+        .placeholder(strings::FIND_QUERY_PLACEHOLDER)
+        .input_mode(rune::InputMode::Search)
+        .autofocus()
+        .plain()
+        .width(None)
+        .leading_icon(&ICON_SEARCH)
+        .leading_icon_size(14.0)
+        .on_edit(|s: &mut State| s.find.query_mut())
+        .on_change(|s: &mut State, tx: &mut Tx| s.on_find_query_change(tx))
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_find_query_key(ev, tx))
+        .build(&theme.kit)
+        .key("find-query")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0);
+
+    let mut query_row = row()
+        .key("find-row-query")
+        .w_full()
+        .items_center()
+        .gap(4.0)
+        .child(query);
+    if query_nonempty {
+        let (status_text, no_match) = if has_matches {
+            (
+                strings::find_match_status(s.find.current_index(), s.find.matches().len()),
+                false,
+            )
+        } else {
+            (strings::FIND_NO_MATCHES.to_owned(), true)
+        };
+        query_row = query_row.child(
+            row()
+                .key("find-status")
+                .role("status")
+                .label(status_text.clone())
+                .px(3.0)
+                .center_y()
+                .child(
+                    text(status_text)
+                        .key("find-status-text")
+                        .font(TextStyle::new(11.0, 600.0).lh(15.0))
+                        .color(if no_match { p.muted } else { p.accent })
+                        .nowrap(),
+                ),
+        );
+    }
+    let case_on = s.find.case_sensitive();
+    let case_toggle = row()
+        .key("find-case")
+        .role("switch")
+        .label(strings::FIND_CASE)
+        .checked(case_on)
+        .focusable(true)
+        .press_on_return()
+        .h(28.0)
+        .px(7.0)
+        .center()
+        .radius(8.0)
+        .fill(if case_on { p.accent_surface } else { p.paper })
+        .border(1.0, if case_on { p.accent } else { p.border })
+        .child(
+            text(strings::FIND_CASE_GLYPH)
+                .font(TextStyle::new(11.5, 700.0).lh(15.0))
+                .color(if case_on { p.accent } else { p.ink }),
+        )
+        .on_press(|s: &mut State, _tx: &mut Tx| s.toggle_find_case());
+    query_row = query_row
+        .child(panel_icon_button(
+            theme,
+            "find-prev",
+            strings::FIND_PREV,
+            &ICON_CHEVRON_LEFT,
+            !has_matches,
+            |s, _tx| s.find_prev(),
+        ))
+        .child(panel_icon_button(
+            theme,
+            "find-next",
+            strings::FIND_NEXT,
+            &ICON_CHEVRON_RIGHT,
+            !has_matches,
+            |s, _tx| s.find_next(),
+        ))
+        .child(case_toggle)
+        .child(panel_icon_button(
+            theme,
+            "find-close",
+            strings::FIND_CLOSE,
+            &ICON_CLOSE,
+            false,
+            |s, tx| s.close_find(tx),
+        ));
+
+    let replacement = TextInput::new(s.find.replacement_edit())
+        .label(strings::FIND_REPLACE_LABEL)
+        .placeholder(strings::FIND_REPLACE_PLACEHOLDER)
+        .plain()
+        .width(None)
+        .on_edit(|s: &mut State| s.find.replacement_mut())
+        .on_change(|_s: &mut State, _tx: &mut Tx| {})
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_find_replace_key(ev, tx))
+        .build(&theme.kit)
+        .key("find-replace-input")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0);
+    let replace_row = row()
+        .key("find-row-replace")
+        .w_full()
+        .items_center()
+        .gap(4.0)
+        .child(replacement)
+        .child(panel_text_button(
+            theme,
+            "find-replace",
+            strings::FIND_REPLACE,
+            !has_matches,
+            |s, tx| s.replace_find_current(tx),
+        ))
+        .child(panel_text_button(
+            theme,
+            "find-replace-all",
+            strings::FIND_REPLACE_ALL,
+            !has_matches,
+            |s, tx| s.replace_find_all(tx),
+        ));
+
+    col()
+        .key("find-panel")
+        .role("search")
+        .label(strings::FIND_TITLE)
+        .w_full()
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .radius(14.0)
+        .px(10.0)
+        .py(8.0)
+        .gap(6.0)
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_find_panel_key(ev, tx))
+        .child(query_row)
+        .child(replace_row)
+}
+
+fn panel_icon_button(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: &'static str,
+    glyph: &'static Icon,
+    disabled: bool,
+    on_press: fn(&mut State, &mut Tx),
+) -> El {
+    let p = theme.palette;
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(!disabled)
+        .disabled(disabled)
+        .press_on_return()
+        .size(28.0, 28.0)
+        .center()
+        .radius(999.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(icon(glyph, 15.0).color(if disabled { p.muted } else { p.ink }));
+    if !disabled {
+        button = button.on_press(on_press);
+    }
+    button
+}
+
+fn panel_text_button(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: &'static str,
+    disabled: bool,
+    on_press: fn(&mut State, &mut Tx),
+) -> El {
+    let p = theme.palette;
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(!disabled)
+        .disabled(disabled)
+        .press_on_return()
+        .h(28.0)
+        .px(8.0)
+        .center()
+        .radius(8.0)
+        .fill(if disabled { p.paper } else { p.accent_surface })
+        .border(1.0, if disabled { p.border } else { p.accent })
+        .child(
+            text(label)
+                .font(TextStyle::new(11.5, 700.0).lh(15.0))
+                .color(if disabled { p.muted } else { p.accent })
+                .nowrap(),
+        );
+    if !disabled {
+        button = button.on_press(on_press);
+    }
+    button
 }

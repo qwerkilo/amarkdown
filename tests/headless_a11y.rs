@@ -134,7 +134,7 @@ fn assert_a11y_clean(rt: &Runtime<State>, scene: &str) {
                 "{scene}: interactive role={role} {ident} has no accessible name"
             ));
         }
-        if matches!(role, "button" | "tab") && !element.focusable {
+        if matches!(role, "button" | "tab") && !element.focusable && !element.disabled {
             issues.push(format!(
                 "{scene}: role={role} {ident} is not keyboard focusable"
             ));
@@ -958,4 +958,86 @@ fn button_count_in_subtree(rt: &Runtime<State>, key: &str) -> usize {
             !element.exiting && element.role == "button" && element.path.starts_with(&prefix)
         })
         .count()
+}
+
+#[test]
+fn find_panel_passes_accessibility_audit_in_both_themes() {
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let root = TempRoot::new("find-a11y");
+        root.file("note.md", "# 标题\n\nAlpha alpha ALPHA\n");
+        let mut rt = launch_local(root.path(), dark);
+        open_card(&mut rt, "note.md");
+        tap_key(&mut rt, "edit-fab");
+        tap_key(&mut rt, "edit-find");
+
+        // Empty query panel: named search landmark, labelled inputs, disabled actions named.
+        assert_a11y_clean(&rt, &format!("find-empty-{theme}"));
+        let search = rt
+            .find_by_role("search", strings::FIND_TITLE)
+            .expect("named search landmark");
+        assert_eq!(search.key.as_deref(), Some("find-panel"));
+        for label in [strings::FIND_QUERY_LABEL, strings::FIND_REPLACE_LABEL] {
+            let input = rt
+                .find_by_role("textbox", label)
+                .unwrap_or_else(|err| panic!("{theme}: find input {label}: {err}"));
+            assert!(input.focusable);
+            assert_eq!(input.accessible_name.as_deref(), Some(label));
+        }
+        for (key, label) in [
+            ("find-prev", strings::FIND_PREV),
+            ("find-next", strings::FIND_NEXT),
+            ("find-close", strings::FIND_CLOSE),
+            ("find-replace", strings::FIND_REPLACE),
+            ("find-replace-all", strings::FIND_REPLACE_ALL),
+        ] {
+            let elements = rt.elements();
+            let button = by_key(&elements, key);
+            assert_eq!(button.role, "button", "{theme}: {key}");
+            assert_eq!(button.accessible_name.as_deref(), Some(label));
+        }
+        let case_switch = by_key(&rt.elements(), "find-case").clone();
+        assert_eq!(case_switch.role, "switch");
+        assert_eq!(case_switch.accessible_name.as_deref(), Some(strings::FIND_CASE));
+        assert!(case_switch.focusable);
+        assert!(a11y_has(&rt, strings::FIND_CASE_GLYPH));
+
+        // Matches: named status readout and enabled actions.
+        type_text(&mut rt, "alpha");
+        advance(&mut rt, 0.1);
+        assert_a11y_clean(&rt, &format!("find-matches-{theme}"));
+        let status = by_key(&rt.elements(), "find-status").clone();
+        assert_eq!(status.role, "status");
+        assert_eq!(status.accessible_name.as_deref(), Some("1/3"));
+        assert!(rt.find_by_role("button", strings::FIND_NEXT).is_ok());
+        assert!(rt.find_by_role("button", strings::FIND_REPLACE_ALL).is_ok());
+
+        // Case toggle on, then zero matches: 无匹配 named status, actions disabled.
+        tap_key(&mut rt, "find-case");
+        let status = by_key(&rt.elements(), "find-status").clone();
+        assert_eq!(status.accessible_name.as_deref(), Some("1/1"));
+        assert_a11y_clean(&rt, &format!("find-case-{theme}"));
+        rt.focus_by_role("textbox", strings::FIND_QUERY_LABEL);
+        rt.frame(0.0);
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods::CMD,
+        });
+        rt.frame(0.0);
+        type_text(&mut rt, "zzz");
+        advance(&mut rt, 0.1);
+        let status = by_key(&rt.elements(), "find-status").clone();
+        assert_eq!(status.role, "status");
+        assert_eq!(
+            status.accessible_name.as_deref(),
+            Some(strings::FIND_NO_MATCHES)
+        );
+        assert!(by_key(&rt.elements(), "find-replace").disabled);
+        assert_a11y_clean(&rt, &format!("find-no-match-{theme}"));
+
+        press_key(&mut rt, Key::Escape);
+        advance(&mut rt, 0.3);
+        assert!(rt.find("find-panel").is_none());
+        assert_a11y_clean(&rt, &format!("find-closed-{theme}"));
+    }
 }

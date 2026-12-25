@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use rune::{AppSpec, Key, KeyEvent, Tx};
+use rune::{AppSpec, Key, KeyEvent, Mods, Tx};
 
 use crate::blocks::BlockView;
 use crate::files::LocalDir;
+use crate::find::{FindEffect, FindSession};
 use crate::image_picker::ImagePicker;
 use crate::image_session::{ImageEffect, ImageSession};
 use crate::images::ImageStore;
@@ -54,6 +55,8 @@ pub struct State {
     pub outline: crate::outline::Outline,
     /// Whether the outline overlay sheet is showing over the preview/edit screen.
     pub outline_open: bool,
+    /// Edit-screen find & replace session: query/replacement buffers, matches and panel state.
+    pub find: FindSession,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
     /// Rune kit math renderer client: owns this window's wake callback for background LaTeX
@@ -83,6 +86,7 @@ impl State {
             blocks: BlockView::default(),
             outline: crate::outline::Outline::default(),
             outline_open: false,
+            find: FindSession::default(),
             images: ImageStore::default(),
             math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
@@ -128,6 +132,7 @@ impl State {
                 self.blocks.sync(self.session.source());
                 self.outline = crate::outline::Outline::from_source(self.session.source());
                 self.outline_open = false;
+                self.find.reset();
                 self.image_session.reset();
                 self.screen = Screen::Preview;
                 self.library.dismiss_open_error();
@@ -154,6 +159,7 @@ impl State {
         }
         self.image_session.reset();
         self.outline_open = false;
+        self.find.reset();
         self.screen = Screen::Library;
         self.library.dismiss_open_error();
     }
@@ -162,6 +168,7 @@ impl State {
     pub fn enter_edit(&mut self) {
         if self.session.doc().is_some() {
             self.outline_open = false;
+            let _ = self.find.close();
             self.screen = Screen::Edit;
         }
     }
@@ -170,6 +177,7 @@ impl State {
     pub fn show_preview(&mut self) {
         if self.session.doc().is_some() {
             self.outline_open = false;
+            let _ = self.find.close();
             self.screen = Screen::Preview;
         }
     }
@@ -206,6 +214,140 @@ impl State {
     pub fn activate_outline_entry(&mut self, index: usize, tx: &mut Tx) {
         self.outline_open = false;
         self.jump_to_heading(index, tx);
+    }
+
+    /// Opens the edit-screen inline find/replace panel. A non-empty single-line editor
+    /// selection prefills the query; otherwise the document's retained query is kept. The query
+    /// input receives focus and the active match is selected in the editor.
+    pub fn open_find(&mut self, tx: &mut Tx) {
+        if self.screen != Screen::Edit || self.session.doc().is_none() {
+            return;
+        }
+        let selected = self.session.editor().selected().to_owned();
+        let prefill = (!selected.is_empty()
+            && !selected.chars().any(|ch| ch == '\n' || ch == '\r'))
+        .then_some(selected.as_str());
+        let effect = self.find.open(self.session.source(), prefill);
+        if effect.changed {
+            self.select_find_match();
+        }
+        tx.focus_when_shown("find-query", false);
+    }
+
+    /// Recomputes matches after the query buffer changed and reveals the first match.
+    pub fn on_find_query_change(&mut self, _tx: &mut Tx) {
+        let effect = self.find.query_changed(self.session.source());
+        if effect.changed {
+            self.select_find_match();
+        }
+    }
+
+    /// Toggles `Aa` case sensitivity, recomputes matches and reveals the new active match.
+    pub fn toggle_find_case(&mut self) {
+        let effect = self.find.toggle_case(self.session.source());
+        if effect.changed {
+            self.select_find_match();
+        }
+    }
+
+    /// Advances to the next match (wrapping) and selects it in the editor.
+    pub fn find_next(&mut self) {
+        let effect = self.find.next();
+        if effect.changed {
+            self.select_find_match();
+        }
+    }
+
+    /// Steps to the previous match (wrapping) and selects it in the editor.
+    pub fn find_prev(&mut self) {
+        let effect = self.find.prev();
+        if effect.changed {
+            self.select_find_match();
+        }
+    }
+
+    /// Closes the find panel and returns focus to the source editor. Query, replacement and case
+    /// mode are retained for this document.
+    pub fn close_find(&mut self, tx: &mut Tx) {
+        if !self.find.panel_open() {
+            return;
+        }
+        let _ = self.find.close();
+        if self.screen == Screen::Edit {
+            tx.focus("source-editor", false);
+        }
+    }
+
+    /// Query input key routing: Enter = next, Shift+Enter = previous, Esc = close + focus editor.
+    pub fn on_find_query_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == Key::Escape && ev.mods == Mods::default() {
+            self.close_find(tx);
+            return true;
+        }
+        if ev.key == Key::Enter
+            && !ev.mods.cmd
+            && !ev.mods.ctrl
+            && !ev.mods.alt
+            && !ev.mods.logo
+        {
+            if ev.mods.shift {
+                self.find_prev();
+            } else {
+                self.find_next();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Find panel key routing: bare Escape closes the panel from any focused control inside it.
+    pub fn on_find_panel_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == Key::Escape && ev.mods == Mods::default() {
+            self.close_find(tx);
+            return true;
+        }
+        false
+    }
+
+    /// Replacement input key routing: bare Escape closes the panel and focuses the editor.
+    pub fn on_find_replace_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        self.on_find_panel_key(ev, tx)
+    }
+
+    /// Replaces the active match through the editing session, preserving autosave/draft rules.
+    pub fn replace_find_current(&mut self, tx: &mut Tx) {
+        if self.screen != Screen::Edit {
+            return;
+        }
+        let now = tx.clock();
+        let effect = self.find.replace_current(&mut self.session, now);
+        self.apply_find_effect(effect, tx);
+    }
+
+    /// Replaces every match in one pass through the editing session (no-op with no matches).
+    pub fn replace_find_all(&mut self, tx: &mut Tx) {
+        if self.screen != Screen::Edit {
+            return;
+        }
+        let now = tx.clock();
+        let effect = self.find.replace_all(&mut self.session, now);
+        self.apply_find_effect(effect, tx);
+    }
+
+    fn select_find_match(&mut self) {
+        if let Some(range) = self.find.current_range() {
+            self.session.select_range(range);
+        }
+    }
+
+    fn apply_find_effect(&mut self, effect: FindEffect, tx: &mut Tx) {
+        if effect.source_changed {
+            self.blocks.sync(self.session.source());
+            self.outline = crate::outline::Outline::from_source(self.session.source());
+        }
+        if let Some(due) = effect.due {
+            tx.wake_at(due);
+        }
     }
 
     /// True when the edit screen has an open document that image insertion can target.
@@ -304,6 +446,7 @@ impl State {
         if outcome.source_changed {
             self.blocks.sync(self.session.source());
             self.outline = crate::outline::Outline::from_source(self.session.source());
+            let _ = self.find.source_changed(self.session.source());
         }
         if let Some(due) = outcome.due {
             tx.wake_at(due);
