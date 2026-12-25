@@ -7,6 +7,21 @@ use crate::files::FileError;
 pub const LANG: &str = "zh-Hans-CN";
 /// App title (window switcher, headless tree metadata).
 pub const APP_TITLE: &str = "AMarkdown";
+/// Accessible name of the preview/edit 「大纲」 button and the outline sheet title.
+pub const OUTLINE: &str = "大纲";
+/// Accessible name of the edit top bar's 「查找」 button.
+pub const FIND: &str = "查找";
+/// Close action copy (outline sheet close button etc.).
+pub const CLOSE: &str = "关闭";
+/// Outline sheet empty state when the document has no top-level headings.
+pub const OUTLINE_EMPTY: &str = "没有标题";
+/// Accessible name of the outline sheet's heading list.
+pub const OUTLINE_LIST: &str = "标题列表";
+/// Accessible name of a `[TOC]` list rendered in the document preview.
+pub const TOC_LIST: &str = "目录";
+/// Help text on outline and `[TOC]` heading jump buttons.
+pub const TOC_JUMP_HELP: &str = "点击跳转到标题";
+
 /// Accessible name of the back button in the document top bar.
 pub const BACK: &str = "返回";
 /// Accessible name of the "more" button in the document top bar.

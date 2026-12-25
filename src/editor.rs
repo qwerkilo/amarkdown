@@ -8,7 +8,10 @@ use crate::app::State;
 use crate::palette;
 use crate::strings;
 use crate::theme::{self, StudyTheme};
-use crate::view::{ICON_BACK, ICON_EYE, ICON_MORE, fab_button, round_button, save_status};
+use crate::view::{
+    ICON_BACK, ICON_EYE, ICON_OUTLINE, ICON_SEARCH, fab_button, outline_sheet, round_button,
+    save_status,
+};
 
 pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let k = theme.editor_kit.clone();
@@ -71,11 +74,21 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .child(info)
         .child(round_button(
             theme,
-            "edit-more",
-            strings::MORE,
-            &ICON_MORE,
+            "edit-find",
+            strings::FIND,
+            &ICON_SEARCH,
             18.0,
-        ));
+        ))
+        .child(
+            round_button(
+                theme,
+                "edit-outline",
+                strings::OUTLINE,
+                &ICON_OUTLINE,
+                18.0,
+            )
+            .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+        );
 
     let hint = row()
         .key("editor-hint")
@@ -250,5 +263,6 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .child(content)
         .child(actions);
 
+    outline_sheet(s, theme, &mut layer);
     rune_kit::root(body, layer)
 }

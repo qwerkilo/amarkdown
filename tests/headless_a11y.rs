@@ -101,7 +101,7 @@ fn assert_a11y_clean(rt: &Runtime<State>, scene: &str) {
         false
     };
     for (idx, element) in elements.iter().enumerate() {
-        if element.exiting {
+        if element.exiting || element.inert {
             continue;
         }
         let role = element.role;
@@ -737,11 +737,12 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
             editor.accessible_name.as_deref(),
             Some(strings::EDITOR_LABEL)
         );
-        for (key, role, name) in [
-            ("edit-back", "button", strings::BACK),
-            ("edit-more", "button", strings::MORE),
-            ("preview-fab", "button", strings::PREVIEW),
-            ("slash-button", "button", strings::PALETTE_OPEN),
+        for (key, role) in [
+            ("edit-back", "button"),
+            ("edit-find", "button"),
+            ("edit-outline", "button"),
+            ("preview-fab", "button"),
+            ("slash-button", "button"),
         ] {
             let elements = rt.elements();
             let element = by_key(&elements, key);
@@ -751,7 +752,6 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
                 "{theme}: {key} accessible name"
             );
             assert!(element.focusable, "{theme}: {key} focusable");
-            let _ = name;
         }
         let elements = rt.elements();
         let status = by_key(&elements, "save-status");
@@ -857,4 +857,105 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         assert_a11y_clean(&rt, &format!("edit-image-error-{theme}"));
         assert!(a11y_has(&rt, strings::IMAGE_ERROR_INVALID));
     }
+}
+
+#[test]
+fn outline_sheet_and_toc_pass_accessibility_audit_in_both_themes() {
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let root = TempRoot::new("outline-a11y");
+        root.file(
+            "guide.md",
+            "# 山间小记\n\n[TOC]\n\n## 行前准备\n\n正文。\n\n> # 引用不算\n",
+        );
+        let mut rt = launch_local(root.path(), dark);
+        open_card(&mut rt, "guide.md");
+        assert_a11y_clean(&rt, &format!("toc-{theme}"));
+
+        let nav_outline = rt
+            .find_by_role("button", strings::OUTLINE)
+            .expect("preview 大纲 button");
+        assert_eq!(nav_outline.key.as_deref(), Some("nav-outline"));
+        assert!(nav_outline.focusable);
+        let toc = by_key(&rt.elements(), "toc-block-0").clone();
+        assert_eq!(toc.role, "list");
+        assert_eq!(toc.accessible_name.as_deref(), Some(strings::TOC_LIST));
+        for heading in ["山间小记", "行前准备"] {
+            let entry = rt
+                .find_by_role("button", heading)
+                .unwrap_or_else(|err| panic!("{theme}: TOC entry {heading}: {err}"));
+            assert!(entry.focusable);
+            assert_eq!(entry.help.as_deref(), Some(strings::TOC_JUMP_HELP));
+        }
+
+        // Outline sheet on preview: named dialog, close button, named heading list entries.
+        tap_key(&mut rt, "nav-outline");
+        assert_a11y_clean(&rt, &format!("outline-sheet-{theme}"));
+        let dialog = rt
+            .find_by_role("dialog", strings::OUTLINE)
+            .expect("named outline dialog");
+        assert_eq!(dialog.accessible_name.as_deref(), Some(strings::OUTLINE));
+        let close = rt
+            .find_by_role("button", strings::CLOSE)
+            .expect("named close button");
+        assert!(close.focusable);
+        for (index, heading) in ["山间小记", "行前准备"].iter().enumerate() {
+            let elements = rt.elements();
+            let entry = by_key(&elements, &format!("outline-entry-{index}"));
+            assert_eq!(entry.role, "button");
+            assert!(entry.focusable);
+            assert_eq!(entry.accessible_name.as_deref(), Some(*heading));
+            assert_eq!(entry.help.as_deref(), Some(strings::TOC_JUMP_HELP));
+        }
+        press_key(&mut rt, Key::Escape);
+        advance(&mut rt, 0.35);
+        assert!(rt.find_by_role("dialog", strings::OUTLINE).is_err());
+        assert_a11y_clean(&rt, &format!("outline-closed-{theme}"));
+
+        // Edit screen: 查找 + 大纲 buttons and the outline sheet over the editor.
+        tap_key(&mut rt, "edit-fab");
+        assert_a11y_clean(&rt, &format!("edit-outline-{theme}"));
+        let find = rt
+            .find_by_role("button", strings::FIND)
+            .expect("edit 查找 button");
+        assert_eq!(find.key.as_deref(), Some("edit-find"));
+        assert!(find.focusable);
+        let edit_outline = rt
+            .find_by_role("button", strings::OUTLINE)
+            .expect("edit 大纲 button");
+        assert_eq!(edit_outline.key.as_deref(), Some("edit-outline"));
+        assert!(edit_outline.focusable);
+        tap_key(&mut rt, "edit-outline");
+        assert_a11y_clean(&rt, &format!("edit-outline-sheet-{theme}"));
+        rt.click_by_role("button", strings::CLOSE);
+        advance(&mut rt, 0.35);
+        assert_a11y_clean(&rt, &format!("edit-outline-closed-{theme}"));
+
+        // Empty outline sheet: named status copy, no heading buttons.
+        let empty = TempRoot::new("outline-a11y-empty");
+        empty.file("plain.md", "没有标题的正文。\n");
+        let mut rt = launch_local(empty.path(), dark);
+        open_card(&mut rt, "plain.md");
+        tap_key(&mut rt, "nav-outline");
+        assert_a11y_clean(&rt, &format!("outline-empty-{theme}"));
+        let status = by_key(&rt.elements(), "outline-empty").clone();
+        assert_eq!(status.role, "status");
+        assert_eq!(
+            status.accessible_name.as_deref(),
+            Some(strings::OUTLINE_EMPTY)
+        );
+        assert_eq!(button_count_in_subtree(&rt, "outline-list"), 0);
+    }
+}
+
+fn button_count_in_subtree(rt: &Runtime<State>, key: &str) -> usize {
+    let elements = rt.elements();
+    let root = by_key(&elements, key);
+    let prefix = format!("{}/", root.path);
+    elements
+        .iter()
+        .filter(|element| {
+            !element.exiting && element.role == "button" && element.path.starts_with(&prefix)
+        })
+        .count()
 }

@@ -239,7 +239,7 @@ fn default_root_opens_library_with_preview_fixture_listed() {
     assert!(has_text(&elements, strings::LIB_PATH));
     assert!(has_text(&elements, strings::ROOT_GROUP));
     assert!(rt.find_by_role("button", "preview.md").is_ok());
-    for key in ["nav-back", "nav-more"] {
+    for key in ["nav-back", "nav-outline"] {
         assert!(
             rt.find(key).is_none(),
             "{key} belongs to preview, not library"

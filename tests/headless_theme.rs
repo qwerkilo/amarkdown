@@ -121,7 +121,7 @@ fn dark_preview_uses_dark_study_palette() {
         Some(color("#22312a")),
         "dark hairline border"
     );
-    for key in ["nav-back", "nav-more"] {
+    for key in ["nav-back", "nav-outline"] {
         let button = by_key(&elements, key);
         assert_eq!(button.fill, color("#111914"));
         assert_eq!(button.border_color, Some(color("#22312a")));
@@ -1354,7 +1354,7 @@ fn no_manual_theme_toggle_exists_on_any_surface() {
         .iter()
         .filter(|element| !element.exiting && element.role == "button" && element.rect[1] < 60.0)
         .count();
-    assert_eq!(edit_top, 2, "edit top bar has only back and more");
+    assert_eq!(edit_top, 3, "edit top bar has back, find and outline");
     rt.click("slash-button");
     pump(&mut rt);
     let palette = rt.elements();

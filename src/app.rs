@@ -50,6 +50,10 @@ pub struct State {
     /// Block view: ordered blocks recognised in the open document's source plus per-block tab
     /// and fold view state.
     pub blocks: BlockView,
+    /// Headings of the open document's source, recomputed whenever the source changes.
+    pub outline: crate::outline::Outline,
+    /// Whether the outline overlay sheet is showing over the preview/edit screen.
+    pub outline_open: bool,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
     /// Rune kit math renderer client: owns this window's wake callback for background LaTeX
@@ -77,6 +81,8 @@ impl State {
             screen: Screen::Library,
             session: EditingSession::default(),
             blocks: BlockView::default(),
+            outline: crate::outline::Outline::default(),
+            outline_open: false,
             images: ImageStore::default(),
             math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
@@ -120,6 +126,8 @@ impl State {
         match self.session.open(&self.library, rel_path) {
             Ok(()) => {
                 self.blocks.sync(self.session.source());
+                self.outline = crate::outline::Outline::from_source(self.session.source());
+                self.outline_open = false;
                 self.image_session.reset();
                 self.screen = Screen::Preview;
                 self.library.dismiss_open_error();
@@ -145,6 +153,7 @@ impl State {
             return;
         }
         self.image_session.reset();
+        self.outline_open = false;
         self.screen = Screen::Library;
         self.library.dismiss_open_error();
     }
@@ -152,6 +161,7 @@ impl State {
     /// Switches the open document from preview to the source editor.
     pub fn enter_edit(&mut self) {
         if self.session.doc().is_some() {
+            self.outline_open = false;
             self.screen = Screen::Edit;
         }
     }
@@ -159,8 +169,43 @@ impl State {
     /// Switches the open document from the source editor back to the rendered preview.
     pub fn show_preview(&mut self) {
         if self.session.doc().is_some() {
+            self.outline_open = false;
             self.screen = Screen::Preview;
         }
+    }
+
+    /// Opens the outline overlay sheet for the open document.
+    pub fn open_outline(&mut self) {
+        if self.screen != Screen::Library && self.session.doc().is_some() {
+            self.outline_open = true;
+        }
+    }
+
+    /// Closes the outline overlay sheet.
+    pub fn close_outline(&mut self) {
+        self.outline_open = false;
+    }
+
+    /// Jumps to the outline heading at `index`: preview scrolls the heading into view; edit
+    /// collapses the caret at the heading's source offset and focuses the source editor.
+    pub fn jump_to_heading(&mut self, index: usize, tx: &mut Tx) {
+        let Some(offset) = self.outline.entries().get(index).map(|entry| entry.offset) else {
+            return;
+        };
+        match self.screen {
+            Screen::Preview => tx.scroll_into_view(crate::outline::heading_key(index)),
+            Screen::Edit => {
+                self.session.set_caret(offset);
+                tx.focus("source-editor", false);
+            }
+            Screen::Library => {}
+        }
+    }
+
+    /// Closes the outline sheet and jumps to heading `index`.
+    pub fn activate_outline_entry(&mut self, index: usize, tx: &mut Tx) {
+        self.outline_open = false;
+        self.jump_to_heading(index, tx);
     }
 
     /// True when the edit screen has an open document that image insertion can target.
@@ -258,6 +303,7 @@ impl State {
     fn apply_edit_outcome(&mut self, outcome: EditOutcome, tx: &mut Tx) {
         if outcome.source_changed {
             self.blocks.sync(self.session.source());
+            self.outline = crate::outline::Outline::from_source(self.session.source());
         }
         if let Some(due) = outcome.due {
             tx.wake_at(due);

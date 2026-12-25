@@ -308,6 +308,18 @@ impl EditingSession {
         &self.editor
     }
 
+    /// Collapses the editor caret at source byte `offset` (clamped to a char boundary), keeping
+    /// the editor buffer synced with the open document. Used by outline heading jumps.
+    pub fn set_caret(&mut self, offset: usize) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        if self.editor.text != doc.source {
+            self.editor.replace_text(doc.source.clone());
+        }
+        self.editor.set_caret(offset.min(doc.source.len()));
+    }
+
     /// Mutable access to the bound editor buffer, only for the `TextArea` binding and its
     /// caret/edit hook; document mutations go through session methods.
     pub fn editor_mut(&mut self) -> &mut TextEdit {

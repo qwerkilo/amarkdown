@@ -13,6 +13,7 @@ pub mod image_session;
 pub mod images;
 pub mod library;
 pub mod library_session;
+pub mod outline;
 pub mod palette;
 pub mod root;
 pub mod saf;

@@ -9,11 +9,12 @@ use rune::{
     row, text,
 };
 use rune_kit::syntax::Highlighter;
-use rune_kit::{Markdown, MissingImage, root};
+use rune_kit::{Dialog, Markdown, MissingImage, root};
 
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
 use crate::library;
+use crate::outline::{self, Outline};
 use crate::root::FolderState;
 use crate::session::SaveStatus;
 use crate::strings;
@@ -31,6 +32,27 @@ pub static ICON_MORE: Icon = Icon {
     name: "am-more",
     view: 24.0,
     body: r#"<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>"#,
+};
+
+/// 1.8px line icon: document outline (bulleted list).
+pub static ICON_OUTLINE: Icon = Icon {
+    name: "am-outline",
+    view: 24.0,
+    body: r#"<circle cx="5" cy="7" r="1.3" fill="currentColor"/><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="5" cy="17" r="1.3" fill="currentColor"/><path d="M9.5 7h9M9.5 12h9M9.5 17h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
+};
+
+/// 1.8px line icon: magnifier (find).
+pub static ICON_SEARCH: Icon = Icon {
+    name: "am-search",
+    view: 24.0,
+    body: r#"<circle cx="10.5" cy="10.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 15l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
+};
+
+/// 1.8px line icon: close (X).
+pub static ICON_CLOSE: Icon = Icon {
+    name: "am-close",
+    view: 24.0,
+    body: r#"<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
 };
 
 /// 1.8px line icon: chevron pointing right (collapsed fold block).
@@ -97,13 +119,16 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 },
             ),
         )
-        .child(round_button(
-            theme,
-            "nav-more",
-            strings::MORE,
-            &ICON_MORE,
-            18.0,
-        ));
+        .child(
+            round_button(
+                theme,
+                "nav-outline",
+                strings::OUTLINE,
+                &ICON_OUTLINE,
+                18.0,
+            )
+            .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+        );
 
     let card = col()
         .key("preview-card")
@@ -192,7 +217,8 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .child(content)
         .child(edit_fab);
 
-    let layer: Vec<El> = Vec::new();
+    let mut layer: Vec<El> = Vec::new();
+    outline_sheet(s, theme, &mut layer);
     root(body, layer)
 }
 
@@ -295,37 +321,121 @@ fn render_blocks(s: &State, theme: &StudyTheme) -> El {
     let blocks = s.blocks.blocks();
     if let [
         Block {
-            kind: BlockKind::Markdown(text),
+            kind: BlockKind::Markdown { start, text },
         },
     ] = blocks
     {
-        return markdown_chunk(text, s, theme, "preview-markdown");
+        return markdown_chunk(
+            text,
+            s,
+            theme,
+            "preview-markdown",
+            Some((*start, &s.outline)),
+        );
+    }
+    let mut children = Vec::with_capacity(blocks.len());
+    let mut toc_ordinal = 0usize;
+    for (index, block) in blocks.iter().enumerate() {
+        children.push(match &block.kind {
+            BlockKind::Markdown { start, text } => markdown_chunk(
+                text,
+                s,
+                theme,
+                format!("preview-markdown-{index}"),
+                Some((*start, &s.outline)),
+            ),
+            BlockKind::Toc => {
+                let toc = toc_block(s, theme, toc_ordinal);
+                toc_ordinal += 1;
+                toc
+            }
+            BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs),
+            BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold),
+            BlockKind::Code { id, code } => code_block(s, theme, *id, code),
+        });
     }
     col()
         .key("preview-document")
         .w_full()
-        .children(
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(index, block)| match &block.kind {
-                    BlockKind::Markdown(text) => {
-                        markdown_chunk(text, s, theme, format!("preview-markdown-{index}"))
-                    }
-                    BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs),
-                    BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold),
-                    BlockKind::Code { id, code } => code_block(s, theme, *id, code),
-                }),
-        )
+        .children(children)
+}
+
+/// A standalone `[TOC]` paragraph rendered in 书房 style as a nested, clickable outline list.
+/// Entries are indented by heading level and jump to their heading block; a document without
+/// headings renders an empty zero-height block with no marker text.
+fn toc_block(s: &State, theme: &StudyTheme, block_index: usize) -> El {
+    let p = theme.palette;
+    let entries = s.outline.entries();
+    let mut list = col()
+        .key(format!("toc-block-{block_index}"))
+        .role("list")
+        .label(strings::TOC_LIST)
+        .w_full();
+    if entries.is_empty() {
+        return list;
+    }
+    list = list.gap(2.0).py(4.0);
+    for (entry_index, entry) in entries.iter().enumerate() {
+        let level = entry.level.clamp(1, 6);
+        let indent = 10.0 + 14.0 * (level - 1) as f32;
+        let (size, weight) = match level {
+            1 => (14.0, 700.0),
+            2 => (13.5, 600.0),
+            _ => (13.0, 500.0),
+        };
+        list = list.child(
+            row()
+                .key(format!("toc-{block_index}-item-{entry_index}"))
+                .role("button")
+                .label(entry.text.clone())
+                .help(strings::TOC_JUMP_HELP)
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .pl(indent)
+                .pr(8.0)
+                .py(5.0)
+                .radius(10.0)
+                .fill(p.paper)
+                .child(
+                    row()
+                        .key(format!("toc-{block_index}-dot-{entry_index}"))
+                        .size(5.0, 5.0)
+                        .radius(3.0)
+                        .fill(p.accent),
+                )
+                .child(
+                    text(entry.text.clone())
+                        .key(format!("toc-{block_index}-text-{entry_index}"))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .font(TextStyle::new(size, weight).lh(20.0))
+                        .color(p.ink)
+                        .wrap(),
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| s.jump_to_heading(entry_index, tx)),
+        );
+    }
+    list
 }
 
 /// One standard Markdown chunk rendered by the built-in component with selectable text,
 /// embedded data-URL images and the missing-image fallback. Ready pictures are framed full
 /// content width with a 20pt radius and 1pt theme hairline border via Rune's image hook.
-fn markdown_chunk(text: &str, s: &State, theme: &StudyTheme, key: impl Into<String>) -> El {
+/// Top-level preview chunks receive stable `block_keys` for their outline headings so outline
+/// sheet and `[TOC]` clicks can scroll them into view.
+fn markdown_chunk(
+    text: &str,
+    s: &State,
+    theme: &StudyTheme,
+    key: impl Into<String>,
+    anchors: Option<(usize, &Outline)>,
+) -> El {
     let p = theme.palette;
     let images = s.images.clone();
-    Markdown::new(text.to_owned())
+    let mut markdown = Markdown::new(text.to_owned())
         .key(key)
         .style(theme.markdown.clone())
         .selectable(true)
@@ -336,8 +446,128 @@ fn markdown_chunk(text: &str, s: &State, theme: &StudyTheme, key: impl Into<Stri
                 .border(1.0, p.border)
                 .max_w(4000.0)
                 .clip_rounded(20.0)
-        })
-        .build(&theme.kit)
+        });
+    if let Some((start, outline)) = anchors {
+        let end = start + text.len();
+        let keys: Vec<(usize, String)> = outline
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.offset >= start && entry.offset < end)
+            .map(|(index, entry)| (entry.offset - start, outline::heading_key(index)))
+            .collect();
+        if !keys.is_empty() {
+            markdown = markdown.block_keys(keys);
+        }
+    }
+    markdown.build(&theme.kit)
+}
+
+/// The outline overlay sheet: a 书房 paper card over a dimmed scrim with the 「大纲」 title, the
+/// document statistics summary, and a scrollable list of heading entries indented by level.
+/// Choosing an entry closes the sheet and jumps to the heading in preview or editor; close
+/// button / Escape / scrim tap dismiss it and return focus to the trigger.
+pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) {
+    if !s.outline_open {
+        return;
+    }
+    let p = theme.palette;
+    let trigger = if s.screen == Screen::Edit {
+        "edit-outline"
+    } else {
+        "nav-outline"
+    };
+    let entries = s.outline.entries();
+    let mut list = col()
+        .key("outline-list")
+        .role("list")
+        .label(strings::OUTLINE_LIST)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .gap(2.0);
+    if entries.is_empty() {
+        list = list.child(
+            col()
+                .key("outline-empty")
+                .role("status")
+                .label(strings::OUTLINE_EMPTY)
+                .w_full()
+                .items_center()
+                .py(18.0)
+                .child(
+                    text(strings::OUTLINE_EMPTY)
+                        .font(TextStyle::new(13.0, 500.0).lh(20.0))
+                        .color(p.muted),
+                ),
+        );
+    } else {
+        for (index, entry) in entries.iter().enumerate() {
+            let level = entry.level.clamp(1, 6);
+            let indent = 12.0 + 14.0 * (level - 1) as f32;
+            let (size, weight) = match level {
+                1 => (14.5, 700.0),
+                2 => (13.5, 600.0),
+                _ => (13.0, 500.0),
+            };
+            list = list.child(
+                row()
+                    .key(format!("outline-entry-{index}"))
+                    .role("button")
+                    .label(entry.text.clone())
+                    .help(strings::TOC_JUMP_HELP)
+                    .focusable(true)
+                    .press_on_return()
+                    .w_full()
+                    .items_center()
+                    .gap(8.0)
+                    .pl(indent)
+                    .pr(8.0)
+                    .py(7.0)
+                    .radius(10.0)
+                    .child(
+                        row()
+                            .key(format!("outline-dot-{index}"))
+                            .size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(p.accent),
+                    )
+                    .child(
+                        text(entry.text.clone())
+                            .key(format!("outline-text-{index}"))
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .font(TextStyle::new(size, weight).lh(20.0))
+                            .color(p.ink)
+                            .wrap(),
+                    )
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.activate_outline_entry(index, tx)
+                    }),
+            );
+        }
+    }
+    let body = col()
+        .key("outline-sheet-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(12.0)
+        .child(list);
+    let mut kit = theme.kit.clone();
+    kit.c.scrim = p.ink.alpha(0.35);
+    Dialog::new("outline-sheet", strings::OUTLINE)
+        .open(true)
+        .width(342.0)
+        .height(480.0)
+        .body_padded(true)
+        .close_label(strings::CLOSE)
+        .focus_return(trigger)
+        .click_outside(true)
+        .on_close(|s: &mut State| s.close_outline())
+        .child(body)
+        .build(&kit, layer);
 }
 
 /// An enhanced code block in 书房 style: a deep ink-green rounded card with a header band
@@ -550,7 +780,7 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
     let body = tabs
         .sections
         .get(selected)
-        .map(|section| markdown_chunk(&section.body, s, theme, format!("tabs-body-{id}")))
+        .map(|section| markdown_chunk(&section.body, s, theme, format!("tabs-body-{id}"), None))
         .unwrap_or_else(|| col().key(format!("tabs-body-{id}")));
     let panel = col()
         .key(format!("tabs-panel-{id}"))
@@ -575,6 +805,7 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
             s,
             theme,
             format!("tabs-preamble-{id}"),
+            None,
         ));
     }
     block.child(strip).child(panel)
@@ -677,6 +908,7 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
                     s,
                     theme,
                     format!("fold-markdown-{id}"),
+                    None,
                 )),
         );
     }

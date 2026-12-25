@@ -31,6 +31,7 @@
 //!   of the source in the surrounding Markdown chunk. Source bytes are never rewritten.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// Content-tabs opener delimiter (trimmed line compare, case-sensitive).
 const TABS_OPEN: &str = "<!-- tabs -->";
@@ -49,11 +50,14 @@ pub struct Block {
     pub kind: BlockKind,
 }
 
-/// A rendered unit: either standard Markdown text or a recognised custom block.
+/// A rendered unit: either standard Markdown text, a recognised `[TOC]` block, or a custom block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockKind {
-    /// Verbatim slice of `source` rendered by Rune kit's built-in `Markdown` component.
-    Markdown(String),
+    /// Verbatim slice of `source` (starting at `start`) rendered by Rune kit's built-in
+    /// `Markdown` component.
+    Markdown { start: usize, text: String },
+    /// A standalone top-level `[TOC]` paragraph, rendered as a stateless outline list.
+    Toc,
     /// A `<!-- tabs -->`…`<!-- /tabs -->` content-tabs group.
     Tabs {
         /// Ordinal among custom blocks in the document; keys per-block UI state.
@@ -260,6 +264,7 @@ impl BlockView {
 /// Kind of a recognised custom block, without its payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CustomKind {
+    Toc,
     Tabs,
     Fold,
     Code,
@@ -271,7 +276,8 @@ fn custom_shape(blocks: &[Block]) -> Vec<CustomKind> {
     blocks
         .iter()
         .filter_map(|block| match block.kind {
-            BlockKind::Markdown(_) => None,
+            BlockKind::Markdown { .. } => None,
+            BlockKind::Toc => Some(CustomKind::Toc),
             BlockKind::Tabs { .. } => Some(CustomKind::Tabs),
             BlockKind::Fold { .. } => Some(CustomKind::Fold),
             BlockKind::Code { .. } => Some(CustomKind::Code),
@@ -279,11 +285,33 @@ fn custom_shape(blocks: &[Block]) -> Vec<CustomKind> {
         .collect()
 }
 
+/// Parsed document body: render blocks plus the top-level Markdown chunk spans.
+struct ParsedDocument {
+    blocks: Vec<Block>,
+    markdown_spans: Vec<Range<usize>>,
+}
+
+/// One top-level construct before TOC splitting.
+enum ParsedItem {
+    Markdown(Range<usize>),
+    Block(BlockKind),
+}
+
 /// Splits `source` into ordered blocks. When no custom block is recognised the whole source is
 /// returned as one `Markdown` block, so plain documents render exactly as before.
 fn parse(source: &str) -> Vec<Block> {
+    parse_document(source).blocks
+}
+
+/// Byte spans of top-level ordinary Markdown chunks in `source` (excluding recognised custom
+/// blocks and standalone `[TOC]` markers). Used by outline extraction.
+pub(crate) fn markdown_spans(source: &str) -> Vec<Range<usize>> {
+    parse_document(source).markdown_spans
+}
+
+fn parse_document(source: &str) -> ParsedDocument {
     let lines = source_lines(source);
-    let mut blocks = Vec::new();
+    let mut items = Vec::new();
     let mut markdown_start = 0usize;
     let mut custom_id = 0usize;
     let mut i = 0usize;
@@ -297,7 +325,7 @@ fn parse(source: &str) -> Vec<Block> {
             let inner = &source[lines[i].end..lines[close].start];
             if let Some(kind) = custom_block(open.info, inner, custom_id) {
                 emit_custom_block(
-                    &mut blocks,
+                    &mut items,
                     source,
                     &mut markdown_start,
                     lines[i].start,
@@ -323,7 +351,7 @@ fn parse(source: &str) -> Vec<Block> {
                     tabs,
                 };
                 emit_custom_block(
-                    &mut blocks,
+                    &mut items,
                     source,
                     &mut markdown_start,
                     lines[i].start,
@@ -346,7 +374,7 @@ fn parse(source: &str) -> Vec<Block> {
                     fold,
                 };
                 emit_custom_block(
-                    &mut blocks,
+                    &mut items,
                     source,
                     &mut markdown_start,
                     lines[i].start,
@@ -362,30 +390,74 @@ fn parse(source: &str) -> Vec<Block> {
     }
 
     if custom_id == 0 {
-        return vec![Block {
-            kind: BlockKind::Markdown(source.to_owned()),
-        }];
+        items.push(ParsedItem::Markdown(0..source.len()));
+    } else if !source[markdown_start..].trim().is_empty() {
+        items.push(ParsedItem::Markdown(markdown_start..source.len()));
     }
-    let rest = &source[markdown_start..];
-    if !rest.trim().is_empty() {
-        blocks.push(Block {
-            kind: BlockKind::Markdown(rest.to_owned()),
-        });
-    }
-    blocks
-}
 
-fn push_markdown_chunk(text: &str, blocks: &mut Vec<Block>) {
-    if !text.trim().is_empty() {
-        blocks.push(Block {
-            kind: BlockKind::Markdown(text.to_owned()),
-        });
+    let mut blocks = Vec::new();
+    let mut markdown_spans = Vec::new();
+    for item in items {
+        match item {
+            ParsedItem::Block(kind) => blocks.push(Block { kind }),
+            ParsedItem::Markdown(range) => {
+                let text = &source[range.clone()];
+                let tocs: Vec<(usize, usize)> = scan_top_level_markdown(text, range.start)
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        TopLevelMarkdownItem::TocParagraph { start, end } => Some((start, end)),
+                        TopLevelMarkdownItem::Heading { .. } => None,
+                    })
+                    .collect();
+                if tocs.is_empty() {
+                    blocks.push(Block {
+                        kind: BlockKind::Markdown {
+                            start: range.start,
+                            text: text.to_owned(),
+                        },
+                    });
+                    markdown_spans.push(range);
+                    continue;
+                }
+                let mut cursor = range.start;
+                for (start, end) in tocs {
+                    let chunk = cursor..start;
+                    if !source[chunk.clone()].trim().is_empty() {
+                        blocks.push(Block {
+                            kind: BlockKind::Markdown {
+                                start: chunk.start,
+                                text: source[chunk.clone()].to_owned(),
+                            },
+                        });
+                        markdown_spans.push(chunk);
+                    }
+                    blocks.push(Block {
+                        kind: BlockKind::Toc,
+                    });
+                    cursor = end;
+                }
+                let chunk = cursor..range.end;
+                if !source[chunk.clone()].trim().is_empty() {
+                    blocks.push(Block {
+                        kind: BlockKind::Markdown {
+                            start: chunk.start,
+                            text: source[chunk.clone()].to_owned(),
+                        },
+                    });
+                    markdown_spans.push(chunk);
+                }
+            }
+        }
+    }
+    ParsedDocument {
+        blocks,
+        markdown_spans,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn emit_custom_block(
-    blocks: &mut Vec<Block>,
+    items: &mut Vec<ParsedItem>,
     source: &str,
     markdown_start: &mut usize,
     open_start: usize,
@@ -393,10 +465,283 @@ fn emit_custom_block(
     next_custom_id: &mut usize,
     kind: BlockKind,
 ) {
-    push_markdown_chunk(&source[*markdown_start..open_start], blocks);
-    blocks.push(Block { kind });
+    if !source[*markdown_start..open_start].trim().is_empty() {
+        items.push(ParsedItem::Markdown(*markdown_start..open_start));
+    }
+    items.push(ParsedItem::Block(kind));
     *next_custom_id += 1;
     *markdown_start = close_end;
+}
+
+/// Standalone paragraph marker recognised as a table-of-contents block.
+pub(crate) const TOC_MARKER: &str = "[TOC]";
+
+/// One top-level ordinary-Markdown construct discovered by [`scan_top_level_markdown`].
+pub(crate) enum TopLevelMarkdownItem {
+    /// A top-level ATX or Setext heading, with raw inline text and its source line offset.
+    Heading {
+        level: usize,
+        text: String,
+        offset: usize,
+    },
+    /// A standalone single-line `[TOC]` paragraph covering `start..end` in the full source.
+    TocParagraph { start: usize, end: usize },
+}
+
+struct ParagraphState {
+    start: usize,
+    end: usize,
+    lines: Vec<String>,
+}
+
+fn finish_paragraph(
+    paragraph: &mut Option<ParagraphState>,
+    items: &mut Vec<TopLevelMarkdownItem>,
+) {
+    if let Some(paragraph) = paragraph.take()
+        && paragraph.lines.len() == 1
+        && paragraph.lines[0].trim() == TOC_MARKER
+    {
+        items.push(TopLevelMarkdownItem::TocParagraph {
+            start: paragraph.start,
+            end: paragraph.end,
+        });
+    }
+}
+
+/// Scans one top-level Markdown chunk for headings and standalone `[TOC]` paragraphs. Fenced
+/// code, indented code, HTML comments, blockquotes, lists, and custom-block interiors (not part
+/// of the supplied chunk) are excluded.
+pub(crate) fn scan_top_level_markdown(
+    markdown: &str,
+    base: usize,
+) -> Vec<TopLevelMarkdownItem> {
+    let lines = source_lines(markdown);
+    let mut items = Vec::new();
+    let mut fence = FenceState::default();
+    let mut html_comment = false;
+    let mut lists: Vec<ListItemIndent> = Vec::new();
+    let mut lazy_continuation = false;
+    let mut after_blank = false;
+    let mut quote_lazy = false;
+    let mut paragraph: Option<ParagraphState> = None;
+
+    for line in &lines {
+        let text = line.text;
+        let start = base + line.start;
+        let end = base + line.end;
+
+        if fence.is_open() {
+            fence.consume(text);
+            continue;
+        }
+        if html_comment {
+            if text.contains("-->") {
+                html_comment = false;
+            }
+            continue;
+        }
+        if text.trim().is_empty() {
+            finish_paragraph(&mut paragraph, &mut items);
+            if !lists.is_empty() {
+                lazy_continuation = false;
+                after_blank = true;
+            }
+            quote_lazy = false;
+            continue;
+        }
+        if paragraph.is_none() && lists.is_empty() && leading_indent_columns(text) >= 4 {
+            quote_lazy = false;
+            continue;
+        }
+
+        if let Some(marker) = parse_list_marker(text) {
+            finish_paragraph(&mut paragraph, &mut items);
+            while let Some(entry) = lists.last() {
+                if entry.content_indent > marker.marker_indent {
+                    lists.pop();
+                } else {
+                    break;
+                }
+            }
+            lazy_continuation = marker.has_content;
+            lists.push(marker);
+            after_blank = false;
+            quote_lazy = false;
+            continue;
+        }
+
+        let mut inside_list = false;
+        if !lists.is_empty() {
+            let indent = leading_indent_columns(text);
+            let block_starter = block_starter_line(text);
+            let content_indent = lists.last().map_or(0, |entry| entry.content_indent);
+            if indent >= content_indent {
+                lazy_continuation = !block_starter;
+                after_blank = false;
+                inside_list = true;
+            } else if lazy_continuation && !after_blank && !block_starter {
+                after_blank = false;
+                inside_list = true;
+            } else {
+                while let Some(entry) = lists.last() {
+                    if entry.content_indent > indent {
+                        lists.pop();
+                    } else {
+                        break;
+                    }
+                }
+                if lists.is_empty() {
+                    lazy_continuation = false;
+                } else {
+                    lazy_continuation = !block_starter;
+                    after_blank = false;
+                    inside_list = true;
+                }
+            }
+        }
+        if inside_list {
+            quote_lazy = false;
+            continue;
+        }
+
+        if is_quote_line(text) {
+            finish_paragraph(&mut paragraph, &mut items);
+            let content = text.trim_start().trim_start_matches('>').trim_start();
+            quote_lazy = !content.trim().is_empty();
+            continue;
+        }
+        if quote_lazy && !block_starter_line(text) {
+            continue;
+        }
+
+        if paragraph.is_some()
+            && let Some(level) = setext_underline_level(text)
+        {
+            if let Some(paragraph) = paragraph.take() {
+                items.push(TopLevelMarkdownItem::Heading {
+                    level,
+                    text: paragraph.lines.join("\n"),
+                    offset: paragraph.start,
+                });
+            }
+            quote_lazy = false;
+            continue;
+        }
+        if thematic_break(text) {
+            finish_paragraph(&mut paragraph, &mut items);
+            quote_lazy = false;
+            continue;
+        }
+        if let Some((level, content)) = atx_heading_parts(text) {
+            finish_paragraph(&mut paragraph, &mut items);
+            items.push(TopLevelMarkdownItem::Heading {
+                level,
+                text: strip_atx_closing_hashes(content).trim().to_owned(),
+                offset: start,
+            });
+            quote_lazy = false;
+            continue;
+        }
+        if opening_fence(text).is_some() {
+            finish_paragraph(&mut paragraph, &mut items);
+            let _ = fence.consume(text);
+            quote_lazy = false;
+            continue;
+        }
+        if is_html_comment_start(text) {
+            finish_paragraph(&mut paragraph, &mut items);
+            if !text.contains("-->") {
+                html_comment = true;
+            }
+            quote_lazy = false;
+            continue;
+        }
+
+        match &mut paragraph {
+            Some(paragraph) => {
+                paragraph.end = end;
+                paragraph.lines.push(text.to_owned());
+            }
+            None => {
+                paragraph = Some(ParagraphState {
+                    start,
+                    end,
+                    lines: vec![text.to_owned()],
+                });
+            }
+        }
+        quote_lazy = false;
+    }
+    finish_paragraph(&mut paragraph, &mut items);
+    items
+}
+
+fn atx_heading_parts(line: &str) -> Option<(usize, &str)> {
+    let content = atx_heading_content(line)?;
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    let level = line[indent..].bytes().take_while(|&b| b == b'#').count();
+    Some((level, content))
+}
+
+fn setext_underline_level(line: &str) -> Option<usize> {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let rest = line[indent..].trim_end_matches([' ', '\t']);
+    if rest.is_empty() {
+        return None;
+    }
+    if rest.bytes().all(|b| b == b'=') {
+        Some(1)
+    } else if rest.bytes().all(|b| b == b'-') {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+fn thematic_break(line: &str) -> bool {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    if indent > 3 {
+        return false;
+    }
+    let mut marker = None;
+    let mut count = 0usize;
+    for ch in line[indent..].chars() {
+        match ch {
+            ' ' | '\t' => {}
+            '-' | '*' | '_' => {
+                if marker.is_some_and(|marker| marker != ch) {
+                    return false;
+                }
+                marker = Some(ch);
+                count += 1;
+            }
+            _ => return false,
+        }
+    }
+    marker.is_some() && count >= 3
+}
+
+fn is_quote_line(line: &str) -> bool {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    indent <= 3 && line[indent..].starts_with('>')
+}
+
+fn is_html_comment_start(line: &str) -> bool {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    indent <= 3 && line[indent..].starts_with("<!--")
+}
+
+fn block_starter_line(line: &str) -> bool {
+    atx_heading_content(line).is_some()
+        || opening_fence(line).is_some()
+        || is_quote_line(line)
+        || is_html_comment_start(line)
+        || thematic_break(line)
+        || parse_list_marker(line).is_some()
 }
 
 /// Dispatches a closed top-level fence by its info string. Only enhanced code blocks are
@@ -977,6 +1322,10 @@ struct FenceState {
 }
 
 impl FenceState {
+    fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Advances over `line`; returns `true` when the line belongs to a fenced code block (opener,
     /// closer or body) and block scanning must skip it.
     fn consume(&mut self, line: &str) -> bool {
