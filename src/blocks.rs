@@ -474,7 +474,7 @@ fn emit_custom_block(
 }
 
 /// Standalone paragraph marker recognised as a table-of-contents block.
-pub(crate) const TOC_MARKER: &str = "[TOC]";
+const TOC_MARKER: &str = "[TOC]";
 
 /// One top-level ordinary-Markdown construct discovered by [`scan_top_level_markdown`].
 pub(crate) enum TopLevelMarkdownItem {
@@ -492,10 +492,14 @@ struct ParagraphState {
     start: usize,
     end: usize,
     lines: Vec<String>,
+    /// Every line so far is a link-reference definition, so this paragraph cannot become a
+    /// Setext heading or a `[TOC]` marker.
+    link_definition: bool,
 }
 
 fn finish_paragraph(paragraph: &mut Option<ParagraphState>, items: &mut Vec<TopLevelMarkdownItem>) {
     if let Some(paragraph) = paragraph.take()
+        && !paragraph.link_definition
         && paragraph.lines.len() == 1
         && paragraph.lines[0].trim() == TOC_MARKER
     {
@@ -507,8 +511,9 @@ fn finish_paragraph(paragraph: &mut Option<ParagraphState>, items: &mut Vec<TopL
 }
 
 /// Scans one top-level Markdown chunk for headings and standalone `[TOC]` paragraphs. Fenced
-/// code, indented code, HTML comments, blockquotes, lists, and custom-block interiors (not part
-/// of the supplied chunk) are excluded.
+/// code, indented code, HTML comments, blockquotes, lists, link-reference-definition paragraphs
+/// (never Setext headings) and custom-block interiors (not part of the supplied chunk) are
+/// excluded.
 pub(crate) fn scan_top_level_markdown(markdown: &str, base: usize) -> Vec<TopLevelMarkdownItem> {
     let lines = source_lines(markdown);
     let mut items = Vec::new();
@@ -612,15 +617,24 @@ pub(crate) fn scan_top_level_markdown(markdown: &str, base: usize) -> Vec<TopLev
         if paragraph.is_some()
             && let Some(level) = setext_underline_level(text)
         {
-            if let Some(paragraph) = paragraph.take() {
-                items.push(TopLevelMarkdownItem::Heading {
-                    level,
-                    text: paragraph.lines.join("\n"),
-                    offset: paragraph.start,
-                });
+            if paragraph
+                .as_ref()
+                .is_some_and(|paragraph| paragraph.link_definition)
+            {
+                // A link-reference definition paragraph is not heading text: the underline is
+                // ordinary Markdown (a thematic break for `---`), matching the built-in renderer.
+                finish_paragraph(&mut paragraph, &mut items);
+            } else {
+                if let Some(paragraph) = paragraph.take() {
+                    items.push(TopLevelMarkdownItem::Heading {
+                        level,
+                        text: paragraph.lines.join("\n"),
+                        offset: paragraph.start,
+                    });
+                }
+                quote_lazy = false;
+                continue;
             }
-            quote_lazy = false;
-            continue;
         }
         if thematic_break(text) {
             finish_paragraph(&mut paragraph, &mut items);
@@ -656,12 +670,16 @@ pub(crate) fn scan_top_level_markdown(markdown: &str, base: usize) -> Vec<TopLev
             Some(paragraph) => {
                 paragraph.end = end;
                 paragraph.lines.push(text.to_owned());
+                if reference_definition_label(text).is_none() {
+                    paragraph.link_definition = false;
+                }
             }
             None => {
                 paragraph = Some(ParagraphState {
                     start,
                     end,
                     lines: vec![text.to_owned()],
+                    link_definition: reference_definition_label(text).is_some(),
                 });
             }
         }
@@ -669,6 +687,53 @@ pub(crate) fn scan_top_level_markdown(markdown: &str, base: usize) -> Vec<TopLev
     }
     finish_paragraph(&mut paragraph, &mut items);
     items
+}
+
+/// Returns the label when `line` is a CommonMark link-reference definition line
+/// (`[label]: destination...`, up to 3 leading spaces). Such paragraphs are never Setext
+/// headings or `[TOC]` markers, and outline plain text resolves shortcut references against them.
+pub(crate) fn reference_definition_label(line: &str) -> Option<&str> {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let rest = line[indent..].strip_prefix('[')?;
+    let bytes = rest.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                index += 1;
+                if let Some(ch) = rest.get(index..).and_then(|tail| tail.chars().next()) {
+                    index += ch.len_utf8();
+                }
+                continue;
+            }
+            b'[' => return None,
+            b']' => {
+                let label = &rest[..index];
+                if label.trim().is_empty() {
+                    return None;
+                }
+                let after = rest[index + 1..].strip_prefix(':')?;
+                let after = after.trim_start_matches([' ', '\t']);
+                if after.is_empty() {
+                    return None;
+                }
+                if let Some(angle) = after.strip_prefix('<') {
+                    return angle.find('>').map(|_| label);
+                }
+                return after
+                    .chars()
+                    .next()
+                    .filter(|ch| !ch.is_whitespace())
+                    .map(|_| label);
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
 }
 
 fn atx_heading_parts(line: &str) -> Option<(usize, &str)> {

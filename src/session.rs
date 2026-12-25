@@ -310,30 +310,45 @@ impl EditingSession {
         &self.editor
     }
 
-    /// Collapses the editor caret at source byte `offset` (clamped to a char boundary), keeping
-    /// the editor buffer synced with the open document. Used by outline heading jumps.
+    /// Collapses the editor caret at source byte `offset`, floored to the nearest UTF-8 char
+    /// boundary (and clamped to the source length), keeping the editor buffer synced with the
+    /// open document. Used by outline heading jumps.
     pub fn set_caret(&mut self, offset: usize) {
-        let Some(doc) = self.doc.as_ref() else {
+        let Some(target) = self
+            .doc
+            .as_ref()
+            .map(|doc| floor_char_boundary(&doc.source, offset))
+        else {
             return;
         };
-        if self.editor.text != doc.source {
-            self.editor.replace_text(doc.source.clone());
-        }
-        self.editor.set_caret(offset.min(doc.source.len()));
+        self.sync_editor_with_source();
+        self.editor.set_caret(target);
     }
 
     /// Selects source byte `range` in the editor buffer without changing the document source or
-    /// autosave state. Used to reveal the active find match.
+    /// autosave state. Both ends are floored to UTF-8 char boundaries and clamped to the source
+    /// length. Used to reveal the active find match.
     pub fn select_range(&mut self, range: Range<usize>) {
+        let Some((start, end)) = self.doc.as_ref().map(|doc| {
+            (
+                floor_char_boundary(&doc.source, range.start),
+                floor_char_boundary(&doc.source, range.end),
+            )
+        }) else {
+            return;
+        };
+        self.sync_editor_with_source();
+        self.editor.set_selection(start, end);
+    }
+
+    /// Replaces the editor buffer with the open document's source when out of sync.
+    fn sync_editor_with_source(&mut self) {
         let Some(doc) = self.doc.as_ref() else {
             return;
         };
         if self.editor.text != doc.source {
             self.editor.replace_text(doc.source.clone());
         }
-        let len = doc.source.len();
-        self.editor
-            .set_selection(range.start.min(len), range.end.min(len));
     }
 
     /// Replaces `range` through the editor buffer and autosave path, collapsing the caret at the
@@ -420,4 +435,13 @@ impl EditingSession {
     pub fn editor_mut(&mut self) -> &mut TextEdit {
         &mut self.editor
     }
+}
+
+/// Largest UTF-8 char boundary at or below `offset`, clamped to `source.len()`.
+fn floor_char_boundary(source: &str, offset: usize) -> usize {
+    let mut index = offset.min(source.len());
+    while index > 0 && !source.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
 }

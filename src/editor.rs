@@ -13,24 +13,47 @@ use crate::view::{
     ICON_SEARCH, fab_button, outline_sheet, round_button, save_status,
 };
 
+/// Fixed vertical budget of the edit screen stacked above/below the source card: the top bar
+/// (12 + 38 + 8), content padding (4 top + 96 bottom FAB clearance), hint bar (9 + 16 + 9), its
+/// 1pt rule, and the card's 2pt border.
+const EDIT_TOPBAR_HEIGHT: f32 = 58.0;
+const EDIT_CONTENT_VERTICAL: f32 = 100.0;
+const EDIT_HINT_HEIGHT: f32 = 34.0;
+const EDIT_HINT_RULE_HEIGHT: f32 = 1.0;
+const EDITOR_CARD_BORDER: f32 = 2.0;
+/// Monospace source editor line height (`theme.rs` TextArea style).
+const EDITOR_LINE_HEIGHT: f32 = 24.0;
+/// Extra vertical space the inline find panel adds above the source card when open: the content
+/// gap (8pt) plus the panel's outer height (8pt py top/bottom + two 28pt single-line input rows
+/// + 6pt row gap).
+const FIND_PANEL_EXTRA_HEIGHT: f32 = 8.0 + 16.0 + 28.0 + 6.0 + 28.0;
+
 pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let k = theme.editor_kit.clone();
     let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
     let bottom_inset = bottom.max(cx.keyboard_inset());
-    // Height left for the TextArea inside the bounded source card: window minus safe areas,
-    // top bar (12 + 38 + 8), content padding (4 top + 96 bottom FAB clearance), hint bar
-    // (9 + 16 + 9), its 1pt rule, the 2pt card border and the TextArea's own padding.
+    // Height left for the TextArea inside the bounded source card: window minus safe areas and
+    // the fixed chrome, minus the open find panel so the editor/card reflow instead of clipping.
+    let find_panel_extra = if s.find.panel_open() {
+        FIND_PANEL_EXTRA_HEIGHT
+    } else {
+        0.0
+    };
     let source_max_h = (cx.window_size().1
         - top
         - bottom_inset
-        - 58.0
-        - 100.0
-        - 34.0
-        - 1.0
-        - 2.0
-        - 2.0 * theme::EDITOR_TEXT_PADDING)
+        - EDIT_TOPBAR_HEIGHT
+        - EDIT_CONTENT_VERTICAL
+        - EDIT_HINT_HEIGHT
+        - EDIT_HINT_RULE_HEIGHT
+        - EDITOR_CARD_BORDER
+        - 2.0 * theme::EDITOR_TEXT_PADDING
+        - find_panel_extra)
         .max(80.0);
+    // Keep the auto-grow minimum rows inside the available height so short viewports (for
+    // example with the find panel open) reflow instead of overflowing the card.
+    let editor_min_rows = ((source_max_h / EDITOR_LINE_HEIGHT).floor() as usize).clamp(1, 16);
 
     let back = round_button(theme, "edit-back", strings::BACK, &ICON_BACK, 20.0).on_press(
         |s: &mut State, tx: &mut Tx| {
@@ -103,8 +126,8 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
 
     let source = TextArea::new(s.session.editor())
         .label(strings::EDITOR_LABEL)
-        .rows(16)
-        .auto_grow(16, 50_000)
+        .rows(editor_min_rows)
+        .auto_grow(editor_min_rows, 50_000)
         .max_height(source_max_h)
         .width(None)
         .plain()
@@ -123,6 +146,8 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
 
     let card = col()
         .key("editor-card")
+        .role("region")
+        .label(strings::EDIT_CARD)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -338,30 +363,30 @@ fn find_panel(s: &State, theme: &StudyTheme) -> El {
         )
         .on_press(|s: &mut State, _tx: &mut Tx| s.toggle_find_case());
     query_row = query_row
-        .child(panel_icon_button(
+        .child(panel_button(
             theme,
             "find-prev",
             strings::FIND_PREV,
-            &ICON_CHEVRON_LEFT,
             !has_matches,
             |s, _tx| s.find_prev(),
+            PanelButtonContent::Icon(&ICON_CHEVRON_LEFT),
         ))
-        .child(panel_icon_button(
+        .child(panel_button(
             theme,
             "find-next",
             strings::FIND_NEXT,
-            &ICON_CHEVRON_RIGHT,
             !has_matches,
             |s, _tx| s.find_next(),
+            PanelButtonContent::Icon(&ICON_CHEVRON_RIGHT),
         ))
         .child(case_toggle)
-        .child(panel_icon_button(
+        .child(panel_button(
             theme,
             "find-close",
             strings::FIND_CLOSE,
-            &ICON_CLOSE,
             false,
             |s, tx| s.close_find(tx),
+            PanelButtonContent::Icon(&ICON_CLOSE),
         ));
 
     let replacement = TextInput::new(s.find.replacement_edit())
@@ -371,7 +396,7 @@ fn find_panel(s: &State, theme: &StudyTheme) -> El {
         .width(None)
         .on_edit(|s: &mut State| s.find.replacement_mut())
         .on_change(|_s: &mut State, _tx: &mut Tx| {})
-        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_find_replace_key(ev, tx))
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_find_panel_key(ev, tx))
         .build(&theme.kit)
         .key("find-replace-input")
         .grow(1.0)
@@ -383,19 +408,21 @@ fn find_panel(s: &State, theme: &StudyTheme) -> El {
         .items_center()
         .gap(4.0)
         .child(replacement)
-        .child(panel_text_button(
+        .child(panel_button(
             theme,
             "find-replace",
             strings::FIND_REPLACE,
             !has_matches,
             |s, tx| s.replace_find_current(tx),
+            PanelButtonContent::Text,
         ))
-        .child(panel_text_button(
+        .child(panel_button(
             theme,
             "find-replace-all",
             strings::FIND_REPLACE_ALL,
             !has_matches,
             |s, tx| s.replace_find_all(tx),
+            PanelButtonContent::Text,
         ));
 
     col()
@@ -414,40 +441,22 @@ fn find_panel(s: &State, theme: &StudyTheme) -> El {
         .child(replace_row)
 }
 
-fn panel_icon_button(
-    theme: &StudyTheme,
-    key: &'static str,
-    label: &'static str,
-    glyph: &'static Icon,
-    disabled: bool,
-    on_press: fn(&mut State, &mut Tx),
-) -> El {
-    let p = theme.palette;
-    let mut button = row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .press_on_return()
-        .size(28.0, 28.0)
-        .center()
-        .radius(999.0)
-        .fill(p.paper)
-        .border(1.0, p.border)
-        .child(icon(glyph, 15.0).color(if disabled { p.muted } else { p.ink }));
-    if !disabled {
-        button = button.on_press(on_press);
-    }
-    button
+#[derive(Clone, Copy)]
+enum PanelButtonContent {
+    Icon(&'static Icon),
+    /// Uses the button's accessible label as its visible text.
+    Text,
 }
 
-fn panel_text_button(
+/// Shared inline find-panel button: icon buttons are compact round paper controls; text buttons
+/// are accent-tinted pills. Disabled buttons stay named and marked disabled but unfocusable.
+fn panel_button(
     theme: &StudyTheme,
     key: &'static str,
     label: &'static str,
     disabled: bool,
     on_press: fn(&mut State, &mut Tx),
+    content: PanelButtonContent,
 ) -> El {
     let p = theme.palette;
     let mut button = row()
@@ -456,19 +465,33 @@ fn panel_text_button(
         .label(label)
         .focusable(!disabled)
         .disabled(disabled)
-        .press_on_return()
-        .h(28.0)
-        .px(8.0)
-        .center()
-        .radius(8.0)
-        .fill(if disabled { p.paper } else { p.accent_surface })
-        .border(1.0, if disabled { p.border } else { p.accent })
-        .child(
+        .press_on_return();
+    button = match content {
+        PanelButtonContent::Icon(_) => button
+            .size(28.0, 28.0)
+            .center()
+            .radius(999.0)
+            .fill(p.paper)
+            .border(1.0, p.border),
+        PanelButtonContent::Text => button
+            .h(28.0)
+            .px(8.0)
+            .center()
+            .radius(8.0)
+            .fill(if disabled { p.paper } else { p.accent_surface })
+            .border(1.0, if disabled { p.border } else { p.accent }),
+    };
+    button = match content {
+        PanelButtonContent::Icon(glyph) => {
+            button.child(icon(glyph, 15.0).color(if disabled { p.muted } else { p.ink }))
+        }
+        PanelButtonContent::Text => button.child(
             text(label)
                 .font(TextStyle::new(11.5, 700.0).lh(15.0))
                 .color(if disabled { p.muted } else { p.accent })
                 .nowrap(),
-        );
+        ),
+    };
     if !disabled {
         button = button.on_press(on_press);
     }

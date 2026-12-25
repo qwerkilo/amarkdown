@@ -29,7 +29,7 @@ heading 必须有名称与 level；navigation/main/region/dialog/tablist/tabpane
 - 首次引导与授权失效两个 gate；
 - 预览：默认 fixture（标题/列表/引用/表格/链接/代码/图表/内嵌图/缺失图/损坏图）、内容标签切换、折叠块展开、增强代码块、`code-block-max-lines.md` 的 `max-lines` 裁剪与「展开/收起」切换按钮（role/label、可聚焦、expanded 状态、两种状态均通过 `assert_a11y_clean`，浅/深色各一轮）、外链/损坏/嵌入图；
 - 编辑页：源码 `TextArea`、提示行、状态行（已自动保存 / 保存中… / 保存失败 + 重试）、「预览」FAB、`/` 圆钮、斜杠面板打开/关闭（Escape）、面板四项与说明、损坏图片的 `alert` 错误横幅；
-- P1 阅读与导航：预览/编辑顶栏「大纲」按钮与浮层（标题列表、空态「没有标题」、关闭按钮/Esc/遮罩关闭与焦点归还）、`[TOC]` 列表与条目、编辑页「查找」面板（空查询/有匹配/无匹配状态、`Aa` 开关、禁用按钮、输入与按钮命名）、浮层顶部四项统计摘要，均在浅/深色各一轮通过 `assert_a11y_clean`。审计规则对 `inert`（模态浮层背景）与 `disabled` 控件跳过可聚焦要求，其余交互控件仍要求非空名称与键盘可达。
+- P1 阅读与导航：预览/编辑顶栏「大纲」按钮与浮层（标题列表、空态「没有标题」、关闭按钮/Esc/遮罩关闭与焦点归还）、嵌套 `list`/`listitem` `[TOC]` 树与条目、编辑页「查找」面板（空查询/有匹配/无匹配状态、`Aa` 开关、禁用按钮、输入与按钮命名）、浮层顶部四项统计摘要，均在浅/深色各一轮通过 `assert_a11y_clean`。审计规则对 `inert`（模态浮层背景）与 `disabled` 控件仍检查 role 与非空无障碍名称，仅跳过可聚焦要求；其余交互控件仍要求名称与键盘可达。
 
 审计后修复的缺口：
 
@@ -188,31 +188,57 @@ cargo test --offline --test offline_audit
 
 ## 10. P1 阅读与导航收尾审计（大纲/TOC、查找替换、文档统计）
 
-- **全量测试**：`cargo test --offline` 共 **163 个测试**全部通过（P0 基线 148 + P1 新增 15：
-  `headless_outline.rs` 5、`headless_find.rs` 6、`headless_stats.rs` 2、`headless_a11y.rs` 新增 2）。
-- **大纲与 `[TOC]`（`tests/headless_outline.rs`）**：ATX + Setext 顶层提取与行内清理
-  （尾 `#`、强调、行内代码、链接）、单行源码偏移；围栏代码、HTML 注释、引用、列表、
-  tabs/fold/增强代码块（含标签标题/折叠摘要）排除；大纲浮层打开/关闭（Esc、关闭按钮、遮罩）、
-  焦点归还、无标题空态与统计摘要、长列表滚动、预览 `scroll_into_view` 与编辑 `TextEdit`
-  光标定位 + 源码编辑器聚焦（ATX 与 Setext）；`[TOC]` 嵌套可点击列表、多个块、无标题零高度空块、
-  编辑源码字面保留、行内/引用/列表/代码/tabs/fold 内保持字面、Setext `[TOC]` 视为标题。
+- **全量测试**：`cargo test --offline` 共 **173 个测试**全部通过（P0 基线 148 + P1 新增 25：
+  `headless_outline.rs` 6、`headless_find.rs` 9、`headless_stats.rs` 2、`headless_a11y.rs` 新增 2、
+  `tests/session_protocol.rs` 4、`src/outline.rs` 单元测试 2）。功能验收全部走 headless 应用
+  接缝，只断言 observable 行为（role / 无障碍名称 / 可见文本 / 几何 / 焦点 / 文件字节），
+  不再断言内部元素 key、私有编辑器状态或按 key 查主题色；驱动选区与光标使用真实键盘输入
+  （`tests/common/mod.rs` 共享 `tap_key` / `tap_button` / `click_role_nth` / `select_all` /
+  `press_repeat` / `open_edit` / `launch_in_viewport` 等用户输入辅助）。
+- **补充协议/单元测试（CODING_STANDARDS 允许并列）**：
+  - `tests/session_protocol.rs`：直接验证 `EditingSession` 窄接口协议（`set_caret` /
+    `select_range` 向 UTF-8 字符边界向下钳制并限制到源码长度；`replace_range` 对越界/逆序/
+    非字符边界 no-op；`replace_ranges` 对空批次/乱序/重叠/非边界/越界批次整批 no-op 且不启动
+    自动保存；合法批次单趟替换、光标落最后替换末尾、防抖后落盘）。headless seam 只暴露合法
+    用户编辑路径，无法构造非字符边界/乱序批次，故按标准列此补充协议测试。
+  - `src/outline.rs` 单元测试：验证稳定标题锚点键在插入无关标题时保持不变、重复标题键相异、
+    哈希碰撞经同哈希出现序号区分；以及行内纯文本清理对字面 `_`/`*`、强调、链接/引用/自动链接、
+    图片 alt、转义、行内代码的边界（用户路径由 `headless_outline.rs` 验收）。
+- **大纲与 `[TOC]`（`tests/headless_outline.rs`）**：ATX + Setext 顶层提取；行内纯文本清理只移除
+  合法成对强调/加粗定界（保留 `foo_bar_baz`、`2 * 3` 字面 `_`/`*`）、剥反引号、`[text](url)` /
+  `[text][ref]` / `[text][]` / 已定义快捷引用 / 图片 alt / URI 与邮箱自动链接取可见文本、处理转义；
+  4 空格缩进代码、HTML 注释、引用、列表、tabs/fold/增强代码块（含标签标题/折叠摘要）排除；
+  链接引用定义段落即使后跟 `---` 也不成为 Setext 标题；trim 后独立 `[TOC]` 识别、行内/引用/
+  列表/代码/自定义块内保持字面；标题锚点键由清理后标题文本哈希 + 同哈希序号派生并在
+  `Markdown::block_keys` 中按源码偏移绑定；大纲浮层标题顺序、级别缩进与字体层级、打开/关闭
+  （Esc、关闭按钮、遮罩）、焦点归还、无标题空态、长列表滚动、预览 `scroll_into_view`（含重复
+  标题按源顺序点击正确标题）与编辑光标定位 + 源码编辑器聚焦（实际键入验证偏移）；`[TOC]`
+  按标题级别真正嵌套 `list`/`listitem` 树（跳级挂最近更浅标题、无空条目）、多个块、无标题零高度
+  空块、编辑源码字面保留、插入新标题后既有条目跳转仍正确；`[TOC]` 作为 Setext 标题文字时是标题。
 - **查找替换（`tests/headless_find.rs`）**：空查询隐藏状态并禁用操作；自动聚焦、`role=search`、
-  状态 `当前/总数` 与「无匹配」；Enter/Shift+Enter 与按钮循环上一个/下一个并选中编辑器匹配；
-  `Aa` 切换大小写重算；单行选区预填、多行选区保留旧查询；字面量元字符、中文精确、无全词限制、
-  非重叠；替换当前光标落替换末尾并自动保存；全部替换含大小写变体、防抖落盘；只读目标写失败
-  保留草稿/「保存失败」/重试恢复；零匹配无操作且不启动自动保存；切预览保留状态、返回库/换笔记
-  `reset`；预览无查找入口。
+  控制位于顶栏与源码卡之间；状态 `当前/总数` 与「无匹配」；Enter/Shift+Enter 与按钮循环
+  上一个/下一个，零匹配步进 no-op 不编辑也不启动自动保存；`Aa` 严格字面大小写模式；默认
+  大小写不敏感匹配使用 Rune kit `search::Fold`（`Straße` 查 `STRASSE`、`İstanbul` 查 `i`、
+  希腊 final sigma 变体、`Café`/`Łódź` 重音与大小写、中文精确）；字面量元字符、无全词限制、
+  非重叠；单行键盘选区预填查询、多行选区保留旧查询；替换当前光标落替换末尾（实际键入验证）、
+  自动保存；全部替换含大小写变体、防抖落盘；只读目标写失败保留草稿/「保存失败」/重试，返回与
+  预览返回被阻止而预览切换保留草稿与失败状态；切预览保留查询/替换/大小写，返回库/换笔记
+  `reset`；预览无查找入口；长文档在 390×844 与 360×640 下打开/关闭查找面板时顶栏、面板、
+  卡片与编辑器几何均在视口内且编辑器不越过卡片裁剪（自动增高最小行数随可用高度下调）。
 - **文档统计（`tests/headless_stats.rs`）**：混合中英文/数字/标点/下划线分词（CJK 逐字、
   ASCII 连串计 1、符号与标记计 0）、含/不含空白字符数、空文档全 0、仅空白行分段、相邻非空行合段；
-  预览元信息 ` · N 字`；大纲浮层四项标签/数值/可读无障碍组合名；输入与全部替换后实时重算，
-  替换结果自动保存后回预览元信息同步。
+  预览元信息精确断言 `路径 · 大小 · strings::word_count(N)`；大纲浮层四项统计以可见标签/数值与
+  `stat_entry` 无障碍组合名断言且位于标题列表上方；输入与全部替换后实时重算，替换结果自动保存后
+  回预览元信息同步。
 - **文案与无障碍**：所有 P1 界面文案仅位于 `src/strings.rs`（`tests/zh_cn_strings_audit.rs`
-  通过）；`tests/headless_a11y.rs` 在明/暗两套主题覆盖大纲浮层、`[TOC]`、统计摘要、查找面板
-  （空查询/匹配/切换大小写/无匹配/关闭）均通过 `assert_a11y_clean`。模态浮层背景元素为 `inert`、
-  禁用按钮不为键盘焦点，审计据此跳过其焦点要求但保留名称检查。
-- **离线**：未新增依赖、权限或网络调用；`tests/offline_audit.rs` 保持通过。
-- **主题快照**：有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
-  `light/dark-blocks`）：预览/块场景元信息追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
-  编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线逐字节不变。
-  重新生成后 8 张基线仍审计 198 个文字区域 / 64 个边框区域并通过对比度审计
-  （详见 `tests/snapshots/theme/README.md`）。
+  通过；新增 `strings::EDIT_CARD` 区域名）；`tests/headless_a11y.rs` 在明/暗两套主题覆盖大纲浮层、
+  `[TOC]` 嵌套列表、统计摘要、查找面板（空查询/匹配/切换大小写/无匹配/关闭）均通过
+  `assert_a11y_clean`；审计循环对 `inert` 与 `disabled` 元素仍校验 role/名称，仅跳过可聚焦要求。
+- **离线**：未新增依赖、权限或网络调用；`tests/offline_audit.rs` 保持通过（`src/` 无网络 URL/API）。
+- **主题快照**：未重新生成任何 PNG；评审修复后 8 张基线仍与 `aaed3a8` 逐字节一致
+  （`headless_theme` 快照回归 + 198 个文字区域 / 64 个边框区域对比度审计全部通过；`light/dark-library`
+  亦保持逐字节不变）。P1 最初有意重新生成的 6 张基线见 `tests/snapshots/theme/README.md`。
+- **文档同步**：`GLOSSARY.md` 增补 **Table of contents block** / **Find session** /
+  **Document statistics** 及 *Avoid* 行；`docs/amarkdown-design.md`、`README.md`、
+  `docs/amarkdown-upstream-alignment.md` 与 `.scratch/amarkdown/spec.md`（含验收条目 55 的控件清单）
+  更新为当前大纲/嵌套 TOC/查找会话（Rune kit `Fold`）/统计术语与行为。

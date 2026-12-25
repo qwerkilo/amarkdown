@@ -16,6 +16,18 @@ _Avoid_: parsed blocks, block state, block controller.
 The ordered top-level Markdown headings of the open document, each with its level, display text, and source position.
 _Avoid_: TOC, heading list, outline cache.
 
+**Table of contents block**:
+A standalone top-level Markdown paragraph whose trimmed text is `[TOC]` (case-sensitive); in preview it renders as the document outline's clickable nested list, while the edit source keeps the literal marker and other contexts keep ordinary text.
+_Avoid_: auto TOC, generated index, TOC widget.
+
+**Find session**:
+The edit screen's in-progress find and replace state for the open document: query and replacement buffers, case-sensitivity mode, literal matches with the current match index, and panel visibility; it survives preview/edit switching and resets when opening another note or returning to the library.
+_Avoid_: search box, find controller, replace state.
+
+**Document statistics**:
+Pure counts derived from the open document's source: CJK-aware word count, characters with and without whitespace, and blank-line separated paragraphs, shown in the outline sheet summary and preview metadata.
+_Avoid_: word counter, stats cache, analysis pane.
+
 **Image session**:
 The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
 _Avoid_: image controller, image picker state, embed helper.

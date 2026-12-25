@@ -101,7 +101,7 @@ fn assert_a11y_clean(rt: &Runtime<State>, scene: &str) {
         false
     };
     for (idx, element) in elements.iter().enumerate() {
-        if element.exiting || element.inert {
+        if element.exiting {
             continue;
         }
         let role = element.role;
@@ -134,7 +134,13 @@ fn assert_a11y_clean(rt: &Runtime<State>, scene: &str) {
                 "{scene}: interactive role={role} {ident} has no accessible name"
             ));
         }
-        if matches!(role, "button" | "tab") && !element.focusable && !element.disabled {
+        // Inert (modal background) and disabled controls are exempt only from the focusability
+        // requirement; their role and accessible name are still audited above.
+        if matches!(role, "button" | "tab")
+            && !element.focusable
+            && !element.disabled
+            && !element.inert
+        {
             issues.push(format!(
                 "{scene}: role={role} {ident} is not keyboard focusable"
             ));
@@ -737,21 +743,22 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
             editor.accessible_name.as_deref(),
             Some(strings::EDITOR_LABEL)
         );
-        for (key, role) in [
-            ("edit-back", "button"),
-            ("edit-find", "button"),
-            ("edit-outline", "button"),
-            ("preview-fab", "button"),
-            ("slash-button", "button"),
+        for name in [
+            strings::BACK,
+            strings::FIND,
+            strings::OUTLINE,
+            strings::PREVIEW,
+            strings::PALETTE_OPEN,
         ] {
-            let elements = rt.elements();
-            let element = by_key(&elements, key);
-            assert_eq!(element.role, role, "{theme}: {key} role");
+            let element = rt
+                .find_by_role("button", name)
+                .unwrap_or_else(|err| panic!("{theme}: edit button {name}: {err}"));
+            assert_eq!(element.role, "button", "{theme}: {name} role");
             assert!(
-                name_of(element).is_some_and(|label| !label.is_empty()),
-                "{theme}: {key} accessible name"
+                name_of(&element).is_some_and(|label| !label.is_empty()),
+                "{theme}: {name} accessible name"
             );
-            assert!(element.focusable, "{theme}: {key} focusable");
+            assert!(element.focusable, "{theme}: {name} focusable");
         }
         let elements = rt.elements();
         let status = by_key(&elements, "save-status");
@@ -875,111 +882,145 @@ fn outline_sheet_and_toc_pass_accessibility_audit_in_both_themes() {
         let nav_outline = rt
             .find_by_role("button", strings::OUTLINE)
             .expect("preview 大纲 button");
-        assert_eq!(nav_outline.key.as_deref(), Some("nav-outline"));
         assert!(nav_outline.focusable);
-        let toc = by_key(&rt.elements(), "toc-block-0").clone();
+        let toc = rt
+            .find_by_role("list", strings::TOC_LIST)
+            .expect("named TOC list");
         assert_eq!(toc.role, "list");
         assert_eq!(toc.accessible_name.as_deref(), Some(strings::TOC_LIST));
         for heading in ["山间小记", "行前准备"] {
             let entry = rt
-                .find_by_role("button", heading)
+                .find_by_role_in(&toc.path, "button", heading)
                 .unwrap_or_else(|err| panic!("{theme}: TOC entry {heading}: {err}"));
             assert!(entry.focusable);
             assert_eq!(entry.help.as_deref(), Some(strings::TOC_JUMP_HELP));
         }
 
-        // Outline sheet on preview: named dialog, close button, named heading list entries.
-        tap_key(&mut rt, "nav-outline");
+        // Outline sheet on preview: named dialog, close button, named heading entries and
+        // labelled statistics groups.
+        tap_button(&mut rt, strings::OUTLINE);
         assert_a11y_clean(&rt, &format!("outline-sheet-{theme}"));
         let dialog = rt
             .find_by_role("dialog", strings::OUTLINE)
             .expect("named outline dialog");
         assert_eq!(dialog.accessible_name.as_deref(), Some(strings::OUTLINE));
         let close = rt
-            .find_by_role("button", strings::CLOSE)
+            .find_by_role_in(&dialog.path, "button", strings::CLOSE)
             .expect("named close button");
         assert!(close.focusable);
-        let elements = rt.elements();
-        for (key, label) in [
-            ("words", strings::STATS_WORDS),
-            ("chars", strings::STATS_CHARS),
-            ("chars-no-spaces", strings::STATS_CHARS_NO_SPACES),
-            ("paragraphs", strings::STATS_PARAGRAPHS),
+        for label in [
+            strings::STATS_WORDS,
+            strings::STATS_CHARS,
+            strings::STATS_CHARS_NO_SPACES,
+            strings::STATS_PARAGRAPHS,
         ] {
-            let stat = by_key(&elements, &format!("outline-stat-{key}"));
+            let prefix = format!("{label}：");
+            let elements = rt.elements();
+            let group = elements
+                .iter()
+                .find(|element| {
+                    !element.exiting
+                        && element.role == "group"
+                        && element.path.starts_with(&format!("{}/", dialog.path))
+                        && element
+                            .accessible_name
+                            .as_deref()
+                            .is_some_and(|name| name.starts_with(&prefix))
+                })
+                .unwrap_or_else(|| panic!("{theme}: stat group for {label:?}"));
+            let value = &group.accessible_name.as_deref().unwrap()[prefix.len()..];
             assert!(
-                stat.accessible_name
-                    .as_deref()
-                    .is_some_and(|name| name.starts_with(&format!("{label}："))),
-                "{theme}: stat {key} named with label and value: {:?}",
-                stat.accessible_name
+                !value.is_empty() && value.chars().all(|ch| ch.is_ascii_digit()),
+                "{theme}: stat {label} name combines label and numeric value: {:?}",
+                group.accessible_name
             );
             assert!(
                 a11y_has(&rt, label),
                 "{theme}: a11y tree includes stat label {label:?}"
             );
-            let value = by_key(&elements, &format!("outline-stat-{key}-value"));
-            assert!(value.text.as_deref().is_some_and(|text| !text.is_empty()));
+            let group_prefix = format!("{}/", group.path);
+            assert!(
+                elements.iter().any(|element| {
+                    !element.exiting
+                        && element.path.starts_with(&group_prefix)
+                        && element.text.as_deref() == Some(label)
+                }),
+                "{theme}: stat {label:?} visible label"
+            );
+            assert!(
+                elements.iter().any(|element| {
+                    !element.exiting
+                        && element.path.starts_with(&group_prefix)
+                        && element.text.as_deref().is_some_and(|text| {
+                            !text.is_empty() && text.chars().all(|ch| ch.is_ascii_digit())
+                        })
+                }),
+                "{theme}: stat {label:?} visible value"
+            );
         }
-        for (index, heading) in ["山间小记", "行前准备"].iter().enumerate() {
-            let elements = rt.elements();
-            let entry = by_key(&elements, &format!("outline-entry-{index}"));
+        for heading in ["山间小记", "行前准备"] {
+            let entry = rt
+                .find_by_role_in(&dialog.path, "button", heading)
+                .unwrap_or_else(|err| panic!("{theme}: outline entry {heading}: {err}"));
             assert_eq!(entry.role, "button");
             assert!(entry.focusable);
-            assert_eq!(entry.accessible_name.as_deref(), Some(*heading));
+            assert_eq!(entry.accessible_name.as_deref(), Some(heading));
             assert_eq!(entry.help.as_deref(), Some(strings::TOC_JUMP_HELP));
         }
         press_key(&mut rt, Key::Escape);
         advance(&mut rt, 0.35);
         assert!(rt.find_by_role("dialog", strings::OUTLINE).is_err());
+        assert!(
+            rt.find_by_role("button", strings::OUTLINE)
+                .expect("outline trigger")
+                .focused
+        );
         assert_a11y_clean(&rt, &format!("outline-closed-{theme}"));
 
         // Edit screen: 查找 + 大纲 buttons and the outline sheet over the editor.
-        tap_key(&mut rt, "edit-fab");
+        tap_button(&mut rt, strings::EDIT);
         assert_a11y_clean(&rt, &format!("edit-outline-{theme}"));
         let find = rt
             .find_by_role("button", strings::FIND)
             .expect("edit 查找 button");
-        assert_eq!(find.key.as_deref(), Some("edit-find"));
         assert!(find.focusable);
         let edit_outline = rt
             .find_by_role("button", strings::OUTLINE)
             .expect("edit 大纲 button");
-        assert_eq!(edit_outline.key.as_deref(), Some("edit-outline"));
         assert!(edit_outline.focusable);
-        tap_key(&mut rt, "edit-outline");
+        tap_button(&mut rt, strings::OUTLINE);
         assert_a11y_clean(&rt, &format!("edit-outline-sheet-{theme}"));
         rt.click_by_role("button", strings::CLOSE);
         advance(&mut rt, 0.35);
         assert_a11y_clean(&rt, &format!("edit-outline-closed-{theme}"));
 
-        // Empty outline sheet: named status copy, no heading buttons.
+        // Empty outline sheet: named status copy, no heading entries.
         let empty = TempRoot::new("outline-a11y-empty");
         empty.file("plain.md", "没有标题的正文。\n");
         let mut rt = launch_local(empty.path(), dark);
         open_card(&mut rt, "plain.md");
-        tap_key(&mut rt, "nav-outline");
+        tap_button(&mut rt, strings::OUTLINE);
         assert_a11y_clean(&rt, &format!("outline-empty-{theme}"));
-        let status = by_key(&rt.elements(), "outline-empty").clone();
+        let dialog = rt
+            .find_by_role("dialog", strings::OUTLINE)
+            .expect("empty outline dialog");
+        let status = rt
+            .find_by_role_in(&dialog.path, "status", strings::OUTLINE_EMPTY)
+            .expect("named empty outline status");
         assert_eq!(status.role, "status");
         assert_eq!(
             status.accessible_name.as_deref(),
             Some(strings::OUTLINE_EMPTY)
         );
-        assert_eq!(button_count_in_subtree(&rt, "outline-list"), 0);
+        assert!(has_text(&rt.elements(), strings::OUTLINE_EMPTY));
+        let prefix = format!("{}/", dialog.path);
+        assert!(
+            rt.elements().iter().all(|element| element.exiting
+                || element.role != "listitem"
+                || !element.path.starts_with(&prefix)),
+            "empty outline has no heading list items"
+        );
     }
-}
-
-fn button_count_in_subtree(rt: &Runtime<State>, key: &str) -> usize {
-    let elements = rt.elements();
-    let root = by_key(&elements, key);
-    let prefix = format!("{}/", root.path);
-    elements
-        .iter()
-        .filter(|element| {
-            !element.exiting && element.role == "button" && element.path.starts_with(&prefix)
-        })
-        .count()
 }
 
 #[test]
@@ -990,15 +1031,15 @@ fn find_panel_passes_accessibility_audit_in_both_themes() {
         root.file("note.md", "# 标题\n\nAlpha alpha ALPHA\n");
         let mut rt = launch_local(root.path(), dark);
         open_card(&mut rt, "note.md");
-        tap_key(&mut rt, "edit-fab");
-        tap_key(&mut rt, "edit-find");
+        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::FIND);
 
         // Empty query panel: named search landmark, labelled inputs, disabled actions named.
         assert_a11y_clean(&rt, &format!("find-empty-{theme}"));
         let search = rt
             .find_by_role("search", strings::FIND_TITLE)
             .expect("named search landmark");
-        assert_eq!(search.key.as_deref(), Some("find-panel"));
+        assert_eq!(search.accessible_name.as_deref(), Some(strings::FIND_TITLE));
         for label in [strings::FIND_QUERY_LABEL, strings::FIND_REPLACE_LABEL] {
             let input = rt
                 .find_by_role("textbox", label)
@@ -1006,63 +1047,69 @@ fn find_panel_passes_accessibility_audit_in_both_themes() {
             assert!(input.focusable);
             assert_eq!(input.accessible_name.as_deref(), Some(label));
         }
-        for (key, label) in [
-            ("find-prev", strings::FIND_PREV),
-            ("find-next", strings::FIND_NEXT),
-            ("find-close", strings::FIND_CLOSE),
-            ("find-replace", strings::FIND_REPLACE),
-            ("find-replace-all", strings::FIND_REPLACE_ALL),
+        for name in [
+            strings::FIND_PREV,
+            strings::FIND_NEXT,
+            strings::FIND_CLOSE,
+            strings::FIND_REPLACE,
+            strings::FIND_REPLACE_ALL,
         ] {
-            let elements = rt.elements();
-            let button = by_key(&elements, key);
-            assert_eq!(button.role, "button", "{theme}: {key}");
-            assert_eq!(button.accessible_name.as_deref(), Some(label));
+            let button = rt
+                .find_by_role_in(&search.path, "button", name)
+                .unwrap_or_else(|err| panic!("{theme}: find button {name}: {err}"));
+            assert_eq!(button.role, "button");
+            assert_eq!(button.accessible_name.as_deref(), Some(name));
         }
-        let case_switch = by_key(&rt.elements(), "find-case").clone();
-        assert_eq!(case_switch.role, "switch");
+        let case_switch = rt
+            .find_by_role_in(&search.path, "switch", strings::FIND_CASE)
+            .expect("named case switch");
+        assert!(case_switch.focusable);
         assert_eq!(
             case_switch.accessible_name.as_deref(),
             Some(strings::FIND_CASE)
         );
-        assert!(case_switch.focusable);
         assert!(a11y_has(&rt, strings::FIND_CASE_GLYPH));
 
         // Matches: named status readout and enabled actions.
         type_text(&mut rt, "alpha");
         advance(&mut rt, 0.1);
         assert_a11y_clean(&rt, &format!("find-matches-{theme}"));
-        let status = by_key(&rt.elements(), "find-status").clone();
+        let status = rt
+            .find_by_role_in(&search.path, "status", "1/3")
+            .expect("named match status");
         assert_eq!(status.role, "status");
-        assert_eq!(status.accessible_name.as_deref(), Some("1/3"));
-        assert!(rt.find_by_role("button", strings::FIND_NEXT).is_ok());
-        assert!(rt.find_by_role("button", strings::FIND_REPLACE_ALL).is_ok());
+        assert!(
+            rt.find_by_role_in(&search.path, "button", strings::FIND_NEXT)
+                .is_ok()
+        );
+        assert!(
+            rt.find_by_role_in(&search.path, "button", strings::FIND_REPLACE_ALL)
+                .is_ok()
+        );
 
         // Case toggle on, then zero matches: 无匹配 named status, actions disabled.
-        tap_key(&mut rt, "find-case");
-        let status = by_key(&rt.elements(), "find-status").clone();
-        assert_eq!(status.accessible_name.as_deref(), Some("1/1"));
-        assert_a11y_clean(&rt, &format!("find-case-{theme}"));
-        rt.focus_by_role("textbox", strings::FIND_QUERY_LABEL);
-        rt.frame(0.0);
-        rt.key(KeyEvent {
-            key: Key::Command('a'),
-            mods: rune::Mods::CMD,
-        });
-        rt.frame(0.0);
-        type_text(&mut rt, "zzz");
-        advance(&mut rt, 0.1);
-        let status = by_key(&rt.elements(), "find-status").clone();
+        rt.click_by_role_in(&search.path, "switch", strings::FIND_CASE);
+        advance(&mut rt, 0.2);
+        let status = rt
+            .find_by_role_in(&search.path, "status", "1/1")
+            .expect("case-sensitive status");
         assert_eq!(status.role, "status");
-        assert_eq!(
-            status.accessible_name.as_deref(),
-            Some(strings::FIND_NO_MATCHES)
-        );
-        assert!(by_key(&rt.elements(), "find-replace").disabled);
+        assert_a11y_clean(&rt, &format!("find-case-{theme}"));
+        replace_text_input(&mut rt, strings::FIND_QUERY_LABEL, "zzz");
         assert_a11y_clean(&rt, &format!("find-no-match-{theme}"));
+        let status = rt
+            .find_by_role_in(&search.path, "status", strings::FIND_NO_MATCHES)
+            .expect("no-match status");
+        assert_eq!(status.role, "status");
+        let replace = rt
+            .find_by_role_in(&search.path, "button", strings::FIND_REPLACE)
+            .expect("replace button");
+        assert!(replace.disabled);
+        assert!(!replace.focusable);
 
         press_key(&mut rt, Key::Escape);
         advance(&mut rt, 0.3);
-        assert!(rt.find("find-panel").is_none());
+        assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
         assert_a11y_clean(&rt, &format!("find-closed-{theme}"));
     }
 }

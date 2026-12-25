@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use amarkdown::files::LocalDir;
 use amarkdown::root::NotesRoot;
 use amarkdown::{State, app_with_state, strings};
-use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
+use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 use rune_json::Value as Json;
 
 pub const WINDOW: (f32, f32) = (390.0, 844.0);
@@ -299,6 +299,88 @@ pub fn textbox_text(rt: &Runtime<State>) -> String {
 pub fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.click(key);
     advance(rt, 0.2);
+}
+
+/// Clicks a control by its authored key and waits for the resulting layout. Used by legacy
+/// suites; new acceptance tests click by accessible role/name instead.
+pub fn tap_key(rt: &mut Runtime<State>, key: &str) {
+    rt.click(key);
+    advance(rt, 0.3);
+}
+
+/// Clicks the single live accessible button with accessible name `name`.
+pub fn tap_button(rt: &mut Runtime<State>, name: &str) {
+    rt.click_by_role("button", name);
+    advance(rt, 0.3);
+}
+
+/// Clicks the `nth` (0-based, tree order) live accessible element with `role` and `name`
+/// through its accessible tree path, so duplicate labels (for example repeated headings) can
+/// be targeted without authored keys.
+pub fn click_role_nth(rt: &mut Runtime<State>, role: &str, name: &str, nth: usize) {
+    let matches = rt.find_all_by_role(role, name);
+    assert!(
+        nth < matches.len(),
+        "wanted {nth}th live {role} named {name:?}, found {}",
+        matches.len()
+    );
+    rt.click(&matches[nth].path);
+    advance(rt, 0.3);
+}
+
+/// Focuses a labelled text field through the platform focus query.
+pub fn focus_textbox(rt: &mut Runtime<State>, label: &str) {
+    rt.focus_by_role("textbox", label);
+    advance(rt, 0.05);
+}
+
+/// Visible text of a labelled text field.
+pub fn input_text(rt: &Runtime<State>, label: &str) -> String {
+    rt.find_by_role("textbox", label)
+        .unwrap_or_else(|err| panic!("textbox {label}: {err}"))
+        .text
+        .unwrap_or_default()
+}
+
+/// Sends one key with explicit modifiers and renders a frame.
+pub fn press_key_mods(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(0.0);
+}
+
+/// Selects all text in the focused text field with the platform primary shortcut.
+pub fn select_all(rt: &mut Runtime<State>) {
+    press_key_mods(rt, Key::Command('a'), Mods::CMD);
+}
+
+/// Replaces the whole content of a labelled text field through keyboard selection + typing.
+pub fn replace_text_input(rt: &mut Runtime<State>, label: &str, text: &str) {
+    focus_textbox(rt, label);
+    select_all(rt);
+    type_text(rt, text);
+    advance(rt, 0.1);
+}
+
+/// Presses `key` `count` times with `mods` in the focused field (arrow navigation/selection).
+pub fn press_repeat(rt: &mut Runtime<State>, key: Key, mods: Mods, count: usize) {
+    for _ in 0..count {
+        press_key_mods(rt, key.clone(), mods);
+    }
+    advance(rt, 0.05);
+}
+
+/// Opens a note card from the library and switches to the edit screen through the 编辑 FAB.
+pub fn open_edit(rt: &mut Runtime<State>, name: &str) {
+    open_card(rt, name);
+    tap_button(rt, strings::EDIT);
+    assert_eq!(rt.state.screen, amarkdown::app::Screen::Edit);
+}
+
+/// Launches the app at an explicit viewport size for layout geometry checks.
+pub fn launch_in_viewport(root: &Path, size: (f32, f32)) -> Runtime<State> {
+    let mut rt = app_with_state(State::new(root)).headless_runtime(size, Env::new(false, 2.0));
+    pump(&mut rt);
+    rt
 }
 
 pub fn open_doc(rt: &mut Runtime<State>, name: &str) {

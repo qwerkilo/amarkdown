@@ -33,10 +33,11 @@ AMarkdown 是一个 Android Markdown 编辑器与查看器，用 **Rust** 编写
 - **SAF bridge** — 一个持有 SAF 树 URI 的薄 Kotlin shell，经 JNI 把文件字节交给 Rust，让 Android 类型不进入核心。*避免*：核心里的原始路径、核心里的 Android 类型。
 - **info-string fence** — 信息字符串选择特殊渲染的围栏块，例如 ```diff、图表围栏或增强代码块（`lang title="…" {行号} max-lines=N`）；内置 Markdown 已用它实现 diff 围栏、图表与 `math`/`latex` 围栏。*避免*：用围栏实现内容标签/折叠块（P0 起它们改用上游 HTML 注释定界）。
 - **comment-delimited block** — 上游 AutumnMark 的内容标签/折叠块语法：独占行 `<!-- tabs -->` / `<!-- /tabs -->`、`<!-- fold -->` 或 `<!-- fold open -->` / `<!-- /fold -->`；其它 Markdown 编辑器把它们当普通 HTML 注释隐藏，标题与正文仍可读。*避免*：用自写围栏把 tabs/fold 包起来。
-- **document outline** — 当前打开文档按源顺序排列的顶层 Markdown 标题，每项带级别、纯文本显示文字与源码字节位置；由预览/编辑顶栏「大纲」浮层与 `[TOC]` 块共享。*避免*：TOC、标题列表、outline cache。
-- **`[TOC]` block** — 顶层独占段落 `[TOC]`（trim 后区分大小写）；预览渲染为可点击缩进大纲列表，编辑源码保留字面量，位于代码/引用/列表/自定义块或非独立段落时保持普通文本。*避免*：自动目录、页首固定插槽。
-- **find & replace** — 编辑页内联面板：字面量、非重叠、默认 Unicode 小写不区分大小写（中文精确）的匹配，`Aa` 大小写开关、循环上一个/下一个、替换当前/全部替换（经 `EditingSession` 自动保存链路）；同文档切模式保留查询/替换/大小写，换笔记或返回库重置。*避免*：预览内搜索、正则/全词匹配。
-- **document statistics** — 由源码纯计算的 字数（每个 CJK 字与每段非 CJK 字母/数字连续串各计 1）、字符数（含/不含空白）、段落数（空行分隔的连续非空行块）；显示在大纲浮层顶部与预览元信息 ` · N 字`。*避免*：后台缓存统计。
+- **document outline** — 当前打开文档按源顺序排列的顶层 Markdown 标题，每项带级别、纯文本显示文字、源码字节位置与内容派生的稳定预览锚点键；由预览/编辑顶栏「大纲」浮层与 table of contents block 共享。*避免*：TOC、标题列表、outline cache。
+- **table of contents block** — 顶层独占段落 `[TOC]`（trim 后区分大小写）；预览渲染为按标题级别真正嵌套的 `list`/`listitem` 可点击大纲列表（跳级挂到最近更浅标题下），编辑源码保留字面量，位于代码/引用/列表/自定义块或非独立段落时保持普通文本。*避免*：自动目录、页首固定插槽、TOC widget。
+- **find session** — 编辑页查找替换的进行中状态：查询/替换 `TextEdit` 缓冲区、大小写模式、字面量匹配与当前索引、面板开合；同文档切预览/编辑保留，换笔记或返回库重置。*避免*：search box、find controller、replace state。
+- **find & replace** — 编辑页内联面板：字面量、非重叠、默认 Unicode 全文法大小写折叠（Rune kit `search::Fold`，覆盖 ß/ẞ→ss、İ→i、希腊 sigma 变体、重音与全角；中文精确）不区分大小写匹配，`Aa` 切到严格区分大小写，循环上一个/下一个、替换当前/全部替换（经 `EditingSession` 自动保存链路）。*避免*：预览内搜索、正则/全词匹配。
+- **document statistics** — 由源码纯计算的 字数（每个 CJK 字与每段非 CJK 字母/数字连续串各计 1）、字符数（含/不含空白）、段落数（空行分隔的连续非空行块）；显示在大纲浮层顶部与预览元信息 ` · N 字`。*避免*：后台缓存统计、word counter、stats cache。
 - **headless render** — 无设备运行 Rune 应用以渲染 PNG、导出元素树并驱动脚本化输入，使 agent 能验证自己的工作。*避免*：真机检查、手动 QA。
 
 ## Why
@@ -73,9 +74,9 @@ AMarkdown 是一个 Android Markdown 编辑器与查看器，用 **Rust** 编写
 
 ## P1 阅读与导航（已确认并实现）
 
-- **大纲与 `[TOC]`（Q2/Q3/Q4/Q9）**：`Outline::from_source` 只扫描 `blocks` 顶层普通 Markdown 片段，支持 ATX 与 Setext 标题、剥离常见行内标记得到显示文字并记录标题起始源码字节偏移；代码围栏/缩进代码、HTML 注释、引用、列表与 tabs/fold/增强代码块内部均排除。预览顶层 Markdown 块经 `Markdown::block_keys` 绑定标题键以支持 `scroll_into_view`。独立顶层 `[TOC]` 段落成为无状态 `BlockKind::Toc`（参与自定义块形态清理），渲染为缩进可点击列表；无标题时零高度空块，编辑源码保持字面 `[TOC]`。预览/编辑顶栏「大纲」打开 `Dialog` 浮层（书房纸面卡 + 遮罩、关闭/Esc/点外关闭、焦点归还、标题列表空态「没有标题」、顶部统计摘要）；点标题在预览滚动或在编辑页折叠光标到标题偏移并聚焦 `source-editor`。
-- **查找与替换（Q5/Q6/Q10）**：仅编辑页，「查找」按钮打开顶栏下方内联面板；`FindSession` 持有查询/替换 `TextEdit`、`case_sensitive`、匹配区间、当前索引与开合状态，命令返回 `FindEffect`。匹配为字面量、非重叠、从左到右；默认 Unicode 小写折叠（中文精确），`Aa` 切换区分大小写；状态 `当前/总数` 或「无匹配」，空查询隐藏并禁用操作。打开时若编辑器有非空单行选区则预填查询，否则保留同文档上次查询；切预览/编辑保留查询/替换/大小写，换笔记/返回库 `reset()`；Enter=下一个、Shift+Enter=上一个（循环）、Esc/关闭回焦编辑器。替换经 `EditingSession::replace_range/replace_ranges` 同步编辑器缓冲与源码，沿用防抖自动保存、失败保留草稿与重试；替换当前将光标置于替换文本末尾并刷新匹配/当前。
-- **文档统计（Q7/Q11）**：`DocumentStats::from_source` 纯计算（空文档零）；打开文档与任何源码变化（输入、查找替换）即时重算；大纲浮层顶部四项（字数/字符数（含空白）/字符数（不含空白）/段落数）及预览元信息 ` · N 字` 同步更新。无持久化。
+- **大纲与 table of contents block（Q2/Q3/Q4/Q9）**：`Outline::from_source` 只扫描 `blocks` 顶层普通 Markdown 片段，支持 ATX 与 Setext 标题（链接引用定义段落即使后跟 `---` 也不当作 Setext 标题），将常见行内标记清理为显示文字并记录标题起始源码字节偏移：只在强调/加粗定界符合法成对时移除标记（保留 `foo_bar_baz`、`2 * 3` 字面符号）、剥离行内代码反引号、内联/引用/折叠/已定义快捷链接与图片取标签/alt、URI 与邮箱自动链接取内部文本、处理反斜杠转义；代码围栏/缩进代码、HTML 注释、引用、列表与 tabs/fold/增强代码块内部均排除。预览顶层 Markdown 块经 `Markdown::block_keys` 绑定由清理后标题文本（折叠空白、小写）FNV-1a 哈希与同哈希出现序号派生的稳定锚点键（插入无关标题不影响已有标题键，重复标题与哈希碰撞仍相异）以支持 `scroll_into_view`。独立顶层 `[TOC]` 段落成为无状态 `BlockKind::Toc`（参与自定义块形态清理），按标题级别渲染为真正嵌套的 `list`/`listitem` 可点击列表（跳级直接挂到最近更浅标题下，不造空条目），与大纲浮层共享行缩进/字体表；无标题时零高度空块，编辑源码保持字面 `[TOC]`。预览/编辑顶栏「大纲」打开 `Dialog` 浮层（书房纸面卡 + 遮罩、关闭/Esc/点外关闭、焦点归还、标题列表空态「没有标题」、顶部统计摘要）；点标题在预览滚动或在编辑页折叠光标到标题偏移并聚焦 `source-editor`。
+- **查找与替换（find session，Q5/Q6/Q10）**：仅编辑页，「查找」按钮打开顶栏下方内联面板（search landmark）；`FindSession` 持有查询/替换 `TextEdit`、`case_sensitive`、匹配区间、当前索引与开合状态，命令返回 `FindEffect`。匹配为字面量、非重叠、从左到右；默认 Unicode 全文法大小写折叠（Rune kit `search::Fold`：ß/ẞ→ss、İ→i、希腊 sigma 变体、重音与全角；中文精确），`Aa` 切换严格字面区分大小写；状态 `当前/总数` 或「无匹配」，空查询隐藏并禁用操作。打开时若编辑器有非空单行选区则预填查询（判定集中在 `FindSession`），否则保留同文档上次查询；切预览/编辑保留查询/替换/大小写，换笔记/返回库 `reset()`；Enter=下一个、Shift+Enter=上一个（循环）、Esc/关闭回焦编辑器，零匹配时步进 no-op。面板打开时按面板高度收缩源码卡与编辑器最大高度（并下调自动增高最小行数），保证长文档编辑器不越过卡片裁剪。替换经 `EditingSession::replace_range/replace_ranges` 同步编辑器缓冲与源码（非法区间、非字符边界、乱序/重叠批次安全 no-op；`set_caret`/`select_range` 向字符边界向下钳制），沿用防抖自动保存、失败保留草稿与重试、失败阻止离开；替换当前将光标置于替换文本末尾并刷新匹配/当前。
+- **文档统计（document statistics，Q7/Q11）**：`DocumentStats::from_source` 纯计算（空文档零）；打开文档与任何源码变化（输入、查找替换）即时重算；大纲浮层顶部四项（字数/字符数（含空白）/字符数（不含空白）/段落数）及预览元信息 ` · N 字` 同步更新。无持久化。
 
 ## Verified facts
 

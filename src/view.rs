@@ -14,7 +14,7 @@ use rune_kit::{Dialog, Markdown, MissingImage, root};
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
 use crate::library;
-use crate::outline::{self, Outline};
+use crate::outline::Outline;
 use crate::root::FolderState;
 use crate::session::SaveStatus;
 use crate::strings;
@@ -358,65 +358,188 @@ fn render_blocks(s: &State, theme: &StudyTheme) -> El {
     col().key("preview-document").w_full().children(children)
 }
 
-/// A standalone `[TOC]` paragraph rendered in 书房 style as a nested, clickable outline list.
-/// Entries are indented by heading level and jump to their heading block; a document without
-/// headings renders an empty zero-height block with no marker text.
-fn toc_block(s: &State, theme: &StudyTheme, block_index: usize) -> El {
-    let p = theme.palette;
-    let entries = s.outline.entries();
-    let mut list = col()
-        .key(format!("toc-block-{block_index}"))
-        .role("list")
-        .label(strings::TOC_LIST)
-        .w_full();
-    if entries.is_empty() {
-        return list;
+/// Shared visual metrics for outline-sheet and `[TOC]` heading rows: indentation grows 14pt per
+/// heading level from a per-surface base inset, with one typography table for both lists.
+struct HeadingRowMetrics {
+    indent: f32,
+    size: f32,
+    weight: f32,
+}
+
+fn heading_row_metrics(level: usize, base_indent: f32) -> HeadingRowMetrics {
+    let level = level.clamp(1, 6);
+    let (size, weight) = match level {
+        1 => (14.5, 700.0),
+        2 => (13.5, 600.0),
+        _ => (13.0, 500.0),
+    };
+    HeadingRowMetrics {
+        indent: base_indent + 14.0 * (level - 1) as f32,
+        size,
+        weight,
     }
-    list = list.gap(2.0).py(4.0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn heading_row_button(
+    theme: &StudyTheme,
+    key: String,
+    dot_key: String,
+    text_key: String,
+    text_value: String,
+    level: usize,
+    base_indent: f32,
+    dot_size: f32,
+    py: f32,
+    radius: f32,
+    on_press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let p = theme.palette;
+    let metrics = heading_row_metrics(level, base_indent);
+    row()
+        .key(key)
+        .role("button")
+        .label(text_value.clone())
+        .help(strings::TOC_JUMP_HELP)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .pl(metrics.indent)
+        .pr(8.0)
+        .py(py)
+        .radius(radius)
+        .fill(p.paper)
+        .child(
+            row()
+                .key(dot_key)
+                .size(dot_size, dot_size)
+                .radius(dot_size / 2.0)
+                .fill(p.accent),
+        )
+        .child(
+            text(text_value)
+                .key(text_key)
+                .grow(1.0)
+                .min_w(0.0)
+                .font(TextStyle::new(metrics.size, metrics.weight).lh(20.0))
+                .color(p.ink)
+                .wrap(),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| on_press(s, tx))
+}
+
+struct TocNode {
+    entry_index: usize,
+    children: Vec<usize>,
+}
+
+/// Builds the nested `[TOC]` tree from heading levels: each entry's parent is the nearest
+/// preceding heading with a strictly smaller level; skipped levels (h1 -> h3) attach directly
+/// to the nearest shallower heading instead of inventing empty intermediate items.
+fn build_toc_tree(entries: &[crate::outline::OutlineEntry]) -> (Vec<TocNode>, Vec<usize>) {
+    let mut nodes: Vec<TocNode> = Vec::new();
+    let mut roots = Vec::new();
+    let mut stack: Vec<(usize, usize)> = Vec::new();
     for (entry_index, entry) in entries.iter().enumerate() {
         let level = entry.level.clamp(1, 6);
-        let indent = 10.0 + 14.0 * (level - 1) as f32;
-        let (size, weight) = match level {
-            1 => (14.0, 700.0),
-            2 => (13.5, 600.0),
-            _ => (13.0, 500.0),
-        };
-        list = list.child(
-            row()
-                .key(format!("toc-{block_index}-item-{entry_index}"))
-                .role("button")
-                .label(entry.text.clone())
-                .help(strings::TOC_JUMP_HELP)
-                .focusable(true)
-                .press_on_return()
-                .w_full()
-                .items_center()
-                .gap(8.0)
-                .pl(indent)
-                .pr(8.0)
-                .py(5.0)
-                .radius(10.0)
-                .fill(p.paper)
-                .child(
-                    row()
-                        .key(format!("toc-{block_index}-dot-{entry_index}"))
-                        .size(5.0, 5.0)
-                        .radius(3.0)
-                        .fill(p.accent),
-                )
-                .child(
-                    text(entry.text.clone())
-                        .key(format!("toc-{block_index}-text-{entry_index}"))
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .font(TextStyle::new(size, weight).lh(20.0))
-                        .color(p.ink)
-                        .wrap(),
-                )
-                .on_press(move |s: &mut State, tx: &mut Tx| s.jump_to_heading(entry_index, tx)),
+        while stack
+            .last()
+            .is_some_and(|&(open_level, _)| open_level >= level)
+        {
+            stack.pop();
+        }
+        let node_index = nodes.len();
+        nodes.push(TocNode {
+            entry_index,
+            children: Vec::new(),
+        });
+        if let Some(&(_, parent)) = stack.last() {
+            nodes[parent].children.push(node_index);
+        } else {
+            roots.push(node_index);
+        }
+        stack.push((level, node_index));
+    }
+    (nodes, roots)
+}
+
+fn toc_list(
+    s: &State,
+    theme: &StudyTheme,
+    block_index: usize,
+    nodes: &[TocNode],
+    node_indices: &[usize],
+    root: bool,
+) -> El {
+    let mut list = col().w_full().gap(2.0);
+    if root {
+        list = list
+            .key(format!("toc-block-{block_index}"))
+            .role("list")
+            .label(strings::TOC_LIST)
+            .py(4.0);
+    } else {
+        list = list
+            .key(format!(
+                "toc-{block_index}-sublist-{}",
+                nodes[node_indices[0]].entry_index
+            ))
+            .role("list");
+    }
+    for &node_index in node_indices {
+        let node = &nodes[node_index];
+        let entry_index = node.entry_index;
+        let entry = &s.outline.entries()[entry_index];
+        let button = heading_row_button(
+            theme,
+            format!("toc-{block_index}-item-{entry_index}"),
+            format!("toc-{block_index}-dot-{entry_index}"),
+            format!("toc-{block_index}-text-{entry_index}"),
+            entry.text.clone(),
+            entry.level,
+            10.0,
+            5.0,
+            5.0,
+            10.0,
+            move |s: &mut State, tx: &mut Tx| s.jump_to_heading(entry_index, tx),
         );
+        let mut item = col()
+            .key(format!("toc-{block_index}-listitem-{entry_index}"))
+            .role("listitem")
+            .w_full()
+            .gap(2.0)
+            .child(button);
+        if !node.children.is_empty() {
+            item = item.child(toc_list(
+                s,
+                theme,
+                block_index,
+                nodes,
+                &node.children,
+                false,
+            ));
+        }
+        list = list.child(item);
     }
     list
+}
+
+/// A standalone `[TOC]` paragraph rendered in 书房 style as a genuinely nested, clickable
+/// outline list (nested `list`/`listitem` containers by heading level). Entries jump to their
+/// heading block; a document without headings renders an empty zero-height block.
+fn toc_block(s: &State, theme: &StudyTheme, block_index: usize) -> El {
+    let entries = s.outline.entries();
+    if entries.is_empty() {
+        return col()
+            .key(format!("toc-block-{block_index}"))
+            .role("list")
+            .label(strings::TOC_LIST)
+            .w_full();
+    }
+    let (nodes, roots) = build_toc_tree(entries);
+    toc_list(s, theme, block_index, &nodes, &roots, true)
 }
 
 /// One standard Markdown chunk rendered by the built-in component with selectable text,
@@ -446,14 +569,7 @@ fn markdown_chunk(
                 .clip_rounded(20.0)
         });
     if let Some((start, outline)) = anchors {
-        let end = start + text.len();
-        let keys: Vec<(usize, String)> = outline
-            .entries()
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.offset >= start && entry.offset < end)
-            .map(|(index, entry)| (entry.offset - start, outline::heading_key(index)))
-            .collect();
+        let keys = outline.block_keys_in(start, start + text.len());
         if !keys.is_empty() {
             markdown = markdown.block_keys(keys);
         }
@@ -502,48 +618,19 @@ pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) 
         );
     } else {
         for (index, entry) in entries.iter().enumerate() {
-            let level = entry.level.clamp(1, 6);
-            let indent = 12.0 + 14.0 * (level - 1) as f32;
-            let (size, weight) = match level {
-                1 => (14.5, 700.0),
-                2 => (13.5, 600.0),
-                _ => (13.0, 500.0),
-            };
-            list = list.child(
-                row()
-                    .key(format!("outline-entry-{index}"))
-                    .role("button")
-                    .label(entry.text.clone())
-                    .help(strings::TOC_JUMP_HELP)
-                    .focusable(true)
-                    .press_on_return()
-                    .w_full()
-                    .items_center()
-                    .gap(8.0)
-                    .pl(indent)
-                    .pr(8.0)
-                    .py(7.0)
-                    .radius(10.0)
-                    .child(
-                        row()
-                            .key(format!("outline-dot-{index}"))
-                            .size(6.0, 6.0)
-                            .radius(3.0)
-                            .fill(p.accent),
-                    )
-                    .child(
-                        text(entry.text.clone())
-                            .key(format!("outline-text-{index}"))
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .font(TextStyle::new(size, weight).lh(20.0))
-                            .color(p.ink)
-                            .wrap(),
-                    )
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        s.activate_outline_entry(index, tx)
-                    }),
-            );
+            list = list.child(heading_row_button(
+                theme,
+                format!("outline-entry-{index}"),
+                format!("outline-dot-{index}"),
+                format!("outline-text-{index}"),
+                entry.text.clone(),
+                entry.level,
+                12.0,
+                6.0,
+                7.0,
+                10.0,
+                move |s: &mut State, tx: &mut Tx| s.activate_outline_entry(index, tx),
+            ));
         }
     }
     let body = col()

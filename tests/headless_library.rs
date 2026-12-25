@@ -164,14 +164,15 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
     // Preview meta row classifies the document by its real library folder and shows its path/size.
     let category = by_key(&preview, "preview-category-text");
     assert_eq!(category.text.as_deref(), Some("旅行"));
-    let sub_info = by_key(&preview, "preview-meta-info");
-    let size = strings::size_label(rt.state.session.source().len() as u64);
+    let saved = root.read_text("旅行/周末露营清单.md");
+    let expected_meta = format!(
+        "旅行/周末露营清单.md · {} · {}",
+        strings::size_label(saved.len() as u64),
+        strings::word_count(15)
+    );
     assert!(
-        sub_info.text.as_deref().is_some_and(|text| {
-            text.starts_with(&format!("旅行/周末露营清单.md · {size} · ")) && text.ends_with(" 字")
-        }),
-        "preview sub-info shows real path, size and words: {:?}",
-        sub_info.text
+        has_text(&preview, &expected_meta),
+        "preview meta row shows real path, size and exact word count: {expected_meta:?}"
     );
 
     // Back returns to the library with the opened file marked by accent border + check dot.
@@ -239,10 +240,10 @@ fn default_root_opens_library_with_preview_fixture_listed() {
     assert!(has_text(&elements, strings::LIB_PATH));
     assert!(has_text(&elements, strings::ROOT_GROUP));
     assert!(rt.find_by_role("button", "preview.md").is_ok());
-    for key in ["nav-back", "nav-outline"] {
+    for name in [strings::BACK, strings::OUTLINE] {
         assert!(
-            rt.find(key).is_none(),
-            "{key} belongs to preview, not library"
+            rt.find_by_role("button", name).is_err(),
+            "{name} belongs to preview, not library"
         );
     }
 }

@@ -52,3 +52,5 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
   编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
   重新生成后审计计数不变（仍为 198 文字 / 64 边框区域）。
+
+- P1 评审修复（大纲/TOC 嵌套与稳定锚点、查找面板布局与 Rune kit `Fold`、统计/无障碍测试改为可观察断言）未改变任何视觉样式，8 张基线保持与 `aaed3a8` 逐字节一致，无需重新生成。

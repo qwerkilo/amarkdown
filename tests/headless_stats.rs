@@ -1,71 +1,77 @@
-//! P1 阅读与导航: document statistics (字数 / 字符数 / 段落数) through the single headless Rune
-//! app seam: outline sheet summary, preview meta row, and live updates after edits.
+//! P1 阅读与导航: document statistics (字数 / 字符数 / 段落数) through observable labels,
+//! accessible names, visible text and geometry at the single headless Rune app seam.
 
 mod common;
 
 use common::*;
 
+use amarkdown::State;
 use amarkdown::strings;
+use rune::{Key, Runtime};
 
-fn open_outline(rt: &mut rune::Runtime<amarkdown::State>) {
-    let key = if rt.state.screen == amarkdown::app::Screen::Edit {
-        "edit-outline"
-    } else {
-        "nav-outline"
-    };
-    rt.click(key);
-    advance(rt, 0.35);
+fn open_outline(rt: &mut Runtime<State>) {
+    tap_button(rt, strings::OUTLINE);
     rt.find_by_role("dialog", strings::OUTLINE)
-        .expect("outline sheet open");
+        .expect("outline sheet dialog");
 }
 
-fn stat_value(rt: &rune::Runtime<amarkdown::State>, key: &str) -> String {
-    let full = format!("outline-stat-{key}-value");
+fn assert_stat(rt: &Runtime<State>, label: &str, value: &str) {
+    let expected_name = strings::stat_entry(label, value);
     let elements = rt.elements();
-    let element = elements
-        .into_iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(full.as_str()))
-        .unwrap_or_else(|| panic!("no stat value with key {full}"));
-    element.text.unwrap_or_default()
+    let group = elements
+        .iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "group"
+                && element.accessible_name.as_deref() == Some(expected_name.as_str())
+        })
+        .unwrap_or_else(|| panic!("no stats group named {expected_name:?}"));
+    let prefix = format!("{}/", group.path);
+    assert!(
+        elements.iter().any(|element| {
+            !element.exiting
+                && element.path.starts_with(&prefix)
+                && element.text.as_deref() == Some(label)
+        }),
+        "stats group exposes visible label {label:?}"
+    );
+    assert!(
+        elements.iter().any(|element| {
+            !element.exiting
+                && element.path.starts_with(&prefix)
+                && element.text.as_deref() == Some(value)
+        }),
+        "stats group exposes visible value {value:?}"
+    );
 }
 
 fn assert_stats(
-    rt: &rune::Runtime<amarkdown::State>,
+    rt: &Runtime<State>,
     words: &str,
     chars: &str,
     chars_no_spaces: &str,
     paragraphs: &str,
 ) {
-    for (key, label, expected) in [
-        ("words", strings::STATS_WORDS, words),
-        ("chars", strings::STATS_CHARS, chars),
-        (
-            "chars-no-spaces",
-            strings::STATS_CHARS_NO_SPACES,
-            chars_no_spaces,
-        ),
-        ("paragraphs", strings::STATS_PARAGRAPHS, paragraphs),
+    for (label, value) in [
+        (strings::STATS_WORDS, words),
+        (strings::STATS_CHARS, chars),
+        (strings::STATS_CHARS_NO_SPACES, chars_no_spaces),
+        (strings::STATS_PARAGRAPHS, paragraphs),
     ] {
-        assert_eq!(stat_value(rt, key), expected, "stat {key} value");
-        let label_key = format!("outline-stat-{key}-label");
-        let elements = rt.elements();
-        let label_el = elements
-            .into_iter()
-            .find(|element| !element.exiting && element.key.as_deref() == Some(label_key.as_str()))
-            .unwrap_or_else(|| panic!("no stat label for {key}"));
-        assert_eq!(label_el.text.as_deref(), Some(label), "stat {key} label");
-        let group_key = format!("outline-stat-{key}");
-        let elements = rt.elements();
-        let group = elements
-            .into_iter()
-            .find(|element| !element.exiting && element.key.as_deref() == Some(group_key.as_str()))
-            .unwrap_or_else(|| panic!("no stat group for {key}"));
-        assert_eq!(
-            group.accessible_name.as_deref(),
-            Some(strings::stat_entry(label, expected).as_str()),
-            "stat {key} accessible name combines label and value"
-        );
+        assert_stat(rt, label, value);
     }
+}
+
+fn assert_preview_meta(rt: &Runtime<State>, rel_path: &str, bytes: usize, words: usize) {
+    let expected = format!(
+        "{rel_path} · {} · {}",
+        strings::size_label(bytes as u64),
+        strings::word_count(words)
+    );
+    assert!(
+        has_text(&rt.elements(), &expected),
+        "preview meta row shows {expected:?}"
+    );
 }
 
 #[test]
@@ -77,107 +83,106 @@ fn stats_summary_and_preview_meta_update_after_typing_and_replace_all() {
     open_doc(&mut rt, "note.md");
 
     // Preview meta row appends the compact word count.
-    let expected_meta = format!(
-        "note.md · {} · 12 字",
-        strings::size_label(source.len() as u64)
-    );
-    let elements = rt.elements();
-    let meta = by_key(&elements, "preview-meta-info");
-    assert_eq!(
-        meta.text.as_deref(),
-        Some(expected_meta.as_str()),
-        "preview meta shows path, size and 字 count"
-    );
+    assert_preview_meta(&rt, "note.md", source.len(), 12);
 
     // Outline sheet top summary shows all four statistics above the heading list.
     open_outline(&mut rt);
     let elements = rt.elements();
-    let stats_box = by_key(&elements, "outline-stats").clone();
-    let list = by_key(&elements, "outline-list").clone();
-    assert!(
-        stats_box.rect[1] + stats_box.rect[3] <= list.rect[1] + 0.5,
-        "stats summary sits above the heading list: stats={:?} list={:?}",
-        stats_box.rect,
-        list.rect
-    );
+    let list = elements
+        .iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "list"
+                && element.accessible_name.as_deref() == Some(strings::OUTLINE_LIST)
+        })
+        .expect("outline heading list");
+    let summary_groups: Vec<_> = elements
+        .iter()
+        .filter(|element| {
+            !element.exiting
+                && element.role == "group"
+                && element.accessible_name.as_deref().is_some_and(|name| {
+                    [
+                        strings::STATS_WORDS,
+                        strings::STATS_CHARS,
+                        strings::STATS_CHARS_NO_SPACES,
+                        strings::STATS_PARAGRAPHS,
+                    ]
+                    .iter()
+                    .any(|label| name.starts_with(&format!("{label}：")))
+                })
+        })
+        .collect();
+    assert_eq!(summary_groups.len(), 4, "four statistics in the summary");
+    for group in &summary_groups {
+        assert!(
+            group.rect[1] + group.rect[3] <= list.rect[1] + 0.5,
+            "stats summary sits above the heading list: group={:?} list={:?}",
+            group.rect,
+            list.rect
+        );
+    }
     assert_stats(&rt, "12", "30", "21", "3");
-    press_key(&mut rt, rune::Key::Escape);
+    press_key(&mut rt, Key::Escape);
     advance(&mut rt, 0.35);
 
     // Edit: typing appends a line in the same paragraph block; stats update live.
-    tap(&mut rt, "edit-fab");
-    rt.state.session.set_caret(rt.state.session.source().len());
+    tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, " 新增");
     advance(&mut rt, 0.1);
     let after_type = "# 标题\n\nHello, 世界 123!\n\n第一段\n第二行\n 新增";
-    assert_eq!(rt.state.session.source(), after_type);
+    assert_eq!(textbox_text(&rt), after_type);
     open_outline(&mut rt);
     assert_stats(&rt, "14", "33", "23", "3");
-    rt.click_by_role("button", strings::CLOSE);
-    advance(&mut rt, 0.35);
+    tap_button(&mut rt, strings::CLOSE);
 
-    // Replace all "新增" -> "甲乙丙" updates source, stats and preview meta.
-    tap(&mut rt, "edit-find");
-    type_text(&mut rt, "新增");
-    advance(&mut rt, 0.1);
-    rt.focus_by_role("textbox", strings::FIND_REPLACE_LABEL);
-    advance(&mut rt, 0.05);
-    type_text(&mut rt, "甲乙丙");
-    advance(&mut rt, 0.1);
-    rt.click("find-replace-all");
+    // Replace all "新增" -> "甲乙丙" updates the source, stats and preview meta.
+    tap_button(&mut rt, strings::FIND);
+    replace_text_input(&mut rt, strings::FIND_QUERY_LABEL, "新增");
+    replace_text_input(&mut rt, strings::FIND_REPLACE_LABEL, "甲乙丙");
+    tap_button(&mut rt, strings::FIND_REPLACE_ALL);
     advance(&mut rt, 0.15);
     let after_replace = "# 标题\n\nHello, 世界 123!\n\n第一段\n第二行\n 甲乙丙";
-    assert_eq!(rt.state.session.source(), after_replace);
+    assert_eq!(textbox_text(&rt), after_replace);
 
     open_outline(&mut rt);
     assert_stats(&rt, "15", "34", "24", "3");
-    press_key(&mut rt, rune::Key::Escape);
+    press_key(&mut rt, Key::Escape);
     advance(&mut rt, 0.35);
 
-    // Autosave persisted the replacement and preview meta reflects the new counts (15 字).
+    // Autosave persisted the replacement and the preview meta reflects the new counts.
     advance(&mut rt, 0.8);
     assert_eq!(root.read_text("note.md"), after_replace);
-    tap(&mut rt, "preview-fab");
+    tap_button(&mut rt, strings::PREVIEW);
     assert_eq!(rt.state.screen, amarkdown::app::Screen::Preview);
-    let expected_meta = format!(
-        "note.md · {} · 15 字",
-        strings::size_label(after_replace.len() as u64)
-    );
-    let elements = rt.elements();
-    let meta = by_key(&elements, "preview-meta-info");
-    assert_eq!(meta.text.as_deref(), Some(expected_meta.as_str()));
+    assert_preview_meta(&rt, "note.md", after_replace.len(), 15);
 }
 
 #[test]
-fn stats_handle_empty_documents_symbols_whitespace_only_lines_and_cjk_runs() {
+fn stats_handle_empty_documents_symbols_whitespace_lines_and_cjk_runs() {
     // Empty document: all zero.
     let empty = TempRoot::new("stats-empty");
     empty.file("empty.md", "");
     let mut rt = launch_in(empty.path());
     open_doc(&mut rt, "empty.md");
-    let elements = rt.elements();
-    let meta = by_key(&elements, "preview-meta-info");
-    assert_eq!(meta.text.as_deref(), Some("empty.md · 0 B · 0 字"));
+    assert_preview_meta(&rt, "empty.md", 0, 0);
     open_outline(&mut rt);
     assert_stats(&rt, "0", "0", "0", "0");
     assert!(has_text(&rt.elements(), strings::OUTLINE_EMPTY));
+    assert!(
+        rt.find_by_role("status", strings::OUTLINE_EMPTY).is_ok(),
+        "empty outline status is announced"
+    );
 
     // CJK chars count individually; runs of alphabetic/numeric chars count once; symbols and
     // underscores split runs and count 0.
     let token = TempRoot::new("stats-tokens");
-    token.file("token.md", "abc中文123 def_456\n");
+    let token_source = "abc中文123 def_456\n";
+    token.file("token.md", token_source);
     let mut rt = launch_in(token.path());
     open_doc(&mut rt, "token.md");
-    let elements = rt.elements();
-    let meta = by_key(&elements, "preview-meta-info");
-    assert!(
-        meta.text
-            .as_deref()
-            .is_some_and(|text| text.ends_with(" · 6 字")),
-        "token doc words: {:?}",
-        meta.text
-    );
+    assert_preview_meta(&rt, "token.md", token_source.len(), 6);
     open_outline(&mut rt);
     assert_stats(&rt, "6", "17", "15", "1");
 
