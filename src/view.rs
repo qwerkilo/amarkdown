@@ -13,6 +13,10 @@ use rune_kit::{Markdown, MissingImage};
 
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
+use crate::frame::{
+    FAB_CLEARANCE, FAB_HEIGHT, FLOATING_BOTTOM_GAP, FLOATING_MARGIN_X, NOTICE_LEFT_GAP,
+    ROUND_BUTTON_SIZE, ScreenFrame, TOPBAR_PT, TOPBAR_PX,
+};
 use crate::library;
 use crate::outline::Outline;
 use crate::root::FolderState;
@@ -127,9 +131,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let [top, right, bottom, left] = cx.safe_area();
-    let bottom_inset = bottom.max(cx.keyboard_inset());
-    let window = cx.window_size();
+    let frame = ScreenFrame::read(cx);
+    let [top, right, _, left] = frame.safe_area;
+    let bottom_inset = frame.bottom_inset;
     let reading = s.surface.is_reading();
 
     let doc = render_blocks(s, theme);
@@ -141,8 +145,8 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .w_full()
         .items_center()
         .justify_between()
-        .px(14.0)
-        .pt(12.0)
+        .px(TOPBAR_PX)
+        .pt(TOPBAR_PT)
         .child(
             round_button(theme, "nav-back", strings::BACK, &ICON_BACK, 20.0).on_press(
                 |s: &mut State, tx: &mut Tx| {
@@ -229,7 +233,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .scroll(ScrollSpec::default())
         .px(20.0)
         .pt(8.0)
-        .pb(if reading { 24.0 } else { 96.0 });
+        .pb(if reading { 24.0 } else { FAB_CLEARANCE });
     if !reading {
         content = content.child(meta_row);
     }
@@ -238,7 +242,12 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let floating = if reading {
         row()
             .key("reading-exit-slot")
-            .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
+            .pin(
+                None,
+                None,
+                Some(FLOATING_MARGIN_X),
+                Some(bottom_inset + FLOATING_BOTTOM_GAP),
+            )
             .child(
                 fab_button(theme, "reading-exit", strings::READING_EXIT, &ICON_CLOSE)
                     .on_press(|s: &mut State, _tx: &mut Tx| s.surface.exit_reading()),
@@ -246,7 +255,12 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     } else {
         row()
             .key("edit-fab-slot")
-            .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
+            .pin(
+                None,
+                None,
+                Some(FLOATING_MARGIN_X),
+                Some(bottom_inset + FLOATING_BOTTOM_GAP),
+            )
             .child(
                 fab_button(theme, "edit-fab", strings::EDIT, &ICON_PENCIL).on_press(
                     |s: &mut State, tx: &mut Tx| {
@@ -271,10 +285,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         body = body.child(topbar);
     }
     body = body.child(content).child(floating);
-    if !reading
-        && let Some(notice) =
-            document_notice(s, theme, window, [top, right, bottom, left], bottom_inset)
-    {
+    if !reading && let Some(notice) = document_notice(s, theme, &frame) {
         body = body.child(notice);
     }
 
@@ -299,7 +310,7 @@ pub(crate) fn fab_button(
         .label(label)
         .focusable(true)
         .press_on_return()
-        .h(54.0)
+        .h(FAB_HEIGHT)
         .px(20.0)
         .gap(8.0)
         .items_center()
@@ -1217,9 +1228,6 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
         .child(card)
 }
 
-/// Shared 38pt round button size used by header action buttons.
-pub(crate) const ROUND_BUTTON_SIZE: f32 = 38.0;
-
 /// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls
 /// still carry their accessible role, name and keyboard activation.
 pub(crate) fn round_button(
@@ -1248,23 +1256,22 @@ pub(crate) fn round_button(
 /// bottom clearance band above the safe area/keyboard inset and to the left of the bottom-right
 /// FAB/action buttons, so it never reserves layout height or covers the scrolling card/editor
 /// typing area or those buttons.
-pub(crate) fn document_notice(
-    s: &State,
-    theme: &StudyTheme,
-    window: (f32, f32),
-    safe_area: [f32; 4],
-    bottom_inset: f32,
-) -> Option<El> {
+pub(crate) fn document_notice(s: &State, theme: &StudyTheme, frame: &ScreenFrame) -> Option<El> {
     let notice = s.surface.notice()?;
     let p = theme.palette;
-    let [_, right, _, left] = safe_area;
-    let max_w = ((window.0 - left - right) * 0.5 - 8.0).max(120.0);
+    let max_w = (frame.available_width() * 0.5 - 8.0).max(120.0);
+    let left = frame.safe_area[3];
     Some(
         row()
             .key("document-notice")
             .role(notice.kind.role())
             .label(notice.text)
-            .pin(Some(left + 12.0), None, None, Some(bottom_inset + 20.0))
+            .pin(
+                Some(left + NOTICE_LEFT_GAP),
+                None,
+                None,
+                Some(frame.bottom_inset + FLOATING_BOTTOM_GAP),
+            )
             .max_w(max_w)
             .items_center()
             .px(12.0)

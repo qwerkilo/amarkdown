@@ -6,6 +6,9 @@ use rune::{Cx, El};
 use rune_kit::{Dialog, root};
 
 use crate::app::{Screen, State};
+use crate::frame::{
+    LIB_HEADER_GAP, LIB_HEADER_PT, LIB_HEADER_PX, LIB_SEARCH_TOP, ROUND_BUTTON_SIZE, ScreenFrame,
+};
 use crate::root::FolderState;
 use crate::strings;
 use crate::theme::StudyTheme;
@@ -98,11 +101,11 @@ impl StudySheet {
             return;
         };
         let palette = theme.palette;
-        let [top, right, bottom, left] = cx.safe_area();
-        let bottom_inset = bottom.max(cx.keyboard_inset());
-        let window = cx.window_size();
-        let width = (window.0 - 48.0).clamp(260.0, 342.0);
-        let available_h = (window.1 - top - bottom_inset - 32.0).max(180.0);
+        let frame = ScreenFrame::read(cx);
+        let [top, right, _, left] = frame.safe_area;
+        let bottom_inset = frame.bottom_inset;
+        let width = (frame.window.0 - 48.0).clamp(260.0, 342.0);
+        let available_h = frame.available_height(32.0).max(180.0);
         let mut kit = theme.kit.clone();
         kit.c.scrim = palette.ink.alpha(0.35);
         let mut dialog = Dialog::new(self.key, self.title)
@@ -144,15 +147,15 @@ impl StudySheet {
 /// on the authorized library screen, and hidden (still mounted) everywhere else so Rune retains
 /// the input node safely across screen transitions.
 fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
-    let [top, right, _, left] = cx.safe_area();
-    let window = cx.window_size();
+    let frame = ScreenFrame::read(cx);
+    let [top, _, _, left] = frame.safe_area;
     let visible =
         s.library.folder_state() == FolderState::Ready && s.surface.screen() == Screen::Library;
-    let width = (window.0 - left - right - 2.0 * crate::library::LIB_HEADER_PX).max(0.0);
+    let width = (frame.available_width() - 2.0 * LIB_HEADER_PX).max(0.0);
     crate::library::library_search_field(s, theme)
         .pin(
-            Some(left + crate::library::LIB_HEADER_PX),
-            Some(top + crate::library::LIB_SEARCH_TOP),
+            Some(left + LIB_HEADER_PX),
+            Some(top + LIB_SEARCH_TOP),
             None,
             None,
         )
@@ -166,15 +169,11 @@ fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
 /// library screen. Visually positioned in the title row to the left of the primary 「新建」
 /// button.
 fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
-    let [top, right, _, _] = cx.safe_area();
-    let window = cx.window_size();
+    let frame = ScreenFrame::read(cx);
+    let [top, right, _, _] = frame.safe_area;
     let visible =
         s.library.folder_state() == FolderState::Ready && s.surface.screen() == Screen::Library;
-    let left = (window.0
-        - right
-        - crate::library::LIB_HEADER_PX
-        - 2.0 * app_view::ROUND_BUTTON_SIZE
-        - crate::library::LIB_HEADER_GAP)
+    let left = (frame.window.0 - right - LIB_HEADER_PX - 2.0 * ROUND_BUTTON_SIZE - LIB_HEADER_GAP)
         .max(0.0);
     app_view::round_button(
         theme,
@@ -184,12 +183,7 @@ fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El 
         18.0,
     )
     .help(strings::SETTINGS_HELP)
-    .pin(
-        Some(left),
-        Some(top + crate::library::LIB_HEADER_PT),
-        None,
-        None,
-    )
+    .pin(Some(left), Some(top + LIB_HEADER_PT), None, None)
     .hidden(!visible)
     .on_press(|s: &mut State| s.surface.open_settings())
 }

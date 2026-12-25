@@ -10,6 +10,7 @@ pub mod editor;
 pub mod files;
 pub mod find;
 pub mod format;
+mod frame;
 mod icons;
 pub mod image_picker;
 pub mod image_session;
