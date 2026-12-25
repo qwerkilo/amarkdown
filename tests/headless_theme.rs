@@ -1610,23 +1610,7 @@ fn contrast_audit_meets_documented_thresholds_in_both_themes() {
 #[test]
 fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
     for dark in [false, true] {
-        let (paper, border, ink, accent, on_accent) = if dark {
-            (
-                color("#111914"),
-                color("#22312a"),
-                color("#e9f1eb"),
-                color("#45c092"),
-                color("#06150f"),
-            )
-        } else {
-            (
-                color("#fbfcf9"),
-                color("#dde4dc"),
-                color("#14201b"),
-                color("#0e6b4f"),
-                color("#ffffff"),
-            )
-        };
+        let p = theme::StudyPalette::for_theme(dark);
         let root = TempRoot::new("theme-p2");
         root.file("note.md", "# 标题\n\n正文。\n");
         let mut rt = launch_local(root.path(), dark);
@@ -1636,8 +1620,8 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
         let reading = rt
             .find_by_role("button", strings::READING)
             .expect("reading button");
-        assert_eq!(reading.fill, paper);
-        assert_eq!(reading.border_color, Some(border));
+        assert_eq!(reading.fill, p.paper);
+        assert_eq!(reading.border_color, Some(p.border));
         let reading_icon = rt
             .elements()
             .into_iter()
@@ -1645,7 +1629,7 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
                 element.role == "icon" && element.path.starts_with(&format!("{}/", reading.path))
             })
             .expect("reading icon");
-        assert_eq!(reading_icon.text_color, Some(ink));
+        assert_eq!(reading_icon.text_color, Some(p.ink));
 
         // Reading mode exit FAB: accent fill with on-accent label.
         rt.click_by_role("button", strings::READING);
@@ -1653,7 +1637,7 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
         let exit = rt
             .find_by_role("button", strings::READING_EXIT)
             .expect("exit reading button");
-        assert_eq!(exit.fill, accent);
+        assert_eq!(exit.fill, p.accent);
         let exit_label = rt
             .elements()
             .into_iter()
@@ -1662,7 +1646,7 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
                     && element.path.starts_with(&format!("{}/", exit.path))
             })
             .expect("exit reading label");
-        assert_eq!(exit_label.text_color, Some(on_accent));
+        assert_eq!(exit_label.text_color, Some(p.on_accent));
         rt.click_by_role("button", strings::READING_EXIT);
         advance(&mut rt, 0.2);
 
@@ -1675,8 +1659,8 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
         let bold = rt
             .find_by_role_in(&toolbar.path, "button", strings::FORMAT_BOLD)
             .expect("bold toolbar button");
-        assert_eq!(bold.fill, paper);
-        assert_eq!(bold.border_color, Some(border));
+        assert_eq!(bold.fill, p.paper);
+        assert_eq!(bold.border_color, Some(p.border));
         let bold_icon = rt
             .elements()
             .into_iter()
@@ -1684,6 +1668,6 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
                 element.role == "icon" && element.path.starts_with(&format!("{}/", bold.path))
             })
             .expect("bold icon");
-        assert_eq!(bold_icon.text_color, Some(ink));
+        assert_eq!(bold_icon.text_color, Some(p.ink));
     }
 }

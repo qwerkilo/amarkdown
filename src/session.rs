@@ -355,36 +355,21 @@ impl EditingSession {
     /// the edit's resulting selection/caret (so toolbar wrapping leaves the inner text selected
     /// and block toggles keep their target selection). Invalid edit ranges are a no-op.
     pub fn apply_format_edit(&mut self, edit: &crate::format::FormatEdit, now: f64) -> EditOutcome {
-        let unchanged = EditOutcome {
-            source_changed: false,
-            due: None,
-        };
         let Some(source) = self.doc.as_ref().map(|doc| doc.source.clone()) else {
-            return unchanged;
+            return EditOutcome::unchanged();
         };
-        let Range { start, end } = edit.range.clone();
-        if start > end
-            || end > source.len()
-            || !source.is_char_boundary(start)
-            || !source.is_char_boundary(end)
-        {
-            return unchanged;
-        }
-        let mut next = String::with_capacity(source.len() - (end - start) + edit.replacement.len());
-        next.push_str(&source[..start]);
-        next.push_str(&edit.replacement);
-        next.push_str(&source[end..]);
-        self.sync_editor_with_source();
-        if self.editor.text == source {
-            self.editor.set_selection(start, end);
-            self.editor.insert(&edit.replacement);
-        } else {
-            self.editor.replace_text(next.clone());
-        }
-        let sel_start = floor_char_boundary(&next, edit.selection.0);
-        let sel_end = floor_char_boundary(&next, edit.selection.1);
-        self.editor.set_selection(sel_start, sel_end);
-        self.edit_changed(now)
+        let Some((start, end)) = checked_range(&source, &edit.range) else {
+            return EditOutcome::unchanged();
+        };
+        let next = splice(&source, start, end, &edit.replacement);
+        self.apply_editor_edit(
+            start,
+            end,
+            &edit.replacement,
+            &next,
+            edit.selection.start..edit.selection.end,
+            now,
+        )
     }
 
     /// Replaces `range` through the editor buffer and autosave path, collapsing the caret at the
@@ -395,34 +380,34 @@ impl EditingSession {
         replacement: &str,
         now: f64,
     ) -> EditOutcome {
-        let unchanged = EditOutcome {
-            source_changed: false,
-            due: None,
-        };
         let Some(source) = self.doc.as_ref().map(|doc| doc.source.clone()) else {
-            return unchanged;
+            return EditOutcome::unchanged();
         };
-        let (start, end) = (range.start, range.end);
-        if start > end
-            || end > source.len()
-            || !source.is_char_boundary(start)
-            || !source.is_char_boundary(end)
-        {
-            return unchanged;
-        }
-        let mut next = String::with_capacity(source.len() - (end - start) + replacement.len());
-        next.push_str(&source[..start]);
-        next.push_str(replacement);
-        next.push_str(&source[end..]);
+        let Some((start, end)) = checked_range(&source, &range) else {
+            return EditOutcome::unchanged();
+        };
+        let next = splice(&source, start, end, replacement);
         let caret = start + replacement.len();
-        if self.editor.text == source {
-            self.editor.set_selection(start, end);
-            self.editor.insert(replacement);
-            self.editor.set_caret(caret);
-        } else {
-            self.editor.replace_text(next);
-            self.editor.set_caret(caret);
-        }
+        self.apply_editor_edit(start, end, replacement, &next, caret..caret, now)
+    }
+
+    /// Replaces `start..end` in the synchronized editor buffer (preserving undo history) and moves
+    /// the selection to `selection`, floored to character boundaries in `next`.
+    fn apply_editor_edit(
+        &mut self,
+        start: usize,
+        end: usize,
+        replacement: &str,
+        next: &str,
+        selection: Range<usize>,
+        now: f64,
+    ) -> EditOutcome {
+        self.sync_editor_with_source();
+        self.editor.set_selection(start, end);
+        self.editor.insert(replacement);
+        let sel_start = floor_char_boundary(next, selection.start);
+        let sel_end = floor_char_boundary(next, selection.end);
+        self.editor.set_selection(sel_start, sel_end);
         self.edit_changed(now)
     }
 
@@ -471,6 +456,34 @@ impl EditingSession {
     pub fn editor_mut(&mut self) -> &mut TextEdit {
         &mut self.editor
     }
+}
+
+impl EditOutcome {
+    fn unchanged() -> Self {
+        Self {
+            source_changed: false,
+            due: None,
+        }
+    }
+}
+
+/// Validates that `range` is ordered, in bounds and on UTF-8 char boundaries.
+fn checked_range(source: &str, range: &Range<usize>) -> Option<(usize, usize)> {
+    let (start, end) = (range.start, range.end);
+    (start <= end
+        && end <= source.len()
+        && source.is_char_boundary(start)
+        && source.is_char_boundary(end))
+    .then_some((start, end))
+}
+
+/// Builds the source text after replacing `start..end` with `replacement`.
+fn splice(source: &str, start: usize, end: usize, replacement: &str) -> String {
+    let mut next = String::with_capacity(source.len() - (end - start) + replacement.len());
+    next.push_str(&source[..start]);
+    next.push_str(replacement);
+    next.push_str(&source[end..]);
+    next
 }
 
 /// Largest UTF-8 char boundary at or below `offset`, clamped to `source.len()`.

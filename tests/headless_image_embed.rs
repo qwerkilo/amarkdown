@@ -1,5 +1,5 @@
 //! Ticket 09 acceptance tests, driven through the single headless Rune app seam: the slash
-//! palette gains a fixed fourth 「嵌入图片」 command, the host image picker seam reads fixed local
+//! palette keeps 「嵌入图片」 as its fourth command in the expanded 12-command two-group list; the host image picker seam reads fixed local
 //! image files (or cancels/fails), picked and pasted images go through one re-encode-to-cap
 //! pipeline and are inserted as `![alt](data:image/jpeg;base64,...)` at the caret, autosave
 //! writes the embedded bytes, and the preview decodes the data URL as a real image.
@@ -99,7 +99,7 @@ fn small_webp() -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Slice 1: the fixed fourth palette item 「嵌入图片」 with tinted icon square, name and `image`.
+// Slice 1: 「嵌入图片」 as the fourth command in the 12-command palette with tinted icon square, name and `image`.
 // ---------------------------------------------------------------------------------------------
 
 #[test]

@@ -46,13 +46,18 @@ Tickets 01–11 plus the P1/P2 writing and navigation milestones are implemented
   link, heading, quote, bullet/ordered/task lists) driven by pure UTF-8-safe wrap/toggle/block
   transforms in `src/format.rs` through the editing session (undo history, debounced autosave,
   draft-safe save failures, focus back in the editor, layout budget reflow at 390×844 and
-  360×640 with the find panel open or closed); the slash palette expanded to 12 commands in two
-  scrollable groups (上游块 four upstream commands + 标准 Markdown eight new Markdown templates:
-  unordered/ordered/task lists, quote, table, divider, math block, Mermaid diagram; 248pt bubble
-  scrolls above the FAB and software keyboard); and preview **reading mode** from the new 「阅读」
-  top-bar button that hides the top bar, preview meta row and edit FAB while keeping document
-  content, links, task checkboxes and images interactive, exits via the floating 「退出阅读」 button
-  or Escape, and resets on opening a note, returning to the library or entering edit.
+  360×640 with the find panel open or closed; block prefixes inserted/removed after leading
+  indentation preserving indentation and CRLF, blank lines skipped in mixed selections, and
+  asterisk marker pairing follows CommonMark emphasis layers); the slash palette expanded to 12
+  commands in two scrollable groups (上游块 four upstream commands + 标准 Markdown eight new
+  Markdown templates: unordered/ordered/task lists, quote, table, divider, math block, Mermaid
+  diagram; 248pt bubble scrolls above the FAB and software keyboard; group titles are accessible
+  headings, the group divider is a separator, and right-hand hints show real Markdown/upstream
+  tokens such as `- `, `1. `, `- [ ] `, `> `, `| --- |`, `---`, `$$`, `mermaid`); and preview
+  **reading mode** from the new 「阅读」 top-bar button that hides the top bar, preview meta row and
+  edit FAB (closing any open outline overlay) while keeping document content, links, task
+  checkboxes and images interactive, exits via the floating 「退出阅读」 button (click or focused
+  Return) or Escape, and resets on opening a note, returning to the library or entering edit.
 - **Slash palette**: typing `/` or tapping the round `/` button opens the scrollable 12-command
   书房 bubble in 「上游块」/「标准 Markdown」 groups; inserts standard templates at the caret,
   closes and refocuses the editor, while 「嵌入图片」 still starts the image picker.
@@ -78,7 +83,8 @@ Tickets 01–11 plus the P1/P2 writing and navigation milestones are implemented
 | `src/app.rs` | `State` (screen routing, outline sheet, find/replace orchestration, slash palette, selection formatting, reading mode, image-session effects, library-session outcome application, Rune math client), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
 | `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text (literal `_`/`*`, links/references/autolinks), source offsets and stable content-derived preview anchor keys. |
 | `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode full-case-fold matching (`rune_kit::search::Fold`) or `Aa` exact matching, current/total match state, and find/replace commands returning `FindEffect`. |
-| `src/format.rs` | `FormatAction` (11 toolbar actions) and pure `apply(source, selection, action) -> FormatEdit` UTF-8-safe wrap/toggle/link/block transformations plus toolbar line icons. |
+| `src/format.rs` | `FormatAction` (11 toolbar actions) and pure `apply(source, selection, action) -> FormatEdit` UTF-8-safe wrap/toggle/link/block transformations plus toolbar-only line icons. |
+| `src/icons.rs` | Shared line icons used by both the selection format toolbar and the slash palette. |
 | `src/stats.rs` | `DocumentStats`: pure CJK-aware word, character (with/without whitespace) and paragraph statistics. |
 | `src/library_session.rs` | `LibrarySession`: notes-root authorization, loaded listing/rows, scroll and error state, pick/sync/reload/reconcile commands returning `LibraryOutcome`, and `FileProvider` forwarding to the root. |
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only. |
@@ -102,7 +108,7 @@ Tickets 01–11 plus the P1/P2 writing and navigation milestones are implemented
 | `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs` and P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`). |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport. |
-| `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping and replace-range validation (listed in `docs/amarkdown-audit.md`). |
+| `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation and format-edit range validation (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
 | `tests/snapshots/theme/` | 8 light/dark PNG regression baselines + snapshot README. |
 | `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, terms. |

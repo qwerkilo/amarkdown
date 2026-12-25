@@ -126,7 +126,7 @@ impl State {
 
     fn apply_library_outcome(&mut self, outcome: LibraryOutcome) {
         if outcome.entered_library {
-            self.reading_mode = false;
+            self.clear_reading_mode();
             self.screen = Screen::Library;
         }
     }
@@ -142,7 +142,7 @@ impl State {
                 self.outline_open = false;
                 self.find.reset();
                 self.image_session.reset();
-                self.reading_mode = false;
+                self.clear_reading_mode();
                 self.screen = Screen::Preview;
                 self.library.dismiss_open_error();
                 true
@@ -169,7 +169,7 @@ impl State {
         self.image_session.reset();
         self.outline_open = false;
         self.find.reset();
-        self.reading_mode = false;
+        self.clear_reading_mode();
         self.screen = Screen::Library;
         self.library.dismiss_open_error();
     }
@@ -178,7 +178,7 @@ impl State {
     pub fn enter_edit(&mut self) {
         if self.session.doc().is_some() {
             self.outline_open = false;
-            self.reading_mode = false;
+            self.clear_reading_mode();
             let _ = self.find.close();
             self.screen = Screen::Edit;
         }
@@ -188,13 +188,14 @@ impl State {
     pub fn show_preview(&mut self) {
         if self.session.doc().is_some() {
             self.outline_open = false;
-            self.reading_mode = false;
+            self.clear_reading_mode();
             let _ = self.find.close();
             self.screen = Screen::Preview;
         }
     }
 
-    /// Enters chrome-free reading mode on the preview screen.
+    /// Enters chrome-free reading mode on the preview screen, closing any open outline overlay
+    /// so the dialog cannot linger over the chrome-free view (source/caret are left untouched).
     pub fn enter_reading_mode(&mut self) {
         if self.screen == Screen::Preview && self.session.doc().is_some() {
             self.outline_open = false;
@@ -204,6 +205,11 @@ impl State {
 
     /// Leaves reading mode and restores the normal preview chrome.
     pub fn exit_reading_mode(&mut self) {
+        self.clear_reading_mode();
+    }
+
+    /// Clears the chrome-free reading flag shared by every exit and navigation transition.
+    fn clear_reading_mode(&mut self) {
         self.reading_mode = false;
     }
 
@@ -398,9 +404,9 @@ impl State {
         if self.screen != Screen::Edit || self.session.doc().is_none() {
             return;
         }
-        let selection = self.session.editor().range();
+        let (selection_start, selection_end) = self.session.editor().range();
         let source = self.session.source().to_owned();
-        let edit = crate::format::apply(&source, selection, action);
+        let edit = crate::format::apply(&source, selection_start..selection_end, action);
         let outcome = self.session.apply_format_edit(&edit, tx.clock());
         self.apply_edit_outcome(outcome, tx);
         tx.focus("source-editor", false);
