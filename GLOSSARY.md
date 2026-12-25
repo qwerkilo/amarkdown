@@ -36,6 +36,10 @@ _Avoid_: distraction-free mode, immersive view, focus mode.
 The active main screen together with the modal/transient overlays and document notice shown above it. Overlay commands are legal only on their screen (outline and share on a document preview/edit, settings on the library, palette on edit, reading mode on preview); opening one dismisses the others, and changing screens or entering/leaving the library clears all overlays, reading mode and any notice.
 _Avoid_: screen manager, navigation controller, overlay state.
 
+**Study sheet**:
+A 书房 paper dialog layer shown above a scrim for the outline, share sheet, settings, or library forms; it owns its width and height sizing, safe-area and keyboard padding, dismissal, and focus-return wiring.
+_Avoid_: dialog helper, modal service, sheet manager.
+
 **Image session**:
 The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
 _Avoid_: image controller, image picker state, embed helper.
