@@ -40,6 +40,10 @@ _Avoid_: screen manager, navigation controller, overlay state.
 A 书房 paper dialog layer shown above a scrim for the outline, share sheet, settings, or library forms; it owns its width and height sizing, safe-area and keyboard padding, dismissal, and focus-return wiring.
 _Avoid_: dialog helper, modal service, sheet manager.
 
+**Screen frame**:
+The resolved window size, safe-area insets, and keyboard-adjusted bottom inset for one rendered frame, from which screens and sheets compute their usable area.
+_Avoid_: viewport helper, layout context, safe-area wrapper.
+
 **Image session**:
 The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
 _Avoid_: image controller, image picker state, embed helper.
