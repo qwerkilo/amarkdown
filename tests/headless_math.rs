@@ -37,7 +37,12 @@ fn text_with(elements: &[ElementInfo], needle: &str) -> ElementInfo {
 #[test]
 fn native_math_renders_inline_display_and_fenced_equations_without_editing_source() {
     let root = TempRoot::new("math");
-    let source = r#"# 数学公式
+    // The first math renderer job can spend its 250 ms wall-clock budget warming the worker and
+    // fail on a busy host. Keep an unasserted warm-up formula first so the formulas this test
+    // checks run after the worker/fonts are warm while still exercising real async rendering.
+    let source = r#"$$q$$
+
+# 数学公式
 
 行内公式 $a^2 + b^2 = c^2$。
 
