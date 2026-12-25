@@ -14,6 +14,8 @@ use crate::images::ImageStore;
 use crate::library_session::{LibraryEffect, LibraryOutcome, LibrarySession, MenuAction};
 use crate::palette::SlashCommand;
 use crate::root::NotesRoot;
+use crate::settings::{self, AppSettings, AppearanceMode, FontSize, SettingsStore};
+use crate::share::{DocumentNotice, DocumentNoticeKind, NOTICE_SECONDS, Sharer};
 use crate::stats::DocumentStats;
 use crate::strings;
 use crate::view;
@@ -72,6 +74,18 @@ pub struct State {
     pub palette_open: bool,
     /// Whether the preview is in chrome-free reading mode.
     pub reading_mode: bool,
+    /// Current user settings (appearance, document font size, preview code wrapping).
+    pub settings: AppSettings,
+    /// Narrow persistence store for [`State::settings`].
+    settings_store: Box<dyn SettingsStore>,
+    /// Whether the 书房 settings dialog is showing over the library.
+    pub settings_open: bool,
+    /// Platform share-sheet seam.
+    sharer: Box<dyn Sharer>,
+    /// Whether the document share sheet is showing over preview/edit.
+    pub share_sheet_open: bool,
+    /// Transient non-blocking copy/share notice shown on document screens.
+    pub document_notice: Option<DocumentNotice>,
 }
 
 impl State {
@@ -85,6 +99,21 @@ impl State {
     /// the root is already authorized; otherwise the first view shows onboarding or the revoked
     /// prompt.
     pub fn with_root(root: NotesRoot) -> Self {
+        Self::with_settings_and_sharer(root, default_settings_store(), default_sharer())
+    }
+
+    /// Builds state around `root` with an injected settings store, loading stored preferences
+    /// before the first frame (constructor injection for host/tests).
+    pub fn with_settings(root: NotesRoot, store: impl SettingsStore + 'static) -> Self {
+        Self::with_settings_and_sharer(root, Box::new(store), default_sharer())
+    }
+
+    fn with_settings_and_sharer(
+        root: NotesRoot,
+        store: Box<dyn SettingsStore>,
+        sharer: Box<dyn Sharer>,
+    ) -> Self {
+        let settings = AppSettings::load(store.as_ref());
         Self {
             library: LibrarySession::new(root),
             screen: Screen::Library,
@@ -99,6 +128,12 @@ impl State {
             image_session: ImageSession::new(default_image_picker()),
             palette_open: false,
             reading_mode: false,
+            settings,
+            settings_store: store,
+            settings_open: false,
+            sharer,
+            share_sheet_open: false,
+            document_notice: None,
         }
     }
 
@@ -106,6 +141,124 @@ impl State {
     pub fn with_image_picker(mut self, picker: Box<dyn ImagePicker>) -> Self {
         self.image_session = ImageSession::new(picker);
         self
+    }
+
+    /// Replaces the default platform share-sheet seam (constructor injection for tests).
+    pub fn with_sharer<S: Sharer + 'static>(mut self, sharer: S) -> Self {
+        self.sharer = Box::new(sharer);
+        self
+    }
+
+    /// Opens the 书房 settings dialog over the library header.
+    pub fn open_settings(&mut self) {
+        if self.screen == Screen::Library {
+            self.settings_open = true;
+        }
+    }
+
+    /// Closes the settings dialog (close button, scrim or Escape); focus returns to the gear.
+    pub fn close_settings(&mut self) {
+        self.settings_open = false;
+    }
+
+    /// Selects an appearance mode, applies it immediately and persists it (write failure keeps
+    /// the in-memory choice and never blocks the UI).
+    pub fn set_appearance_mode(&mut self, mode: AppearanceMode) {
+        self.settings.appearance = mode;
+        let _ = self
+            .settings_store
+            .set(settings::KEY_APPEARANCE, mode.as_str());
+    }
+
+    /// Selects the document font size, applies it immediately and persists it.
+    pub fn set_font_size(&mut self, font_size: FontSize) {
+        self.settings.font_size = font_size;
+        let _ = self
+            .settings_store
+            .set(settings::KEY_FONT_SIZE, font_size.as_str());
+    }
+
+    /// Toggles preview code-block wrapping, applies it immediately and persists it.
+    pub fn set_wrap_code(&mut self, wrap_code: bool) {
+        self.settings.wrap_code = wrap_code;
+        let _ = self
+            .settings_store
+            .set(settings::KEY_WRAP_CODE, self.settings.wrap_code_value());
+    }
+
+    /// Opens the document share sheet on preview/edit.
+    pub fn open_share_sheet(&mut self) {
+        if self.screen != Screen::Library && self.session.doc().is_some() {
+            self.share_sheet_open = true;
+        }
+    }
+
+    /// Closes the document share sheet (cancel, scrim, Escape or after an action).
+    pub fn close_share_sheet(&mut self) {
+        self.share_sheet_open = false;
+    }
+
+    /// Copies the current in-memory source (including unsaved edits) to the clipboard, closes
+    /// the share sheet, and reports success/failure with a transient notice.
+    pub fn copy_markdown(&mut self, tx: &mut Tx) {
+        if !self.share_sheet_open || self.session.doc().is_none() {
+            return;
+        }
+        let text = self.session.source().to_owned();
+        tx.copy_then(text, |s: &mut State, result, tx| {
+            s.share_sheet_open = false;
+            let now = tx.clock();
+            match result {
+                Ok(()) => s.show_document_notice(
+                    DocumentNoticeKind::Status,
+                    strings::COPIED_MARKDOWN,
+                    now,
+                    tx,
+                ),
+                Err(_) => s.show_document_notice(
+                    DocumentNoticeKind::Alert,
+                    strings::COPY_FAILED_MARKDOWN,
+                    now,
+                    tx,
+                ),
+            }
+        });
+    }
+
+    /// Hands the file name and current in-memory Markdown source to the platform share seam,
+    /// closes the share sheet, and shows a non-blocking alert if sharing failed.
+    pub fn share_markdown(&mut self, tx: &mut Tx) {
+        if !self.share_sheet_open || self.session.doc().is_none() {
+            return;
+        }
+        let Some(doc) = self.session.doc() else {
+            return;
+        };
+        let subject = doc.name.clone();
+        let markdown = self.session.source().to_owned();
+        let result = self.sharer.share(&subject, &markdown);
+        self.share_sheet_open = false;
+        if result.is_err() {
+            let now = tx.clock();
+            self.show_document_notice(DocumentNoticeKind::Alert, strings::SHARE_FAILED, now, tx);
+        }
+    }
+
+    fn show_document_notice(
+        &mut self,
+        kind: DocumentNoticeKind,
+        text: &'static str,
+        now: f64,
+        tx: &mut Tx,
+    ) {
+        let until = now + NOTICE_SECONDS;
+        self.document_notice = Some(DocumentNotice { kind, text, until });
+        tx.wake_at(until);
+    }
+
+    fn clear_document_overlays(&mut self) {
+        self.share_sheet_open = false;
+        self.document_notice = None;
     }
 
     /// Asks the platform to open its folder picker (SAF folder picker on Android), surfacing a
@@ -176,7 +329,9 @@ impl State {
         self.image_session.reset();
         self.outline_open = false;
         self.palette_open = false;
+        self.settings_open = false;
         self.clear_reading_mode();
+        self.clear_document_overlays();
         if self.screen != Screen::Library {
             self.screen = Screen::Library;
         }
@@ -282,6 +437,8 @@ impl State {
                 self.find.reset();
                 self.image_session.reset();
                 self.clear_reading_mode();
+                self.settings_open = false;
+                self.clear_document_overlays();
                 self.screen = Screen::Preview;
                 self.library.dismiss_open_error();
                 true
@@ -309,6 +466,8 @@ impl State {
         self.outline_open = false;
         self.find.reset();
         self.clear_reading_mode();
+        self.settings_open = false;
+        self.clear_document_overlays();
         self.screen = Screen::Library;
         self.library.dismiss_open_error();
     }
@@ -318,6 +477,7 @@ impl State {
         if self.session.doc().is_some() {
             self.outline_open = false;
             self.clear_reading_mode();
+            self.clear_document_overlays();
             let _ = self.find.close();
             self.screen = Screen::Edit;
         }
@@ -328,6 +488,7 @@ impl State {
         if self.session.doc().is_some() {
             self.outline_open = false;
             self.clear_reading_mode();
+            self.clear_document_overlays();
             let _ = self.find.close();
             self.screen = Screen::Preview;
         }
@@ -657,6 +818,30 @@ fn default_image_picker() -> Box<dyn ImagePicker> {
     Box::new(crate::image_picker::FileImagePicker::unset())
 }
 
+/// Host/headless default settings store; Android uses SharedPreferences over `SettingsBridge`.
+#[cfg(target_os = "android")]
+fn default_settings_store() -> Box<dyn SettingsStore> {
+    Box::new(crate::android::settings_store())
+}
+
+/// Host/headless default settings store; Android uses SharedPreferences over `SettingsBridge`.
+#[cfg(not(target_os = "android"))]
+fn default_settings_store() -> Box<dyn SettingsStore> {
+    Box::new(crate::settings::MemorySettings::new())
+}
+
+/// Host/headless default sharer (no system share sheet); Android uses `ShareBridge`.
+#[cfg(target_os = "android")]
+fn default_sharer() -> Box<dyn Sharer> {
+    Box::new(crate::android::sharer())
+}
+
+/// Host/headless default sharer (no system share sheet); Android uses `ShareBridge`.
+#[cfg(not(target_os = "android"))]
+fn default_sharer() -> Box<dyn Sharer> {
+    Box::new(crate::share::UnavailableSharer)
+}
+
 impl Default for State {
     fn default() -> Self {
         #[cfg(not(target_os = "android"))]
@@ -696,6 +881,13 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     changed |= s.apply_image_effect(effect, tx);
     if let Some(interval) = s.image_session.poll_interval() {
         tx.wake_after(interval);
+    }
+    if s.document_notice
+        .as_ref()
+        .is_some_and(|notice| t >= notice.until)
+    {
+        s.document_notice = None;
+        changed = true;
     }
     changed
 }

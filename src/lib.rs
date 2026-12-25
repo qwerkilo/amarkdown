@@ -21,6 +21,8 @@ pub mod palette;
 pub mod root;
 pub mod saf;
 pub mod session;
+pub mod settings;
+pub mod share;
 pub mod stats;
 pub mod strings;
 pub mod theme;

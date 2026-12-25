@@ -10,7 +10,7 @@ use crate::strings;
 use crate::theme::{self, StudyTheme};
 use crate::view::{
     ICON_BACK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_EYE, ICON_OUTLINE,
-    ICON_SEARCH, fab_button, outline_sheet, round_button, save_status,
+    ICON_SEARCH, ICON_SHARE, fab_button, outline_sheet, round_button, save_status, share_sheet,
 };
 
 /// Fixed vertical budget of the edit screen stacked above/below the source card: the top bar
@@ -22,8 +22,8 @@ const EDIT_CONTENT_VERTICAL: f32 = 100.0;
 const EDIT_HINT_HEIGHT: f32 = 34.0;
 const EDIT_HINT_RULE_HEIGHT: f32 = 1.0;
 const EDITOR_CARD_BORDER: f32 = 2.0;
-/// Monospace source editor line height (`theme.rs` TextArea style).
-const EDITOR_LINE_HEIGHT: f32 = 24.0;
+/// Extra vertical space the transient copy/share notice adds above the format toolbar.
+const DOCUMENT_NOTICE_EXTRA_HEIGHT: f32 = 46.0;
 /// Extra vertical space the inline find panel adds above the source card when open: the content
 /// gap (8pt) plus the panel's outer height (8pt py top/bottom + two 28pt single-line input rows
 /// + 6pt row gap).
@@ -37,6 +37,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
     let bottom_inset = bottom.max(cx.keyboard_inset());
+    let window = cx.window_size();
     // Height left for the TextArea inside the bounded source card: window minus safe areas and
     // the fixed chrome, minus the open find panel so the editor/card reflow instead of clipping.
     let find_panel_extra = if s.find.panel_open() {
@@ -44,7 +45,13 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     } else {
         0.0
     };
-    let source_max_h = (cx.window_size().1
+    let notice_extra = if s.document_notice.is_some() {
+        DOCUMENT_NOTICE_EXTRA_HEIGHT
+    } else {
+        0.0
+    };
+    let line_height = theme.editor_line_height();
+    let source_max_h = (window.1
         - top
         - bottom_inset
         - EDIT_TOPBAR_HEIGHT
@@ -54,11 +61,13 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         - EDIT_HINT_RULE_HEIGHT
         - EDITOR_CARD_BORDER
         - 2.0 * theme::EDITOR_TEXT_PADDING
-        - find_panel_extra)
-        .max(80.0);
+        - find_panel_extra
+        - notice_extra)
+        .max(line_height);
     // Keep the auto-grow minimum rows inside the available height so short viewports (for
-    // example with the find panel open) reflow instead of overflowing the card.
-    let editor_min_rows = ((source_max_h / EDITOR_LINE_HEIGHT).floor() as usize).clamp(1, 16);
+    // example with the find panel open or a larger document font) reflow instead of overflowing
+    // the card.
+    let editor_min_rows = ((source_max_h / line_height).floor() as usize).clamp(1, 16);
 
     let back = round_button(theme, "edit-back", strings::BACK, &ICON_BACK, 20.0).on_press(
         |s: &mut State, tx: &mut Tx| {
@@ -107,6 +116,11 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .child(
             round_button(theme, "edit-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
                 .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+        )
+        .child(
+            round_button(theme, "edit-share", strings::SHARE, &ICON_SHARE, 18.0)
+                .help(strings::SHARE_HELP)
+                .on_press(|s: &mut State, _tx: &mut Tx| s.open_share_sheet()),
         );
 
     let hint = row()
@@ -242,8 +256,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .color(p.ink),
         )
         .on_press(|s: &mut State| s.open_palette());
-    let palette_max_h =
-        (cx.window_size().1 - top - bottom_inset - PALETTE_VERTICAL_RESERVE).max(160.0);
+    let palette_max_h = (window.1 - top - bottom_inset - PALETTE_VERTICAL_RESERVE).max(160.0);
     let slash_trigger = Popover::new("slash-palette")
         .trigger(slash_button)
         .anchor_key("preview-fab")
@@ -275,7 +288,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .child(slash_trigger)
         .child(preview_fab);
 
-    let body = col()
+    let mut body = col()
         .key("app")
         .lang(strings::LANG)
         .w_full()
@@ -285,12 +298,24 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .pr(right)
         .pb(bottom_inset)
         .pl(left)
-        .child(topbar)
+        .child(topbar);
+    if let Some(notice) = crate::view::document_notice(s, theme) {
+        body = body.child(row().w_full().px(12.0).pt(6.0).child(notice));
+    }
+    let body = body
         .child(format_toolbar(theme))
         .child(content)
         .child(actions);
 
     outline_sheet(s, theme, &mut layer);
+    share_sheet(
+        s,
+        theme,
+        window,
+        [top, right, bottom, left],
+        bottom_inset,
+        &mut layer,
+    );
     rune_kit::root(body, layer)
 }
 

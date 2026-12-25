@@ -36,8 +36,28 @@ _Avoid_: distraction-free mode, immersive view, focus mode.
 The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
 _Avoid_: image controller, image picker state, embed helper.
 
+**Appearance mode**:
+The user's choice of how AMarkdown resolves light or dark: follow the system appearance (default), or force light or dark across every surface, including the settings panel itself and transient notices.
+_Avoid_: manual theme toggle, dark switch, skin.
+
+**Document font size**:
+The user's scale for document content: standard, large, or extra-large (1.0, 1.15, 1.30), applied to preview content and source editor text while UI chrome stays fixed.
+_Avoid_: zoom level, app font scale, global text scale.
+
+**Code block wrapping**:
+Whether preview code blocks (built-in Markdown fences and enhanced code blocks) wrap long lines instead of scrolling horizontally inside their card; on by default, persisted with the other settings; the source editor always wraps.
+_Avoid_: code soft wrap toggle, line break mode.
+
+**Settings store**:
+The narrow key/value persistence seam (`SettingsStore`) holding appearance mode, document font size, and code block wrapping; malformed or missing individual values fall back to their defaults, and write failures are reported without blocking in-memory changes.
+_Avoid_: preferences database, config file, settings manager.
+
+**Share sheet**:
+The preview/edit `Dialog` for the open document offering copy Markdown, system share Markdown, and cancel, with the current file name; copy uses the real clipboard on the latest in-memory source and both actions report transient status/alert notices.
+_Avoid_: export dialog, share menu, clipboard panel.
+
 **Study theme**:
-The resolved 书房 appearance tokens for one system appearance, shared by the library, preview, editor, and slash palette.
+The resolved 书房 appearance tokens for one effective appearance and document font size, shared by the library, preview, editor, settings panel, share sheet and slash palette.
 _Avoid_: theme bundle, theme state, theme manager.
 
 **Library session**:

@@ -97,8 +97,23 @@ pub static ICON_READ: Icon = Icon {
     body: r#"<path d="M12 6.5C10 5 7 4.8 4 5.5v12c3-.7 6-.5 8 1 2-1.5 5-1.7 8-1v-12c-3-.7-6-.5-8 1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 6.5v12" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
 };
 
+/// 1.8px line icon: settings gear (the library header's round 「设置」 button).
+pub static ICON_SETTINGS: Icon = Icon {
+    name: "am-settings",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v2.3M12 18.9v2.3M2.8 12h2.3M18.9 12h2.3M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M18.5 5.5l-1.6 1.6M7.1 16.9l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
+};
+
+/// 1.8px line icon: share nodes (the preview/edit top bar's round 「分享」 button).
+pub static ICON_SHARE: Icon = Icon {
+    name: "am-share",
+    view: 24.0,
+    body: r#"<circle cx="6" cy="12" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="17" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="17" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11l7-4M8 13l7 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
+};
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let theme = StudyTheme::for_theme(cx.system_dark());
+    let dark = s.settings.effective_dark(cx.system_dark());
+    let theme = StudyTheme::for_theme_with_font_size(dark, s.settings.font_size);
     if s.library.folder_state() != FolderState::Ready {
         return library::folder_gate(s, cx, &theme);
     }
@@ -113,6 +128,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
     let bottom_inset = bottom.max(cx.keyboard_inset());
+    let window = cx.window_size();
     let reading = s.reading_mode;
 
     let doc = render_blocks(s, theme);
@@ -146,12 +162,18 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .child(
                     round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
                         .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+                )
+                .child(
+                    round_button(theme, "preview-share", strings::SHARE, &ICON_SHARE, 18.0)
+                        .help(strings::SHARE_HELP)
+                        .on_press(|s: &mut State, _tx: &mut Tx| s.open_share_sheet()),
                 ),
         );
 
     let card = col()
         .key("preview-card")
         .w_full()
+        .min_w(0.0)
         .fill(p.paper)
         .radius(18.0)
         .border(1.0, p.border)
@@ -247,10 +269,21 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     if !reading {
         body = body.child(topbar);
     }
+    if let Some(notice) = document_notice(s, theme) {
+        body = body.child(row().w_full().px(14.0).pt(6.0).child(notice));
+    }
     body = body.child(content).child(floating);
 
     library::root_with_base_layers(s, theme, cx, body, |layer| {
         outline_sheet(s, theme, layer);
+        share_sheet(
+            s,
+            theme,
+            window,
+            [top, right, bottom, left],
+            bottom_inset,
+            layer,
+        );
     })
 }
 
@@ -397,7 +430,7 @@ struct HeadingRowMetrics {
     weight: f32,
 }
 
-fn heading_row_metrics(level: usize, base_indent: f32) -> HeadingRowMetrics {
+fn heading_row_metrics(level: usize, base_indent: f32, scale: f32) -> HeadingRowMetrics {
     let level = level.clamp(1, 6);
     let (size, weight) = match level {
         1 => (14.5, 700.0),
@@ -406,7 +439,7 @@ fn heading_row_metrics(level: usize, base_indent: f32) -> HeadingRowMetrics {
     };
     HeadingRowMetrics {
         indent: base_indent + 14.0 * (level - 1) as f32,
-        size,
+        size: size * scale,
         weight,
     }
 }
@@ -423,10 +456,11 @@ fn heading_row_button(
     dot_size: f32,
     py: f32,
     radius: f32,
+    scale: f32,
     on_press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let p = theme.palette;
-    let metrics = heading_row_metrics(level, base_indent);
+    let metrics = heading_row_metrics(level, base_indent, scale);
     row()
         .key(key)
         .role("button")
@@ -454,7 +488,7 @@ fn heading_row_button(
                 .key(text_key)
                 .grow(1.0)
                 .min_w(0.0)
-                .font(TextStyle::new(metrics.size, metrics.weight).lh(20.0))
+                .font(TextStyle::new(metrics.size, metrics.weight).lh(20.0 * scale))
                 .color(p.ink)
                 .wrap(),
         )
@@ -534,6 +568,7 @@ fn toc_list(
             5.0,
             5.0,
             10.0,
+            theme.font_scale,
             move |s: &mut State, tx: &mut Tx| s.jump_to_heading(entry_index, tx),
         );
         let mut item = col()
@@ -591,6 +626,8 @@ fn markdown_chunk(
         .key(key)
         .style(theme.markdown.clone())
         .selectable(true)
+        .scroll_wide(!s.settings.wrap_code)
+        .wrap_code(s.settings.wrap_code)
         .missing_image(MissingImage::AltText)
         .images(move |src: &str| images.get(src))
         .image_frame(move |el, _frame| {
@@ -605,7 +642,7 @@ fn markdown_chunk(
             markdown = markdown.block_keys(keys);
         }
     }
-    markdown.build(&theme.kit)
+    markdown.build(&theme.kit).w_full().min_w(0.0)
 }
 
 /// The outline overlay sheet: a 书房 paper card over a dimmed scrim with the 「大纲」 title, the
@@ -660,6 +697,7 @@ pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) 
                 6.0,
                 7.0,
                 10.0,
+                1.0,
                 move |s: &mut State, tx: &mut Tx| s.activate_outline_entry(index, tx),
             ));
         }
@@ -761,6 +799,8 @@ fn stats_summary(s: &State, theme: &StudyTheme) -> El {
 /// whose per-block state lives in the block view; `max-lines=none` and omitted caps show all.
 fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
     let p = theme.palette;
+    let scale = theme.font_scale;
+    let wrap = s.settings.wrap_code;
     let known_lang = rune_highlights::Lang::from_name(&code.language).is_some();
     let all_spans: Rc<[Span]> = if known_lang && !code.code.is_empty() {
         Highlighter::builtin().shared_spans(Some(&code.language), &code.code, &theme.syntax, 0)
@@ -768,9 +808,9 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
         Rc::from([])
     };
 
-    let title_font = TextStyle::new(12.5, 600.0).lh(18.0);
-    let tag_font = TextStyle::new(11.0, 600.0).lh(14.0);
-    let code_font = TextStyle::new(13.0, 400.0).lh(20.0).mono();
+    let title_font = TextStyle::new(12.5 * scale, 600.0).lh(18.0 * scale);
+    let tag_font = TextStyle::new(11.0 * scale, 600.0).lh(14.0 * scale);
+    let code_font = TextStyle::new(13.0 * scale, 400.0).lh(20.0 * scale).mono();
 
     let mut header = row()
         .key(format!("code-header-{id}"))
@@ -806,7 +846,7 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
             ),
     );
 
-    let mut body = col().key(format!("code-body-{id}")).w_full().py(8.0);
+    let mut line_rows = Vec::new();
     let total_lines = code.line_count();
     let clip_at = code.clip_at();
     let expanded = s.blocks.code_expanded(id);
@@ -836,37 +876,61 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
                 }
             }
             let shown = if line.is_empty() { " " } else { line };
-            let line_text = if spans.is_empty() {
+            let mut line_text = if spans.is_empty() {
                 text(shown.to_owned())
             } else {
                 rich(shown.to_owned(), spans)
             }
             .key(format!("code-text-{id}-{line_no}"))
-            .w_full()
             .font(code_font)
-            .color(p.code_ink)
-            .wrap()
-            .wrap_greedy()
-            .selectable(true)
-            .selection_color(p.accent.alpha(0.35))
-            .copy_breaks(
-                if index == 0 { 2 } else { 1 },
-                if index == last { 2 } else { 1 },
-            );
+            .color(p.code_ink);
+            line_text = if wrap {
+                line_text.w_full().wrap().wrap_greedy()
+            } else {
+                line_text.nowrap()
+            };
+            let line_text = line_text
+                .selectable(true)
+                .selection_color(p.accent.alpha(0.35))
+                .copy_breaks(
+                    if index == 0 { 2 } else { 1 },
+                    if index == last { 2 } else { 1 },
+                );
 
             let mut line_row = row()
                 .key(format!("code-line-{id}-{line_no}"))
-                .w_full()
                 .items_center()
                 .px(14.0)
-                .py(2.0)
-                .child(line_text);
+                .py(2.0);
+            if wrap {
+                line_row = line_row.w_full();
+            }
+            line_row = line_row.child(line_text);
             if highlighted {
                 line_row = line_row.fill(p.code_highlight);
             }
-            body = body.child(line_row);
+            line_rows.push(line_row);
         }
     }
+    let body = if wrap {
+        let mut lines = col().key(format!("code-body-{id}")).w_full().py(8.0);
+        for line_row in line_rows {
+            lines = lines.child(line_row);
+        }
+        lines
+    } else {
+        let mut lines = col().key(format!("code-lines-{id}")).items_start();
+        for line_row in line_rows {
+            lines = lines.child(line_row);
+        }
+        col()
+            .key(format!("code-body-{id}"))
+            .w_full()
+            .min_w(0.0)
+            .py(8.0)
+            .scroll_x()
+            .child(lines)
+    };
 
     let mut card = col()
         .key(format!("code-block-{id}"))
@@ -954,7 +1018,10 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
                 .fill(if active { p.accent } else { p.accent_surface })
                 .child(
                     text(section.title.clone())
-                        .font(TextStyle::new(12.5, 700.0).lh(18.0))
+                        .font(
+                            TextStyle::new(12.5 * theme.font_scale, 700.0)
+                                .lh(18.0 * theme.font_scale),
+                        )
                         .color(if active { p.on_accent } else { p.accent }),
                 )
                 .on_press(move |s: &mut State| s.blocks.select_tab(id, index))
@@ -1060,7 +1127,10 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
         .child(
             text(summary)
                 .key(format!("fold-summary-{id}"))
-                .font(TextStyle::new(13.5, if open { 600.0 } else { 500.0 }).lh(20.0))
+                .font(
+                    TextStyle::new(13.5 * theme.font_scale, if open { 600.0 } else { 500.0 })
+                        .lh(20.0 * theme.font_scale),
+                )
                 .color(p.ink)
                 .grow(1.0)
                 .min_w(0.0)
@@ -1124,4 +1194,163 @@ pub(crate) fn round_button(
         .fill(p.paper)
         .border(1.0, p.border)
         .child(icon(glyph, size).color(p.ink))
+}
+
+/// Non-blocking copy/share notice shown below the document top bar while active.
+pub(crate) fn document_notice(s: &State, theme: &StudyTheme) -> Option<El> {
+    let notice = s.document_notice.as_ref()?;
+    let p = theme.palette;
+    Some(
+        row()
+            .key("document-notice")
+            .role(notice.kind.role())
+            .label(notice.text)
+            .w_full()
+            .items_center()
+            .px(12.0)
+            .py(9.0)
+            .radius(12.0)
+            .fill(p.accent_surface)
+            .border(1.0, p.accent)
+            .child(
+                text(notice.text)
+                    .key("document-notice-text")
+                    .font(TextStyle::new(12.5, 600.0).lh(17.0))
+                    .color(p.ink)
+                    .wrap(),
+            ),
+    )
+}
+
+fn share_action_button(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: &'static str,
+    primary: bool,
+    on_press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let p = theme.palette;
+    let (fill, ink) = if primary {
+        (p.accent, p.on_accent)
+    } else {
+        (p.paper, p.ink)
+    };
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .h(42.0)
+        .items_center()
+        .justify_center()
+        .px(14.0)
+        .radius(12.0)
+        .fill(fill)
+        .child(
+            text(label)
+                .font(TextStyle::new(13.5, 600.0).lh(19.0))
+                .color(ink),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| on_press(s, tx));
+    if !primary {
+        button = button.border(1.0, p.border);
+    }
+    button
+}
+
+/// The document share sheet: 书房 paper dialog with the file name and 复制 / 分享 / 取消 action
+/// rows. Copy takes the latest in-memory source through the clipboard outcome callback; share
+/// hands the file name and source to the platform seam. Scrim/Escape/取消 close it.
+pub(crate) fn share_sheet(
+    s: &State,
+    theme: &StudyTheme,
+    window: (f32, f32),
+    safe_area: [f32; 4],
+    bottom_inset: f32,
+    layer: &mut Vec<El>,
+) {
+    if !s.share_sheet_open {
+        return;
+    }
+    let p = theme.palette;
+    let trigger = if s.screen == Screen::Edit {
+        "edit-share"
+    } else {
+        "preview-share"
+    };
+    let filename = s
+        .session
+        .doc()
+        .map(|doc| doc.name.clone())
+        .unwrap_or_default();
+    let body = col()
+        .key("share-sheet-body")
+        .w_full()
+        .gap(10.0)
+        .child(
+            text(strings::SHARE_SHEET_TITLE)
+                .key("share-sheet-title")
+                .role("heading")
+                .level(2)
+                .font(TextStyle::new(16.0, 700.0).lh(22.0))
+                .color(p.ink),
+        )
+        .child(
+            text(filename)
+                .key("share-sheet-filename")
+                .w_full()
+                .font(TextStyle::new(12.5, 500.0).lh(18.0))
+                .color(p.muted)
+                .truncate(),
+        )
+        .child(share_action_button(
+            theme,
+            "share-copy",
+            strings::COPY_MARKDOWN,
+            true,
+            |s, tx| s.copy_markdown(tx),
+        ))
+        .child(share_action_button(
+            theme,
+            "share-system",
+            strings::SHARE_MARKDOWN,
+            false,
+            |s, tx| s.share_markdown(tx),
+        ))
+        .child(share_action_button(
+            theme,
+            "share-cancel",
+            strings::CANCEL,
+            false,
+            |s, _tx| s.close_share_sheet(),
+        ));
+    let width = (window.0 - 48.0).clamp(260.0, 342.0);
+    let mut kit = theme.kit.clone();
+    kit.c.scrim = p.ink.alpha(0.35);
+    let mut dialog_layer = Vec::new();
+    Dialog::new("share-sheet", strings::SHARE_SHEET_TITLE)
+        .open(true)
+        .width(width)
+        .fit()
+        .body_padded(true)
+        .header(false)
+        .close_button(false)
+        .click_outside(true)
+        .focus_return(trigger)
+        .on_close(|s: &mut State| s.close_share_sheet())
+        .child(body)
+        .build(&kit, &mut dialog_layer);
+    let [top, right, _, left] = safe_area;
+    if let Some(container) = dialog_layer.pop() {
+        dialog_layer.push(
+            container
+                .pt(16.0 + top)
+                .pr(16.0 + right)
+                .pb(16.0 + bottom_inset)
+                .pl(16.0 + left),
+        );
+    }
+    layer.extend(dialog_layer);
 }

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use amarkdown::theme::StudyPalette;
 use amarkdown::{State, strings};
 use rune::{ElementInfo, Runtime};
 use rune_json::Value as Json;
@@ -1006,4 +1007,73 @@ fn headless_cli_renders_library_png_and_tree_with_groups_and_current_marker() {
         other_accent < 120,
         "other card has no accent border/check: {other_accent}"
     );
+}
+
+#[test]
+fn library_header_settings_and_new_buttons_fit_narrow_viewports() {
+    for viewport in [(390.0, 844.0), (360.0, 640.0)] {
+        let root = library_fixture();
+        let light = StudyPalette::light();
+        let mut rt = launch_in_viewport(root.path(), viewport);
+        let nav = rt
+            .find_by_role("navigation", strings::LIB_NAV)
+            .expect("library navigation header");
+        assert_rect_inside_viewport(nav.rect, viewport, "library navigation");
+        let title = rt
+            .find_by_role("heading", strings::LIB_TITLE)
+            .expect("library title");
+        let gear = rt
+            .find_by_role("button", strings::SETTINGS)
+            .expect("settings gear");
+        let new = rt.find_by_role("button", strings::NEW).expect("new button");
+        for (name, button) in [(strings::SETTINGS, &gear), (strings::NEW, &new)] {
+            assert!(button.focusable, "{name} focusable");
+            assert_eq!(button.accessible_name.as_deref(), Some(name));
+            assert!(button.rect[2] >= 36.0 && button.rect[3] >= 36.0);
+            assert_rect_inside_viewport(button.rect, viewport, name);
+            assert!(
+                button.rect[0] >= nav.rect[0] - 0.5
+                    && button.rect[0] + button.rect[2] <= nav.rect[0] + nav.rect[2] + 0.5,
+                "{name} inside library header at {viewport:?}: button={:?} nav={:?}",
+                button.rect,
+                nav.rect
+            );
+        }
+        assert_eq!(gear.fill, light.paper);
+        assert_eq!(gear.border_color, Some(light.border));
+        assert_eq!(new.fill, light.accent);
+        assert_eq!(gear.help.as_deref(), Some(strings::SETTINGS_HELP));
+        // Gear precedes 新建 and the title never crowds or overlaps either button.
+        assert!(
+            gear.rect[0] < new.rect[0],
+            "settings gear sits left of 新建 at {viewport:?}: gear={:?} new={:?}",
+            gear.rect,
+            new.rect
+        );
+        assert!(
+            gear.rect[0] + gear.rect[2] <= new.rect[0] + 0.5,
+            "header buttons do not overlap at {viewport:?}"
+        );
+        assert!(
+            title.rect[0] + title.rect[2] <= gear.rect[0] + 0.5,
+            "title does not crowd settings gear at {viewport:?}: title={:?} gear={:?}",
+            title.rect,
+            gear.rect
+        );
+
+        // Gear opens the settings dialog inside the viewport and closes back to focus on gear.
+        tap_button(&mut rt, strings::SETTINGS);
+        let dialog = rt
+            .find_by_role("dialog", strings::SETTINGS)
+            .expect("settings dialog");
+        assert_rect_inside_viewport(dialog.rect, viewport, "settings dialog");
+        tap_button(&mut rt, strings::CLOSE);
+        assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
+        assert!(
+            rt.find_by_role("button", strings::SETTINGS)
+                .expect("gear after close")
+                .focused,
+            "closing settings returns focus to the gear at {viewport:?}"
+        );
+    }
 }

@@ -15,6 +15,8 @@ class MainActivity : RuneActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         SafBridge.bind(this)
         ImageBridge.bind(this)
+        SettingsBridge.bind(this)
+        ShareBridge.bind(this)
         super.onCreate(savedInstanceState)
     }
 
@@ -25,6 +27,8 @@ class MainActivity : RuneActivity() {
     }
 
     override fun onDestroy() {
+        ShareBridge.unbind(this)
+        SettingsBridge.unbind(this)
         ImageBridge.unbind(this)
         SafBridge.unbind(this)
         super.onDestroy()

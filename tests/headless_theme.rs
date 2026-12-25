@@ -154,7 +154,11 @@ fn dark_preview_uses_dark_study_palette() {
     assert_eq!(rust.text_color, Some(color("#dfece3")));
     let panels: Vec<&ElementInfo> = elements
         .iter()
-        .filter(|element| element.role == "code" && element.fill == color("#0a100d"))
+        .filter(|element| {
+            matches!(element.role, "code" | "group")
+                && element.fill == color("#0a100d")
+                && element.rect[2] > 100.0
+        })
         .collect();
     assert_eq!(
         panels.len(),
@@ -1365,56 +1369,113 @@ fn assert_no_theme_toggle(elements: &[ElementInfo]) {
     }
 }
 
-fn button_count_in(elements: &[ElementInfo], subtree_key: &str) -> usize {
-    let root = by_key(elements, subtree_key);
-    let prefix = format!("{}/", root.path);
-    elements
-        .iter()
-        .filter(|element| element.role == "button" && element.path.starts_with(&prefix))
-        .count()
-}
-
 #[test]
-fn no_manual_theme_toggle_exists_on_any_surface() {
-    // Library: only the primary 「新建」 round button in the header.
+fn theme_controls_exist_only_in_the_settings_dialog() {
+    // Library header: primary 「新建」 plus the persistent settings gear; no theme controls
+    // until settings opens.
     let mut rt = launch_theme(&fixtures_dir(), false);
     let library = rt.elements();
     assert_no_theme_toggle(&library);
-    assert_eq!(button_count_in(&library, "library-header"), 1);
+    let library_nav = rt
+        .find_by_role("navigation", strings::LIB_NAV)
+        .expect("library navigation");
+    let library_prefix = format!("{}/", library_nav.path);
+    assert_eq!(
+        library
+            .iter()
+            .filter(|element| !element.exiting
+                && element.role == "button"
+                && element.path.starts_with(&library_prefix))
+            .count(),
+        1,
+        "library header holds the primary 新建 button; the persistent gear is a separate layer"
+    );
+    assert!(rt.find_by_role("button", strings::SETTINGS).is_ok());
+    assert!(rt.find_by_role("button", strings::NEW).is_ok());
 
-    // Preview: back / reading / outline in the top bar.
+    tap_button(&mut rt, strings::SETTINGS);
+    let settings = rt.elements();
+    for name in [
+        strings::APPEARANCE_SYSTEM,
+        strings::APPEARANCE_LIGHT,
+        strings::APPEARANCE_DARK,
+        strings::FONT_STANDARD,
+        strings::FONT_LARGE,
+        strings::FONT_EXTRA_LARGE,
+    ] {
+        let radio = rt
+            .find_by_role("radio", name)
+            .unwrap_or_else(|err| panic!("settings radio {name}: {err}"));
+        assert!(radio.focusable);
+    }
+    let switch = rt
+        .find_by_role("switch", strings::WRAP_CODE_LABEL)
+        .expect("wrap switch");
+    assert!(switch.focusable);
+    assert_eq!(
+        settings
+            .iter()
+            .filter(|e| !e.exiting && e.role == "switch")
+            .count(),
+        1
+    );
+    tap_button(&mut rt, strings::CLOSE);
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
+
+    // Preview: back / reading / outline / share in the top bar.
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
     let preview = rt.elements();
     assert_no_theme_toggle(&preview);
+    assert!(
+        rt.find_by_role("button", strings::SETTINGS).is_err(),
+        "settings gear is hidden off the library screen"
+    );
+    let preview_nav = rt
+        .find_by_role("navigation", strings::DOC_NAV)
+        .expect("preview topbar");
+    let preview_prefix = format!("{}/", preview_nav.path);
     let topbar = preview
         .iter()
-        .filter(|element| !element.exiting && element.role == "button" && element.rect[1] < 60.0)
+        .filter(|element| {
+            !element.exiting
+                && element.role == "button"
+                && element.path.starts_with(&preview_prefix)
+        })
         .count();
-    assert_eq!(topbar, 3, "preview top bar has back, reading and outline");
+    assert_eq!(
+        topbar, 4,
+        "preview top bar has back, reading, outline, share"
+    );
 
-    // Edit + palette: back / find / outline, `/` and 预览, and the twelve commands; no theme control.
-    rt.click("edit-fab");
-    pump(&mut rt);
+    // Edit + palette: back / find / outline / share, `/` and 预览, and the twelve commands.
+    tap_button(&mut rt, strings::EDIT);
     let edit = rt.elements();
     assert_no_theme_toggle(&edit);
+    let edit_nav = rt
+        .find_by_role("navigation", strings::DOC_NAV)
+        .expect("edit topbar");
+    let edit_prefix = format!("{}/", edit_nav.path);
     let edit_top = edit
         .iter()
-        .filter(|element| !element.exiting && element.role == "button" && element.rect[1] < 60.0)
+        .filter(|element| {
+            !element.exiting && element.role == "button" && element.path.starts_with(&edit_prefix)
+        })
         .count();
-    assert_eq!(edit_top, 3, "edit top bar has back, find and outline");
-    rt.click("slash-button");
-    pump(&mut rt);
+    assert_eq!(edit_top, 4, "edit top bar has back, find, outline, share");
+    tap_button(&mut rt, strings::PALETTE_OPEN);
     let palette = rt.elements();
     assert_no_theme_toggle(&palette);
+    let palette_dialog = rt
+        .find_by_role("dialog", strings::PALETTE_TITLE)
+        .expect("palette dialog");
+    let palette_prefix = format!("{}/", palette_dialog.path);
     let palette_buttons = palette
         .iter()
         .filter(|element| {
-            element.role == "button"
-                && element
-                    .key
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with("palette-item-"))
+            !element.exiting
+                && element.role == "button"
+                && element.path.starts_with(&palette_prefix)
         })
         .count();
     assert_eq!(
@@ -1715,6 +1776,224 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
             })
             .expect("bold icon");
         assert_eq!(bold_icon.text_color, Some(p.ink));
+    }
+}
+
+fn descendant_with(
+    elements: &[ElementInfo],
+    parent: &ElementInfo,
+    pred: impl Fn(&ElementInfo) -> bool,
+) -> Option<ElementInfo> {
+    let prefix = format!("{}/", parent.path);
+    elements
+        .iter()
+        .find(|element| !element.exiting && element.path.starts_with(&prefix) && pred(element))
+        .cloned()
+}
+
+fn element_text_in<'a>(
+    elements: &'a [ElementInfo],
+    parent: &ElementInfo,
+    exact: &str,
+) -> &'a ElementInfo {
+    let prefix = format!("{}/", parent.path);
+    elements
+        .iter()
+        .find(|element| {
+            !element.exiting
+                && element.path.starts_with(&prefix)
+                && element.text.as_deref() == Some(exact)
+        })
+        .unwrap_or_else(|| panic!("no descendant text {exact:?} inside {:?}", parent.key))
+}
+
+#[test]
+fn settings_share_and_notices_use_study_tokens_in_both_themes() {
+    for dark in [false, true] {
+        let p = theme::StudyPalette::for_theme(dark);
+        let theme_name = if dark { "dark" } else { "light" };
+        let root = TempRoot::new("theme-p4");
+        root.file("山间小记.md", "# 标题\n\n正文。\n");
+        let (mut rt, _clipboard) =
+            launch_state_with_clipboard(State::new(root.path()), dark, WINDOW);
+
+        // Library settings gear: paper round button, hairline border, ink icon.
+        let gear = rt
+            .find_by_role("button", strings::SETTINGS)
+            .expect("settings gear");
+        assert_eq!(gear.fill, p.paper, "{theme_name} gear paper");
+        assert_eq!(
+            gear.border_color,
+            Some(p.border),
+            "{theme_name} gear border"
+        );
+        let gear_icon =
+            descendant_with(&rt.elements(), &gear, |e| e.role == "icon").expect("gear icon");
+        assert_eq!(
+            gear_icon.text_color,
+            Some(p.ink),
+            "{theme_name} gear icon ink"
+        );
+
+        // Settings dialog uses paper surface, ink/muted headings, accent radio/switch tokens.
+        tap_button(&mut rt, strings::SETTINGS);
+        let elements = rt.elements();
+        let dialog = rt
+            .find_by_role("dialog", strings::SETTINGS)
+            .expect("settings dialog");
+        assert_eq!(dialog.fill, p.paper, "{theme_name} settings dialog paper");
+        let dlg_heading = rt
+            .find_by_role("heading", strings::SETTINGS)
+            .expect("settings heading");
+        assert_eq!(dlg_heading.text_color, Some(p.ink));
+        let appearance_heading = rt
+            .find_by_role("heading", strings::SETTINGS_APPEARANCE)
+            .expect("appearance heading");
+        assert_eq!(appearance_heading.text_color, Some(p.muted));
+
+        let selected = rt
+            .find_by_role("radio", strings::APPEARANCE_SYSTEM)
+            .expect("selected appearance radio");
+        assert_eq!(
+            selected.fill, p.accent_surface,
+            "{theme_name} selected radio fill"
+        );
+        assert_eq!(
+            selected.border_color,
+            Some(p.accent),
+            "{theme_name} selected radio border"
+        );
+        assert_eq!(
+            element_text_in(&elements, &selected, strings::APPEARANCE_SYSTEM).text_color,
+            Some(p.accent)
+        );
+        assert!(
+            descendant_with(&elements, &selected, |e| e.fill == p.accent).is_some(),
+            "{theme_name} selected radio dot is accent"
+        );
+
+        let unselected = rt
+            .find_by_role("radio", strings::APPEARANCE_LIGHT)
+            .expect("unselected appearance radio");
+        assert_eq!(
+            unselected.fill, p.paper,
+            "{theme_name} unselected radio fill"
+        );
+        assert_eq!(
+            unselected.border_color,
+            Some(p.border),
+            "{theme_name} unselected radio border"
+        );
+        assert_eq!(
+            element_text_in(&elements, &unselected, strings::APPEARANCE_LIGHT).text_color,
+            Some(p.ink)
+        );
+
+        let switch = rt
+            .find_by_role("switch", strings::WRAP_CODE_LABEL)
+            .expect("wrap switch");
+        assert_eq!(switch.fill, p.paper);
+        assert_eq!(switch.border_color, Some(p.border));
+        assert_eq!(
+            element_text_in(&elements, &switch, strings::WRAP_CODE_LABEL).text_color,
+            Some(p.ink)
+        );
+        assert!(
+            descendant_with(&elements, &switch, |e| e.fill == p.accent).is_some(),
+            "{theme_name} switch active track is accent"
+        );
+        assert!(
+            descendant_with(&elements, &switch, |e| e.fill == p.on_accent
+                && e.role != "text")
+            .is_some(),
+            "{theme_name} switch knob is on-accent"
+        );
+        tap_button(&mut rt, strings::CLOSE);
+
+        // Preview share button: paper round button with hairline border and ink icon.
+        open_card(&mut rt, "山间小记.md");
+        let share = rt
+            .find_by_role("button", strings::SHARE)
+            .expect("share button");
+        assert_eq!(share.fill, p.paper);
+        assert_eq!(share.border_color, Some(p.border));
+        let share_icon =
+            descendant_with(&rt.elements(), &share, |e| e.role == "icon").expect("share icon");
+        assert_eq!(share_icon.text_color, Some(p.ink));
+
+        // Share sheet: paper panel, ink title, muted filename, primary accent copy, secondary paper.
+        tap_button(&mut rt, strings::SHARE);
+        let elements = rt.elements();
+        let sheet = rt
+            .find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .expect("share sheet");
+        assert_eq!(sheet.fill, p.paper, "{theme_name} share sheet paper");
+        let title = rt
+            .find_by_role("heading", strings::SHARE_SHEET_TITLE)
+            .expect("share sheet title");
+        assert_eq!(title.text_color, Some(p.ink));
+        let filename = elements
+            .iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("山间小记.md"))
+            .expect("share sheet filename");
+        assert_eq!(filename.text_color, Some(p.muted));
+        let copy = rt
+            .find_by_role("button", strings::COPY_MARKDOWN)
+            .expect("copy markdown action");
+        assert_eq!(copy.fill, p.accent);
+        assert_eq!(
+            element_text_in(&elements, &copy, strings::COPY_MARKDOWN).text_color,
+            Some(p.on_accent)
+        );
+        for action in [strings::SHARE_MARKDOWN, strings::CANCEL] {
+            let button = rt
+                .find_by_role("button", action)
+                .unwrap_or_else(|err| panic!("{theme_name} sheet action {action}: {err}"));
+            assert_eq!(button.fill, p.paper);
+            assert_eq!(button.border_color, Some(p.border));
+            assert_eq!(
+                element_text_in(&elements, &button, action).text_color,
+                Some(p.ink)
+            );
+        }
+
+        // Success copy notice: accent-tinted status banner with accent rule and ink text.
+        tap_button(&mut rt, strings::COPY_MARKDOWN);
+        advance(&mut rt, 0.05);
+        let status = rt
+            .find_by_role("status", strings::COPIED_MARKDOWN)
+            .expect("copy success notice");
+        assert_eq!(status.fill, p.accent_surface, "{theme_name} notice fill");
+        assert_eq!(
+            status.border_color,
+            Some(p.accent),
+            "{theme_name} notice border"
+        );
+        assert_eq!(
+            text_exact(&rt.elements(), strings::COPIED_MARKDOWN).text_color,
+            Some(p.ink)
+        );
+
+        // Share failure notice: same alert surface role in the active palette.
+        tap_button(&mut rt, strings::SHARE);
+        tap_button(&mut rt, strings::SHARE_MARKDOWN);
+        advance(&mut rt, 0.05);
+        let alert = rt
+            .find_by_role("alert", strings::SHARE_FAILED)
+            .expect("share failure notice");
+        assert_eq!(
+            alert.fill, p.accent_surface,
+            "{theme_name} alert notice fill"
+        );
+        assert_eq!(
+            alert.border_color,
+            Some(p.accent),
+            "{theme_name} alert notice border"
+        );
+        assert_eq!(
+            text_exact(&rt.elements(), strings::SHARE_FAILED).text_color,
+            Some(p.ink)
+        );
     }
 }
 

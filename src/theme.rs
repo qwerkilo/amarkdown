@@ -9,6 +9,8 @@ use rune::{Color, TextStyle};
 use rune_kit::syntax::SyntaxTheme;
 use rune_kit::{Kit, MarkdownStyle, Radius, TextAreaMetrics};
 
+use crate::settings::FontSize;
+
 fn c(hex_color: &str) -> Color {
     hex(hex_color).expect("study palette colour is valid hex")
 }
@@ -169,10 +171,14 @@ pub fn study_kit(dark: bool) -> Kit {
 
 /// Source editor text padding inside the paper card (also reserved in the height budget).
 pub const EDITOR_TEXT_PADDING: f32 = 12.0;
+/// Standard source editor font size before document font-size scaling.
+pub const EDITOR_FONT_SIZE: f32 = 13.5;
+/// Standard source editor line height before document font-size scaling.
+pub const EDITOR_LINE_HEIGHT: f32 = 24.0;
 
-/// The resolved 书房 appearance tokens for one system appearance, shared by the library,
-/// preview, editor and slash palette. Built once per frame from the system appearance; no
-/// setters, so every surface reads the same resolved theme.
+/// The resolved 书房 appearance tokens for one effective appearance and document font size,
+/// shared by the library, preview, editor and slash palette. UI chrome keeps fixed sizes; only
+/// preview document content and the source editor read [`StudyTheme::font_scale`].
 #[derive(Clone)]
 pub struct StudyTheme {
     /// The Study palette's raw colours.
@@ -185,41 +191,62 @@ pub struct StudyTheme {
     pub markdown: MarkdownStyle,
     /// Syntax colours for the dark code panels, from the dark Study kit.
     pub syntax: SyntaxTheme,
+    /// Document font scale (1.0 standard, 1.15 large, 1.30 extra large).
+    pub font_scale: f32,
 }
 
 impl StudyTheme {
-    /// Resolves every appearance token for the given system appearance.
+    /// Resolves every appearance token for the given effective appearance with the standard
+    /// document font size.
     pub fn for_theme(dark: bool) -> Self {
+        Self::for_theme_with_font_size(dark, FontSize::Standard)
+    }
+
+    /// Resolves every appearance token for the given effective appearance and document font size.
+    pub fn for_theme_with_font_size(dark: bool, font_size: FontSize) -> Self {
         let palette = StudyPalette::for_theme(dark);
         let kit = study_kit(dark);
+        let scale = font_size.scale();
         let mut editor_kit = kit.clone();
         editor_kit.metrics.text_area = Some(TextAreaMetrics {
-            style: TextStyle::new(13.5, 400.0).lh(24.0).mono(),
+            style: TextStyle::new(EDITOR_FONT_SIZE * scale, 400.0)
+                .lh(EDITOR_LINE_HEIGHT * scale)
+                .mono(),
             padding: EDITOR_TEXT_PADDING,
         });
         // Code panels stay dark in both themes, so the highlighter uses the dark Study kit.
         let syntax = SyntaxTheme::from_kit(&study_kit(true));
         // `SyntaxTheme` is `Copy`, so markdown and the syntax field share the same theme by value.
-        let markdown = markdown_style(&kit, palette, syntax);
+        let markdown = markdown_style(&kit, palette, syntax, scale);
         Self {
             palette,
             kit,
             editor_kit,
             markdown,
             syntax,
+            font_scale: scale,
         }
+    }
+
+    /// The scaled source editor line height used by edit-screen height budgets.
+    pub fn editor_line_height(&self) -> f32 {
+        EDITOR_LINE_HEIGHT * self.font_scale
     }
 }
 
 /// The 书房 Markdown look: 15pt body with airy line height, 30/800 titles, deep-green link
 /// ink, dark ink-green code/diff panels (with a dark-legible syntax palette) and tinted pills.
-fn markdown_style(k: &Kit, p: StudyPalette, syntax: SyntaxTheme) -> MarkdownStyle {
+fn markdown_style(k: &Kit, p: StudyPalette, syntax: SyntaxTheme, scale: f32) -> MarkdownStyle {
     MarkdownStyle::from_kit(k)
         .syntax_theme(syntax)
-        .body_font(TextStyle::new(15.0, 400.0).lh(26.7))
-        .heading_font(1, TextStyle::new(30.0, 800.0).lh(36.0))
-        .heading_font(2, TextStyle::new(20.0, 700.0).lh(28.0))
-        .heading_font(3, TextStyle::new(17.0, 700.0).lh(24.0))
+        .body_font(TextStyle::new(15.0 * scale, 400.0).lh(26.7 * scale))
+        .heading_font(1, TextStyle::new(30.0 * scale, 800.0).lh(36.0 * scale))
+        .heading_font(2, TextStyle::new(20.0 * scale, 700.0).lh(28.0 * scale))
+        .heading_font(3, TextStyle::new(17.0 * scale, 700.0).lh(24.0 * scale))
+        .heading_font(4, TextStyle::new(13.0 * scale, 600.0).lh(20.0 * scale))
+        .heading_font(5, TextStyle::new(13.0 * scale, 600.0).lh(20.0 * scale))
+        .heading_font(6, TextStyle::new(13.0 * scale, 600.0).lh(20.0 * scale))
+        .code_block_font(TextStyle::new(13.0 * scale, 400.0).lh(20.0 * scale).mono())
         .heading_margin(1, 4.0, 10.0)
         .heading_margin(2, 20.0, 8.0)
         .heading_margin(3, 16.0, 6.0)

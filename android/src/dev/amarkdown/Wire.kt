@@ -41,4 +41,14 @@ object Wire {
     const val IMAGE_STATUS_ERROR = "error"
     const val IMAGE_STATUS_READ_ERROR = "read_error"
     const val IMAGE_STATUS_TOO_LARGE = "too_large"
+
+    // SettingsBridge.setSetting.
+    const val SETTINGS_RESULT_OK = "ok"
+    const val SETTINGS_RESULT_UNAVAILABLE = "unavailable"
+    const val SETTINGS_RESULT_FAILED = "failed"
+
+    // ShareBridge.shareText.
+    const val SHARE_RESULT_OK = "ok"
+    const val SHARE_RESULT_UNAVAILABLE = "unavailable"
+    const val SHARE_RESULT_FAILED = "failed"
 }

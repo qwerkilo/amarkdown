@@ -12,6 +12,7 @@ use crate::app::State;
 use crate::files::{Entry, FileError, FileProvider};
 use crate::library_session::{self, LibraryDialog, MenuAction, MenuKind};
 use crate::root::FolderState;
+use crate::settings::{AppearanceMode, FontSize};
 use crate::strings;
 use crate::theme::StudyTheme;
 use crate::view as app_view;
@@ -770,10 +771,38 @@ pub(crate) fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) ->
         .hidden(!visible)
 }
 
+/// Persistent settings gear layer shared by every screen root: it is mounted across screen
+/// transitions (so Rune never parks/unmounts the header control mid-transition, the same
+/// pattern as the persistent search field) and is visible/interactive only on the authorized
+/// library screen. Visually positioned in the title row to the left of the primary 「新建」
+/// button.
+fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
+    let [top, right, _, _] = cx.safe_area();
+    let window = cx.window_size();
+    let visible =
+        s.library.folder_state() == FolderState::Ready && s.screen == crate::app::Screen::Library;
+    let left = (window.0 - right - LIB_HEADER_PX - 38.0 - 8.0 - 38.0).max(0.0);
+    app_view::round_button(
+        theme,
+        "library-settings",
+        strings::SETTINGS,
+        &app_view::ICON_SETTINGS,
+        18.0,
+    )
+    .help(strings::SETTINGS_HELP)
+    .pin(Some(left), Some(top + LIB_HEADER_PT), None, None)
+    .hidden(!visible)
+    .on_press(|s: &mut State| s.open_settings())
+}
+
 /// Base overlay layers shared by every screen root: the persistent, conditionally hidden search
-/// field (kept mounted across transitions so Rune retains its input node safely).
+/// field (kept mounted across transitions so Rune retains its input node safely) and settings
+/// gear.
 pub(crate) fn base_layers(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> Vec<El> {
-    vec![search_layer(s, theme, cx)]
+    vec![
+        search_layer(s, theme, cx),
+        settings_gear_layer(s, theme, cx),
+    ]
 }
 
 /// Wraps a screen body with the shared base layers plus any screen-specific overlay layers.
@@ -1043,6 +1072,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
 
     let mut layer = base_layers(s, theme, cx);
     library_dialog(s, theme, cx, &mut layer);
+    settings_dialog(s, theme, cx, &mut layer);
     root(body, layer)
 }
 
@@ -1714,6 +1744,248 @@ fn dialog_buttons(theme: &StudyTheme, confirm_label: &str) -> El {
             true,
             |s, tx| s.confirm_library_dialog(tx),
         ))
+}
+
+fn settings_section_heading(theme: &StudyTheme, title: &'static str) -> El {
+    let p = theme.palette;
+    text(title)
+        .role("heading")
+        .level(3)
+        .font(TextStyle::new(12.5, 700.0).lh(18.0))
+        .color(p.muted)
+}
+
+fn settings_radio_row(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: &'static str,
+    selected: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let p = theme.palette;
+    let mut indicator = row()
+        .size(18.0, 18.0)
+        .center()
+        .radius(999.0)
+        .border(1.5, if selected { p.accent } else { p.border });
+    if selected {
+        indicator = indicator.child(row().size(8.0, 8.0).radius(999.0).fill(p.accent));
+    }
+    row()
+        .key(key)
+        .role("radio")
+        .label(label)
+        .checked(selected)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .gap(10.0)
+        .px(12.0)
+        .py(9.0)
+        .radius(12.0)
+        .fill(if selected { p.accent_surface } else { p.paper })
+        .border(1.0, if selected { p.accent } else { p.border })
+        .child(indicator)
+        .child(
+            text(label)
+                .font(TextStyle::new(13.0, if selected { 600.0 } else { 500.0 }).lh(18.0))
+                .color(if selected { p.accent } else { p.ink }),
+        )
+        .on_press(move |s: &mut State| on_press(s))
+}
+
+fn settings_row_group(theme: &StudyTheme, rows: impl IntoIterator<Item = El>) -> El {
+    let mut group = col().w_full().gap(6.0);
+    for row in rows {
+        group = group.child(row);
+    }
+    let _ = theme;
+    group
+}
+
+fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
+    let p = theme.palette;
+    let mut track = row()
+        .size(44.0, 26.0)
+        .radius(999.0)
+        .fill(if on { p.accent } else { p.border })
+        .items_center()
+        .px(3.0);
+    if on {
+        track = track.justify_end();
+    }
+    track = track.child(
+        row()
+            .size(20.0, 20.0)
+            .radius(999.0)
+            .fill(if on { p.on_accent } else { p.paper })
+            .border(1.0, if on { p.accent } else { p.border }),
+    );
+    row()
+        .key("settings-wrap-code")
+        .role("switch")
+        .label(strings::WRAP_CODE_LABEL)
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(12.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(
+            text(strings::WRAP_CODE_LABEL)
+                .grow(1.0)
+                .min_w(0.0)
+                .font(TextStyle::new(13.0, 600.0).lh(18.0))
+                .color(p.ink),
+        )
+        .child(track)
+        .on_press(|s: &mut State| s.set_wrap_code(!s.settings.wrap_code))
+}
+
+fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
+    if !s.settings_open {
+        return;
+    }
+    let p = theme.palette;
+    let [top, right, bottom, left] = cx.safe_area();
+    let bottom_inset = bottom.max(cx.keyboard_inset());
+    let window = cx.window_size();
+    let width = (window.0 - 48.0).clamp(260.0, 342.0);
+    let available_h = (window.1 - top - bottom_inset - 32.0).max(180.0);
+    let height = available_h.min(500.0);
+    let header = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(
+            text(strings::SETTINGS)
+                .key("settings-title")
+                .role("heading")
+                .level(2)
+                .font(TextStyle::new(17.0, 700.0).lh(24.0))
+                .color(p.ink),
+        )
+        .child(
+            app_view::round_button(
+                theme,
+                "settings-close",
+                strings::CLOSE,
+                &app_view::ICON_CLOSE,
+                16.0,
+            )
+            .on_press(|s: &mut State| s.close_settings()),
+        );
+    let appearance = settings_row_group(
+        theme,
+        [
+            settings_radio_row(
+                theme,
+                "settings-appearance-system",
+                strings::APPEARANCE_SYSTEM,
+                s.settings.appearance == AppearanceMode::System,
+                |s| s.set_appearance_mode(AppearanceMode::System),
+            ),
+            settings_radio_row(
+                theme,
+                "settings-appearance-light",
+                strings::APPEARANCE_LIGHT,
+                s.settings.appearance == AppearanceMode::Light,
+                |s| s.set_appearance_mode(AppearanceMode::Light),
+            ),
+            settings_radio_row(
+                theme,
+                "settings-appearance-dark",
+                strings::APPEARANCE_DARK,
+                s.settings.appearance == AppearanceMode::Dark,
+                |s| s.set_appearance_mode(AppearanceMode::Dark),
+            ),
+        ],
+    );
+    let fonts = settings_row_group(
+        theme,
+        [
+            settings_radio_row(
+                theme,
+                "settings-font-standard",
+                strings::FONT_STANDARD,
+                s.settings.font_size == FontSize::Standard,
+                |s| s.set_font_size(FontSize::Standard),
+            ),
+            settings_radio_row(
+                theme,
+                "settings-font-large",
+                strings::FONT_LARGE,
+                s.settings.font_size == FontSize::Large,
+                |s| s.set_font_size(FontSize::Large),
+            ),
+            settings_radio_row(
+                theme,
+                "settings-font-extra-large",
+                strings::FONT_EXTRA_LARGE,
+                s.settings.font_size == FontSize::ExtraLarge,
+                |s| s.set_font_size(FontSize::ExtraLarge),
+            ),
+        ],
+    );
+    let scroll = col()
+        .key("settings-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .gap(12.0)
+        .child(settings_section_heading(
+            theme,
+            strings::SETTINGS_APPEARANCE,
+        ))
+        .child(appearance)
+        .child(settings_section_heading(
+            theme,
+            strings::SETTINGS_DOCUMENT_FONT,
+        ))
+        .child(fonts)
+        .child(settings_section_heading(theme, strings::SETTINGS_WRAP))
+        .child(settings_wrap_row(theme, s.settings.wrap_code));
+    let body = col()
+        .key("settings-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(12.0)
+        .child(header)
+        .child(scroll);
+    let mut kit = theme.kit.clone();
+    kit.c.scrim = p.ink.alpha(0.35);
+    let mut dialog_layer = Vec::new();
+    Dialog::new("settings-dialog", strings::SETTINGS)
+        .open(true)
+        .width(width)
+        .height(height)
+        .body_padded(true)
+        .header(false)
+        .close_button(false)
+        .click_outside(true)
+        .focus_return("library-settings")
+        .on_close(|s: &mut State| s.close_settings())
+        .child(body)
+        .build(&kit, &mut dialog_layer);
+    if let Some(container) = dialog_layer.pop() {
+        dialog_layer.push(
+            container
+                .pt(16.0 + top)
+                .pr(16.0 + right)
+                .pb(16.0 + bottom_inset)
+                .pl(16.0 + left),
+        );
+    }
+    layer.extend(dialog_layer);
 }
 
 fn library_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
