@@ -4,13 +4,14 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
-use amarkdown::files::LocalDir;
-use amarkdown::root::NotesRoot;
+use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
+use amarkdown::root::{FolderState, NotesRoot, RootBackend};
 use amarkdown::{State, app_with_state, strings};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
 use rune_json::Value as Json;
@@ -196,6 +197,139 @@ impl TempRoot {
 impl Drop for TempRoot {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared scriptable backend wrapper (state, per-directory list errors, revoke-on-create).
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone)]
+pub struct TestBackendControl {
+    state: Arc<Mutex<FolderState>>,
+    denied_lists: Arc<Mutex<HashSet<String>>>,
+    revoke_on_create: Arc<AtomicBool>,
+}
+
+impl TestBackendControl {
+    fn new(state: FolderState) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(state)),
+            denied_lists: Arc::new(Mutex::new(HashSet::new())),
+            revoke_on_create: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn set_state(&self, state: FolderState) {
+        *self.state.lock().unwrap() = state;
+    }
+
+    pub fn deny_list(&self, dir: &str, denied: bool) {
+        let mut lists = denied_lists(&self.denied_lists);
+        if denied {
+            lists.insert(dir.to_owned());
+        } else {
+            lists.remove(dir);
+        }
+    }
+
+    pub fn revoke_on_create(&self, enabled: bool) {
+        self.revoke_on_create.store(enabled, Ordering::SeqCst);
+    }
+}
+
+fn denied_lists(lists: &Mutex<HashSet<String>>) -> std::sync::MutexGuard<'_, HashSet<String>> {
+    lists.lock().unwrap()
+}
+
+/// Local-directory backend with scripted authorization state, per-directory list failures and an
+/// optional revoke-on-create behavior; keeps all forwarding boilerplate in one place.
+pub struct TestBackend {
+    dir: LocalDir,
+    control: TestBackendControl,
+}
+
+impl TestBackend {
+    pub fn new(root: &Path, state: FolderState) -> (Self, TestBackendControl) {
+        let control = TestBackendControl::new(state);
+        (
+            Self {
+                dir: LocalDir::new(root),
+                control: control.clone(),
+            },
+            control,
+        )
+    }
+
+    fn ready(&self) -> bool {
+        *self.control.state.lock().unwrap() == FolderState::Ready
+    }
+
+    fn check_ready(&self) -> Result<(), FileError> {
+        if self.ready() {
+            Ok(())
+        } else {
+            Err(FileError::PermissionLost)
+        }
+    }
+}
+
+impl FileProvider for TestBackend {
+    fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
+        self.check_ready()?;
+        if denied_lists(&self.control.denied_lists).contains(dir) {
+            return Err(FileError::Unreadable);
+        }
+        FileProvider::list_dir(&self.dir, dir)
+    }
+
+    fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
+        self.check_ready()?;
+        FileProvider::read(&self.dir, name)
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        self.check_ready()?;
+        FileProvider::write(&self.dir, name, bytes)
+    }
+
+    fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        self.check_ready()?;
+        if self.control.revoke_on_create.load(Ordering::SeqCst) {
+            self.control.set_state(FolderState::Revoked);
+            return Err(FileError::PermissionLost);
+        }
+        FileProvider::create_file(&self.dir, name, bytes)
+    }
+
+    fn create_dir(&self, name: &str) -> Result<(), FileError> {
+        self.check_ready()?;
+        FileProvider::create_dir(&self.dir, name)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
+        self.check_ready()?;
+        FileProvider::rename(&self.dir, from, to)
+    }
+
+    fn delete(&self, name: &str) -> Result<(), FileError> {
+        self.check_ready()?;
+        FileProvider::delete(&self.dir, name)
+    }
+
+    fn read_text(&self, name: &str) -> Result<String, FileError> {
+        self.check_ready()?;
+        FileProvider::read_text(&self.dir, name)
+    }
+}
+
+impl RootBackend for TestBackend {
+    fn root_state(&self) -> FolderState {
+        *self.control.state.lock().unwrap()
+    }
+
+    fn local_path(&self) -> Option<&Path> {
+        Some(self.dir.root())
     }
 }
 

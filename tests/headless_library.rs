@@ -96,9 +96,11 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
         2,
         "项目 and 根目录 counts"
     );
-    let travel = by_key(&elements, "folder-header-旅行");
-    let project = by_key(&elements, "folder-header-项目");
-    let root_header = by_key(&elements, "folder-header-根目录");
+    let travel = rt.find_by_role("heading", "旅行").expect("travel heading");
+    let project = rt.find_by_role("heading", "项目").expect("project heading");
+    let root_header = rt
+        .find_by_role("heading", strings::ROOT_GROUP)
+        .expect("root group heading");
     assert!(
         travel.rect[1] < project.rect[1],
         "folders sorted before root"
@@ -107,8 +109,7 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
         project.rect[1] < root_header.rect[1],
         "root group after folders"
     );
-    for folder in ["旅行", "项目", "根目录"] {
-        let header = by_key(&elements, &format!("folder-header-{folder}"));
+    for (folder, header) in [("旅行", travel), ("项目", project), ("根目录", root_header)] {
         assert!(
             header.rect[3] > 10.0 && header.rect[3] < 100.0,
             "{folder} header rect {:?}",
@@ -903,7 +904,13 @@ fn headless_cli_renders_library_png_and_tree_with_groups_and_current_marker() {
     assert_eq!(j_str(title, "role"), Some("heading"));
     let travel_header = j_find_key(elements, "folder-header-旅行");
     let project_header = j_find_key(elements, "folder-header-项目");
-    let root_header = j_find_key(elements, "folder-header-根目录");
+    let root_header = elements
+        .iter()
+        .find(|element| {
+            j_str(element, "role") == Some("heading")
+                && j_str(element, "label") == Some(strings::ROOT_GROUP)
+        })
+        .expect("root group heading in CLI tree");
     for header in [travel_header, project_header, root_header] {
         assert_eq!(j_str(header, "role"), Some("heading"));
     }

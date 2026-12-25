@@ -8,55 +8,15 @@ use common::*;
 use std::collections::HashMap;
 use std::path::Path;
 
-use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
-use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::{State, strings, theme};
 use rune::ElementInfo;
 use rune_json::Value as Json;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 
-/// Minimal RootBackend wrapper that reports a scripted folder-authorization state while
-/// delegating file reads to a local directory.
-struct GateBackend {
-    dir: LocalDir,
-    state: FolderState,
-}
-
-impl FileProvider for GateBackend {
-    fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
-        self.dir.list_dir(dir)
-    }
-    fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
-        self.dir.read(name)
-    }
-    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        self.dir.write(name, bytes)
-    }
-    fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        FileProvider::create_file(&self.dir, name, bytes)
-    }
-    fn create_dir(&self, name: &str) -> Result<(), FileError> {
-        FileProvider::create_dir(&self.dir, name)
-    }
-    fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
-        FileProvider::rename(&self.dir, from, to)
-    }
-    fn delete(&self, name: &str) -> Result<(), FileError> {
-        FileProvider::delete(&self.dir, name)
-    }
-}
-
-impl RootBackend for GateBackend {
-    fn root_state(&self) -> FolderState {
-        self.state
-    }
-    fn local_path(&self) -> Option<&Path> {
-        Some(self.dir.root())
-    }
-}
-
 #[test]
 fn dark_library_uses_dark_study_palette() {
+    let p = theme::StudyPalette::dark();
     let rt = launch_theme(&fixtures_dir(), true);
     let elements = rt.elements();
 
@@ -97,35 +57,35 @@ fn dark_library_uses_dark_study_palette() {
             element.role == "button" && element.accessible_name.as_deref() == Some(strings::NEW)
         })
         .expect("new button");
-    assert_eq!(new_button.fill, color("#45c092"), "primary accent fill");
+    assert_eq!(new_button.fill, p.accent, "primary accent fill");
     let new_icon = elements
         .iter()
         .find(|element| {
             element.role == "icon" && element.path.starts_with(&format!("{}/", new_button.path))
         })
         .expect("new icon");
-    assert_eq!(
-        new_icon.text_color,
-        Some(color("#06150f")),
-        "on-accent icon ink"
-    );
+    assert_eq!(new_icon.text_color, Some(p.on_accent), "on-accent icon ink");
 
     // Search field: dark paper surface + hairline border over the canvas, ink input text.
-    let search_field = by_key(&elements, "library-search-field");
-    assert_eq!(search_field.fill, color("#111914"), "search paper");
-    assert_eq!(
-        search_field.border_color,
-        Some(color("#22312a")),
-        "search hairline border"
-    );
     let search_input = rt
         .find_by_role("textbox", strings::SEARCH_NOTES)
         .expect("search textbox");
+    let search_field = elements
+        .iter()
+        .find(|element| {
+            element.role == "group"
+                && element.fill == p.paper
+                && element.border_color == Some(p.border)
+                && search_input.path.starts_with(&format!("{}/", element.path))
+        })
+        .expect("search field surface containing the search input");
+    assert_eq!(search_field.fill, p.paper, "search paper");
     assert_eq!(
-        search_input.text_color,
-        Some(color("#e9f1eb")),
-        "search input ink"
+        search_field.border_color,
+        Some(p.border),
+        "search hairline border"
     );
+    assert_eq!(search_input.text_color, Some(p.ink), "search input ink");
 
     let count = elements
         .iter()
@@ -285,10 +245,7 @@ fn dark_folder_gate_and_library_extra_states_follow_dark_palette() {
             amarkdown::strings::REVOKED_TITLE,
         ),
     ] {
-        let backend = GateBackend {
-            dir: LocalDir::new(fixtures_dir()),
-            state: folder_state,
-        };
+        let (backend, _) = TestBackend::new(&fixtures_dir(), folder_state);
         let state = State::with_root(NotesRoot::new(backend));
         let rt = launch_state(state, true);
         let elements = rt.elements();
@@ -850,8 +807,21 @@ fn assert_scene_colors(scene: &str, elements: &[Json], p: &theme::StudyPalette, 
                 })
                 .expect("new button in library snapshot");
             assert_eq!(j_str(new_button, "fill"), Some(accent.as_str()));
-            let search = j_by_key(elements, "library-search-field");
-            assert_eq!(j_str(search, "fill"), Some(paper.as_str()));
+            let search_input = elements
+                .iter()
+                .find(|element| {
+                    j_str(element, "role") == Some("textbox")
+                        && j_str(element, "label") == Some(strings::SEARCH_NOTES)
+                })
+                .expect("search textbox in library snapshot");
+            let search = elements
+                .iter()
+                .find(|element| {
+                    j_str(element, "role") == Some("group")
+                        && j_rect_contains(j_rect(element), j_rect(search_input))
+                        && j_str(element, "fill") == Some(paper.as_str())
+                })
+                .expect("search field surface in library snapshot");
             assert_eq!(j_str(search, "borderColor"), Some(border.as_str()));
             let toggle = elements
                 .iter()

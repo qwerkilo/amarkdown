@@ -9,7 +9,7 @@ use rune::{
     row, text,
 };
 use rune_kit::syntax::Highlighter;
-use rune_kit::{Dialog, Markdown, MissingImage, root};
+use rune_kit::{Dialog, Markdown, MissingImage};
 
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
@@ -249,9 +249,9 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     }
     body = body.child(content).child(floating);
 
-    let mut layer: Vec<El> = vec![library::search_layer(s, theme, cx)];
-    outline_sheet(s, theme, &mut layer);
-    root(body, layer)
+    library::root_with_base_layers(s, theme, cx, body, |layer| {
+        outline_sheet(s, theme, layer);
+    })
 }
 
 /// The 书房 primary FAB: accent pill with a line icon and text, pinned bottom-right above the

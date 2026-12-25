@@ -31,7 +31,7 @@ heading 必须有名称与 level；navigation/main/region/dialog/tablist/tabpane
 - 编辑页：源码 `TextArea`、提示行、状态行（已自动保存 / 保存中… / 保存失败 + 重试）、「预览」FAB、`/` 圆钮、斜杠面板打开/关闭（Escape）、面板十二项（上游块四项 + 标准 Markdown 八项，含 `role=heading` level 2 的分组标题与 `role=separator` 分隔线）与说明、损坏图片的 `alert` 错误横幅、11 项选择格式工具栏（`role=toolbar` 名称「格式工具栏」、每项 role=button/名称/帮助/可聚焦/≥36pt 触摸目标）均在明暗两套主题通过审计；
 - P1 阅读与导航：预览/编辑顶栏「大纲」按钮与浮层（标题列表、空态「没有标题」、关闭按钮/Esc/遮罩关闭与焦点归还）、嵌套 `list`/`listitem` `[TOC]` 树与条目、编辑页「查找」面板（空查询/有匹配/无匹配状态、`Aa` 开关、禁用按钮、输入与按钮命名）、浮层顶部四项统计摘要，均在浅/深色各一轮通过 `assert_a11y_clean`。审计规则对 `inert`（模态浮层背景）与 `disabled` 控件仍检查 role 与非空无障碍名称，仅跳过可聚焦要求；其余交互控件仍要求名称与键盘可达。
 - P2 写作工具：预览顶栏「阅读」圆钮（名称/可聚焦/明暗 paper 与 hairline 边框 token）、阅读模式（隐藏顶栏/元信息/编辑 FAB 后 `main` 命名区域、`退出阅读` 按钮名称/可聚焦/明暗 accent 与 on-accent token、文档内容与 `checkbox` 名称保留）、Esc 退出后恢复普通预览；`tests/headless_a11y.rs::reading_mode_passes_accessibility_audit_in_both_themes` 在明暗两套主题通过 `assert_a11y_clean`，且普通预览保留 `阅读` + `大纲` 按钮。
-- P3 文件管理：文件夹展开/收起按钮、行尾操作按钮、搜索输入与清除按钮、搜索匹配/无结果状态、顶栏/行菜单及选项、表单与删除确认对话框、校验/冲突 `role=alert` 行内错误、空文件夹状态与文件夹错误/重试行在明暗两套主题通过 `assert_a11y_clean`（`tests/headless_a11y.rs::library_p3_tree_search_menus_and_dialogs_pass_accessibility_audit_in_both_themes`）；库常规状态审计同步更新为「新建」+ 搜索栏。
+- P3 文件管理：文件夹展开/收起按钮、行尾操作按钮、搜索输入与清除按钮、搜索匹配/无结果状态、顶栏/行菜单及选项、表单与删除确认对话框、校验/冲突 `role=alert` 行内错误在明暗两套主题通过 `assert_a11y_clean`（`tests/headless_a11y.rs::library_p3_tree_search_menus_and_dialogs_pass_accessibility_audit_in_both_themes`）；**空文件夹状态与文件夹错误/重试行由既有 `library_empty_large_error_and_gate_states_pass_accessibility_audit` 覆盖**（后者已从内部 key 断言改为 `role=alert` + 无障碍名称查询），P3 新增审计测试本身不创建空文件夹或加载失败文件夹；库常规状态审计同步更新为「新建」+ 搜索栏。
 
 审计后修复的缺口：
 
@@ -76,8 +76,9 @@ heading 必须有名称与 level；navigation/main/region/dialog/tablist/tabpane
 
 - `AndroidManifest.xml`：没有任何 `uses-permission`（因此无 `INTERNET` / `ACCESS_NETWORK_STATE`）、没有 `<service>`、
   没有 analytics/telemetry/崩溃上报 SDK 组件；仅一个启动 Activity 与 Rune 的本地剪贴板/分享 ContentProvider。
-- `Cargo.toml`：直接依赖固定为离线 Rune 栈 `rune`、`rune-core`、`rune-highlights`、`rune-json`、`rune-kit`；
-  `Cargo.lock` 的 85 个解析包中没有 HTTP 客户端、TLS、网络运行时或遥测 SDK（审计测试维护拒绝清单）。
+- `Cargo.toml`：直接依赖固定为离线 Rune 栈 `rune`、`rune-core`、`rune-highlights`、`rune-json`、`rune-kit`
+ 外加用于 Linux/Android `renameat2` syscall 封装的 `libc`（版本已在离线 `Cargo.lock` 中作为 Rune 传递依赖存在，
+  不新增解析包/下载）；`Cargo.lock` 的解析包中没有 HTTP 客户端、TLS、网络运行时或遥测 SDK（审计测试维护拒绝清单）。
 - 源码扫描：`src/**/*.rs` 与 `android/**/*.kt` 不含 `std::net` / socket / HTTP 客户端 / 遥测 API，也没有 `http(s)://` 字面量。
 - 图片：`Markdown::images` 只接入本地 `ImageStore`，`decode_base64_data_url` 仅接受
   `data:image/<type>;base64,...`，外链、`file://`、`content://`、相对路径与非图片 data URL 一律返回 `None`
@@ -97,7 +98,7 @@ cargo test --offline --test zh_cn_strings_audit
 cargo test --offline --test offline_audit
 ```
 
-全量测试：P0 评审修复后 130 个，P1/P2 增补至 203 个，P3 增补至当前 **232 个测试**，全部通过（最新明细见 §12）。
+全量测试：P0 评审修复后 130 个，P1/P2 增补至 203 个，P3 增补至 232 个，P3 评审修复后增补至当前 **255 个测试**，全部通过（最新明细见 §12）。
 
 ## 6. 评审修复后的边界与正确性变更
 
@@ -108,7 +109,7 @@ cargo test --offline --test offline_audit
   允许首尾空白）；带尾随 token 的围栏回退为普通围栏代码块。增强了代码块语法保持严格。
 - **失败保存阻止导航（F3/F11）**：`flush_pending()` 返回 `Result<bool, FileError>`；`open_note()` /
   `back_to_library()` 写入失败时停留在当前表面并保留内存源码与「保存失败」+「重试」。宿主
-  `LocalDir::write` 目标缺失返回 `NotFound`，绝不静默重建；写入仍为临时文件 + fsync + rename。
+  `LocalDir::write` 目标缺失返回 `NotFound`，绝不静默重建；写入为临时文件 + fsync + `renameat2(RENAME_EXCHANGE)` + dev/ino 校验（见 §12）。
 - **块 UI 状态（标准 #6）**：`State` 记录自定义块种类序列；编辑插入/移除/重排块时清空
   `active_tabs`/`expanded_folds`，状态不会迁移到别的块。
 - **设计 C 元信息/状态（F4）**：预览元信息行 = 分类胶囊（库模型真实分组，或「根目录」）+ 真实
@@ -135,9 +136,11 @@ cargo test --offline --test offline_audit
   数百 KB 生成物）；库头部/状态面板、`SlashCommand` 元数据表、`FileError` 文案映射、wire
   常量集中；移除死代码（`DEFAULT_DOC`、palette 重导出、不可达 era 分支、重复
   `LocalDir::read_text`）；`tests/saf_protocol.rs`（P3 起含 `create_file`/`create_dir`/`rename`/`delete`
-  与 `already_exists`/路径校验协议测试）、`tests/session_protocol.rs`、主题 token/对比度与审计套件是
-  明确记录的**补充性**检查，规格中的功能测试接缝仍是 headless 应用接缝；补充测试亦直接测 `images`
-  解码与 `SafProvider` 协议（SAF 桥真机行为仍只做手动验收）。
+  与 `already_exists`/路径校验协议测试）、`tests/files_provider.rs`（P3 评审新增：`LocalDir` 语义边界、
+  共享路径/名称规则、并发重命名不覆盖）、`src/files.rs` 单元测试（P3 评审新增：确定性原子写/rename
+  外部竞态钩子）、`tests/session_protocol.rs`（含 P3 评审新增 `EditingSession::close` 清理）、主题
+  token/对比度与审计套件是明确记录的**补充性**检查，规格中的功能测试接缝仍是 headless 应用接缝；
+  补充测试亦直接测 `images` 解码与 `SafProvider` 协议（SAF 桥真机行为仍只做手动验收）。
 
 ## 7. 已知偏离与理由（F12 / F15 / 标准 #14）
 
@@ -324,63 +327,96 @@ cargo test --offline --test offline_audit
 
 ## 12. P3 文件管理收尾审计（递归文件夹树、库内搜索、新建/重命名/删除）
 
-- **全量测试**：`cargo test --offline` 共 **232 个测试**全部通过（P2 基线 203 + P3 新增 29：
-  `tests/headless_library_tree.rs` 6、`tests/headless_library_search.rs` 6、
-  `tests/headless_library_actions.rs` 14、`tests/headless_a11y.rs` 新增 1、
-  `tests/headless_theme.rs` 新增 1、`tests/saf_protocol.rs` 新增 1；`tests/headless_library.rs`
-  保持 11 项但更新旧「更多」断言为「新建」/搜索/嵌套夹具，并保留空态、错误、大目录虚拟化与当前标记
-  覆盖）。功能验收全部走单一 headless 应用接缝，**只断言可观察行为**：role / 无障碍名称 / 可见文本 /
-  几何 / 焦点 / 真实键盘输入（含共享 `replace_text_input` / `press_escape` / `tap_scrim` /
-  `assert_rect_inside_viewport` / `has_role_name` 辅助）/ 实际写入磁盘的字节与目录存在性 / PNG。
-  P3 新测试**不使用内部元素 key**、不读写私有状态、不直接修改编辑器；测试颜色从 `StudyPalette`/`StudyTheme`
-  派生，未硬编码主题 hex；zh-CN 文案全部位于 `src/strings.rs`（`tests/zh_cn_strings_audit.rs` 通过）。
-- **补充协议测试（CODING_STANDARDS 允许并列）**：
+- **全量测试**：`cargo test --offline` 共 **255 个测试**全部通过（P3 基线 232 + P3 评审修复新增 23：
+  `tests/headless_library_search.rs` 6→9（+3）、`tests/headless_library_actions.rs` 14→20（+6）、
+  `tests/files_provider.rs` 新增 8、`src/files.rs` 单元测试新增 5、`tests/session_protocol.rs` 6→7（+1）；
+  `tests/headless_library_tree.rs` 6 项不变；`tests/headless_a11y.rs` 的 P3 新增 1 项、
+  `tests/headless_theme.rs` 的 P3 新增 1 项与 `tests/saf_protocol.rs` 的 P3 新增 1 项数量不变；既有
+  `tests/headless_library.rs` 11 项保留并仅更新根目录组 key）。功能验收全部走单一 headless 应用接缝，
+  **只断言可观察行为**：role / 无障碍名称 / 可见文本 / 几何 / 焦点 / 真实键盘输入（含共享
+  `replace_text_input` / `press_escape` / `tap_scrim` / `assert_rect_inside_viewport` / `has_role_name`
+  辅助）/ 实际写入磁盘的字节与目录存在性 / PNG。P3 新增测试**不使用内部元素 key**、不读写私有状态、
+  不直接修改编辑器；P3 新增颜色断言从 `StudyPalette`/`StudyTheme` 派生，未硬编码主题 hex（历史测试中的
+  既有 key/hex 样式断言不属于 P3 新增测试）；zh-CN 文案全部位于 `src/strings.rs`（`tests/zh_cn_strings_audit.rs`
+  通过）。
+- **补充协议 / provider / 单元测试（CODING_STANDARDS 允许并列，明确列出）**：
   - `tests/saf_protocol.rs`：P3 扩展 `SafTransport` fake 使宿主可验证 `SafProvider` 的
     `create_file`/`create_dir`/`rename`/`delete` 协议调用与返回值、`already_exists` 及
-    `not_found`/`revoked`/`unwritable`/`invalid_name` 错误映射、所有新方法对越界/空/`.`/`..` 路径的
+    `not_found`/`revoked`/`unwritable`/`invalid_name` 错误映射、所有新方法对越界/空/`..`/`.`/`//` 路径的
     前置拒绝（非法路径不跨桥）；真实 SAF/JNI `createDocument`/`renameDocument`/`deleteDocument`
     与递归删除仍只做真机手动验收（`docs/android-saf-manual-verification.md` 第 9 节，全部 UNVERIFIED）。
+  - `tests/files_provider.rs`：补充 provider 边界契约（headless UI 难以确定性构造）——`LocalDir`
+    `create_file`/`create_dir` 缺失父级/已存在/不可写、`delete` 缺失、`rename` 缺失源/已有目标保留双方、
+    共享 `valid_relative_path` 规则与 `SafProvider` 不跨桥拒绝、并发线程重命名与外部 `create_new`
+    竞态永不覆盖/丢失源、`validate_name` 控制字符拒绝与 trim、`same_name` Unicode `Fold` 双向比较、
+    `child_under`/`is_same_or_within` `/` 边界。
+  - `src/files.rs` 单元测试（5 项）：通过私有确定性钩子在预检与原子调用之间制造外部竞态，证明
+    `renameat2(RENAME_NOREPLACE)` 不覆盖外部新建文件/目录目标且源保留、`write` 对已删除目标返回 `NotFound`
+    不复活并清理临时文件、对外部替换目标回滚恢复且返回 `Unwritable`、正常原子替换与目录/缺失错误。
+  - `tests/session_protocol.rs`：P1 起直接验证 `EditingSession` 窄接口协议；本轮新增 `close` 清理文档/
+    源码/编辑器/自动保存状态且不触碰磁盘。
 - **递归文件夹树（`tests/headless_library_tree.rs`）**：顶级文件夹默认展开并显示直接计数、更深层默认
   收起且首次展开才同步显示嵌套笔记与计数、再次收起隐藏；嵌套文件夹行/笔记卡相对顶级缩进 16pt；
   隐藏条目与非 `.md` 跳过；空文件夹显示「这个文件夹还没有笔记」且零直接计数正确，仅有子文件夹但无直接
-  笔记的文件夹不显示空提示；子目录加载失败显示 `role=alert` 行与「重试」，修复后重试恢复并显示笔记与
-  计数；当前文件卡片主色边框 + 勾选标记在预览返回后仍跟随；1500 篇嵌套笔记的深层展开/深滚保持元素树
-  有界且早/远行挂载卸载正确。测试只通过角色/名称/可见文本与元素几何断言，不引用内部 key。
+  笔记的文件夹不显示空提示；子目录加载失败显示 `role=alert` 行（独立 `folder-error-*` key）与「重试」，
+  修复后重试恢复并显示笔记与计数；当前文件卡片主色边框 + 勾选标记在预览返回后仍跟随；1500 篇嵌套笔记
+  的深层展开/深滚保持元素树有界且早/远行挂载卸载正确。测试只通过角色/名称/可见文本与元素几何断言，
+  不引用内部 key。
 - **库内搜索（`tests/headless_library_search.rs`）**：搜索框位于路径行下方、可聚焦、标签/占位
-  「搜索笔记」；非空出现「清除搜索」；实时按文件名与含 `/` 相对路径过滤（`日本` 命中嵌套目录笔记、
-  `STRASSE` 命中 `Straße.md`、`cafe` 命中 `CAFÉ.md`、中文精确）；结果卡按根相对路径排序、元信息含
-  相对文件夹路径；`role=status`「N 个匹配」/「没有匹配的笔记」；空白查询与清除恢复树及先前折叠状态；
-  递归加载未展开的深层目录并缓存；查询与结果在打开笔记并返回后保留且当前标记可见；文件夹授权撤销切到
-  gate 并隐藏搜索框/清理结果，重新授权后查询清空、完整树恢复；390×844 与 360×640（含 240pt 键盘
-  inset）搜索框/清除钮/状态/结果卡均在视口宽度内且可读。
+  「搜索笔记」；非空出现「清除搜索」；实时按文件名与含 `/` 相对路径过滤（`日本`、`旅行/日本`、
+  `旅行/日本/京都` 命中嵌套目录笔记、`STRASSE` 命中 `Straße.md`、`cafe` 命中 `CAFÉ.md`、中文精确）；
+  结果卡按根相对路径排序、元信息含相对文件夹路径；`role=status`「N 个匹配」/「没有匹配的笔记」；空白
+  查询与清除恢复树及先前折叠状态；递归加载未展开的深层目录并缓存；单目录加载错误不阻断兄弟目录匹配、
+  重试后恢复并可被搜索；查询与结果在打开笔记并返回后保留且当前标记可见；文件夹授权撤销切到 gate 并
+  隐藏搜索框/清理结果，重新授权后查询清空、完整树恢复；隐藏搜索层在预览/编辑/gate 不出现、不可聚焦
+  不吞键入，且预览/编辑期间查询保留；1500 个匹配的结果列表滚动保持有界元素树与可读 `main`；390×844
+  与 360×640（含 240pt 键盘 inset）搜索框/清除钮/状态/结果卡均在视口内。
 - **操作、对话框与当前文档（`tests/headless_library_actions.rs`）**：顶栏「新建」菜单新建笔记（默认
   `未命名笔记`，0 字节 `.md`，确认后进入编辑并聚焦 `source-editor`、键入字符后防抖落盘）与新建文件夹；
   默认唯一名跳过已有名称（`未命名笔记 2`/`3`、`新建文件夹 2`）、trim、显式 `.MD` 不重复追加；文件夹行
-  菜单「在此新建笔记/文件夹」并展开父级显示新条目；表单校验空与 `/`、`\`、`.`、`..`、前导 `.` 保持
-  对话框打开且磁盘无写入；内存冲突与外部磁盘冲突（provider `AlreadyExists`）分别显示「同名文件已存在」
-  与「同名文件夹已存在」行内 alert 且不覆盖；只读 `LocalDir` 下新建/重命名/删除失败保留对话框、树、磁盘，
-  权限丢失切回失效 gate；笔记/文件夹重命名、同名校验、同名无变化关闭；删除笔记与递归删除文件夹的确认/
-  取消/Esc/遮罩、正文指名与不可撤销警告；重命名当前笔记与祖先文件夹后当前标记与预览路径同步、删除当前
-  笔记/祖先文件夹清除标记、无关改动不影响当前文档、删除当前后打开别的笔记正常；搜索中重命名/删除即时
-  刷新结果与树；菜单/表单 Esc、取消、遮罩关闭并归还焦点（顶栏与行操作触发点）；390×844 与 360×640
-  下顶栏控件、长删除确认框与表单/按钮均在视口内。
+  菜单「在此新建笔记/文件夹」并展开父级显示新条目；根目录组 `操作：根目录` 菜单仅「在此新建笔记/文件夹」
+  （无重命名/删除）并在根创建，真实文件夹 `根目录` 使用 `操作：根目录（文件夹）` 且拥有完整菜单；表单
+  校验空与 `/`、`\`、`.`、`..`、前导 `.` 保持对话框打开且磁盘无写入（键盘输入会过滤控制字符，
+  通过 `rt.paste("坏\u{0001}名字")` 注入控制字符后仍以「名称无效」拒绝并保持对话框打开、磁盘无写入；
+  `validate_name` 同时由 `tests/files_provider.rs` 单元测试覆盖 trim 与各类控制字符）；`Straße`/`STRASSE` Unicode `Fold` 内存冲突与外部磁盘
+  冲突（provider `AlreadyExists`，含外部新建目标后的笔记/文件夹重命名）分别显示「同名文件已存在」与
+  「同名文件夹已存在」行内 alert 且不覆盖、对话框保持打开；只读 `LocalDir` 下新建/重命名/删除失败保留
+  对话框、树、磁盘，权限丢失切回失效 gate；笔记/文件夹重命名、同名校验、同名无变化关闭；删除笔记与
+  递归删除文件夹的确认/取消/Esc/遮罩/聚焦「删除」按钮键盘 Return、正文指名与不可撤销警告；重命名当前
+  笔记与祖先文件夹后当前标记与预览路径同步、删除当前笔记/祖先文件夹清除标记与旧文档派生的块折叠/标签/
+  查找/大纲/统计/阅读状态（下一同形态文档不继承旧折叠展开与标签选择）、无关改动不影响当前文档、删除
+  当前后打开别的笔记正常；搜索中重命名/删除即时刷新结果与树；菜单/表单 Esc、取消、遮罩关闭并归还焦点
+  （顶栏与行操作触发点）；390×844 与 360×640 下顶栏控件、长删除确认框与表单/按钮在视口内，并额外在
+  键盘 inset 300pt/240pt 下断言搜索框、删除确认框及按钮、新建表单输入/按钮均位于视口减去键盘区域内。
 - **无障碍与主题**：`tests/headless_a11y.rs` 新增 P3 树/搜索/顶栏与行菜单/表单与校验/删除确认在明暗
-  两套主题通过 `assert_a11y_clean`；`tests/headless_theme.rs` 新增
+  两套主题通过 `assert_a11y_clean`；空文件夹与文件夹错误/重试行由既有
+  `library_empty_large_error_and_gate_states_pass_accessibility_audit` 覆盖，其文件夹错误行断言已改为
+  `role=alert` + 无障碍名称（不引用内部 key）；`tests/headless_theme.rs` 新增
   `library_p3_controls_search_menus_and_dialogs_use_study_tokens_in_both_themes` 覆盖「新建」、搜索栏/
   清除钮、展开/操作钮、搜索状态、菜单选项、表单输入/按钮、校验 alert、删除确认与警告文字的明暗书房
-  token；`tests/headless_library.rs` 库无障碍断言更新为「新建」/收起文件夹/操作按钮与搜索框。
+  token，并从 `StudyPalette` 取色；P3 修改到的既有暗色文件库断言也改为按角色/路径查询搜索框与
+  `StudyPalette::dark()` token，不新增内部 key 或硬编码 hex；`tests/headless_library.rs` 库无障碍断言
+  更新为「新建」/收起文件夹/操作按钮与搜索框。
 - **主题快照与对比度**：P3 有意仅重新生成 `tests/snapshots/theme/light-library.png` /
   `dark-library.png`（主色「新建」按钮、路径行下搜索栏、文件夹展开/操作钮/计数与默认展开的 `旅行/`
-  嵌套夹具），其余 6 张基线保持逐字节不变。当前 8 张基线共审计 **234 个文字区域**
-  （27+37+33+20 每主题 ×2）、**110 个边框区域**（24+9+14+8 每主题 ×2），全部通过；library 边框区域
-  由 12 增至 24（每主题）以覆盖新搜索栏与文件夹/行操作圆钮。
-- **离线与 Android**：未新增依赖、权限、类型或网络调用；`tests/offline_audit.rs` 通过。
-  `src/wire.rs`、`Wire.kt`、`SafBridge.kt`、`src/android.rs` 与 `docs/android-wire-protocol.md`
-  同步（新增 `already_exists` 与 `createFile`/`createDir`/`rename`/`delete`）；Kotlin 类型检查通过，
+  嵌套夹具），其余 6 张基线保持逐字节不变；P3 评审修复未改变任何视觉（搜索层几何改为共享常量但数值
+  等价、对话框增加键盘 inset 留白仅影响键盘弹出时），8 张基线仍逐字节一致，当前共审计 **234 个文字
+  区域**（27+37+33+20 每主题 ×2）、**110 个边框区域**（24+9+14+8 每主题 ×2），全部通过；library 边框
+  区域由 12 增至 24（每主题）以覆盖新搜索栏与文件夹/行操作圆钮。
+- **离线与 Android**：新增直接依赖 `libc`（已在离线 `Cargo.lock` 中，由 Rune 传递依赖并缓存；仅用于
+  `renameat2` syscall 封装，无网络/遥测/权限/Android 类型）；`tests/offline_audit.rs` 更新允许的直接依赖
+  列表并通过。`src/wire.rs`、`Wire.kt`、`SafBridge.kt`、`src/android.rs` 与
+  `docs/android-wire-protocol.md` 同步（新增 `already_exists` 与 `createFile`/`createDir`/`rename`/`delete`，
+  并修正缓存失效、自动改名校验、递归删除诚实报错、跨父目录 `invalid_name` 与清理尽力而为语义）；
+  `src/android.rs` 抽取 `(String, byte[])` JNI helper 修复本地引用泄漏；Kotlin 类型检查通过，
   `cargo check --target aarch64-linux-android --offline` 通过；真机 SAF 文件管理流程全部未验证。
-- **文档同步**：`GLOSSARY.md` 增补 **Library folder tree** / **Library search** 并更新 **Library session**；
-  `docs/amarkdown-design.md` 更新 Summary/Visual/Locked（Q16）并新增 P3 节；`.scratch/amarkdown/spec.md`
-  更新 Solution/User Stories/Implementation Decisions/Testing Decisions/Out of Scope/Further Notes；
-  `docs/amarkdown-upstream-alignment.md` 标记 P3 已实现并新增 P3 规范；`README.md`、
-  `docs/android-wire-protocol.md`、`docs/android-saf-manual-verification.md`、
-  `tests/snapshots/theme/README.md` 同步；未写 ADR、未改历史 ticket。
+- **评审修复（正确性/清洁度）**：`LocalDir` 原子不覆盖重命名与原子不复活/不覆盖外部替换写入（含确定性
+  竞态测试）；`SafBridge` 清缓存/失效/自动改名清理/恢复、同父重命名契约与删除诚实性；共享路径规则与
+  `Fold` 同名规则；虚拟根组与真实 `根目录` 文件夹 key/无障碍名分离、`folder-error-*` key 分离；移除
+  死代码（`SearchNote`、`LibraryEffect.changed`、`total_files/recount`、重复字符串常量）与重复的
+  `Folder::find`/加载/对话框校验/路径前缀/JNI/测试 backend 样板；拆分 `FormKind`/`ConfirmKind`；搜索层
+  布局常量与四根共享挂载 helper；对话框键盘 inset 留白。同步更新 `README.md`、`GLOSSARY.md`、
+  `docs/amarkdown-design.md`、`docs/amarkdown-upstream-alignment.md`、
+  `docs/android-wire-protocol.md`、`docs/android-saf-manual-verification.md`、`.scratch/amarkdown/spec.md`、
+  `tests/snapshots/theme/README.md`；未写 ADR、未改历史 ticket。`tests/headless_math.rs` 的 worker warm-up
+  是既有独立测试稳定性变更（commit `9d214f6`），与 P3 功能无关，继续保留。

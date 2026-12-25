@@ -143,18 +143,16 @@ impl State {
             let rel = doc.rel_path.clone();
             if rel == rename.from {
                 self.session.relocate(&rename.to);
-            } else if let Some(rest) = rel.strip_prefix(&format!("{}/", rename.from)) {
-                let new_rel = format!("{}/{}", rename.to, rest);
-                self.session.relocate(&new_rel);
+            } else if let Some(rest) = crate::library::child_under(&rel, &rename.from) {
+                self.session
+                    .relocate(&crate::library::join_rel(&rename.to, rest));
             }
         }
         if let Some(deleted) = effect.deleted
             && let Some(doc) = self.session.doc()
+            && crate::library::is_same_or_within(&doc.rel_path, &deleted)
         {
-            let rel = doc.rel_path.clone();
-            if rel == deleted || rel.starts_with(&format!("{deleted}/")) {
-                self.clear_current_document();
-            }
+            self.clear_current_document();
         }
         if let Some(rel) = effect.created_note
             && self.open_note(&rel)

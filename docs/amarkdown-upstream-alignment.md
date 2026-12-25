@@ -96,33 +96,34 @@
 
 ### 递归文件夹树与懒加载
 
-- `Library` 为递归树（根节点 + 文件夹 `files`/`children`/`loaded`/`error`）：根级笔记仍显示为最后的「根目录」组；顶级文件夹默认展开并预先加载一层，更深层默认收起、首次展开经 provider 同步加载并缓存。隐藏条目（`.` 开头）与非 `.md` 跳过；文件夹按名称排序，笔记按名称排序。
-- 文件夹行保留书房分组卡片外观：`role=button` 展开/收起圆钮（无障碍名「展开文件夹：{name}」/「收起文件夹：{name}」）、文件夹图标 + `role=heading` level 2 文件夹名 + 加载后直接计数 `N 个文件`、行尾 `⋯` 操作圆钮；深度每层缩进 16pt。空文件夹（无直接笔记且无子文件夹）展开显示「这个文件夹还没有笔记」；仅有子文件夹而无直接笔记不显示空提示；加载失败显示行内 `role=alert` 错误行 +「重试」按钮。当前文件主色边框 + 勾选标记保留；大嵌套树保持扁平 `virtual_rows` 虚拟化（有界元素树）。
-- `LibrarySession` 拥有树、展开集合、懒加载缓存、扁平 `rows`、滚动与错误状态；`toggle_folder`/`retry_folder`/`reload` 等命令刷新 rows 并返回 `LibraryEffect`（含权限同步标记）。
+- `Library` 为递归树（根节点 + 文件夹 `files`/`children`/`loaded`/`error`）：根级笔记仍显示为最后的虚拟「根目录」组；顶级文件夹默认展开并预先加载一层，更深层默认收起、首次展开经 provider 同步加载并缓存。隐藏条目（`.` 开头）与非 `.md` 跳过；文件夹按名称排序，笔记按名称排序。
+- 文件夹行保留书房分组卡片外观：`role=button` 展开/收起圆钮（无障碍名「展开文件夹：{name}」/「收起文件夹：{name}」）、文件夹图标 + `role=heading` level 2 文件夹名 + 加载后直接计数 `N 个文件`、行尾 `⋯` 操作圆钮；深度每层缩进 16pt。虚拟根组使用独立 `root-group-*` key；若真实文件夹也名为 `根目录`，其标题/操作/展开收起名按路径限定为 `根目录（文件夹）`/`操作：根目录（文件夹）`/`展开或收起文件夹：根目录（文件夹）`，虚拟根组保持 `根目录`/`操作：根目录`。空文件夹（无直接笔记且无子文件夹）展开显示「这个文件夹还没有笔记」；仅有子文件夹而无直接笔记不显示空提示；加载失败显示行内 `role=alert` 错误行（独立 `folder-error-*` key）+「重试」按钮。当前文件主色边框 + 勾选标记保留；大嵌套树保持扁平 `virtual_rows` 虚拟化（有界元素树）。
+- `LibrarySession` 拥有树、展开集合、懒加载缓存、扁平 `rows`、滚动与错误状态；树切换/搜索/菜单/对话框/文件管理命令返回 `LibraryEffect { created_note, renamed, deleted, folder_sync }`，生命周期命令 `pick_folder`/`sync_folder`/`reload`/`notice_failure`/`open_failed` 返回 `LibraryOutcome { changed, entered_library }`。
 
 ### 库内搜索
 
-- 授权后的库页在路径行下方提供搜索栏：`TextInput` 标签/占位「搜索笔记」、前置搜索图标、非空时尾部 `role=button`「清除搜索」；搜索输入层在所有表面保持挂载但仅在授权库页可见/可交互。
-- 输入即时过滤，查询 trim；空/空白恢复树与先前展开状态。匹配笔记文件名或 `/` 相对路径，使用 Rune kit `search::Fold` Unicode 全文大小写折叠（ß/ẞ→ss、重音/全角等折叠，中文精确）。
-- 首个非空查询递归加载全部尚未加载目录（缓存；单目录错误记录在该文件夹且不阻断其它目录）。结果以扁平笔记卡呈现并按相对路径排序：卡片名称 + 含相对文件夹路径的元信息（当前笔记保留主色边框/勾选与保存状态），`role=status` 显示 `N 个匹配`，无匹配显示「没有匹配的笔记」；点卡片打开笔记；查询与结果在打开/返回后保留，在文件夹授权变更/撤销时清空；390×844 与 360×640（含软键盘 inset）不裁剪，结果列表保持虚拟化。
+- 授权后的库页在路径行下方提供搜索栏：`TextInput` 标签/占位「搜索笔记」、前置搜索图标、非空时尾部 `role=button`「清除搜索」；搜索输入层在所有表面通过共享 `base_layers`/`root_with_base_layers` 保持挂载但仅在授权库页可见/可交互，隐藏时不接收焦点或输入，几何偏移/宽度与页头共享布局常量。
+- 输入即时过滤，查询 trim；空/空白恢复树与先前展开状态。匹配笔记文件名或 `/` 相对路径（含 `/` 的路径查询如 `旅行/日本`），使用 Rune kit `search::Fold` Unicode 全文大小写折叠（ß/ẞ→ss、重音/全角等折叠，中文精确）。
+- 首个非空查询递归加载全部尚未加载目录（缓存；单目录错误记录在该文件夹且不阻断其它目录与重试恢复）。结果以扁平笔记卡呈现并按相对路径排序：卡片名称 + 含相对文件夹路径的元信息（当前笔记保留主色边框/勾选与保存状态），`role=status` 显示 `N 个匹配`，无匹配显示「没有匹配的笔记」；点卡片打开笔记；查询与结果在打开/返回后保留，在文件夹授权变更/撤销时清空；390×844 与 360×640（含软键盘 inset）不裁剪，结果列表保持虚拟化（大量匹配有界元素树）。
 
 ### 操作、对话框与当前文档同步
 
 - 顶栏右侧主色圆钮「新建」（替换旧「更多」）打开 `Dialog` 菜单（「新建笔记」「新建文件夹」，目标根）；每个笔记/文件夹行尾 `role=button` 圆钮（无障碍名「操作：{name}」）打开菜单：文件夹「在此新建笔记」「在此新建文件夹」「重命名」「删除」，笔记「重命名」「删除」，根目录组仅在此新建；菜单含「取消」并支持遮罩/Esc 关闭与焦点归还。
-- 表单对话框标题「新建笔记」/「新建文件夹」/「重命名笔记」/「重命名文件夹」；单行 `TextInput` 自动聚焦，重命名预填完整当前名称（笔记含 `.md`）；默认唯一名：笔记 `未命名笔记`、`未命名笔记 2`…（字段不含 `.md`，确认时自动补 `.md`，大小写不敏感重名检查），文件夹 `新建文件夹`、`新建文件夹 2`…；按钮「取消」+「创建」/「保存」。
-- 校验 trim 后：空 →「名称不能为空」；含 `/`、`\`、`.`、`..`、前导 `.`、控制字符 →「名称无效」；存在性经内存预检与 provider `AlreadyExists` 判定（不只依赖内存列表）→ 行内 `role=alert`「同名文件已存在」/「同名文件夹已存在」；错误保持对话框打开且绝不写入。
-- 新建笔记创建 0 字节 `.md`，成功后打开该笔记并进入编辑、聚焦 `source-editor`；新建文件夹留在库并展开父级显示新行；重命名/删除成功后刷新树与搜索并关闭对话框。删除确认标题「删除笔记」/「删除文件夹」，正文指名目标并警告不可撤销（文件夹明确说明所有内容递归删除），按钮「取消」/「删除」；确认删除笔记/递归删除文件夹；失败按 `FileError` 映射行内 `role=alert`，权限失败同步 gate/错误横幅；取消/Esc/遮罩/Return 可用并归还焦点；对话框在 390×844 与 360×640 无溢出。
-- 当前打开文档：重命名当前笔记或祖先文件夹通过 `EditingSession::relocate` 更新路径/显示名（当前标记跟随；预览元信息同步）；删除当前笔记/祖先文件夹经 `EditingSession::close` 清除当前会话与派生状态（大纲/块/统计/查找/图片/阅读/当前标记）；无关目标不触碰当前会话；失败保持当前会话、树、搜索不变。
+- 表单对话框标题「新建笔记」/「新建文件夹」/「重命名笔记」/「重命名文件夹」；单行 `TextInput` 自动聚焦，重命名预填完整当前名称（笔记含 `.md`）；默认唯一名：笔记 `未命名笔记`、`未命名笔记 2`…（字段不含 `.md`，确认时自动补 `.md`），文件夹 `新建文件夹`、`新建文件夹 2`…；按钮「取消」+「创建」/「保存」。重名比较与搜索共享 Rune kit `Fold`（全文双向折叠，`Straße` 与 `STRASSE` 冲突），provider `AlreadyExists` 仍为权威判定。
+- 校验 trim 后：空 →「名称不能为空」；含 `/`、`\`、`.`、`..`、前导 `.`、控制字符 →「名称无效」；存在性经内存预检与 provider `AlreadyExists` 判定（不只依赖内存列表，外部新建目标也会行内冲突）→ 行内 `role=alert`「同名文件已存在」/「同名文件夹已存在」；错误保持对话框打开且绝不写入。
+- 新建笔记创建 0 字节 `.md`，成功后打开该笔记并进入编辑、聚焦 `source-editor`；新建文件夹留在库并展开父级显示新行；重命名/删除成功后刷新树与搜索并关闭对话框。删除确认标题「删除笔记」/「删除文件夹」，正文指名目标并警告不可撤销（文件夹明确说明所有内容递归删除），按钮「取消」/「删除」；确认删除笔记/递归删除文件夹；失败按 `FileError` 映射行内 `role=alert`，权限失败同步 gate/错误横幅；取消/Esc/遮罩/聚焦按钮的键盘 Return 可用并归还焦点；对话框层按安全区与键盘 inset 留白，390×844 与 360×640 含键盘均在视口内无溢出。
+- 当前打开文档：重命名当前笔记或祖先文件夹通过 `EditingSession::relocate` 更新路径/显示名（当前标记跟随；预览元信息同步）；删除当前笔记/祖先文件夹经 `EditingSession::close` 清除当前会话与派生状态（大纲/块/统计/查找/图片错误/阅读/当前标记；下一文档不继承旧块折叠/标签状态）；无关目标不触碰当前会话；失败保持当前会话、树、搜索不变。
 
 ### 文件提供者与 SAF 协议
 
 - `FileProvider` 新增 `create_file(name, bytes)`（独占、不覆盖）、`create_dir(name)`、`rename(from, to)`（文件/文件夹、不覆盖）、`delete(name)`（文件或递归目录）与 `FileError::AlreadyExists`；`write` 保持仅替换已有文件，不创建或复活已重命名/删除的文件。
-- `LocalDir`：相对路径校验；`create_file` 用 `OpenOptions::create_new` + `write_all` + `sync_all`，失败清理半成品，缺失父级 `NotFound`、已存在 `AlreadyExists`、不可写 `Unwritable`；`create_dir` 非递归独占；`rename` 验证源存在、目标不存在（`AlreadyExists`）、父级存在且为目录后 `std::fs::rename`，失败不改源/目标；`delete` 文件 `remove_file` / 目录 `remove_dir_all`。`NotesRoot` 与 `LibrarySession` 转发全部新方法。
-- SAF：`SafTransport`/`SafProvider` 新增 `create_file`/`create_dir`/`rename`/`delete`（`"ok"` 或错误码）；Kotlin `SafBridge` 新增 `@JvmStatic` `createFile`（`.md` mime `text/markdown`，`createDocument` 后 `writeAndSync`，写失败清理半成品）、`createDir`（`MIME_TYPE_DIR`）、`rename`（同父目录、源存在、目标不存在预检、`renameDocument`）、`delete`（递归子项后 `deleteDocument`，错误如实返回）；变更/出错时失效或更新 `childCache` 与可达性；`SecurityException`/`FileNotFoundException`/其它异常一致映射；`src/android.rs` 绑定 JNI 方法；`Wire.kt`/`src/wire.rs` 同步 `already_exists` 字面量；`docs/android-wire-protocol.md` 与 `docs/android-saf-manual-verification.md` 更新；无新权限/类型；真机行为 **UNVERIFIED**。
+- 共享 `files::valid_relative_path` 规则（`/` 分段；拒绝空段、`.`、`..`；根只用于列目录）同时用于 `LocalDir` 与 `SafProvider`；`library::{join_rel, parent_dir, child_under, is_same_or_within}` 统一路径边界计算。
+- `LocalDir`：`create_file` 用 `OpenOptions::create_new` + `write_all` + `sync_all`，失败清理半成品，缺失父级 `NotFound`、已存在 `AlreadyExists`、不可写 `Unwritable`；`create_dir` 非递归独占；`rename` 预检后用 Linux/Android `renameat2(RENAME_NOREPLACE)`（`libc` syscall 封装，`libc` 已在离线 lock；窄范围 `allow(unsafe_code)`）原子不覆盖，外部目标竞态返回 `AlreadyExists` 且源保留；`write` 在临时文件写+同步后用 `renameat2(RENAME_EXCHANGE)` 交换并校验旧目标 dev/ino，目标已删除返回 `NotFound` 且不复活/清理临时文件，外部替换目标则回滚恢复并返回 `Unwritable`/清理临时文件；不支持原子交换的平台显式安全失败（限制已文档化）；`delete` 文件 `remove_file` / 目录 `remove_dir_all`。`NotesRoot` 与 `LibrarySession` 转发全部新方法。
+- SAF：`SafTransport`/`SafProvider` 新增 `create_file`/`create_dir`/`rename`/`delete`（`"ok"` 或错误码）；Kotlin `SafBridge` 新增 `@JvmStatic` `createFile`（`.md` mime `text/markdown`，`createDocument` 后校验 display name 并 `writeAndSync`，写失败清理半成品）、`createDir`（`MIME_TYPE_DIR`，校验 display name）、`rename`（仅同父目录；跨父目录 `invalid_name`；源存在、目标不存在预检、`renameDocument` 后校验 display name，Provider 自动改名时尝试恢复旧名并返回 `already_exists`）、`delete`（递归子项后 `deleteDocument`，子项失败如实返回；删除非事务性，已删子项不回滚）；`onAppForeground` 清除 `childCache` 与可达性，`listDir` 从空缓存开始，变更/所有早退与错误路径失效缓存/可达性并更新/失效 doc-id 缓存，清理删除为尽力而为；`src/android.rs` 共享 JNI `(String, byte[])` 辅助并修复本地引用泄漏；`Wire.kt`/`src/wire.rs` 同步 `already_exists` 字面量；`docs/android-wire-protocol.md` 与 `docs/android-saf-manual-verification.md` 更新；无新权限/类型；真机行为 **UNVERIFIED**。
 
 ### 验证与文档
 
-- 验收：`tests/headless_library_tree.rs`、`tests/headless_library_search.rs`、`tests/headless_library_actions.rs` 经单一 headless seam 覆盖全部树/搜索/操作与当前文档同步场景，测试只断言可观察 role/名称/可见文本/几何/焦点/真实键盘输入/磁盘字节/PNG，不使用内部元素 key 或私有状态；`tests/headless_library.rs` 更新旧「更多」断言为「新建」/搜索/嵌套夹具并保留空态/错误/大目录/当前标记覆盖；`tests/headless_a11y.rs`、`tests/headless_theme.rs` 覆盖新树/搜索/菜单/对话框的明暗无障碍与书房 token。
-- `tests/saf_protocol.rs` 扩展 fake transport 覆盖 `create_file`/`create_dir`/`rename`/`delete` 调用与 `already_exists`/其它错误映射及路径校验；作为 `docs/amarkdown-audit.md` 列出的补充协议测试。
-- 主题基线：P3 有意仅重新生成 `light/dark-library.png`（主色「新建」按钮、路径行下搜索栏、默认展开的 `旅行/` 嵌套夹具中的文件夹行控件、行尾操作钮），其余 6 张逐字节不变；当前 8 张基线审计 **234 文字 / 110 边框区域**。
+- 验收：`tests/headless_library_tree.rs`（6）、`tests/headless_library_search.rs`（9）、`tests/headless_library_actions.rs`（20）经单一 headless seam 覆盖全部树/搜索/操作与当前文档同步场景（含路径查询、虚拟化大结果集、隐藏搜索层不可交互、根目录同名防冲突、外部 provider 同名冲突、键盘 Return 删除、键盘 inset 对话框布局、删除当前文档清除派生状态），测试只断言可观察 role/名称/可见文本/几何/焦点/真实键盘输入/磁盘字节/PNG，P3 新增断言不使用内部元素 key、私有状态、直接编辑器变更或硬编码主题 hex；`tests/headless_library.rs` 更新旧「更多」断言为「新建」/搜索/嵌套夹具并保留空态/错误/大目录/当前标记覆盖；`tests/headless_a11y.rs` 新增 P3 树/搜索/菜单/对话框明暗审计，既有空文件夹/文件夹错误行审计改用 role/名称查询；`tests/headless_theme.rs` 覆盖新树/搜索/菜单/对话框的明暗书房 token 并使用 `StudyPalette` 取色。
+- 补充协议/provider/单元测试（审计文档列出）：`tests/saf_protocol.rs` 覆盖 `create_file`/`create_dir`/`rename`/`delete` 调用、错误映射与路径校验；`tests/files_provider.rs` 覆盖 `LocalDir` 语义错误、共享路径/名称校验（含控制字符拒绝与 `Fold` 同名）与并发重命名不覆盖；`src/files.rs` 单元测试用确定性钩子验证外部创建/删除/替换竞态下不覆盖、不复活；`tests/session_protocol.rs` 覆盖 `EditingSession::close` 清理。
+- 主题基线：P3 有意仅重新生成 `light/dark-library.png`（主色「新建」按钮、搜索栏、默认展开的 `旅行/` 嵌套夹具中的文件夹行控件、行尾操作钮），其余 6 张逐字节不变；P3 评审修复未改变任何视觉，8 张基线保持逐字节一致并审计 **234 文字 / 110 边框区域**；全量 **255** 项测试通过。
 - 同步更新 `docs/amarkdown-design.md`、`.scratch/amarkdown/spec.md`、`README.md`、`GLOSSARY.md`（**Library folder tree** / **Library search** / **Library session**）、`docs/amarkdown-audit.md`、wire 协议、手动清单与快照 README；不写 ADR、不改历史 ticket。

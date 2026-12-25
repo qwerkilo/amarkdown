@@ -4,12 +4,8 @@
 
 mod common;
 
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
-use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+use amarkdown::files::FileError;
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::{State, strings};
 use common::*;
 use rune::Runtime;
@@ -151,60 +147,13 @@ fn folder_with_subfolders_but_no_direct_files_shows_no_empty_message() {
     assert!(has_role_name(&rt, "button", "笔记.md"));
 }
 
-struct DenyBackend {
-    dir: LocalDir,
-    deny: Arc<AtomicBool>,
-}
-
-impl FileProvider for DenyBackend {
-    fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
-        if dir == "坏目录" && self.deny.load(Ordering::SeqCst) {
-            return Err(FileError::Unreadable);
-        }
-        self.dir.list_dir(dir)
-    }
-    fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
-        self.dir.read(name)
-    }
-    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        FileProvider::write(&self.dir, name, bytes)
-    }
-    fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        FileProvider::create_file(&self.dir, name, bytes)
-    }
-    fn create_dir(&self, name: &str) -> Result<(), FileError> {
-        FileProvider::create_dir(&self.dir, name)
-    }
-    fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
-        FileProvider::rename(&self.dir, from, to)
-    }
-    fn delete(&self, name: &str) -> Result<(), FileError> {
-        FileProvider::delete(&self.dir, name)
-    }
-    fn read_text(&self, name: &str) -> Result<String, FileError> {
-        FileProvider::read_text(&self.dir, name)
-    }
-}
-
-impl RootBackend for DenyBackend {
-    fn root_state(&self) -> FolderState {
-        FolderState::Ready
-    }
-    fn local_path(&self) -> Option<&Path> {
-        Some(self.dir.root())
-    }
-}
-
 #[test]
 fn folder_error_row_retries_and_recovers() {
     let root = TempRoot::new("library-tree-error");
     root.file("坏目录/恢复.md", "# 恢复\n\n正文。\n");
     root.file("正常.md", "# 正常\n");
-    let deny = Arc::new(AtomicBool::new(true));
-    let backend = DenyBackend {
-        dir: LocalDir::new(root.path()),
-        deny: Arc::clone(&deny),
-    };
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+    control.deny_list("坏目录", true);
     let state = State::with_root(NotesRoot::new(backend));
     let mut rt = launch_state(state, false);
     let elements = rt.elements();
@@ -216,7 +165,7 @@ fn folder_error_row_retries_and_recovers() {
     assert!(has_role_name(&rt, "button", "正常.md"));
     assert!(has_role_name(&rt, "button", strings::RETRY));
 
-    deny.store(false, Ordering::SeqCst);
+    control.deny_list("坏目录", false);
     tap_button(&mut rt, strings::RETRY);
     let recovered = rt.elements();
     assert!(!has_text(&recovered, &expected));

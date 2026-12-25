@@ -120,28 +120,28 @@ pub const SEARCH_NOTES: &str = "搜索笔记";
 pub const CLEAR_SEARCH: &str = "清除搜索";
 /// Search status copy when a non-empty query has no matching notes.
 pub const NO_SEARCH_MATCHES: &str = "没有匹配的笔记";
-/// Header 「新建」 menu options and form dialog titles.
-pub const MENU_NEW_NOTE: &str = "新建笔记";
-pub const MENU_NEW_FOLDER: &str = "新建文件夹";
-pub const MENU_NEW_NOTE_HERE: &str = "在此新建笔记";
-pub const MENU_NEW_FOLDER_HERE: &str = "在此新建文件夹";
-pub const MENU_RENAME: &str = "重命名";
-pub const MENU_DELETE: &str = "删除";
+/// Form dialog titles and header menu options share their canonical zh-CN copy.
 pub const TITLE_NEW_NOTE: &str = "新建笔记";
 pub const TITLE_NEW_FOLDER: &str = "新建文件夹";
 pub const TITLE_RENAME_NOTE: &str = "重命名笔记";
 pub const TITLE_RENAME_FOLDER: &str = "重命名文件夹";
 pub const TITLE_DELETE_NOTE: &str = "删除笔记";
 pub const TITLE_DELETE_FOLDER: &str = "删除文件夹";
+pub const MENU_NEW_NOTE: &str = TITLE_NEW_NOTE;
+pub const MENU_NEW_FOLDER: &str = TITLE_NEW_FOLDER;
+pub const MENU_NEW_NOTE_HERE: &str = "在此新建笔记";
+pub const MENU_NEW_FOLDER_HERE: &str = "在此新建文件夹";
+pub const MENU_RENAME: &str = "重命名";
+pub const DELETE: &str = "删除";
+pub const MENU_DELETE: &str = DELETE;
 /// Form dialog buttons and field label.
 pub const CANCEL: &str = "取消";
 pub const CREATE: &str = "创建";
 pub const SAVE: &str = "保存";
-pub const DELETE: &str = "删除";
 pub const NAME_LABEL: &str = "名称";
 /// Default unique names offered when creating notes/folders.
 pub const DEFAULT_NOTE_NAME: &str = "未命名笔记";
-pub const DEFAULT_FOLDER_NAME: &str = "新建文件夹";
+pub const DEFAULT_FOLDER_NAME: &str = TITLE_NEW_FOLDER;
 /// Form validation / inline action error copy.
 pub const NAME_EMPTY: &str = "名称不能为空";
 pub const NAME_INVALID: &str = "名称无效";
@@ -302,14 +302,52 @@ pub fn action_label(name: &str) -> String {
     format!("操作：{name}")
 }
 
+/// Accessible heading name of a real folder row; a real folder named `根目录` is qualified by
+/// its path and kind so it cannot be confused with the virtual root group heading.
+pub fn folder_heading_label(name: &str, rel_dir: &str) -> String {
+    if name == ROOT_GROUP {
+        format!("{rel_dir}（文件夹）")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Accessible action name of a real folder row (distinct from the virtual root group's
+/// `操作：根目录` when the real folder itself is named `根目录`).
+pub fn folder_action_label(name: &str, rel_dir: &str) -> String {
+    if name == ROOT_GROUP {
+        format!("操作：{rel_dir}（文件夹）")
+    } else {
+        action_label(name)
+    }
+}
+
 /// Accessible name of an expanded folder's collapse toggle.
 pub fn collapse_folder(name: &str) -> String {
     format!("收起文件夹：{name}")
 }
 
+/// Collision-safe collapse toggle name for a real folder row.
+pub fn collapse_folder_in(rel_dir: &str, name: &str) -> String {
+    if name == ROOT_GROUP {
+        format!("收起文件夹：{rel_dir}（文件夹）")
+    } else {
+        collapse_folder(name)
+    }
+}
+
 /// Accessible name of a collapsed folder's expand toggle.
 pub fn expand_folder(name: &str) -> String {
     format!("展开文件夹：{name}")
+}
+
+/// Collision-safe expand toggle name for a real folder row.
+pub fn expand_folder_in(rel_dir: &str, name: &str) -> String {
+    if name == ROOT_GROUP {
+        format!("展开文件夹：{rel_dir}（文件夹）")
+    } else {
+        expand_folder(name)
+    }
 }
 
 /// Default unique note name for the 1-based `ordinal` (`未命名笔记`, `未命名笔记 2`, …).

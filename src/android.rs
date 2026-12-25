@@ -393,6 +393,50 @@ unsafe fn call_with_string(
     }
 }
 
+/// Calls a static `SafBridge` method taking `(String, byte[])` and returning a Java `String`.
+/// Cleans up the path local reference if allocating the byte-array local reference fails.
+unsafe fn call_with_string_and_bytes(
+    env: *mut JNIEnv,
+    class: jclass,
+    name: &CStr,
+    sig: &CStr,
+    path: &str,
+    bytes: &[u8],
+) -> Option<String> {
+    // SAFETY: `env` and `class` are valid; every created local ref is deleted before returning.
+    unsafe {
+        let jpath = new_jstring(env, path)?;
+        let jbytes = match new_jbyte_array(env, bytes) {
+            Some(jbytes) => jbytes,
+            None => {
+                delete_local(env, jpath);
+                return None;
+            }
+        };
+        let args = [jvalue { l: jpath }, jvalue { l: jbytes }];
+        let result = call_static_object(env, class, name, sig, &args);
+        delete_local(env, jpath);
+        delete_local(env, jbytes);
+        let string = result?;
+        let text = read_jstring(env, string);
+        delete_local(env, string);
+        text
+    }
+}
+
+fn call_string_with_bytes(name: &CStr, sig: &CStr, path: &str, bytes: &[u8]) -> Option<String> {
+    with_env(|env| {
+        // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
+        unsafe {
+            let class = find_bridge(env)?;
+            let result = call_with_string_and_bytes(env, class, name, sig, path, bytes);
+            delete_local(env, class);
+            result
+        }
+    })
+    .flatten()
+}
+
 /// SAF transport backed by JNI calls into Kotlin's `dev.amarkdown.SafBridge`.
 struct JniSafTransport;
 
@@ -456,53 +500,13 @@ impl SafTransport for JniSafTransport {
     }
 
     fn write_file(&self, path: &str, bytes: &[u8]) -> String {
-        with_env(|env| {
-            // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
-            unsafe {
-                let class = find_bridge(env)?;
-                let result = (|| {
-                    let jpath = new_jstring(env, path)?;
-                    let jbytes = new_jbyte_array(env, bytes)?;
-                    let args = [jvalue { l: jpath }, jvalue { l: jbytes }];
-                    let result = call_static_object(env, class, c"writeFile", SIG_WRITE, &args);
-                    delete_local(env, jpath);
-                    delete_local(env, jbytes);
-                    let string = result?;
-                    let text = read_jstring(env, string);
-                    delete_local(env, string);
-                    text
-                })();
-                delete_local(env, class);
-                result
-            }
-        })
-        .flatten()
-        .unwrap_or_else(|| saf_wire::ERROR_UNREADABLE.to_owned())
+        call_string_with_bytes(c"writeFile", SIG_WRITE, path, bytes)
+            .unwrap_or_else(|| saf_wire::ERROR_UNREADABLE.to_owned())
     }
 
     fn create_file(&self, path: &str, bytes: &[u8]) -> String {
-        with_env(|env| {
-            // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
-            unsafe {
-                let class = find_bridge(env)?;
-                let result = (|| {
-                    let jpath = new_jstring(env, path)?;
-                    let jbytes = new_jbyte_array(env, bytes)?;
-                    let args = [jvalue { l: jpath }, jvalue { l: jbytes }];
-                    let result = call_static_object(env, class, c"createFile", SIG_WRITE, &args);
-                    delete_local(env, jpath);
-                    delete_local(env, jbytes);
-                    let string = result?;
-                    let text = read_jstring(env, string);
-                    delete_local(env, string);
-                    text
-                })();
-                delete_local(env, class);
-                result
-            }
-        })
-        .flatten()
-        .unwrap_or_else(|| saf_wire::ERROR_UNWRITABLE.to_owned())
+        call_string_with_bytes(c"createFile", SIG_WRITE, path, bytes)
+            .unwrap_or_else(|| saf_wire::ERROR_UNWRITABLE.to_owned())
     }
 
     fn create_dir(&self, path: &str) -> String {

@@ -212,3 +212,32 @@ fn replace_ranges_applies_sorted_non_overlapping_edits_in_one_pass() {
     assert_eq!(root.read_text("note.md"), "Aé中B\n");
     assert_eq!(session.status(), SaveStatus::Saved);
 }
+
+#[test]
+fn close_clears_document_source_editor_and_autosave_state() {
+    let root = TempRoot::new("session-close");
+    let (mut session, dir) = open(&root);
+    let _ = session.replace_range(1..3, "x", 5.0);
+    session.set_caret(2);
+    assert!(session.is_dirty());
+    assert_eq!(session.status(), SaveStatus::Saving);
+
+    session.close();
+    assert!(session.doc().is_none());
+    assert_eq!(session.source(), "");
+    assert_eq!(session.status(), SaveStatus::Saved);
+    assert!(!session.is_dirty());
+    assert_eq!(session.due(), None);
+    assert_eq!(session.editor().text, "");
+    assert_eq!(session.editor().range(), (0, 0));
+    assert!(!session.flush(&dir).unwrap(), "closed session has no work");
+    assert_eq!(
+        root.read_text("note.md"),
+        SOURCE,
+        "closing drops the draft without touching disk"
+    );
+
+    session.open(&dir, "note.md").expect("reopen after close");
+    assert_eq!(session.source(), SOURCE);
+    assert_eq!(session.status(), SaveStatus::Saved);
+}
