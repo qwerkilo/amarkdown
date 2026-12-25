@@ -5,6 +5,8 @@
 //! runtime (`Tx`) and instead takes the current clock and returns explicit outcomes/deadlines
 //! for the app coordinator to apply.
 
+use std::ops::Range;
+
 use rune::TextEdit;
 
 use crate::files::{FileError, FileProvider};
@@ -306,6 +308,111 @@ impl EditingSession {
     /// Read-only view of the bound editor buffer.
     pub fn editor(&self) -> &TextEdit {
         &self.editor
+    }
+
+    /// Collapses the editor caret at source byte `offset` (clamped to a char boundary), keeping
+    /// the editor buffer synced with the open document. Used by outline heading jumps.
+    pub fn set_caret(&mut self, offset: usize) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        if self.editor.text != doc.source {
+            self.editor.replace_text(doc.source.clone());
+        }
+        self.editor.set_caret(offset.min(doc.source.len()));
+    }
+
+    /// Selects source byte `range` in the editor buffer without changing the document source or
+    /// autosave state. Used to reveal the active find match.
+    pub fn select_range(&mut self, range: Range<usize>) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        if self.editor.text != doc.source {
+            self.editor.replace_text(doc.source.clone());
+        }
+        let len = doc.source.len();
+        self.editor
+            .set_selection(range.start.min(len), range.end.min(len));
+    }
+
+    /// Replaces `range` through the editor buffer and autosave path, collapsing the caret at the
+    /// end of `replacement`. Invalid ranges are a no-op.
+    pub fn replace_range(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+        now: f64,
+    ) -> EditOutcome {
+        let unchanged = EditOutcome {
+            source_changed: false,
+            due: None,
+        };
+        let Some(source) = self.doc.as_ref().map(|doc| doc.source.clone()) else {
+            return unchanged;
+        };
+        let (start, end) = (range.start, range.end);
+        if start > end
+            || end > source.len()
+            || !source.is_char_boundary(start)
+            || !source.is_char_boundary(end)
+        {
+            return unchanged;
+        }
+        let mut next = String::with_capacity(source.len() - (end - start) + replacement.len());
+        next.push_str(&source[..start]);
+        next.push_str(replacement);
+        next.push_str(&source[end..]);
+        let caret = start + replacement.len();
+        if self.editor.text == source {
+            self.editor.set_selection(start, end);
+            self.editor.insert(replacement);
+            self.editor.set_caret(caret);
+        } else {
+            self.editor.replace_text(next);
+            self.editor.set_caret(caret);
+        }
+        self.edit_changed(now)
+    }
+
+    /// Replaces sorted non-overlapping `edits` in one pass through the editor buffer, placing the
+    /// caret at the end of the last replacement. Empty or invalid edits are a no-op.
+    pub fn replace_ranges(&mut self, edits: &[(Range<usize>, String)], now: f64) -> EditOutcome {
+        let unchanged = EditOutcome {
+            source_changed: false,
+            due: None,
+        };
+        if edits.is_empty() {
+            return unchanged;
+        }
+        let Some(source) = self.doc.as_ref().map(|doc| doc.source.clone()) else {
+            return unchanged;
+        };
+        let mut next = String::with_capacity(source.len());
+        let mut cursor = 0usize;
+        let mut out_len = 0usize;
+        let mut caret = 0usize;
+        for (range, replacement) in edits {
+            if range.start < cursor
+                || range.end < range.start
+                || range.end > source.len()
+                || !source.is_char_boundary(range.start)
+                || !source.is_char_boundary(range.end)
+            {
+                return unchanged;
+            }
+            let unchanged_chunk = &source[cursor..range.start];
+            next.push_str(unchanged_chunk);
+            out_len += unchanged_chunk.len();
+            next.push_str(replacement);
+            out_len += replacement.len();
+            caret = out_len;
+            cursor = range.end;
+        }
+        next.push_str(&source[cursor..]);
+        self.editor.replace_text(next);
+        self.editor.set_caret(caret);
+        self.edit_changed(now)
     }
 
     /// Mutable access to the bound editor buffer, only for the `TextArea` binding and its

@@ -165,12 +165,12 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
     let category = by_key(&preview, "preview-category-text");
     assert_eq!(category.text.as_deref(), Some("旅行"));
     let sub_info = by_key(&preview, "preview-meta-info");
+    let size = strings::size_label(rt.state.session.source().len() as u64);
     assert!(
         sub_info.text.as_deref().is_some_and(|text| {
-            text.starts_with("旅行/周末露营清单.md · ")
-                && text.ends_with(&strings::size_label(rt.state.session.source().len() as u64))
+            text.starts_with(&format!("旅行/周末露营清单.md · {size} · ")) && text.ends_with(" 字")
         }),
-        "preview sub-info shows real path and size: {:?}",
+        "preview sub-info shows real path, size and words: {:?}",
         sub_info.text
     );
 
@@ -239,7 +239,7 @@ fn default_root_opens_library_with_preview_fixture_listed() {
     assert!(has_text(&elements, strings::LIB_PATH));
     assert!(has_text(&elements, strings::ROOT_GROUP));
     assert!(rt.find_by_role("button", "preview.md").is_ok());
-    for key in ["nav-back", "nav-more"] {
+    for key in ["nav-back", "nav-outline"] {
         assert!(
             rt.find(key).is_none(),
             "{key} belongs to preview, not library"

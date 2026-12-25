@@ -7,9 +7,9 @@ PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。
 | 基线 | 场景 | 视口 |
 |---|---|---|
 | `light-library.png` / `dark-library.png` | 文件库（固定 mtime 的 fixtures 副本） | 390×844 |
-| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/状态元信息行） | 390×1420 |
-| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页 + 斜杠命令面板打开 | 390×844 |
-| `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用 | 390×700 |
+| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/大纲顶栏） | 390×1420 |
+| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲顶栏）+ 斜杠命令面板打开 | 390×844 |
+| `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/大纲顶栏） | 390×700 |
 
 ## 如何重新生成基线
 
@@ -48,3 +48,7 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   （已覆盖新增的预览元信息行/状态与图片边框；P0 上游语法迁移后 library 基线因 fixture 体积/新增
   `code-block-max-lines.md` 卡片、blocks 基线因 `blocks.md` 文档字节数变化而有意重新生成，其余
   4 张基线保持逐字节不变）。
+- P1 阅读与导航落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
+  `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
+  编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
+  重新生成后审计计数不变（仍为 198 文字 / 64 边框区域）。

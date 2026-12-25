@@ -12,6 +12,10 @@ _Avoid_: editor state, document controller, session manager, autosave helper.
 The ordered blocks recognised in an open document's source together with their per-block view state (selected tab, expanded fold, expanded clipped code block).
 _Avoid_: parsed blocks, block state, block controller.
 
+**Document outline**:
+The ordered top-level Markdown headings of the open document, each with its level, display text, and source position.
+_Avoid_: TOC, heading list, outline cache.
+
 **Image session**:
 The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
 _Avoid_: image controller, image picker state, embed helper.

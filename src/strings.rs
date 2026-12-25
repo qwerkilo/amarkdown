@@ -7,6 +7,55 @@ use crate::files::FileError;
 pub const LANG: &str = "zh-Hans-CN";
 /// App title (window switcher, headless tree metadata).
 pub const APP_TITLE: &str = "AMarkdown";
+/// Accessible name of the preview/edit 「大纲」 button and the outline sheet title.
+pub const OUTLINE: &str = "大纲";
+/// Accessible name of the edit top bar's 「查找」 button.
+pub const FIND: &str = "查找";
+/// Close action copy (outline sheet close button etc.).
+pub const CLOSE: &str = "关闭";
+/// Outline sheet empty state when the document has no top-level headings.
+pub const OUTLINE_EMPTY: &str = "没有标题";
+/// Accessible name of the outline sheet's heading list.
+pub const OUTLINE_LIST: &str = "标题列表";
+/// Accessible name of a `[TOC]` list rendered in the document preview.
+pub const TOC_LIST: &str = "目录";
+/// Help text on outline and `[TOC]` heading jump buttons.
+pub const TOC_JUMP_HELP: &str = "点击跳转到标题";
+/// Accessible name of the edit screen's inline find/replace landmark.
+pub const FIND_TITLE: &str = "查找替换";
+/// Accessible name of the query input.
+pub const FIND_QUERY_LABEL: &str = "查找内容";
+/// Placeholder of the query input.
+pub const FIND_QUERY_PLACEHOLDER: &str = "查找";
+/// Accessible name of the replacement input.
+pub const FIND_REPLACE_LABEL: &str = "替换为";
+/// Placeholder of the replacement input.
+pub const FIND_REPLACE_PLACEHOLDER: &str = "替换为…";
+/// Previous-match button copy and accessible name.
+pub const FIND_PREV: &str = "上一个";
+/// Next-match button copy and accessible name.
+pub const FIND_NEXT: &str = "下一个";
+/// Accessible name of the case-sensitivity toggle switch.
+pub const FIND_CASE: &str = "区分大小写";
+/// Visual glyph of the case-sensitivity toggle.
+pub const FIND_CASE_GLYPH: &str = "Aa";
+/// Accessible name of the find panel close button.
+pub const FIND_CLOSE: &str = "关闭查找";
+/// Replace-current-match button copy and accessible name.
+pub const FIND_REPLACE: &str = "替换";
+/// Replace-all-matches button copy and accessible name.
+pub const FIND_REPLACE_ALL: &str = "全部替换";
+/// Match status copy when a non-empty query has no matches.
+pub const FIND_NO_MATCHES: &str = "无匹配";
+/// Outline sheet statistics summary label: word count.
+pub const STATS_WORDS: &str = "字数";
+/// Outline sheet statistics summary label: character count including whitespace.
+pub const STATS_CHARS: &str = "字符数（含空白）";
+/// Outline sheet statistics summary label: character count excluding whitespace.
+pub const STATS_CHARS_NO_SPACES: &str = "字符数（不含空白）";
+/// Outline sheet statistics summary label: paragraph count.
+pub const STATS_PARAGRAPHS: &str = "段落数";
+
 /// Accessible name of the back button in the document top bar.
 pub const BACK: &str = "返回";
 /// Accessible name of the "more" button in the document top bar.
@@ -161,9 +210,28 @@ pub fn current_file_meta(size: u64, date: Option<&str>, status: &str) -> String 
     format!("{} · {status}", file_meta(size, date))
 }
 
-/// Sub-info in the preview meta row: root-relative path plus real document size.
-pub fn preview_meta(rel_path: &str, bytes: usize) -> String {
-    format!("{rel_path} · {}", size_label(bytes as u64))
+/// Sub-info in the preview meta row: root-relative path, real document size and word count.
+pub fn preview_meta(rel_path: &str, bytes: usize, words: usize) -> String {
+    format!(
+        "{rel_path} · {} · {}",
+        size_label(bytes as u64),
+        word_count(words)
+    )
+}
+
+/// Compact word count shown in preview metadata and summary copy, e.g. `12 字`.
+pub fn word_count(words: usize) -> String {
+    format!("{words} 字")
+}
+
+/// Accessible/readable label+value text for one statistics summary entry.
+pub fn stat_entry(label: &str, value: &str) -> String {
+    format!("{label}：{value}")
+}
+
+/// Find panel match status, e.g. `2/5` for the second of five matches (1-based).
+pub fn find_match_status(current: usize, total: usize) -> String {
+    format!("{}/{}", current.saturating_add(1).min(total.max(1)), total)
 }
 
 /// Accessible name of an enhanced code block: its filename (when given) and language.

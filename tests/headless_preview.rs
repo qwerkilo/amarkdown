@@ -49,15 +49,15 @@ fn app_opens_fixture_from_local_directory_and_renders_heading_and_topbar() {
     assert_eq!(rt.state.session.source(), on_disk);
     assert!(rt.state.library.local_root().ends_with("fixtures"));
 
-    // Top bar: back and more buttons with zh-CN accessible names.
+    // Top bar: back and 大纲 buttons with zh-CN accessible names.
     let back = rt
         .find_by_role("button", strings::BACK)
         .expect("back button by role + name");
     assert_eq!(back.key.as_deref(), Some("nav-back"));
-    let more = rt
-        .find_by_role("button", strings::MORE)
-        .expect("more button by role + name");
-    assert_eq!(more.key.as_deref(), Some("nav-more"));
+    let outline = rt
+        .find_by_role("button", strings::OUTLINE)
+        .expect("outline button by role + name");
+    assert_eq!(outline.key.as_deref(), Some("nav-outline"));
 
     // The heading from the fixture is rendered as a real level-1 heading.
     let elements = rt.elements();
@@ -416,10 +416,19 @@ fn preview_meta_row_shows_category_subinfo_and_autosave_status() {
     );
     assert_eq!(category.text_color, Some(color("#0e6b4f")));
     let sub = by_key(&elements, "preview-meta-info");
-    assert_eq!(
-        sub.text.as_deref(),
-        Some(format!("preview.md · {}", strings::size_label(source_len as u64)).as_str()),
-        "sub-info shows the real path/name and document size"
+    let sub_text = sub.text.as_deref().expect("preview meta sub-info text");
+    let prefix = format!("preview.md · {}", strings::size_label(source_len as u64));
+    assert!(
+        sub_text.starts_with(&format!("{prefix} · ")),
+        "sub-info shows the real path/name and document size: {sub_text:?}"
+    );
+    let words = sub_text
+        .strip_prefix(&format!("{prefix} · "))
+        .and_then(|rest| rest.strip_suffix(" 字"))
+        .expect("meta appends the 字 word count");
+    assert!(
+        !words.is_empty() && words.chars().all(|ch| ch.is_ascii_digit()),
+        "compact word count is numeric: {words:?}"
     );
     assert_eq!(sub.text_color, Some(color("#69766f")));
 
@@ -461,7 +470,7 @@ fn preview_uses_study_light_palette_and_shape_tokens() {
     );
 
     // Round top-bar controls: paper circles with hairline border.
-    for key in ["nav-back", "nav-more"] {
+    for key in ["nav-back", "nav-outline"] {
         let button = by_key(&elements, key);
         assert_eq!(button.fill, color("#fbfcf9"));
         assert_eq!(button.border_color, Some(color("#dde4dc")));
@@ -529,6 +538,7 @@ fn ui_copy_is_zh_cn_centralized_and_controls_have_accessible_names() {
     assert_eq!(strings::LANG, "zh-Hans-CN");
     assert_eq!(strings::BACK, "返回");
     assert_eq!(strings::MORE, "更多");
+    assert_eq!(strings::OUTLINE, "大纲");
     assert_eq!(strings::DOC_NAV, "文档工具栏");
 
     let rt = launch();
@@ -540,10 +550,10 @@ fn ui_copy_is_zh_cn_centralized_and_controls_have_accessible_names() {
     assert_eq!(back.label.as_deref(), Some("返回"));
     assert_eq!(back.accessible_name.as_deref(), Some("返回"));
 
-    let more = rt.find_by_role("button", "更多").expect("more button");
-    assert_eq!(more.role, "button");
-    assert!(more.focusable);
-    assert_eq!(more.label.as_deref(), Some("更多"));
+    let outline = rt.find_by_role("button", "大纲").expect("outline button");
+    assert_eq!(outline.role, "button");
+    assert!(outline.focusable);
+    assert_eq!(outline.label.as_deref(), Some("大纲"));
 
     // Landmarks and preview content appear in the accessibility tree.
     assert!(
@@ -554,7 +564,7 @@ fn ui_copy_is_zh_cn_centralized_and_controls_have_accessible_names() {
     let a11y = rt.accessibility_json().to_string();
     for expected in [
         "返回",
-        "更多",
+        "大纲",
         "文档工具栏",
         "山间小记",
         "Rune 框架",
@@ -807,7 +817,7 @@ fn headless_cli_renders_element_tree_and_png_covering_every_fixture_block() {
     }
     for expected in [
         "返回",
-        "更多",
+        "大纲",
         "文档工具栏",
         "rust",
         "Flowchart",
@@ -824,12 +834,9 @@ fn headless_cli_renders_element_tree_and_png_covering_every_fixture_block() {
             .any(|e| j_role(e) == "button"
                 && e.get("key").and_then(Json::as_str) == Some("nav-back"))
     );
-    assert!(
-        elements
-            .iter()
-            .any(|e| j_role(e) == "button"
-                && e.get("key").and_then(Json::as_str) == Some("nav-more"))
-    );
+    assert!(elements.iter().any(
+        |e| j_role(e) == "button" && e.get("key").and_then(Json::as_str) == Some("nav-outline")
+    ));
     let h1 = elements
         .iter()
         .find(|e| j_text(e) == Some("山间小记"))
