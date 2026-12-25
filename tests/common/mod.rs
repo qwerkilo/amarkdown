@@ -361,6 +361,35 @@ pub fn replace_text_input(rt: &mut Runtime<State>, label: &str, text: &str) {
     advance(rt, 0.1);
 }
 
+/// Taps the modal scrim near the top-left corner and waits for the dismiss animation.
+pub fn tap_scrim(rt: &mut Runtime<State>) {
+    rt.pointer_down(5.0, 5.0);
+    rt.pointer_up(5.0, 5.0);
+    advance(rt, 0.35);
+}
+
+/// Presses Escape and waits for the resulting dismiss/focus transition.
+pub fn press_escape(rt: &mut Runtime<State>) {
+    press_key(rt, Key::Escape);
+    advance(rt, 0.35);
+}
+
+/// Whether `rect` lies inside the viewport `(width, height)` within a small tolerance.
+pub fn assert_rect_inside_viewport(rect: [f32; 4], viewport: (f32, f32), what: &str) {
+    assert!(
+        rect[0] >= -0.5
+            && rect[1] >= -0.5
+            && rect[0] + rect[2] <= viewport.0 + 0.5
+            && rect[1] + rect[3] <= viewport.1 + 0.5,
+        "{what}: rect {rect:?} outside viewport {viewport:?}"
+    );
+}
+
+/// True when a live element with `role` and accessible name/label `name` exists.
+pub fn has_role_name(rt: &Runtime<State>, role: &str, name: &str) -> bool {
+    rt.find_by_role(role, name).is_ok()
+}
+
 /// Presses `key` `count` times with `mods` in the focused field (arrow navigation/selection).
 pub fn press_repeat(rt: &mut Runtime<State>, key: Key, mods: Mods, count: usize) {
     for _ in 0..count {

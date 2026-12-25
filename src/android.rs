@@ -24,6 +24,8 @@ const SIG_STRING: &CStr = c"()Ljava/lang/String;";
 const SIG_BYTES: &CStr = c"()[B";
 const SIG_LIST: &CStr = c"(Ljava/lang/String;)[B";
 const SIG_WRITE: &CStr = c"(Ljava/lang/String;[B)Ljava/lang/String;";
+const SIG_ONE_STRING: &CStr = c"(Ljava/lang/String;)Ljava/lang/String;";
+const SIG_TWO_STRINGS: &CStr = c"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
 
 #[derive(Clone, Copy)]
 struct AndroidJniOps;
@@ -318,6 +320,42 @@ fn call_string(name: &CStr, sig: &CStr) -> Option<String> {
     call_string_on(BRIDGE_CLASS, name, sig)
 }
 
+/// Calls a static `SafBridge` method taking string arguments and returning a Java `String`.
+fn call_string_method(name: &CStr, sig: &CStr, args: &[&str]) -> Option<String> {
+    with_env(|env| {
+        // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
+        unsafe {
+            let class = find_bridge(env)?;
+            let result = (|| {
+                let mut jargs: Vec<jstring> = Vec::with_capacity(args.len());
+                for arg in args {
+                    match new_jstring(env, arg) {
+                        Some(jarg) => jargs.push(jarg),
+                        None => {
+                            for jarg in jargs {
+                                delete_local(env, jarg);
+                            }
+                            return None;
+                        }
+                    }
+                }
+                let values: Vec<jvalue> = jargs.iter().map(|jarg| jvalue { l: *jarg }).collect();
+                let object = call_static_object(env, class, name, sig, &values);
+                for jarg in jargs {
+                    delete_local(env, jarg);
+                }
+                let string = object?;
+                let text = read_jstring(env, string);
+                delete_local(env, string);
+                text
+            })();
+            delete_local(env, class);
+            result
+        }
+    })
+    .flatten()
+}
+
 /// Calls a no-argument static method returning a Java `byte[]`, copying the bytes before
 /// releasing the local references.
 fn call_no_arg_bytes(class_name: &CStr, name: &CStr) -> Option<Vec<u8>> {
@@ -440,6 +478,46 @@ impl SafTransport for JniSafTransport {
         })
         .flatten()
         .unwrap_or_else(|| saf_wire::ERROR_UNREADABLE.to_owned())
+    }
+
+    fn create_file(&self, path: &str, bytes: &[u8]) -> String {
+        with_env(|env| {
+            // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
+            unsafe {
+                let class = find_bridge(env)?;
+                let result = (|| {
+                    let jpath = new_jstring(env, path)?;
+                    let jbytes = new_jbyte_array(env, bytes)?;
+                    let args = [jvalue { l: jpath }, jvalue { l: jbytes }];
+                    let result = call_static_object(env, class, c"createFile", SIG_WRITE, &args);
+                    delete_local(env, jpath);
+                    delete_local(env, jbytes);
+                    let string = result?;
+                    let text = read_jstring(env, string);
+                    delete_local(env, string);
+                    text
+                })();
+                delete_local(env, class);
+                result
+            }
+        })
+        .flatten()
+        .unwrap_or_else(|| saf_wire::ERROR_UNWRITABLE.to_owned())
+    }
+
+    fn create_dir(&self, path: &str) -> String {
+        call_string_method(c"createDir", SIG_ONE_STRING, &[path])
+            .unwrap_or_else(|| saf_wire::ERROR_UNWRITABLE.to_owned())
+    }
+
+    fn rename(&self, from: &str, to: &str) -> String {
+        call_string_method(c"rename", SIG_TWO_STRINGS, &[from, to])
+            .unwrap_or_else(|| saf_wire::ERROR_UNWRITABLE.to_owned())
+    }
+
+    fn delete(&self, path: &str) -> String {
+        call_string_method(c"delete", SIG_ONE_STRING, &[path])
+            .unwrap_or_else(|| saf_wire::ERROR_UNWRITABLE.to_owned())
     }
 }
 

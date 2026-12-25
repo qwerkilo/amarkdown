@@ -1,11 +1,16 @@
-//! The full-screen 「我的笔记」 library: a virtualized, folder-grouped card list derived from
-//! the notes root through the [`FileProvider`] seam, plus its empty, error and banner states.
+//! The full-screen 「我的笔记」 library: a virtualized recursive folder-tree card list with live
+//! search, menus and form dialogs, derived from the notes root through the [`FileProvider`] seam
+//! plus its empty, error and banner states.
 
-use rune::{Cx, El, GrowthSpec, Icon, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon, row, text};
-use rune_kit::root;
+use rune::{
+    Cx, El, GrowthSpec, Icon, KeyEvent, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon, row, text,
+};
+use rune_kit::search::Fold;
+use rune_kit::{Dialog, TextInput, root};
 
 use crate::app::State;
 use crate::files::{Entry, FileError, FileProvider};
+use crate::library_session::{self, FormKind, LibraryDialog, MenuAction, MenuKind};
 use crate::root::FolderState;
 use crate::strings;
 use crate::theme::StudyTheme;
@@ -51,34 +56,95 @@ pub struct Note {
     pub modified: Option<u64>,
 }
 
-/// One folder group: either a direct subfolder of the root or the root's own files (`根目录`).
+/// One folder in the recursive library tree: its loaded direct notes and subfolders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder {
-    /// Display name (the subfolder name, or `根目录`).
+    /// Display name (the folder name, or `根目录` for the root node).
     pub name: String,
-    /// `/`-separated directory relative to the root; empty for the root group.
+    /// `/`-separated directory relative to the root; empty for the root node.
     pub rel_dir: String,
     pub files: Vec<Note>,
-    /// Set when this subfolder could not be listed.
+    pub children: Vec<Folder>,
+    /// True once this directory's direct entries have been listed or a load failed.
+    pub loaded: bool,
+    /// Set when this directory could not be listed.
     pub error: Option<FileError>,
 }
 
-/// The grouped listing of the notes root.
+impl Default for Folder {
+    fn default() -> Self {
+        Self {
+            name: strings::ROOT_GROUP.to_owned(),
+            rel_dir: String::new(),
+            files: Vec::new(),
+            children: Vec::new(),
+            loaded: true,
+            error: None,
+        }
+    }
+}
+
+impl Folder {
+    /// Finds a folder by its `/`-separated root-relative path (`""` is the root node).
+    pub fn find(&self, rel_dir: &str) -> Option<&Folder> {
+        if rel_dir.is_empty() {
+            return Some(self);
+        }
+        for child in &self.children {
+            if child.rel_dir == rel_dir {
+                return Some(child);
+            }
+            if rel_dir
+                .strip_prefix(&child.rel_dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+                && let Some(found) = child.find(rel_dir)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Mutable variant of [`Folder::find`].
+    pub fn find_mut(&mut self, rel_dir: &str) -> Option<&mut Folder> {
+        if rel_dir.is_empty() {
+            return Some(self);
+        }
+        for child in self.children.iter_mut() {
+            if child.rel_dir == rel_dir {
+                return Some(child);
+            }
+            if rel_dir
+                .strip_prefix(&child.rel_dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+                && let Some(found) = child.find_mut(rel_dir)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+}
+
+/// The recursive tree of notes under the root node, plus the root listing error.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Library {
-    /// Subfolders sorted by name, then the root group (`根目录`) when it holds files.
-    pub folders: Vec<Folder>,
+    /// Root node: its `files` are root-level notes (shown last as the `根目录` group) and its
+    /// `children` are the top-level folders.
+    pub root: Folder,
     pub total_files: usize,
     /// Set when the notes root itself could not be listed.
     pub error: Option<FileError>,
 }
 
-/// One row of the flattened, virtualized library list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One row of the flattened, virtualized library list (tree or search results).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryRow {
-    Folder(usize),
-    Note { folder: usize, file: usize },
-    FolderEmpty(usize),
+    Folder { rel_dir: String, depth: usize },
+    Note { rel_path: String, depth: usize },
+    FolderEmpty { rel_dir: String, depth: usize },
+    FolderError { rel_dir: String, depth: usize },
+    SearchNote { index: usize },
 }
 
 fn is_markdown(name: &str) -> bool {
@@ -92,12 +158,24 @@ fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
 
-fn note_in(dir: &str, entry: Entry) -> Note {
-    let rel_path = if dir.is_empty() {
-        entry.name.clone()
+pub fn join_rel(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_owned()
     } else {
-        format!("{dir}/{}", entry.name)
-    };
+        format!("{dir}/{name}")
+    }
+}
+
+/// Parent directory part of a `/`-separated relative path (`""` at the root).
+pub fn parent_dir(rel_path: &str) -> &str {
+    match rel_path.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir,
+        _ => "",
+    }
+}
+
+fn note_in(dir: &str, entry: Entry) -> Note {
+    let rel_path = join_rel(dir, &entry.name);
     Note {
         name: entry.name,
         rel_path,
@@ -106,104 +184,387 @@ fn note_in(dir: &str, entry: Entry) -> Note {
     }
 }
 
+/// Split a directory listing into sorted visible subfolder names and markdown file entries.
+fn visible_entries(entries: Vec<Entry>) -> (Vec<String>, Vec<Entry>) {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in entries {
+        if is_hidden(&entry.name) {
+            continue;
+        }
+        if entry.is_dir {
+            dirs.push(entry.name);
+        } else if is_markdown(&entry.name) {
+            files.push(entry);
+        }
+    }
+    dirs.sort();
+    dirs.dedup();
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    (dirs, files)
+}
+
+fn populate_folder(folder: &mut Folder, entries: Vec<Entry>) {
+    let dir = folder.rel_dir.clone();
+    let (dirs, files) = visible_entries(entries);
+    folder.files = files
+        .into_iter()
+        .map(|entry| note_in(&dir, entry))
+        .collect();
+    folder.children = dirs
+        .into_iter()
+        .map(|name| {
+            let rel_dir = join_rel(&dir, &name);
+            Folder {
+                name,
+                rel_dir,
+                files: Vec::new(),
+                children: Vec::new(),
+                loaded: false,
+                error: None,
+            }
+        })
+        .collect();
+    folder.loaded = true;
+    folder.error = None;
+}
+
+fn load_top_folder(provider: &impl FileProvider, name: String) -> Folder {
+    let rel_dir = name.clone();
+    let mut folder = Folder {
+        name,
+        rel_dir: rel_dir.clone(),
+        files: Vec::new(),
+        children: Vec::new(),
+        loaded: true,
+        error: None,
+    };
+    match provider.list_dir(&rel_dir) {
+        Ok(entries) => populate_folder(&mut folder, entries),
+        Err(error) => {
+            folder.error = Some(error);
+        }
+    }
+    folder
+}
+
+impl Folder {
+    fn load_missing(&mut self, provider: &impl FileProvider) -> Option<FileError> {
+        if !self.loaded {
+            match provider.list_dir(&self.rel_dir) {
+                Ok(entries) => populate_folder(self, entries),
+                Err(error) => {
+                    self.loaded = true;
+                    self.files.clear();
+                    self.children.clear();
+                    self.error = Some(error);
+                    if error == FileError::PermissionLost {
+                        return Some(error);
+                    }
+                }
+            }
+        }
+        let mut permission = None;
+        for child in self.children.iter_mut() {
+            if let Some(error) = child.load_missing(provider)
+                && error == FileError::PermissionLost
+            {
+                permission = Some(error);
+            }
+        }
+        permission
+    }
+
+    fn collect_notes(&self, out: &mut Vec<Note>) {
+        out.extend(self.files.iter().cloned());
+        for child in &self.children {
+            child.collect_notes(out);
+        }
+    }
+
+    fn recount(&self) -> usize {
+        self.files.len() + self.children.iter().map(Folder::recount).sum::<usize>()
+    }
+}
+
 impl Library {
-    /// Reads the notes root and one level of subfolders through `provider` and groups the
-    /// Markdown files by folder. Root-level files go into the `根目录` group, shown last.
+    /// Reads the notes root and eagerly lists each top-level folder one level deep through
+    /// `provider`. Deeper folders stay unloaded until expanded or searched; root-level files
+    /// live on the root node and are shown last as the `根目录` group.
     pub fn load(provider: &impl FileProvider) -> Self {
         let entries = match provider.list_dir("") {
             Ok(entries) => entries,
             Err(error) => {
                 return Self {
-                    folders: Vec::new(),
+                    root: Folder::default(),
                     total_files: 0,
                     error: Some(error),
                 };
             }
         };
-        let mut dirs = Vec::new();
-        let mut root_entries = Vec::new();
-        for entry in entries {
-            if is_hidden(&entry.name) {
-                continue;
-            }
-            if entry.is_dir {
-                dirs.push(entry.name);
-            } else if is_markdown(&entry.name) {
-                root_entries.push(entry);
-            }
-        }
-        dirs.sort();
-        dirs.dedup();
-
-        let mut folders = Vec::with_capacity(dirs.len() + 1);
-        for dir in dirs {
-            let mut folder = Folder {
-                name: dir.clone(),
-                rel_dir: dir.clone(),
-                files: Vec::new(),
-                error: None,
-            };
-            match provider.list_dir(&dir) {
-                Ok(entries) => {
-                    folder.files = entries
-                        .into_iter()
-                        .filter(|entry| {
-                            !entry.is_dir && !is_hidden(&entry.name) && is_markdown(&entry.name)
-                        })
-                        .map(|entry| note_in(&dir, entry))
-                        .collect();
-                    folder.files.sort_by(|a, b| a.name.cmp(&b.name));
-                }
-                Err(error) => folder.error = Some(error),
-            }
-            folders.push(folder);
-        }
-
-        if !root_entries.is_empty() {
-            let mut files: Vec<Note> = root_entries
+        let (dirs, root_entries) = visible_entries(entries);
+        let mut children: Vec<Folder> = dirs
+            .into_iter()
+            .map(|dir| load_top_folder(provider, dir))
+            .collect();
+        children.sort_by(|a, b| a.name.cmp(&b.name));
+        let root = Folder {
+            files: root_entries
                 .into_iter()
                 .map(|entry| note_in("", entry))
-                .collect();
-            files.sort_by(|a, b| a.name.cmp(&b.name));
-            folders.push(Folder {
-                name: strings::ROOT_GROUP.to_owned(),
-                rel_dir: String::new(),
-                files,
-                error: None,
-            });
-        }
-
-        let total_files = folders.iter().map(|folder| folder.files.len()).sum();
-        Self {
-            folders,
-            total_files,
+                .collect(),
+            children,
+            ..Folder::default()
+        };
+        let mut library = Self {
+            root,
+            total_files: 0,
             error: None,
+        };
+        library.recount();
+        library
+    }
+
+    /// Recomputes the total loaded note count.
+    pub fn recount(&mut self) {
+        self.total_files = self.root.recount();
+    }
+
+    /// Loads a folder on demand if it has not been loaded yet. Returns the load error (if any)
+    /// so a lost permission can be reconciled with the folder gate.
+    pub fn ensure_loaded(
+        &mut self,
+        provider: &impl FileProvider,
+        rel_dir: &str,
+    ) -> Option<FileError> {
+        let folder = self.root.find_mut(rel_dir)?;
+        if folder.loaded {
+            return None;
         }
+        match provider.list_dir(&folder.rel_dir) {
+            Ok(entries) => {
+                populate_folder(folder, entries);
+                None
+            }
+            Err(error) => {
+                folder.loaded = true;
+                folder.files.clear();
+                folder.children.clear();
+                folder.error = Some(error);
+                Some(error)
+            }
+        }
+    }
+
+    /// Forces a reload of a folder after a load error.
+    pub fn retry_load(&mut self, provider: &impl FileProvider, rel_dir: &str) -> Option<FileError> {
+        if let Some(folder) = self.root.find_mut(rel_dir) {
+            folder.loaded = false;
+            folder.error = None;
+            folder.files.clear();
+            folder.children.clear();
+        }
+        self.ensure_loaded(provider, rel_dir)
+    }
+
+    /// Recursively loads every not-yet-loaded directory (used by search). Per-directory errors
+    /// are recorded on that folder and skipped; a lost permission is returned for sync.
+    pub fn ensure_all_loaded(&mut self, provider: &impl FileProvider) -> Option<FileError> {
+        let error = self.root.load_missing(provider);
+        self.recount();
+        error
+    }
+
+    /// Loads all folders in `expanded` (and their ancestors' paths) after a tree refresh.
+    pub fn ensure_expanded_loaded(
+        &mut self,
+        provider: &impl FileProvider,
+        expanded: &std::collections::HashSet<String>,
+    ) -> Option<FileError> {
+        let mut paths: Vec<String> = expanded.iter().cloned().collect();
+        paths.sort_by_key(|path| path.matches('/').count());
+        let mut permission = None;
+        for path in paths {
+            if let Some(error) = self.ensure_loaded(provider, &path)
+                && error == FileError::PermissionLost
+            {
+                permission = Some(error);
+            }
+        }
+        self.recount();
+        permission
     }
 
     /// True when the root was read successfully but holds no Markdown files or folders at all.
     pub fn is_empty(&self) -> bool {
-        self.error.is_none() && self.folders.is_empty()
+        self.error.is_none() && self.root.children.is_empty() && self.root.files.is_empty()
     }
 
-    /// Flattens the groups into the row sequence the virtualized list renders.
-    pub fn rows(&self) -> Vec<LibraryRow> {
+    /// Looks up a note by its root-relative path.
+    pub fn note(&self, rel_path: &str) -> Option<&Note> {
+        let (dir, name) = match rel_path.rsplit_once('/') {
+            Some((dir, name)) => (dir, name),
+            None => ("", rel_path),
+        };
+        let folder = self.root.find(dir)?;
+        folder.files.iter().find(|note| note.name == name)
+    }
+
+    /// Flattens the recursive tree into virtual rows using the expanded-folder set. Root-level
+    /// files appear last under the virtual `根目录` group row (`rel_dir == ""`).
+    pub fn rows(&self, expanded: &std::collections::HashSet<String>) -> Vec<LibraryRow> {
         let mut rows = Vec::new();
-        for (folder_index, folder) in self.folders.iter().enumerate() {
-            rows.push(LibraryRow::Folder(folder_index));
-            if folder.files.is_empty() {
-                rows.push(LibraryRow::FolderEmpty(folder_index));
-            } else {
-                for file_index in 0..folder.files.len() {
-                    rows.push(LibraryRow::Note {
-                        folder: folder_index,
-                        file: file_index,
-                    });
-                }
+        if self.error.is_some() {
+            return rows;
+        }
+        for child in &self.root.children {
+            flatten_folder(child, 0, expanded, &mut rows);
+        }
+        if !self.root.files.is_empty() {
+            rows.push(LibraryRow::Folder {
+                rel_dir: String::new(),
+                depth: 0,
+            });
+            for note in &self.root.files {
+                rows.push(LibraryRow::Note {
+                    rel_path: note.rel_path.clone(),
+                    depth: 1,
+                });
             }
         }
         rows
     }
+
+    /// All loaded notes whose filename or `/` relative path matches `query` using Unicode
+    /// case folding (Chinese characters match exactly).
+    pub fn search(&self, fold: Fold, query: &str) -> Vec<Note> {
+        let mut notes = Vec::new();
+        self.root.collect_notes(&mut notes);
+        notes
+            .into_iter()
+            .filter(|note| matches_search(fold, note, query))
+            .collect()
+    }
+}
+
+fn flatten_folder(
+    folder: &Folder,
+    depth: usize,
+    expanded: &std::collections::HashSet<String>,
+    rows: &mut Vec<LibraryRow>,
+) {
+    rows.push(LibraryRow::Folder {
+        rel_dir: folder.rel_dir.clone(),
+        depth,
+    });
+    if !expanded.contains(&folder.rel_dir) {
+        return;
+    }
+    if folder.error.is_some() {
+        rows.push(LibraryRow::FolderError {
+            rel_dir: folder.rel_dir.clone(),
+            depth: depth + 1,
+        });
+        return;
+    }
+    if folder.files.is_empty() && folder.children.is_empty() {
+        rows.push(LibraryRow::FolderEmpty {
+            rel_dir: folder.rel_dir.clone(),
+            depth: depth + 1,
+        });
+        return;
+    }
+    for child in &folder.children {
+        flatten_folder(child, depth + 1, expanded, rows);
+    }
+    for note in &folder.files {
+        rows.push(LibraryRow::Note {
+            rel_path: note.rel_path.clone(),
+            depth: depth + 1,
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pure name and search helpers shared by the session and the library view.
+// ---------------------------------------------------------------------------------------------
+
+/// Why a typed note/folder name is not acceptable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameError {
+    Empty,
+    Invalid,
+}
+
+/// Trims and validates a typed name: non-empty, not `.`/`..`, no leading `.`, and no `/`, `\\`
+/// or control characters.
+pub fn validate_name(raw: &str) -> Result<String, NameError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(NameError::Empty);
+    }
+    if trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('.')
+        || trimmed
+            .chars()
+            .any(|ch| ch == '/' || ch == '\\' || ch.is_control())
+    {
+        return Err(NameError::Invalid);
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Appends `.md` to a note name unless it already ends case-insensitively with `.md`.
+pub fn note_file_name(trimmed: &str) -> String {
+    if trimmed.to_ascii_lowercase().ends_with(".md") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}.md")
+    }
+}
+
+/// Case-insensitive name comparison used for duplicate checks and unique defaults.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Whether `dir` already has a direct markdown note named `file_name` (case-insensitive),
+/// optionally excluding the note being renamed.
+pub fn dir_has_note(
+    library: &Library,
+    dir: &str,
+    file_name: &str,
+    exclude_rel: Option<&str>,
+) -> bool {
+    let Some(folder) = library.root.find(dir) else {
+        return false;
+    };
+    folder.files.iter().any(|note| {
+        same_name(&note.name, file_name)
+            && exclude_rel.is_none_or(|exclude| note.rel_path != exclude)
+    })
+}
+
+/// Whether `dir` already has a direct subfolder named `name` (case-insensitive), optionally
+/// excluding the folder being renamed.
+pub fn dir_has_child_dir(
+    library: &Library,
+    dir: &str,
+    name: &str,
+    exclude_rel: Option<&str>,
+) -> bool {
+    let Some(folder) = library.root.find(dir) else {
+        return false;
+    };
+    folder.children.iter().any(|child| {
+        same_name(&child.name, name) && exclude_rel.is_none_or(|exclude| child.rel_dir != exclude)
+    })
+}
+
+/// Whether a note's file name or `/` relative path matches `query` under `fold`.
+pub fn matches_search(fold: Fold, note: &Note, query: &str) -> bool {
+    !query.is_empty() && (fold.contains(&note.name, query) || fold.contains(&note.rel_path, query))
 }
 
 /// File name part of a `/`-separated relative path.
@@ -242,6 +603,13 @@ pub fn format_date(seconds: u64) -> String {
 // View
 // ---------------------------------------------------------------------------------------------
 
+/// 1.8px line icon: plus (the library's primary 「新建」 button).
+static ICON_PLUS: Icon = Icon {
+    name: "am-plus",
+    view: 24.0,
+    body: r#"<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
 /// Path pill shared by the library and folder-gate headers.
 fn library_path_pill(theme: &StudyTheme) -> El {
     let p = theme.palette;
@@ -258,9 +626,73 @@ fn library_path_pill(theme: &StudyTheme) -> El {
         )
 }
 
+/// The library's primary round accent button (header 「新建」).
+fn primary_round_button(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: &'static str,
+    glyph: &'static Icon,
+) -> El {
+    let p = theme.palette;
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .size(38.0, 38.0)
+        .center()
+        .radius(999.0)
+        .fill(p.accent)
+        .child(icon(glyph, 18.0).color(p.on_accent))
+}
+
+fn library_search_field(s: &State, theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    let query_nonempty = !s.library.search_query_text().is_empty();
+    let mut builder = TextInput::new(s.library.search_edit())
+        .label(strings::SEARCH_NOTES)
+        .placeholder(strings::SEARCH_NOTES)
+        .input_mode(rune::InputMode::Search)
+        .plain()
+        .width(None)
+        .leading_icon(&app_view::ICON_SEARCH)
+        .leading_icon_size(14.0)
+        .on_edit(|s: &mut State| s.library.search_mut())
+        .on_change(|s: &mut State, _tx: &mut Tx| s.on_library_search_change());
+    if query_nonempty {
+        let clear = row()
+            .key("library-search-clear")
+            .role("button")
+            .label(strings::CLEAR_SEARCH)
+            .focusable(true)
+            .press_on_return()
+            .size(28.0, 28.0)
+            .center()
+            .radius(999.0)
+            .fill(p.accent_surface)
+            .child(icon(&app_view::ICON_CLOSE, 14.0).color(p.accent))
+            .on_press(|s: &mut State, tx: &mut Tx| s.clear_library_search(tx));
+        builder = builder.trailing(clear);
+    }
+    let input = builder
+        .build(&theme.kit)
+        .key("library-search")
+        .grow(1.0)
+        .min_w(0.0);
+    row()
+        .key("library-search-field")
+        .w_full()
+        .items_center()
+        .radius(14.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(input)
+}
+
 /// Header shared by the library and folder-gate surfaces: big title plus a path-pill row. The
-/// library variant adds the 「更多」 round button and autosave status next to the path pill.
-fn library_header(s: &State, theme: &StudyTheme, show_more: bool, show_status: bool) -> El {
+/// authorized library variant adds the primary 「新建」 button, autosave status and search bar.
+fn library_header(s: &State, theme: &StudyTheme, show_new: bool, show_status: bool) -> El {
     let p = theme.palette;
     let mut title_row = row().w_full().items_center().justify_between().child(
         text(strings::LIB_TITLE)
@@ -270,14 +702,11 @@ fn library_header(s: &State, theme: &StudyTheme, show_more: bool, show_status: b
             .font(TextStyle::new(26.0, 800.0).lh(32.0))
             .color(p.ink),
     );
-    if show_more {
-        title_row = title_row.child(app_view::round_button(
-            theme,
-            "library-more",
-            strings::MORE,
-            &app_view::ICON_MORE,
-            18.0,
-        ));
+    if show_new {
+        title_row = title_row.child(
+            primary_round_button(theme, "library-new", strings::NEW, &ICON_PLUS)
+                .on_press(|s: &mut State| s.open_library_new_menu()),
+        );
     }
     let mut path_row = row()
         .key("library-path-row")
@@ -291,7 +720,7 @@ fn library_header(s: &State, theme: &StudyTheme, show_more: bool, show_status: b
             .justify_between()
             .child(app_view::save_status(s, theme));
     }
-    col()
+    let mut header = col()
         .key("library-header")
         .role("navigation")
         .label(strings::LIB_NAV)
@@ -301,7 +730,28 @@ fn library_header(s: &State, theme: &StudyTheme, show_more: bool, show_status: b
         .pb(8.0)
         .gap(8.0)
         .child(title_row)
-        .child(path_row)
+        .child(path_row);
+    if show_new {
+        // Reserve the slot under the path row; the persistent search field layer paints here so
+        // its TextInput stays mounted across screen changes.
+        header = header.child(row().key("library-search-spacer").w_full().h(28.0));
+    }
+    header
+}
+
+/// Persistent search field overlay shared by every screen. It is visible and interactive only
+/// on the authorized library screen, and hidden (still mounted) everywhere else so Rune retains
+/// the input node safely across screen transitions.
+pub(crate) fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
+    let [top, right, _, left] = cx.safe_area();
+    let window = cx.window_size();
+    let visible =
+        s.library.folder_state() == FolderState::Ready && s.screen == crate::app::Screen::Library;
+    let width = (window.0 - left - right - 36.0).max(0.0);
+    library_search_field(s, theme)
+        .pin(Some(left + 18.0), Some(top + 96.0), None, None)
+        .w(width)
+        .hidden(!visible)
 }
 
 /// Shared state panel: tinted icon square + title + body over an optional heading role, with
@@ -362,12 +812,13 @@ fn state_panel(
     panel
 }
 
-/// The library screen: 书房 header (title, path pill, more) over the virtualized grouped cards.
-/// First-run onboarding and revoked-folder prompt shown when the notes folder is not authorized.
-/// The action button asks the platform to open its folder picker (SAF folder picker on Android).
+/// The library screen: 书房 header (title, path pill, new, search) over the virtualized tree or
+/// search results. First-run onboarding and revoked-folder prompt shown when the notes folder
+/// is not authorized. The action button asks the platform to open its folder picker.
 pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
+    let bottom_inset = bottom.max(cx.keyboard_inset());
     let revoked = s.library.folder_state() == FolderState::Revoked;
     let (key, role, glyph, title, body, action) = if revoked {
         (
@@ -455,18 +906,19 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
         .fill(p.canvas)
         .pt(top)
         .pr(right)
-        .pb(bottom)
+        .pb(bottom_inset)
         .pl(left)
         .child(header)
         .child(scroller);
 
-    let layer: Vec<El> = Vec::new();
+    let layer: Vec<El> = vec![search_layer(s, theme, cx)];
     root(body, layer)
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
+    let bottom_inset = bottom.max(cx.keyboard_inset());
 
     let header = library_header(s, theme, true, true);
 
@@ -488,6 +940,37 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
 
     if let Some(error) = s.library.listing().error {
         scroller = scroller.child(error_state(theme, error));
+    } else if s.library.search_active() {
+        let count = s.library.search_results().len();
+        if count == 0 {
+            scroller = scroller.child(search_status(
+                theme,
+                "library-search-empty",
+                strings::NO_SEARCH_MATCHES.to_owned(),
+            ));
+        } else {
+            scroller = scroller.child(search_status(
+                theme,
+                "library-search-status",
+                strings::search_match_count(count),
+            ));
+            let row_theme = theme.clone();
+            scroller = scroller.child(
+                col()
+                    .key("library-search-results")
+                    .w_full()
+                    .growth(GrowthSpec::default())
+                    .virtual_overscan(0.75, 0.5)
+                    .virtual_rows(
+                        count,
+                        62.0,
+                        |s: &State, i| {
+                            format!("search-row-{}", s.library.search_results()[i].rel_path).into()
+                        },
+                        move |s: &State, i| search_row_view(s, i, &row_theme),
+                    ),
+            );
+        }
     } else if s.library.listing().is_empty() {
         scroller = scroller.child(empty_state(theme));
     } else {
@@ -515,7 +998,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .fill(p.canvas)
         .pt(top)
         .pr(right)
-        .pb(bottom)
+        .pb(bottom_inset)
         .pl(left)
         .child(header);
     // The open-error banner sits above the scroll viewport so it stays visible at any depth.
@@ -524,85 +1007,248 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     }
     let body = body.child(scroller);
 
-    let layer: Vec<El> = Vec::new();
+    let mut layer: Vec<El> = vec![search_layer(s, theme, cx)];
+    library_dialog(s, theme, cx, &mut layer);
     root(body, layer)
+}
+
+fn search_status(theme: &StudyTheme, key: &'static str, message: String) -> El {
+    let p = theme.palette;
+    row()
+        .key(key)
+        .role("status")
+        .label(message.clone())
+        .w_full()
+        .px(4.0)
+        .pt(8.0)
+        .pb(8.0)
+        .child(
+            text(message)
+                .font(TextStyle::new(12.5, 600.0).lh(18.0))
+                .color(p.muted),
+        )
 }
 
 impl LibraryRow {
     fn row_key(&self) -> String {
         match self {
-            LibraryRow::Folder(folder) => format!("folder-row-{folder}"),
-            LibraryRow::Note { folder, file } => format!("note-row-{folder}-{file}"),
-            LibraryRow::FolderEmpty(folder) => format!("folder-empty-row-{folder}"),
+            LibraryRow::Folder { rel_dir, .. } => format!("folder-row-{rel_dir}"),
+            LibraryRow::Note { rel_path, .. } => format!("note-row-{rel_path}"),
+            LibraryRow::FolderEmpty { rel_dir, .. } => format!("folder-empty-row-{rel_dir}"),
+            LibraryRow::FolderError { rel_dir, .. } => format!("folder-error-row-{rel_dir}"),
+            LibraryRow::SearchNote { index } => format!("search-row-{index}"),
         }
+    }
+}
+
+fn folder_header_key(rel_dir: &str) -> String {
+    if rel_dir.is_empty() {
+        format!("folder-header-{}", strings::ROOT_GROUP)
+    } else {
+        format!("folder-header-{rel_dir}")
     }
 }
 
 fn row_view(s: &State, index: usize, theme: &StudyTheme) -> El {
-    let row = s.library.rows()[index];
+    let row = s.library.rows()[index].clone();
     match row {
-        LibraryRow::Folder(folder) => {
-            folder_header_row(&s.library.listing().folders[folder], theme)
+        LibraryRow::Folder { rel_dir, depth } => {
+            if rel_dir.is_empty() {
+                root_group_row(s, theme)
+            } else {
+                folder_row(s, &rel_dir, depth, theme)
+            }
         }
-        LibraryRow::Note { folder, file } => file_row(s, folder, file, theme),
-        LibraryRow::FolderEmpty(folder) => {
-            folder_empty_row(&s.library.listing().folders[folder], theme)
-        }
+        LibraryRow::Note { rel_path, depth } => match s.library.listing().note(&rel_path) {
+            Some(note) => file_row(s, note, depth, false, theme),
+            None => col().w_full(),
+        },
+        LibraryRow::FolderEmpty { rel_dir, depth } => folder_empty_row(&rel_dir, depth, theme),
+        LibraryRow::FolderError { rel_dir, depth } => folder_error_row(s, &rel_dir, depth, theme),
+        LibraryRow::SearchNote { .. } => col().w_full(),
     }
 }
 
-fn folder_header_row(folder: &Folder, theme: &StudyTheme) -> El {
+fn search_row_view(s: &State, index: usize, theme: &StudyTheme) -> El {
+    match s.library.search_results().get(index) {
+        Some(note) => file_row(s, note, 0, true, theme),
+        None => col().w_full(),
+    }
+}
+
+fn toggle_button(theme: &StudyTheme, rel_dir: &str, name: &str, expanded: bool) -> El {
     let p = theme.palette;
-    let header = row()
-        .key(format!("folder-header-{}", folder.name))
+    let (label, glyph) = if expanded {
+        (strings::collapse_folder(name), &app_view::ICON_CHEVRON_DOWN)
+    } else {
+        (strings::expand_folder(name), &app_view::ICON_CHEVRON_RIGHT)
+    };
+    let rel = rel_dir.to_owned();
+    row()
+        .key(format!("folder-toggle-{rel_dir}"))
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .size(28.0, 28.0)
+        .center()
+        .radius(999.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(icon(glyph, 14.0).color(p.ink))
+        .on_press(move |s: &mut State| s.toggle_library_folder(&rel))
+}
+
+fn row_action_button(
+    theme: &StudyTheme,
+    key: String,
+    name: &str,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let p = theme.palette;
+    row()
+        .key(key)
+        .role("button")
+        .label(strings::action_label(name))
+        .focusable(true)
+        .press_on_return()
+        .size(30.0, 30.0)
+        .center()
+        .radius(999.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(icon(&app_view::ICON_MORE, 15.0).color(p.ink))
+        .on_press(move |s: &mut State| on_press(s))
+}
+
+fn folder_row(s: &State, rel_dir: &str, depth: usize, theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    let Some(folder) = s.library.listing().root.find(rel_dir) else {
+        return col().w_full();
+    };
+    let name = folder.name.clone();
+    let expanded = s.library.is_expanded(rel_dir);
+    let count = if folder.loaded && folder.error.is_none() {
+        Some(strings::folder_count(folder.files.len()))
+    } else {
+        None
+    };
+    let mut heading = row()
+        .key(folder_header_key(rel_dir))
         .role("heading")
         .level(2)
-        .label(folder.name.clone())
+        .label(name.clone())
+        .grow(1.0)
+        .min_w(0.0)
+        .items_center()
+        .gap(8.0)
+        .child(icon(&ICON_FOLDER, 17.0).color(p.accent))
+        .child(
+            text(name.clone())
+                .font(TextStyle::new(13.0, 700.0).lh(18.0))
+                .color(p.ink)
+                .truncate(),
+        );
+    if let Some(count) = count {
+        heading = heading.child(
+            text(count)
+                .font(TextStyle::new(11.5, 500.0).lh(16.0))
+                .color(p.muted)
+                .nowrap(),
+        );
+    }
+    let rel_for_action = rel_dir.to_owned();
+    let action = row_action_button(
+        theme,
+        library_session::folder_action_key(rel_dir),
+        &name,
+        move |s: &mut State| s.open_library_folder_menu(&rel_for_action),
+    );
+    let outer = row()
         .w_full()
         .items_center()
-        .justify_between()
+        .gap(8.0)
+        .child(toggle_button(theme, rel_dir, &name, expanded))
+        .child(heading)
+        .child(action);
+    col()
+        .w_full()
+        .pl(16.0 * depth as f32)
+        .pt(8.0)
+        .pb(8.0)
+        .child(outer)
+}
+
+fn root_group_row(s: &State, theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    let folder = &s.library.listing().root;
+    let name = strings::ROOT_GROUP.to_owned();
+    let heading = row()
+        .key(folder_header_key(""))
+        .role("heading")
+        .level(2)
+        .label(name.clone())
+        .grow(1.0)
+        .min_w(0.0)
+        .items_center()
+        .gap(8.0)
+        .child(icon(&ICON_FOLDER, 17.0).color(p.accent))
         .child(
-            row()
-                .items_center()
-                .gap(8.0)
-                .child(icon(&ICON_FOLDER, 17.0).color(p.accent))
-                .child(
-                    text(folder.name.clone())
-                        .font(TextStyle::new(13.0, 700.0).lh(18.0))
-                        .color(p.ink),
-                ),
+            text(name.clone())
+                .font(TextStyle::new(13.0, 700.0).lh(18.0))
+                .color(p.ink)
+                .truncate(),
         )
         .child(
             text(strings::folder_count(folder.files.len()))
                 .font(TextStyle::new(11.5, 500.0).lh(16.0))
-                .color(p.muted),
+                .color(p.muted)
+                .nowrap(),
         );
-    col().w_full().pt(14.0).pb(8.0).child(header)
+    let action = row_action_button(
+        theme,
+        library_session::folder_action_key(""),
+        &name,
+        |s: &mut State| s.open_library_folder_menu(""),
+    );
+    let outer = row()
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .child(row().w(28.0))
+        .child(heading)
+        .child(action);
+    col().w_full().pt(8.0).pb(8.0).child(outer)
 }
 
-fn file_row(s: &State, folder_index: usize, file_index: usize, theme: &StudyTheme) -> El {
+fn file_row(s: &State, note: &Note, depth: usize, is_search: bool, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let note = &s.library.listing().folders[folder_index].files[file_index];
     let current = s
         .session
         .doc()
         .is_some_and(|doc| doc.rel_path == note.rel_path);
     let date = note.modified.map(format_date);
-    let meta = if current {
+    let meta = if is_search {
+        let folder = folder_group(&note.rel_path);
+        let status = current.then(|| s.session.status().label());
+        strings::search_file_meta(&folder, note.size, date.as_deref(), status)
+    } else if current {
         strings::current_file_meta(note.size, date.as_deref(), s.session.status().label())
     } else {
         strings::file_meta(note.size, date.as_deref())
     };
     let rel_path = note.rel_path.clone();
+    let open_path = note.rel_path.clone();
 
     let mut card = row()
-        .key(format!("file-card-{folder_index}-{file_index}"))
+        .key(format!("file-card-{}", note.rel_path))
         .role("button")
         .label(note.name.clone())
         .checked(current)
         .focusable(true)
         .press_on_return()
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .items_center()
         .gap(12.0)
         .px(12.0)
@@ -640,7 +1286,7 @@ fn file_row(s: &State, folder_index: usize, file_index: usize, theme: &StudyThem
     if current {
         card = card.child(
             row()
-                .key(format!("file-check-{folder_index}-{file_index}"))
+                .key(format!("file-check-{}", note.rel_path))
                 .role("image")
                 .label(strings::CURRENT_FILE)
                 .size(22.0, 22.0)
@@ -651,37 +1297,104 @@ fn file_row(s: &State, folder_index: usize, file_index: usize, theme: &StudyThem
         );
     }
 
+    let label_name = note.name.clone();
+    let action = row_action_button(
+        theme,
+        library_session::note_action_key(&rel_path),
+        &label_name,
+        move |s: &mut State| s.open_library_note_menu(&rel_path),
+    );
+
     col()
         .w_full()
+        .pl(if is_search { 0.0 } else { 16.0 * depth as f32 })
         .pb(8.0)
-        .child(card.on_press(move |s: &mut State| {
-            s.open_note(&rel_path);
-        }))
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .child(card.on_press(move |s: &mut State| {
+                    s.open_note(&open_path);
+                }))
+                .child(action),
+        )
 }
 
-fn folder_empty_row(folder: &Folder, theme: &StudyTheme) -> El {
+fn folder_empty_row(rel_dir: &str, depth: usize, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let (message, is_error) = match folder.error {
-        Some(error) => (strings::folder_error(error), true),
-        None => (strings::FOLDER_EMPTY.to_owned(), false),
-    };
-    let row = row()
-        .key(format!("folder-empty-{}", folder.rel_dir))
-        .role(if is_error { "alert" } else { "status" })
-        .label(message.clone())
-        .w_full()
-        .px(14.0)
-        .py(12.0)
-        .fill(p.paper)
-        .radius(14.0)
-        .border(1.0, p.border)
-        .child(
-            text(message)
-                .font(TextStyle::new(12.5, 400.0).lh(18.0))
-                .color(p.muted)
-                .wrap(),
-        );
-    col().w_full().pb(8.0).child(row)
+    row().w_full().pl(16.0 * depth as f32).pb(8.0).child(
+        row()
+            .key(format!("folder-empty-{rel_dir}"))
+            .role("status")
+            .label(strings::FOLDER_EMPTY)
+            .w_full()
+            .px(14.0)
+            .py(12.0)
+            .fill(p.paper)
+            .radius(14.0)
+            .border(1.0, p.border)
+            .child(
+                text(strings::FOLDER_EMPTY)
+                    .font(TextStyle::new(12.5, 400.0).lh(18.0))
+                    .color(p.muted)
+                    .wrap(),
+            ),
+    )
+}
+
+fn folder_error_row(s: &State, rel_dir: &str, depth: usize, theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    let error = s
+        .library
+        .listing()
+        .root
+        .find(rel_dir)
+        .and_then(|folder| folder.error)
+        .unwrap_or(FileError::Unreadable);
+    let message = strings::folder_error(error);
+    let rel = rel_dir.to_owned();
+    row().w_full().pl(16.0 * depth as f32).pb(8.0).child(
+        row()
+            .key(format!("folder-empty-{rel_dir}"))
+            .role("alert")
+            .label(message.clone())
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .px(12.0)
+            .py(8.0)
+            .fill(p.paper)
+            .radius(14.0)
+            .border(1.0, p.accent)
+            .child(icon(&ICON_WARNING, 16.0).color(p.accent))
+            .child(
+                text(message)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .font(TextStyle::new(12.0, 400.0).lh(17.0))
+                    .color(p.ink)
+                    .wrap(),
+            )
+            .child(
+                row()
+                    .key(format!("folder-retry-{rel_dir}"))
+                    .role("button")
+                    .label(strings::RETRY)
+                    .focusable(true)
+                    .press_on_return()
+                    .radius(999.0)
+                    .fill(p.accent_surface)
+                    .px(11.0)
+                    .py(6.0)
+                    .child(
+                        text(strings::RETRY)
+                            .font(TextStyle::new(11.5, 600.0).lh(16.0))
+                            .color(p.accent),
+                    )
+                    .on_press(move |s: &mut State| s.retry_library_folder(&rel)),
+            ),
+    )
 }
 
 fn empty_state(theme: &StudyTheme) -> El {
@@ -718,7 +1431,7 @@ fn error_state(theme: &StudyTheme, error: FileError) -> El {
                 .color(p.on_accent),
         )
         .on_press(|s: &mut State| {
-            s.library.reload();
+            s.reload_library();
         });
     state_panel(
         theme,
@@ -795,4 +1508,280 @@ fn error_banner(s: &State, theme: &StudyTheme) -> El {
                         .on_press(|s: &mut State| s.library.dismiss_open_error()),
                 ),
         )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Menus and form dialogs
+// ---------------------------------------------------------------------------------------------
+
+fn menu_options(kind: &MenuKind) -> Vec<(String, MenuAction)> {
+    match kind {
+        MenuKind::NewHeader => vec![
+            (
+                strings::MENU_NEW_NOTE.to_owned(),
+                MenuAction::NewNoteIn(String::new()),
+            ),
+            (
+                strings::MENU_NEW_FOLDER.to_owned(),
+                MenuAction::NewFolderIn(String::new()),
+            ),
+        ],
+        MenuKind::RowRoot => vec![
+            (
+                strings::MENU_NEW_NOTE_HERE.to_owned(),
+                MenuAction::NewNoteIn(String::new()),
+            ),
+            (
+                strings::MENU_NEW_FOLDER_HERE.to_owned(),
+                MenuAction::NewFolderIn(String::new()),
+            ),
+        ],
+        MenuKind::RowFolder(dir) => vec![
+            (
+                strings::MENU_NEW_NOTE_HERE.to_owned(),
+                MenuAction::NewNoteIn(dir.clone()),
+            ),
+            (
+                strings::MENU_NEW_FOLDER_HERE.to_owned(),
+                MenuAction::NewFolderIn(dir.clone()),
+            ),
+            (
+                strings::MENU_RENAME.to_owned(),
+                MenuAction::RenameFolder(dir.clone()),
+            ),
+            (
+                strings::MENU_DELETE.to_owned(),
+                MenuAction::DeleteFolder(dir.clone()),
+            ),
+        ],
+        MenuKind::RowNote(rel_path) => vec![
+            (
+                strings::MENU_RENAME.to_owned(),
+                MenuAction::RenameNote(rel_path.clone()),
+            ),
+            (
+                strings::MENU_DELETE.to_owned(),
+                MenuAction::DeleteNote(rel_path.clone()),
+            ),
+        ],
+    }
+}
+
+fn dialog_button(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: String,
+    primary: bool,
+    on_press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let p = theme.palette;
+    let (fill, ink) = if primary {
+        (p.accent, p.on_accent)
+    } else {
+        (p.paper, p.ink)
+    };
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .press_on_return()
+        .h(40.0)
+        .px(18.0)
+        .center()
+        .radius(999.0)
+        .fill(fill)
+        .child(
+            text(label)
+                .font(TextStyle::new(13.0, 700.0).lh(18.0))
+                .color(ink),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| on_press(s, tx));
+    if !primary {
+        button = button.border(1.0, p.border);
+    }
+    button
+}
+
+fn menu_option_button(
+    theme: &StudyTheme,
+    index: usize,
+    label: String,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let p = theme.palette;
+    row()
+        .key(format!("library-menu-option-{index}"))
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .px(14.0)
+        .py(11.0)
+        .radius(12.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(
+            text(label)
+                .font(TextStyle::new(13.5, 600.0).lh(19.0))
+                .color(p.ink),
+        )
+        .on_press(move |s: &mut State| on_press(s))
+}
+
+fn library_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
+    let Some(dialog) = s.library.dialog.as_ref() else {
+        return;
+    };
+    let p = theme.palette;
+    let width = (cx.window_size().0 - 48.0).clamp(260.0, 342.0);
+    let trigger = match dialog {
+        LibraryDialog::Menu { trigger, .. } | LibraryDialog::Form { trigger, .. } => {
+            trigger.clone()
+        }
+    };
+    let (title, body) = match dialog {
+        LibraryDialog::Menu { kind, title, .. } => {
+            let mut body = col().w_full().gap(6.0);
+            for (index, (label, action)) in menu_options(kind).into_iter().enumerate() {
+                body = body.child(menu_option_button(theme, index, label, move |s| {
+                    s.activate_library_menu(action.clone());
+                }));
+            }
+            let cancel_index = menu_options(kind).len();
+            body = body.child(menu_option_button(
+                theme,
+                cancel_index,
+                strings::CANCEL.to_owned(),
+                |s| {
+                    s.cancel_library_dialog();
+                },
+            ));
+            (title.to_string(), body)
+        }
+        LibraryDialog::Form {
+            kind,
+            title,
+            input,
+            error,
+            ..
+        } => {
+            let mut body = col().w_full().gap(12.0);
+            if let Some(input) = input.as_ref() {
+                let field = TextInput::new(input)
+                    .label(strings::NAME_LABEL)
+                    .autofocus()
+                    .plain()
+                    .width(None)
+                    .on_edit(|s: &mut State| {
+                        s.library
+                            .dialog_input_mut()
+                            .expect("form dialog has a bound input")
+                    })
+                    .on_change(|s: &mut State, _tx: &mut Tx| s.on_library_dialog_input_change())
+                    .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+                        s.on_library_dialog_form_key(ev, tx)
+                    })
+                    .build(&theme.kit)
+                    .key("library-dialog-input")
+                    .w_full()
+                    .min_w(0.0);
+                body = body.child(
+                    row()
+                        .key("library-dialog-field")
+                        .w_full()
+                        .items_center()
+                        .radius(12.0)
+                        .fill(p.paper)
+                        .border(1.0, p.border)
+                        .child(field),
+                );
+            }
+            let message = match kind {
+                FormKind::DeleteNote { rel_path } => {
+                    Some(strings::delete_note_body(file_name(rel_path)))
+                }
+                FormKind::DeleteFolder { rel_dir } => {
+                    Some(strings::delete_folder_body(file_name(rel_dir)))
+                }
+                _ => None,
+            };
+            if let Some(message) = message {
+                body = body.child(
+                    text(message)
+                        .font(TextStyle::new(13.5, 400.0).lh(21.0))
+                        .color(p.ink)
+                        .wrap()
+                        .w_full(),
+                );
+            }
+            if let Some(error) = error {
+                body = body.child(
+                    row()
+                        .key("library-dialog-error")
+                        .role("alert")
+                        .label(error.clone())
+                        .w_full()
+                        .px(12.0)
+                        .py(9.0)
+                        .radius(12.0)
+                        .fill(p.accent_surface)
+                        .border(1.0, p.accent)
+                        .child(
+                            text(error.clone())
+                                .font(TextStyle::new(12.5, 600.0).lh(17.0))
+                                .color(p.ink)
+                                .wrap(),
+                        ),
+                );
+            }
+            let confirm_label = match kind {
+                FormKind::CreateNote { .. } | FormKind::CreateFolder { .. } => strings::CREATE,
+                FormKind::RenameNote { .. } | FormKind::RenameFolder { .. } => strings::SAVE,
+                FormKind::DeleteNote { .. } | FormKind::DeleteFolder { .. } => strings::DELETE,
+            };
+            let buttons = row()
+                .key("library-dialog-buttons")
+                .w_full()
+                .items_center()
+                .justify_end()
+                .gap(8.0)
+                .child(dialog_button(
+                    theme,
+                    "library-dialog-cancel",
+                    strings::CANCEL.to_owned(),
+                    false,
+                    |s, _tx| {
+                        s.cancel_library_dialog();
+                    },
+                ))
+                .child(dialog_button(
+                    theme,
+                    "library-dialog-confirm",
+                    confirm_label.to_owned(),
+                    true,
+                    |s, tx| s.confirm_library_dialog(tx),
+                ));
+            body = body.child(buttons);
+            (title.to_string(), body)
+        }
+    };
+
+    let mut kit = theme.kit.clone();
+    kit.c.scrim = p.ink.alpha(0.35);
+    Dialog::new("library-dialog", title)
+        .open(true)
+        .width(width)
+        .fit()
+        .body_padded(true)
+        .close_button(false)
+        .click_outside(true)
+        .focus_return(trigger)
+        .on_close(|s: &mut State| {
+            s.cancel_library_dialog();
+        })
+        .child(body)
+        .build(&kit, layer);
 }

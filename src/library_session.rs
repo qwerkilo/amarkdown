@@ -1,11 +1,17 @@
-//! Library session: the notes-root authorization together with the loaded library listing, its
-//! scroll and error view state, and the operations that refresh and reconcile them.
+//! Library session: the notes-root authorization together with the loaded library tree, its
+//! scroll, search and dialog/menu view state, and the file-management operations that refresh
+//! and reconcile them.
 
+use std::collections::HashSet;
 use std::path::Path;
 
+use rune::TextEdit;
+use rune_kit::search::Fold;
+
 use crate::files::{Entry, FileError, FileProvider};
-use crate::library::{self, Library, LibraryRow};
+use crate::library::{self, Library, LibraryRow, NameError, Note};
 use crate::root::{FolderError, FolderState, NotesRoot};
+use crate::strings;
 
 /// A file that could not be opened from its library card.
 #[derive(Clone, Debug)]
@@ -15,7 +21,7 @@ pub struct OpenError {
     pub error: FileError,
 }
 
-/// Result of a library-session command for the app coordinator to apply.
+/// Result of a library-session lifecycle command for the app coordinator to apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LibraryOutcome {
     /// True when library view state changed and a redraw is due.
@@ -24,8 +30,121 @@ pub struct LibraryOutcome {
     pub entered_library: bool,
 }
 
-/// The notes-root authorization together with the loaded library listing, its scroll and error
-/// view state, and the operations that refresh and reconcile them.
+/// Rename effect carried to the app coordinator so the open document can follow its path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameEffect {
+    pub from: String,
+    pub to: String,
+}
+
+/// Result of a library file-management command for the app coordinator to apply.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LibraryEffect {
+    /// True when library view state changed and a redraw is due.
+    pub changed: bool,
+    /// A newly created note to open in the editor.
+    pub created_note: Option<String>,
+    /// A renamed note or folder (paths relative to the notes root).
+    pub renamed: Option<RenameEffect>,
+    /// A deleted note or folder path (folder deletion matches descendant documents).
+    pub deleted: Option<String>,
+    /// True when an operation failed with lost permission and the folder gate should re-sync.
+    pub folder_sync: bool,
+}
+
+impl LibraryEffect {
+    fn redraw() -> Self {
+        Self {
+            changed: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// Which menu the library dialog currently shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MenuKind {
+    /// Header 「新建」 menu targeting the notes root.
+    NewHeader,
+    /// Root group's row menu (create here only; root cannot be renamed or deleted).
+    RowRoot,
+    /// A folder row's menu.
+    RowFolder(String),
+    /// A note row's menu.
+    RowNote(String),
+}
+
+/// Which form/confirmation the library dialog currently shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FormKind {
+    CreateNote { dir: String },
+    CreateFolder { dir: String },
+    RenameNote { rel_path: String },
+    RenameFolder { rel_dir: String },
+    DeleteNote { rel_path: String },
+    DeleteFolder { rel_dir: String },
+}
+
+/// The library's single current dialog/menu overlay: either a menu or a form/confirmation.
+pub(crate) enum LibraryDialog {
+    Menu {
+        kind: MenuKind,
+        title: String,
+        trigger: String,
+    },
+    Form {
+        kind: FormKind,
+        title: &'static str,
+        input: Option<Box<TextEdit>>,
+        error: Option<String>,
+        trigger: String,
+    },
+}
+
+/// A menu action selected by the user (captured by the view's option buttons).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuAction {
+    NewNoteIn(String),
+    NewFolderIn(String),
+    RenameNote(String),
+    RenameFolder(String),
+    DeleteNote(String),
+    DeleteFolder(String),
+}
+
+/// Focus-return trigger key of the header's primary 「新建」 button.
+pub(crate) const NEW_BUTTON_KEY: &str = "library-new";
+
+/// Focus-return trigger key of a note row's action button.
+pub(crate) fn note_action_key(rel_path: &str) -> String {
+    format!("file-action-{rel_path}")
+}
+
+/// Focus-return trigger key of a folder row's action button (empty path = root group).
+pub(crate) fn folder_action_key(rel_dir: &str) -> String {
+    format!("folder-action-{rel_dir}")
+}
+
+fn form_title(kind: &FormKind) -> &'static str {
+    match kind {
+        FormKind::CreateNote { .. } => strings::TITLE_NEW_NOTE,
+        FormKind::CreateFolder { .. } => strings::TITLE_NEW_FOLDER,
+        FormKind::RenameNote { .. } => strings::TITLE_RENAME_NOTE,
+        FormKind::RenameFolder { .. } => strings::TITLE_RENAME_FOLDER,
+        FormKind::DeleteNote { .. } => strings::TITLE_DELETE_NOTE,
+        FormKind::DeleteFolder { .. } => strings::TITLE_DELETE_FOLDER,
+    }
+}
+
+fn name_error_text(err: NameError) -> String {
+    match err {
+        NameError::Empty => strings::NAME_EMPTY.to_owned(),
+        NameError::Invalid => strings::NAME_INVALID.to_owned(),
+    }
+}
+
+/// The notes-root authorization together with the loaded library tree, its scroll, search and
+/// dialog/menu view state, and the operations that refresh and reconcile them.
 pub struct LibrarySession {
     root: NotesRoot,
     listing: Library,
@@ -33,6 +152,10 @@ pub struct LibrarySession {
     scroll: f32,
     open_error: Option<OpenError>,
     folder_error: Option<FolderError>,
+    expanded: HashSet<String>,
+    search_query: TextEdit,
+    search_results: Vec<Note>,
+    pub(crate) dialog: Option<LibraryDialog>,
 }
 
 impl LibrarySession {
@@ -46,6 +169,10 @@ impl LibrarySession {
             scroll: 0.0,
             open_error: None,
             folder_error: None,
+            expanded: HashSet::new(),
+            search_query: TextEdit::default(),
+            search_results: Vec::new(),
+            dialog: None,
         };
         if session.root.state() == FolderState::Ready {
             let _ = session.reload();
@@ -68,12 +195,12 @@ impl LibrarySession {
         self.open_error.as_ref()
     }
 
-    /// Grouped listing of the notes root.
+    /// Grouped recursive listing of the notes root.
     pub fn listing(&self) -> &Library {
         &self.listing
     }
 
-    /// Flattened rows of the listing for the virtualized list.
+    /// Flattened rows of the current list (tree or search results) for the virtualized list.
     pub fn rows(&self) -> &[LibraryRow] {
         &self.rows
     }
@@ -97,6 +224,46 @@ impl LibrarySession {
     /// Dismisses the open-failure banner.
     pub fn dismiss_open_error(&mut self) {
         self.open_error = None;
+    }
+
+    /// Bound search query buffer (read).
+    pub fn search_edit(&self) -> &TextEdit {
+        &self.search_query
+    }
+
+    /// Bound search query buffer (mutable, for the `TextInput` edit lens).
+    pub fn search_mut(&mut self) -> &mut TextEdit {
+        &mut self.search_query
+    }
+
+    /// Current search text as typed.
+    pub fn search_query_text(&self) -> &str {
+        &self.search_query.text
+    }
+
+    /// True when a non-whitespace search query is active.
+    pub fn search_active(&self) -> bool {
+        !self.search_query.text.trim().is_empty()
+    }
+
+    /// Flat, path-sorted notes matching the active search query.
+    pub fn search_results(&self) -> &[Note] {
+        &self.search_results
+    }
+
+    /// Whether a folder (relative path) is currently expanded.
+    pub fn is_expanded(&self, rel_dir: &str) -> bool {
+        self.expanded.contains(rel_dir)
+    }
+
+    /// Mutable bound form input buffer, when the dialog is a form.
+    pub(crate) fn dialog_input_mut(&mut self) -> Option<&mut TextEdit> {
+        match self.dialog.as_mut() {
+            Some(LibraryDialog::Form {
+                input: Some(input), ..
+            }) => Some(input),
+            _ => None,
+        }
     }
 
     /// Asks the platform to open its folder picker (SAF folder picker on Android), surfacing a
@@ -130,12 +297,12 @@ impl LibrarySession {
                 FolderState::Ready => {
                     self.folder_error = None;
                     entered_library = true;
+                    self.dialog = None;
+                    self.clear_search_query();
                     self.load_listing();
                 }
                 FolderState::Unselected | FolderState::Revoked => {
-                    self.open_error = None;
-                    self.listing = Library::default();
-                    self.rows.clear();
+                    self.reset_unauthorized();
                 }
             }
         }
@@ -182,17 +349,624 @@ impl LibrarySession {
         }
     }
 
+    // -----------------------------------------------------------------------------------------
+    // Tree, search and file-management commands.
+    // -----------------------------------------------------------------------------------------
+
+    /// Expands or collapses a folder. Expanding loads an unloaded folder synchronously and
+    /// caches the result; a load failure is shown inline with a retry action.
+    pub fn toggle_folder(&mut self, rel_dir: &str) -> LibraryEffect {
+        if rel_dir.is_empty() {
+            return LibraryEffect::default();
+        }
+        let mut effect = LibraryEffect::redraw();
+        if self.expanded.remove(rel_dir) {
+            self.rebuild_rows();
+            return effect;
+        }
+        self.expanded.insert(rel_dir.to_owned());
+        if let Some(error) = self.listing.ensure_loaded(&self.root, rel_dir)
+            && error == FileError::PermissionLost
+        {
+            effect.folder_sync = true;
+        }
+        self.listing.recount();
+        self.rebuild_rows();
+        effect
+    }
+
+    /// Retries loading a folder whose previous load failed, then rebuilds the flattened rows.
+    pub fn retry_folder(&mut self, rel_dir: &str) -> LibraryEffect {
+        let mut effect = LibraryEffect::redraw();
+        if let Some(error) = self.listing.retry_load(&self.root, rel_dir)
+            && error == FileError::PermissionLost
+        {
+            effect.folder_sync = true;
+        }
+        self.rebuild_rows();
+        effect
+    }
+
+    /// The search query text changed: filter live, recursively loading unloaded directories.
+    pub fn search_changed(&mut self) -> LibraryEffect {
+        let mut effect = LibraryEffect::redraw();
+        if self.run_search() {
+            effect.folder_sync = true;
+        }
+        effect
+    }
+
+    /// Clears the search query and restores the expanded tree.
+    pub fn clear_search(&mut self) -> LibraryEffect {
+        self.clear_search_query();
+        self.rebuild_rows();
+        LibraryEffect::redraw()
+    }
+
+    /// Opens the header 「新建」 menu.
+    pub fn open_new_menu(&mut self) -> LibraryEffect {
+        self.dialog = Some(LibraryDialog::Menu {
+            kind: MenuKind::NewHeader,
+            title: strings::NEW.to_owned(),
+            trigger: NEW_BUTTON_KEY.to_owned(),
+        });
+        LibraryEffect::redraw()
+    }
+
+    /// Opens a note row's action menu.
+    pub fn open_note_menu(&mut self, rel_path: &str) -> LibraryEffect {
+        let title = self
+            .listing
+            .note(rel_path)
+            .map(|note| note.name.clone())
+            .unwrap_or_else(|| library::file_name(rel_path).to_owned());
+        self.dialog = Some(LibraryDialog::Menu {
+            kind: MenuKind::RowNote(rel_path.to_owned()),
+            title,
+            trigger: note_action_key(rel_path),
+        });
+        LibraryEffect::redraw()
+    }
+
+    /// Opens a folder row's action menu (`""` for the virtual root group).
+    pub fn open_folder_menu(&mut self, rel_dir: &str) -> LibraryEffect {
+        let title = if rel_dir.is_empty() {
+            strings::ROOT_GROUP.to_owned()
+        } else {
+            self.listing
+                .root
+                .find(rel_dir)
+                .map(|folder| folder.name.clone())
+                .unwrap_or_else(|| library::file_name(rel_dir).to_owned())
+        };
+        let kind = if rel_dir.is_empty() {
+            MenuKind::RowRoot
+        } else {
+            MenuKind::RowFolder(rel_dir.to_owned())
+        };
+        self.dialog = Some(LibraryDialog::Menu {
+            kind,
+            title,
+            trigger: folder_action_key(rel_dir),
+        });
+        LibraryEffect::redraw()
+    }
+
+    /// Closes the current dialog/menu without making a change.
+    pub fn cancel_dialog(&mut self) -> LibraryEffect {
+        if self.dialog.take().is_some() {
+            LibraryEffect::redraw()
+        } else {
+            LibraryEffect::default()
+        }
+    }
+
+    /// Clears the inline validation error while editing a form field.
+    pub fn dialog_input_changed(&mut self) -> LibraryEffect {
+        if let Some(LibraryDialog::Form { error, .. }) = self.dialog.as_mut()
+            && error.take().is_some()
+        {
+            return LibraryEffect::redraw();
+        }
+        LibraryEffect::default()
+    }
+
+    /// Turns a menu choice into its form or confirmation dialog.
+    pub fn activate_menu(&mut self, action: MenuAction) -> LibraryEffect {
+        let Some(LibraryDialog::Menu { trigger, .. }) = self.dialog.as_ref() else {
+            return LibraryEffect::default();
+        };
+        let trigger = trigger.clone();
+        let mut effect = LibraryEffect::redraw();
+        match action {
+            MenuAction::NewNoteIn(dir) => {
+                if let Some(error) = self.listing.ensure_loaded(&self.root, &dir)
+                    && error == FileError::PermissionLost
+                {
+                    effect.folder_sync = true;
+                }
+                let name = self.default_note_name(&dir);
+                self.open_form(FormKind::CreateNote { dir }, Some(name), trigger);
+            }
+            MenuAction::NewFolderIn(dir) => {
+                if let Some(error) = self.listing.ensure_loaded(&self.root, &dir)
+                    && error == FileError::PermissionLost
+                {
+                    effect.folder_sync = true;
+                }
+                let name = self.default_folder_name(&dir);
+                self.open_form(FormKind::CreateFolder { dir }, Some(name), trigger);
+            }
+            MenuAction::RenameNote(rel_path) => {
+                let name = self
+                    .listing
+                    .note(&rel_path)
+                    .map(|note| note.name.clone())
+                    .unwrap_or_else(|| library::file_name(&rel_path).to_owned());
+                self.open_form(FormKind::RenameNote { rel_path }, Some(name), trigger);
+            }
+            MenuAction::RenameFolder(rel_dir) => {
+                let name = self
+                    .listing
+                    .root
+                    .find(&rel_dir)
+                    .map(|folder| folder.name.clone())
+                    .unwrap_or_else(|| library::file_name(&rel_dir).to_owned());
+                self.open_form(FormKind::RenameFolder { rel_dir }, Some(name), trigger);
+            }
+            MenuAction::DeleteNote(rel_path) => {
+                self.open_form(FormKind::DeleteNote { rel_path }, None, trigger);
+            }
+            MenuAction::DeleteFolder(rel_dir) => {
+                self.open_form(FormKind::DeleteFolder { rel_dir }, None, trigger);
+            }
+        }
+        effect
+    }
+
+    /// Confirms the current form or delete-confirmation dialog.
+    pub fn confirm_dialog(&mut self) -> LibraryEffect {
+        let Some(LibraryDialog::Form {
+            kind,
+            input,
+            trigger,
+            ..
+        }) = self.dialog.take()
+        else {
+            return LibraryEffect::default();
+        };
+        let raw = input
+            .as_ref()
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        match &kind {
+            FormKind::CreateNote { dir } => {
+                let dir = dir.clone();
+                let name = match library::validate_name(&raw) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        return self.fail_form(kind, input, trigger, name_error_text(error), false);
+                    }
+                };
+                let file_name = library::note_file_name(&name);
+                let mut folder_sync = false;
+                if let Some(error) = self.listing.ensure_loaded(&self.root, &dir)
+                    && error == FileError::PermissionLost
+                {
+                    folder_sync = true;
+                }
+                if library::dir_has_note(&self.listing, &dir, &file_name, None) {
+                    return self.fail_form(
+                        kind,
+                        input,
+                        trigger,
+                        strings::FILE_EXISTS.to_owned(),
+                        folder_sync,
+                    );
+                }
+                let rel_path = library::join_rel(&dir, &file_name);
+                match self.root.create_file(&rel_path, &[]) {
+                    Ok(()) => {
+                        self.expand_ancestors(&dir);
+                        let sync = self.refresh_loaded_tree() || folder_sync;
+                        LibraryEffect {
+                            changed: true,
+                            created_note: Some(rel_path),
+                            folder_sync: sync,
+                            ..LibraryEffect::default()
+                        }
+                    }
+                    Err(error) => {
+                        let message = if error == FileError::AlreadyExists {
+                            strings::FILE_EXISTS.to_owned()
+                        } else {
+                            strings::file_error_reason(error).to_owned()
+                        };
+                        self.fail_form(
+                            kind,
+                            input,
+                            trigger,
+                            message,
+                            error == FileError::PermissionLost,
+                        )
+                    }
+                }
+            }
+            FormKind::CreateFolder { dir } => {
+                let dir = dir.clone();
+                let name = match library::validate_name(&raw) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        return self.fail_form(kind, input, trigger, name_error_text(error), false);
+                    }
+                };
+                let mut folder_sync = false;
+                if let Some(error) = self.listing.ensure_loaded(&self.root, &dir)
+                    && error == FileError::PermissionLost
+                {
+                    folder_sync = true;
+                }
+                if library::dir_has_child_dir(&self.listing, &dir, &name, None) {
+                    return self.fail_form(
+                        kind,
+                        input,
+                        trigger,
+                        strings::FOLDER_EXISTS.to_owned(),
+                        folder_sync,
+                    );
+                }
+                let rel_dir = library::join_rel(&dir, &name);
+                match self.root.create_dir(&rel_dir) {
+                    Ok(()) => {
+                        self.expand_ancestors(&rel_dir);
+                        let sync = self.refresh_loaded_tree() || folder_sync;
+                        LibraryEffect {
+                            changed: true,
+                            folder_sync: sync,
+                            ..LibraryEffect::default()
+                        }
+                    }
+                    Err(error) => {
+                        let message = if error == FileError::AlreadyExists {
+                            strings::FOLDER_EXISTS.to_owned()
+                        } else {
+                            strings::file_error_reason(error).to_owned()
+                        };
+                        self.fail_form(
+                            kind,
+                            input,
+                            trigger,
+                            message,
+                            error == FileError::PermissionLost,
+                        )
+                    }
+                }
+            }
+            FormKind::RenameNote { rel_path } => {
+                let rel_path = rel_path.clone();
+                let name = match library::validate_name(&raw) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        return self.fail_form(kind, input, trigger, name_error_text(error), false);
+                    }
+                };
+                let file_name = library::note_file_name(&name);
+                let dir = library::parent_dir(&rel_path).to_owned();
+                let new_rel = library::join_rel(&dir, &file_name);
+                if new_rel == rel_path {
+                    return LibraryEffect::redraw();
+                }
+                if library::dir_has_note(&self.listing, &dir, &file_name, Some(&rel_path)) {
+                    return self.fail_form(
+                        kind,
+                        input,
+                        trigger,
+                        strings::FILE_EXISTS.to_owned(),
+                        false,
+                    );
+                }
+                match self.root.rename(&rel_path, &new_rel) {
+                    Ok(()) => {
+                        let sync = self.refresh_loaded_tree();
+                        LibraryEffect {
+                            changed: true,
+                            renamed: Some(RenameEffect {
+                                from: rel_path,
+                                to: new_rel,
+                            }),
+                            folder_sync: sync,
+                            ..LibraryEffect::default()
+                        }
+                    }
+                    Err(error) => {
+                        let message = if error == FileError::AlreadyExists {
+                            strings::FILE_EXISTS.to_owned()
+                        } else {
+                            strings::file_error_reason(error).to_owned()
+                        };
+                        self.fail_form(
+                            kind,
+                            input,
+                            trigger,
+                            message,
+                            error == FileError::PermissionLost,
+                        )
+                    }
+                }
+            }
+            FormKind::RenameFolder { rel_dir } => {
+                let rel_dir = rel_dir.clone();
+                let name = match library::validate_name(&raw) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        return self.fail_form(kind, input, trigger, name_error_text(error), false);
+                    }
+                };
+                let parent = library::parent_dir(&rel_dir).to_owned();
+                let new_rel = library::join_rel(&parent, &name);
+                if new_rel == rel_dir {
+                    return LibraryEffect::redraw();
+                }
+                if library::dir_has_child_dir(&self.listing, &parent, &name, Some(&rel_dir)) {
+                    return self.fail_form(
+                        kind,
+                        input,
+                        trigger,
+                        strings::FOLDER_EXISTS.to_owned(),
+                        false,
+                    );
+                }
+                match self.root.rename(&rel_dir, &new_rel) {
+                    Ok(()) => {
+                        let mut rewritten = HashSet::new();
+                        for path in &self.expanded {
+                            if path == &rel_dir {
+                                rewritten.insert(new_rel.clone());
+                            } else if let Some(rest) = path.strip_prefix(&format!("{rel_dir}/")) {
+                                rewritten.insert(format!("{new_rel}/{rest}"));
+                            } else {
+                                rewritten.insert(path.clone());
+                            }
+                        }
+                        self.expanded = rewritten;
+                        let sync = self.refresh_loaded_tree();
+                        LibraryEffect {
+                            changed: true,
+                            renamed: Some(RenameEffect {
+                                from: rel_dir,
+                                to: new_rel,
+                            }),
+                            folder_sync: sync,
+                            ..LibraryEffect::default()
+                        }
+                    }
+                    Err(error) => {
+                        let message = if error == FileError::AlreadyExists {
+                            strings::FOLDER_EXISTS.to_owned()
+                        } else {
+                            strings::file_error_reason(error).to_owned()
+                        };
+                        self.fail_form(
+                            kind,
+                            input,
+                            trigger,
+                            message,
+                            error == FileError::PermissionLost,
+                        )
+                    }
+                }
+            }
+            FormKind::DeleteNote { rel_path } => {
+                let rel_path = rel_path.clone();
+                match self.root.delete(&rel_path) {
+                    Ok(()) => {
+                        let sync = self.refresh_loaded_tree();
+                        LibraryEffect {
+                            changed: true,
+                            deleted: Some(rel_path),
+                            folder_sync: sync,
+                            ..LibraryEffect::default()
+                        }
+                    }
+                    Err(error) => self.fail_form(
+                        kind,
+                        input,
+                        trigger,
+                        strings::file_error_reason(error).to_owned(),
+                        error == FileError::PermissionLost,
+                    ),
+                }
+            }
+            FormKind::DeleteFolder { rel_dir } => {
+                let rel_dir = rel_dir.clone();
+                match self.root.delete(&rel_dir) {
+                    Ok(()) => {
+                        let prefix = format!("{rel_dir}/");
+                        self.expanded
+                            .retain(|path| path != &rel_dir && !path.starts_with(&prefix));
+                        let sync = self.refresh_loaded_tree();
+                        LibraryEffect {
+                            changed: true,
+                            deleted: Some(rel_dir),
+                            folder_sync: sync,
+                            ..LibraryEffect::default()
+                        }
+                    }
+                    Err(error) => self.fail_form(
+                        kind,
+                        input,
+                        trigger,
+                        strings::file_error_reason(error).to_owned(),
+                        error == FileError::PermissionLost,
+                    ),
+                }
+            }
+        }
+    }
+
+    fn open_form(&mut self, kind: FormKind, initial_name: Option<String>, trigger: String) {
+        let input = initial_name.map(|name| {
+            let mut edit = TextEdit::default();
+            edit.replace_text(name.clone());
+            edit.set_caret(name.len());
+            Box::new(edit)
+        });
+        let title = form_title(&kind);
+        self.dialog = Some(LibraryDialog::Form {
+            kind,
+            title,
+            input,
+            error: None,
+            trigger,
+        });
+    }
+
+    fn fail_form(
+        &mut self,
+        kind: FormKind,
+        input: Option<Box<TextEdit>>,
+        trigger: String,
+        error: String,
+        folder_sync: bool,
+    ) -> LibraryEffect {
+        let title = form_title(&kind);
+        self.dialog = Some(LibraryDialog::Form {
+            kind,
+            title,
+            input,
+            error: Some(error),
+            trigger,
+        });
+        LibraryEffect {
+            changed: true,
+            folder_sync,
+            ..LibraryEffect::default()
+        }
+    }
+
+    fn default_note_name(&self, dir: &str) -> String {
+        for ordinal in 1.. {
+            let stem = strings::default_note_name(ordinal);
+            let file_name = library::note_file_name(&stem);
+            if !library::dir_has_note(&self.listing, dir, &file_name, None) {
+                return stem;
+            }
+        }
+        unreachable!("unbounded unique note names")
+    }
+
+    fn default_folder_name(&self, dir: &str) -> String {
+        for ordinal in 1.. {
+            let name = strings::default_folder_name(ordinal);
+            if !library::dir_has_child_dir(&self.listing, dir, &name, None) {
+                return name;
+            }
+        }
+        unreachable!("unbounded unique folder names")
+    }
+
+    fn expand_ancestors(&mut self, rel_dir: &str) {
+        if rel_dir.is_empty() {
+            return;
+        }
+        let mut prefix = String::new();
+        for segment in rel_dir.split('/') {
+            if segment.is_empty() {
+                continue;
+            }
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(segment);
+            self.expanded.insert(prefix.clone());
+        }
+    }
+
+    /// Reloads the tree after a successful mutation, preserving expanded folders and re-running
+    /// an active search. Returns true when lost permission warrants a folder-gate sync.
+    fn refresh_loaded_tree(&mut self) -> bool {
+        let expanded = self.expanded.clone();
+        self.listing = Library::load(&self.root);
+        let mut folder_sync = false;
+        if let Some(error) = self.listing.ensure_expanded_loaded(&self.root, &expanded)
+            && error == FileError::PermissionLost
+        {
+            folder_sync = true;
+        }
+        self.expanded
+            .retain(|path| self.listing.root.find(path).is_some());
+        if self.run_search() {
+            folder_sync = true;
+        }
+        folder_sync
+    }
+
+    fn run_search(&mut self) -> bool {
+        let query = self.search_query.text.trim().to_owned();
+        if query.is_empty() {
+            self.search_results.clear();
+            self.rebuild_rows();
+            return false;
+        }
+        let mut folder_sync = false;
+        if let Some(error) = self.listing.ensure_all_loaded(&self.root)
+            && error == FileError::PermissionLost
+        {
+            folder_sync = true;
+        }
+        let fold = Fold::for_language(strings::LANG);
+        let mut results = self.listing.search(fold, &query);
+        results.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+        self.search_results = results;
+        self.rebuild_rows();
+        folder_sync
+    }
+
+    fn rebuild_rows(&mut self) {
+        if self.search_active() {
+            self.rows = (0..self.search_results.len())
+                .map(|index| LibraryRow::SearchNote { index })
+                .collect();
+        } else {
+            self.rows = self.listing.rows(&self.expanded);
+        }
+    }
+
+    fn clear_search_query(&mut self) {
+        self.search_query.replace_text(String::new());
+        self.search_query.set_caret(0);
+        self.search_results.clear();
+    }
+
+    fn reset_unauthorized(&mut self) {
+        self.open_error = None;
+        self.listing = Library::default();
+        self.rows.clear();
+        self.expanded.clear();
+        self.clear_search_query();
+        self.dialog = None;
+    }
+
+    fn has_tree_errors(&self) -> bool {
+        fn folder_has_error(folder: &library::Folder) -> bool {
+            folder.error.is_some() || folder.children.iter().any(folder_has_error)
+        }
+        self.listing.error.is_some() || folder_has_error(&self.listing.root)
+    }
+
     fn load_listing(&mut self) {
         self.listing = Library::load(&self.root);
-        self.rows = self.listing.rows();
+        self.expanded = self
+            .listing
+            .root
+            .children
+            .iter()
+            .map(|folder| folder.rel_dir.clone())
+            .collect();
+        self.dialog = None;
         self.open_error = None;
-        if self.listing.error.is_some()
-            || self
-                .listing
-                .folders
-                .iter()
-                .any(|folder| folder.error.is_some())
-        {
+        let _ = self.run_search();
+        if self.has_tree_errors() {
             self.sync_after_error();
         }
     }
@@ -204,9 +978,7 @@ impl LibrarySession {
             self.folder_error = Some(error);
         }
         if root_changed && self.folder_state() != FolderState::Ready {
-            self.open_error = None;
-            self.listing = Library::default();
-            self.rows.clear();
+            self.reset_unauthorized();
         }
         root_changed || error.is_some()
     }
@@ -223,6 +995,22 @@ impl FileProvider for LibrarySession {
 
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
         self.root.write(name, bytes)
+    }
+
+    fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        self.root.create_file(name, bytes)
+    }
+
+    fn create_dir(&self, name: &str) -> Result<(), FileError> {
+        self.root.create_dir(name)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
+        self.root.rename(from, to)
+    }
+
+    fn delete(&self, name: &str) -> Result<(), FileError> {
+        self.root.delete(name)
     }
 
     fn read_text(&self, name: &str) -> Result<String, FileError> {

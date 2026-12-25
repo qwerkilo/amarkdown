@@ -11,7 +11,7 @@ use crate::format::FormatAction;
 use crate::image_picker::ImagePicker;
 use crate::image_session::{ImageEffect, ImageSession};
 use crate::images::ImageStore;
-use crate::library_session::{LibraryOutcome, LibrarySession};
+use crate::library_session::{LibraryEffect, LibraryOutcome, LibrarySession, MenuAction};
 use crate::palette::SlashCommand;
 use crate::root::NotesRoot;
 use crate::stats::DocumentStats;
@@ -129,6 +129,147 @@ impl State {
             self.clear_reading_mode();
             self.screen = Screen::Library;
         }
+    }
+
+    /// Applies a library file-management effect: reconciles lost folder permission, moves or
+    /// clears the open document after renames/deletes, and opens newly created notes in Edit.
+    fn apply_library_effect(&mut self, effect: LibraryEffect, tx: Option<&mut Tx>) {
+        if effect.folder_sync {
+            let _ = self.library.notice_failure();
+        }
+        if let Some(rename) = effect.renamed
+            && let Some(doc) = self.session.doc()
+        {
+            let rel = doc.rel_path.clone();
+            if rel == rename.from {
+                self.session.relocate(&rename.to);
+            } else if let Some(rest) = rel.strip_prefix(&format!("{}/", rename.from)) {
+                let new_rel = format!("{}/{}", rename.to, rest);
+                self.session.relocate(&new_rel);
+            }
+        }
+        if let Some(deleted) = effect.deleted
+            && let Some(doc) = self.session.doc()
+        {
+            let rel = doc.rel_path.clone();
+            if rel == deleted || rel.starts_with(&format!("{deleted}/")) {
+                self.clear_current_document();
+            }
+        }
+        if let Some(rel) = effect.created_note
+            && self.open_note(&rel)
+        {
+            self.enter_edit();
+            if let Some(tx) = tx {
+                tx.focus_when_shown("source-editor", false);
+            }
+        }
+    }
+
+    /// Discards the open document and every state slice derived from it (used after deleting
+    /// the current note or an ancestor folder).
+    fn clear_current_document(&mut self) {
+        self.session.close();
+        self.blocks = BlockView::default();
+        self.outline = crate::outline::Outline::default();
+        self.find.reset();
+        self.stats = DocumentStats::default();
+        self.images = ImageStore::default();
+        self.image_session.reset();
+        self.outline_open = false;
+        self.palette_open = false;
+        self.clear_reading_mode();
+        if self.screen != Screen::Library {
+            self.screen = Screen::Library;
+        }
+    }
+
+    /// Expands/collapses a library folder (loading it on demand).
+    pub fn toggle_library_folder(&mut self, rel_dir: &str) {
+        let effect = self.library.toggle_folder(rel_dir);
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Retries a failed folder load.
+    pub fn retry_library_folder(&mut self, rel_dir: &str) {
+        let effect = self.library.retry_folder(rel_dir);
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Recomputes live search results as the query buffer changes.
+    pub fn on_library_search_change(&mut self) {
+        let effect = self.library.search_changed();
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Clears the library search query and restores the tree, refocusing the search field.
+    pub fn clear_library_search(&mut self, tx: &mut Tx) {
+        let effect = self.library.clear_search();
+        self.apply_library_effect(effect, None);
+        tx.focus("library-search", false);
+    }
+
+    /// Opens the header 「新建」 menu.
+    pub fn open_library_new_menu(&mut self) {
+        let effect = self.library.open_new_menu();
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Opens a note row's action menu.
+    pub fn open_library_note_menu(&mut self, rel_path: &str) {
+        let effect = self.library.open_note_menu(rel_path);
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Opens a folder row's action menu (`""` for the root group).
+    pub fn open_library_folder_menu(&mut self, rel_dir: &str) {
+        let effect = self.library.open_folder_menu(rel_dir);
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Closes the current library menu/dialog without changes.
+    pub fn cancel_library_dialog(&mut self) {
+        let effect = self.library.cancel_dialog();
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Clears a form's inline validation error while the user edits the name.
+    pub fn on_library_dialog_input_change(&mut self) {
+        let effect = self.library.dialog_input_changed();
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Turns a menu option into its form or confirmation dialog.
+    pub fn activate_library_menu(&mut self, action: MenuAction) {
+        let effect = self.library.activate_menu(action);
+        self.apply_library_effect(effect, None);
+    }
+
+    /// Confirms the active form/delete dialog (Enter in a form or the primary button).
+    pub fn confirm_library_dialog(&mut self, tx: &mut Tx) {
+        let effect = self.library.confirm_dialog();
+        self.apply_library_effect(effect, Some(tx));
+    }
+
+    /// Enter in a form input confirms it; Escape falls through to the dialog's close handler.
+    pub fn on_library_dialog_form_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let plain_enter = ev.key == Key::Enter
+            && !ev.mods.cmd
+            && !ev.mods.ctrl
+            && !ev.mods.alt
+            && !ev.mods.logo
+            && !ev.mods.shift;
+        if plain_enter {
+            self.confirm_library_dialog(tx);
+            return true;
+        }
+        false
+    }
+
+    /// Retries loading the notes root from the library error state.
+    pub fn reload_library(&mut self) {
+        let outcome = self.library.reload();
+        self.apply_library_outcome(outcome);
     }
 
     /// Opens a root-relative note in the preview. A missing or unreadable file keeps the library

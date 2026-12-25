@@ -248,13 +248,20 @@ fn library_states_pass_accessibility_audit_in_both_themes() {
             assert!(card.focusable);
             assert_eq!(card.accessible_name.as_deref(), Some(name));
         }
-        assert!(rt.find_by_role("button", strings::MORE).is_ok());
+        assert!(rt.find_by_role("button", strings::NEW).is_ok());
+        assert!(
+            rt.find_by_role("textbox", strings::SEARCH_NOTES)
+                .expect("library search")
+                .focusable
+        );
         let folder_count = strings::folder_count(1);
         for expected in [
             strings::LIB_TITLE,
             strings::LIB_PATH,
             strings::LIB_NAV,
             strings::LIB_MAIN,
+            strings::NEW,
+            strings::SEARCH_NOTES,
             strings::ROOT_GROUP,
             strings::FOLDER_EMPTY,
             folder_count.as_str(),
@@ -1192,5 +1199,50 @@ fn reading_mode_passes_accessibility_audit_in_both_themes() {
         assert_a11y_clean(&rt, &format!("reading-exited-{theme}"));
         assert!(rt.find_by_role("button", strings::READING).is_ok());
         assert!(rt.find_by_role("button", strings::READING_EXIT).is_err());
+    }
+}
+
+#[test]
+fn library_p3_tree_search_menus_and_dialogs_pass_accessibility_audit_in_both_themes() {
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let root = TempRoot::new("library-p3-a11y");
+        root.file("根.md", "# 根\n");
+        root.file("旅行/周末.md", "# 周末\n");
+        root.file("旅行/日本/京都.md", "# 京都\n");
+        let mut rt = launch_local(root.path(), dark);
+
+        tap_button(&mut rt, &strings::expand_folder("日本"));
+        assert_a11y_clean(&rt, &format!("library-p3-tree-{theme}"));
+
+        replace_text_input(&mut rt, strings::SEARCH_NOTES, "京都");
+        assert_a11y_clean(&rt, &format!("library-p3-search-{theme}"));
+        tap_button(&mut rt, strings::CLEAR_SEARCH);
+
+        tap_button(&mut rt, strings::NEW);
+        assert_a11y_clean(&rt, &format!("library-p3-new-menu-{theme}"));
+        tap_button(&mut rt, strings::MENU_NEW_NOTE);
+        assert_a11y_clean(&rt, &format!("library-p3-new-note-dialog-{theme}"));
+        replace_text_input(&mut rt, strings::NAME_LABEL, "坏/名");
+        tap_button(&mut rt, strings::CREATE);
+        assert_a11y_clean(&rt, &format!("library-p3-validation-{theme}"));
+        tap_button(&mut rt, strings::CANCEL);
+
+        tap_button(&mut rt, &strings::action_label("旅行"));
+        assert_a11y_clean(&rt, &format!("library-p3-folder-menu-{theme}"));
+        tap_button(&mut rt, strings::MENU_RENAME);
+        assert_a11y_clean(&rt, &format!("library-p3-rename-folder-{theme}"));
+        tap_button(&mut rt, strings::CANCEL);
+
+        tap_button(&mut rt, &strings::action_label("旅行"));
+        tap_button(&mut rt, strings::MENU_DELETE);
+        assert_a11y_clean(&rt, &format!("library-p3-delete-folder-{theme}"));
+        tap_button(&mut rt, strings::CANCEL);
+
+        tap_button(&mut rt, &strings::action_label("周末.md"));
+        assert_a11y_clean(&rt, &format!("library-p3-note-menu-{theme}"));
+        tap_button(&mut rt, strings::MENU_DELETE);
+        assert_a11y_clean(&rt, &format!("library-p3-delete-note-{theme}"));
+        tap_button(&mut rt, strings::CANCEL);
     }
 }

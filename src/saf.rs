@@ -26,8 +26,16 @@ pub trait SafTransport {
     fn read_file(&self, path: &str) -> Option<Vec<u8>>;
     /// Error code from the last failed [`SafTransport::read_file`].
     fn last_error(&self) -> String;
-    /// `"ok"` or an error code.
+    /// `"ok"` or an error code. Replaces an existing file only (never creates one).
     fn write_file(&self, path: &str, bytes: &[u8]) -> String;
+    /// `"ok"` or an error code. Exclusively creates a new document.
+    fn create_file(&self, path: &str, bytes: &[u8]) -> String;
+    /// `"ok"` or an error code. Exclusively creates a new directory.
+    fn create_dir(&self, path: &str) -> String;
+    /// `"ok"` or an error code. Renames without overwriting an existing destination.
+    fn rename(&self, from: &str, to: &str) -> String;
+    /// `"ok"` or an error code. Deletes a file or directory recursively.
+    fn delete(&self, path: &str) -> String;
 }
 
 /// Android SAF-backed [`RootBackend`] / [`FileProvider`] talking to a [`SafTransport`].
@@ -54,6 +62,7 @@ fn parse_status(status: &str) -> FolderState {
 fn parse_error(code: &str) -> FileError {
     match code.trim() {
         wire::ERROR_NOT_FOUND => FileError::NotFound,
+        wire::ERROR_ALREADY_EXISTS => FileError::AlreadyExists,
         wire::ERROR_REVOKED => FileError::PermissionLost,
         wire::ERROR_INVALID_NAME => FileError::InvalidName,
         wire::ERROR_UNWRITABLE => FileError::Unwritable,
@@ -166,6 +175,54 @@ impl FileProvider for SafProvider {
             return Err(FileError::InvalidName);
         }
         let result = self.transport.write_file(name, bytes);
+        if result.trim() == wire::RESULT_OK {
+            Ok(())
+        } else {
+            Err(parse_error(&result))
+        }
+    }
+
+    fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        if !valid_path(name, false) {
+            return Err(FileError::InvalidName);
+        }
+        let result = self.transport.create_file(name, bytes);
+        if result.trim() == wire::RESULT_OK {
+            Ok(())
+        } else {
+            Err(parse_error(&result))
+        }
+    }
+
+    fn create_dir(&self, name: &str) -> Result<(), FileError> {
+        if !valid_path(name, false) {
+            return Err(FileError::InvalidName);
+        }
+        let result = self.transport.create_dir(name);
+        if result.trim() == wire::RESULT_OK {
+            Ok(())
+        } else {
+            Err(parse_error(&result))
+        }
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
+        if !valid_path(from, false) || !valid_path(to, false) {
+            return Err(FileError::InvalidName);
+        }
+        let result = self.transport.rename(from, to);
+        if result.trim() == wire::RESULT_OK {
+            Ok(())
+        } else {
+            Err(parse_error(&result))
+        }
+    }
+
+    fn delete(&self, name: &str) -> Result<(), FileError> {
+        if !valid_path(name, false) {
+            return Err(FileError::InvalidName);
+        }
+        let result = self.transport.delete(name);
         if result.trim() == wire::RESULT_OK {
             Ok(())
         } else {

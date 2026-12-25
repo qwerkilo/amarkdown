@@ -62,8 +62,6 @@ pub const STATS_PARAGRAPHS: &str = "段落数";
 
 /// Accessible name of the back button in the document top bar.
 pub const BACK: &str = "返回";
-/// Accessible name of the folder library's 「更多」 button.
-pub const MORE: &str = "更多";
 /// Accessible name of the document top bar landmark.
 pub const DOC_NAV: &str = "文档工具栏";
 /// Accessible name of the edit screen's source card region.
@@ -113,6 +111,42 @@ pub const LIB_ERROR_INVALID: &str = "「我的笔记」路径无效。";
 pub const FOLDER_ERROR: &str = "无法读取这个文件夹";
 /// Transient banner shown when a file card cannot be opened.
 pub const OPEN_ERROR_TITLE: &str = "无法打开文件";
+
+/// Accessible name of the library header's primary round 「新建」 button.
+pub const NEW: &str = "新建";
+/// Label and placeholder of the library search field.
+pub const SEARCH_NOTES: &str = "搜索笔记";
+/// Accessible name of the search field's trailing clear button.
+pub const CLEAR_SEARCH: &str = "清除搜索";
+/// Search status copy when a non-empty query has no matching notes.
+pub const NO_SEARCH_MATCHES: &str = "没有匹配的笔记";
+/// Header 「新建」 menu options and form dialog titles.
+pub const MENU_NEW_NOTE: &str = "新建笔记";
+pub const MENU_NEW_FOLDER: &str = "新建文件夹";
+pub const MENU_NEW_NOTE_HERE: &str = "在此新建笔记";
+pub const MENU_NEW_FOLDER_HERE: &str = "在此新建文件夹";
+pub const MENU_RENAME: &str = "重命名";
+pub const MENU_DELETE: &str = "删除";
+pub const TITLE_NEW_NOTE: &str = "新建笔记";
+pub const TITLE_NEW_FOLDER: &str = "新建文件夹";
+pub const TITLE_RENAME_NOTE: &str = "重命名笔记";
+pub const TITLE_RENAME_FOLDER: &str = "重命名文件夹";
+pub const TITLE_DELETE_NOTE: &str = "删除笔记";
+pub const TITLE_DELETE_FOLDER: &str = "删除文件夹";
+/// Form dialog buttons and field label.
+pub const CANCEL: &str = "取消";
+pub const CREATE: &str = "创建";
+pub const SAVE: &str = "保存";
+pub const DELETE: &str = "删除";
+pub const NAME_LABEL: &str = "名称";
+/// Default unique names offered when creating notes/folders.
+pub const DEFAULT_NOTE_NAME: &str = "未命名笔记";
+pub const DEFAULT_FOLDER_NAME: &str = "新建文件夹";
+/// Form validation / inline action error copy.
+pub const NAME_EMPTY: &str = "名称不能为空";
+pub const NAME_INVALID: &str = "名称无效";
+pub const FILE_EXISTS: &str = "同名文件已存在";
+pub const FOLDER_EXISTS: &str = "同名文件夹已存在";
 /// First-run onboarding shown when no 「我的笔记」 folder has been authorized yet.
 pub const ONBOARD_TITLE: &str = "选择「我的笔记」文件夹";
 pub const ONBOARD_BODY: &str =
@@ -258,6 +292,70 @@ pub fn folder_count(count: usize) -> String {
     format!("{count} 个文件")
 }
 
+/// Search results status, e.g. `2 个匹配`.
+pub fn search_match_count(count: usize) -> String {
+    format!("{count} 个匹配")
+}
+
+/// Accessible name of a note/folder row's trailing action button.
+pub fn action_label(name: &str) -> String {
+    format!("操作：{name}")
+}
+
+/// Accessible name of an expanded folder's collapse toggle.
+pub fn collapse_folder(name: &str) -> String {
+    format!("收起文件夹：{name}")
+}
+
+/// Accessible name of a collapsed folder's expand toggle.
+pub fn expand_folder(name: &str) -> String {
+    format!("展开文件夹：{name}")
+}
+
+/// Default unique note name for the 1-based `ordinal` (`未命名笔记`, `未命名笔记 2`, …).
+pub fn default_note_name(ordinal: usize) -> String {
+    numbered_default(DEFAULT_NOTE_NAME, ordinal)
+}
+
+/// Default unique folder name for the 1-based `ordinal` (`新建文件夹`, `新建文件夹 2`, …).
+pub fn default_folder_name(ordinal: usize) -> String {
+    numbered_default(DEFAULT_FOLDER_NAME, ordinal)
+}
+
+fn numbered_default(base: &str, ordinal: usize) -> String {
+    if ordinal <= 1 {
+        base.to_owned()
+    } else {
+        format!("{base} {ordinal}")
+    }
+}
+
+/// Delete-confirmation body for a note.
+pub fn delete_note_body(name: &str) -> String {
+    format!("确定删除「{name}」吗？此操作不可撤销。")
+}
+
+/// Delete-confirmation body for a folder, warning that all nested content is deleted recursively.
+pub fn delete_folder_body(name: &str) -> String {
+    format!(
+        "确定删除文件夹「{name}」及其中的所有内容吗？文件夹内的全部笔记和子文件夹会被递归删除，此操作不可撤销。"
+    )
+}
+
+/// Search-result card metadata: relative folder path plus normal size/date (and autosave status
+/// when the card is the currently open note).
+pub fn search_file_meta(
+    folder: &str,
+    size: u64,
+    date: Option<&str>,
+    current_status: Option<&str>,
+) -> String {
+    match current_status {
+        Some(status) => format!("{folder} · {}", current_file_meta(size, date, status)),
+        None => format!("{folder} · {}", file_meta(size, date)),
+    }
+}
+
 /// Human-readable size metadata, e.g. `660 B` or `2.8 KB`.
 pub fn size_label(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -322,6 +420,7 @@ pub fn file_error_reason(err: FileError) -> &'static str {
     match err {
         FileError::InvalidName => "路径无效",
         FileError::NotFound => "文件不存在或已被移动",
+        FileError::AlreadyExists => "同名文件或文件夹已存在",
         FileError::Unreadable => "没有读取权限或文件已损坏",
         FileError::PermissionLost => "文件夹授权已失效，请重新选择文件夹",
         FileError::Unwritable => "无法写入文件",
@@ -346,7 +445,9 @@ pub fn library_error(err: FileError) -> &'static str {
         FileError::NotFound => LIB_ERROR_MISSING,
         FileError::Unreadable => LIB_ERROR_UNREADABLE,
         FileError::PermissionLost => REVOKED_BODY,
-        FileError::Unwritable | FileError::TooLarge => LIB_ERROR_UNREADABLE,
+        FileError::AlreadyExists | FileError::Unwritable | FileError::TooLarge => {
+            LIB_ERROR_UNREADABLE
+        }
     }
 }
 

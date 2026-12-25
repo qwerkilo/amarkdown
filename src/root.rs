@@ -122,6 +122,22 @@ impl FileProvider for NotesRoot {
         self.backend.write(name, bytes)
     }
 
+    fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        self.backend.create_file(name, bytes)
+    }
+
+    fn create_dir(&self, name: &str) -> Result<(), FileError> {
+        self.backend.create_dir(name)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
+        self.backend.rename(from, to)
+    }
+
+    fn delete(&self, name: &str) -> Result<(), FileError> {
+        self.backend.delete(name)
+    }
+
     fn read_text(&self, name: &str) -> Result<String, FileError> {
         self.backend.read_text(name)
     }

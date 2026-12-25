@@ -41,5 +41,13 @@ The resolved 书房 appearance tokens for one system appearance, shared by the l
 _Avoid_: theme bundle, theme state, theme manager.
 
 **Library session**:
-The notes root authorization together with the loaded library listing, its scroll and error view state, and the operations that refresh and reconcile them.
+The notes root authorization together with the loaded library folder tree, its flattened rows, scroll, search, dialog/menu and error view state, and the commands that refresh and reconcile them (including file operations that return effects for the app coordinator).
 _Avoid_: library controller, library manager, folder state.
+
+**Library folder tree**:
+The recursive tree of folders and Markdown notes under the notes root, with per-folder expansion, loaded and error state; top-level folders load eagerly and deeper folders load on demand.
+_Avoid_: file tree view, folder cache, nested listing.
+
+**Library search**:
+The live filter over note filenames or root-relative paths using Unicode case folding (Chinese exact), recursively loading unloaded folders; an empty query restores the expanded tree and its prior expansion state.
+_Avoid_: global search, search index, find controller.

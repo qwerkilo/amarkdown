@@ -131,14 +131,14 @@ fn outline_sheet_lists_cleaned_top_level_headings_and_closes() {
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "guide.md");
 
-    // Preview top bar: named back and 大纲 buttons; no old 更多 control on documents.
+    // Preview top bar: named back and 大纲 buttons; library-only 新建 control is absent.
     let nav = rt
         .find_by_role("navigation", strings::DOC_NAV)
         .expect("preview top bar landmark");
     assert!(nav.rect[3] > 0.0);
     let outline_button = button_by_name(&rt, strings::OUTLINE);
     assert!(outline_button.focusable);
-    assert!(rt.find_by_role("button", strings::MORE).is_err());
+    assert!(rt.find_by_role("button", strings::NEW).is_err());
     tap_button(&mut rt, strings::OUTLINE);
     let dialog = outline_dialog(&rt);
     assert_eq!(dialog.accessible_name.as_deref(), Some(strings::OUTLINE));

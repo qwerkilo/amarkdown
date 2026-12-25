@@ -36,6 +36,8 @@ object SafBridge {
     /** Read cap for `readFile`: 32 MiB, mirrored by Rust `MAX_ANDROID_INPUT_BYTES`. */
     private const val MAX_READ_BYTES = 32 * 1024 * 1024
 
+    private const val MIME_MARKDOWN = "text/markdown"
+
     private val READ_WRITE_FLAGS =
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
@@ -358,6 +360,184 @@ object SafBridge {
         }
     }
 
+    /** Exclusively creates a new markdown document and writes its bytes. Returns "ok" or an error code. */
+    @JvmStatic
+    fun createFile(path: String, bytes: ByteArray): String {
+        val segments = parseSegments(path)
+        if (segments == null || segments.isEmpty()) return Wire.ERROR_INVALID_NAME
+        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        val resolver = tree.ctx.contentResolver
+        return try {
+            val parent = resolve(tree, segments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
+            if (!parent.isDir) return Wire.ERROR_NOT_FOUND
+            if (resolve(tree, segments) != null) return Wire.ERROR_ALREADY_EXISTS
+            val parentDocUri =
+                DocumentsContract.buildDocumentUriUsingTree(tree.uri, parent.docId)
+            val name = segments.last()
+            val created = DocumentsContract.createDocument(resolver, parentDocUri, MIME_MARKDOWN, name)
+                ?: return Wire.ERROR_UNWRITABLE
+            if (!writeAndSync(resolver, created, bytes)) {
+                deleteDocument(resolver, created)
+                invalidateCache()
+                return Wire.ERROR_UNWRITABLE
+            }
+            val docId = try {
+                DocumentsContract.getDocumentId(created)
+            } catch (_: Exception) {
+                null
+            }
+            invalidateCache()
+            if (docId != null) {
+                cachePut(tree, segments.joinToString("/"), Resolved(docId, false, MIME_MARKDOWN, name))
+            }
+            reachability = Reachability(tree.uri.toString(), true)
+            Wire.RESULT_OK
+        } catch (_: SecurityException) {
+            invalidateAfterError()
+            Wire.ERROR_REVOKED
+        } catch (_: FileNotFoundException) {
+            invalidateAfterError()
+            Wire.ERROR_NOT_FOUND
+        } catch (_: Exception) {
+            invalidateAfterError()
+            Wire.ERROR_UNWRITABLE
+        }
+    }
+
+    /** Exclusively creates a new directory. Returns "ok" or an error code. */
+    @JvmStatic
+    fun createDir(path: String): String {
+        val segments = parseSegments(path)
+        if (segments == null || segments.isEmpty()) return Wire.ERROR_INVALID_NAME
+        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        val resolver = tree.ctx.contentResolver
+        return try {
+            val parent = resolve(tree, segments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
+            if (!parent.isDir) return Wire.ERROR_NOT_FOUND
+            if (resolve(tree, segments) != null) return Wire.ERROR_ALREADY_EXISTS
+            val parentDocUri =
+                DocumentsContract.buildDocumentUriUsingTree(tree.uri, parent.docId)
+            val name = segments.last()
+            val created = DocumentsContract.createDocument(
+                resolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                name,
+            ) ?: return Wire.ERROR_UNWRITABLE
+            val docId = try {
+                DocumentsContract.getDocumentId(created)
+            } catch (_: Exception) {
+                null
+            }
+            invalidateCache()
+            if (docId != null) {
+                cachePut(
+                    tree,
+                    segments.joinToString("/"),
+                    Resolved(docId, true, DocumentsContract.Document.MIME_TYPE_DIR, name),
+                )
+            }
+            reachability = Reachability(tree.uri.toString(), true)
+            Wire.RESULT_OK
+        } catch (_: SecurityException) {
+            invalidateAfterError()
+            Wire.ERROR_REVOKED
+        } catch (_: FileNotFoundException) {
+            invalidateAfterError()
+            Wire.ERROR_NOT_FOUND
+        } catch (_: Exception) {
+            invalidateAfterError()
+            Wire.ERROR_UNWRITABLE
+        }
+    }
+
+    /**
+     * Renames a document or directory within the same tree parent without overwriting an
+     * existing destination. Returns "ok" or an error code.
+     */
+    @JvmStatic
+    fun rename(from: String, to: String): String {
+        val fromSegments = parseSegments(from)
+        val toSegments = parseSegments(to)
+        if (fromSegments == null || fromSegments.isEmpty() ||
+            toSegments == null || toSegments.isEmpty()
+        ) {
+            return Wire.ERROR_INVALID_NAME
+        }
+        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        val resolver = tree.ctx.contentResolver
+        return try {
+            val source = resolve(tree, fromSegments) ?: return Wire.ERROR_NOT_FOUND
+            if (from == to) return Wire.RESULT_OK
+            if (resolve(tree, toSegments) != null) return Wire.ERROR_ALREADY_EXISTS
+            val sourceParent = resolve(tree, fromSegments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
+            val destParent = resolve(tree, toSegments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
+            if (!sourceParent.isDir || !destParent.isDir) return Wire.ERROR_NOT_FOUND
+            if (sourceParent.docId != destParent.docId) return Wire.ERROR_UNWRITABLE
+            val sourceUri =
+                DocumentsContract.buildDocumentUriUsingTree(tree.uri, source.docId)
+            val newName = toSegments.last()
+            val renamed = DocumentsContract.renameDocument(resolver, sourceUri, newName)
+                ?: return Wire.ERROR_UNWRITABLE
+            val newDocId = try {
+                DocumentsContract.getDocumentId(renamed)
+            } catch (_: Exception) {
+                null
+            }
+            invalidateCache()
+            if (newDocId != null) {
+                cachePut(
+                    tree,
+                    toSegments.joinToString("/"),
+                    Resolved(newDocId, source.isDir, source.mime, newName),
+                )
+            }
+            reachability = Reachability(tree.uri.toString(), true)
+            Wire.RESULT_OK
+        } catch (_: SecurityException) {
+            invalidateAfterError()
+            Wire.ERROR_REVOKED
+        } catch (_: FileNotFoundException) {
+            invalidateAfterError()
+            Wire.ERROR_NOT_FOUND
+        } catch (_: Exception) {
+            invalidateAfterError()
+            Wire.ERROR_UNWRITABLE
+        }
+    }
+
+    /**
+     * Deletes a document, or a directory after recursively deleting its children. Returns "ok"
+     * or an error code.
+     */
+    @JvmStatic
+    fun delete(path: String): String {
+        val segments = parseSegments(path)
+        if (segments == null || segments.isEmpty()) return Wire.ERROR_INVALID_NAME
+        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        val resolver = tree.ctx.contentResolver
+        return try {
+            val target = resolve(tree, segments) ?: return Wire.ERROR_NOT_FOUND
+            val failure = deleteRecursive(tree, resolver, target)
+            if (failure != null) {
+                invalidateCache()
+                return failure
+            }
+            invalidateCache()
+            reachability = Reachability(tree.uri.toString(), true)
+            Wire.RESULT_OK
+        } catch (_: SecurityException) {
+            invalidateAfterError()
+            Wire.ERROR_REVOKED
+        } catch (_: FileNotFoundException) {
+            invalidateAfterError()
+            Wire.ERROR_NOT_FOUND
+        } catch (_: Exception) {
+            invalidateAfterError()
+            Wire.ERROR_UNWRITABLE
+        }
+    }
+
     /** Error code recorded by the last failed [readFile]. */
     @JvmStatic
     fun lastError(): String = lastErrorCode
@@ -604,6 +784,23 @@ object SafBridge {
         } catch (_: Exception) {
             // Best-effort cleanup of temp/backup documents.
         }
+    }
+
+    private fun deleteRecursive(
+        tree: Tree,
+        resolver: ContentResolver,
+        target: Resolved,
+    ): String? {
+        if (target.isDir) {
+            val children = queryChildren(tree, target.docId) ?: return Wire.ERROR_UNREADABLE
+            for (child in children) {
+                val failure = deleteRecursive(tree, resolver, child.toResolved())
+                if (failure != null) return failure
+            }
+        }
+        val uri = DocumentsContract.buildDocumentUriUsingTree(tree.uri, target.docId)
+        val deleted = DocumentsContract.deleteDocument(resolver, uri)
+        return if (deleted) null else Wire.ERROR_UNWRITABLE
     }
 
     private fun errorJson(code: String): ByteArray =

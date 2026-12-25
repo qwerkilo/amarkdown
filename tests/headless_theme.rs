@@ -32,6 +32,18 @@ impl FileProvider for GateBackend {
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
         self.dir.write(name, bytes)
     }
+    fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
+        FileProvider::create_file(&self.dir, name, bytes)
+    }
+    fn create_dir(&self, name: &str) -> Result<(), FileError> {
+        FileProvider::create_dir(&self.dir, name)
+    }
+    fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
+        FileProvider::rename(&self.dir, from, to)
+    }
+    fn delete(&self, name: &str) -> Result<(), FileError> {
+        FileProvider::delete(&self.dir, name)
+    }
 }
 
 impl RootBackend for GateBackend {
@@ -78,20 +90,42 @@ fn dark_library_uses_dark_study_palette() {
         "dark hairline border"
     );
 
-    let more = by_key(&elements, "library-more");
-    assert_eq!(more.fill, color("#111914"), "round button paper");
-    assert_eq!(
-        more.border_color,
-        Some(color("#22312a")),
-        "round button border"
-    );
-    let more_icon = elements
+    // Primary 新建 round button: accent fill with on-accent ink plus icon.
+    let new_button = elements
         .iter()
         .find(|element| {
-            element.role == "icon" && element.path.starts_with(&format!("{}/", more.path))
+            element.role == "button" && element.accessible_name.as_deref() == Some(strings::NEW)
         })
-        .expect("more icon");
-    assert_eq!(more_icon.text_color, Some(color("#e9f1eb")), "icon ink");
+        .expect("new button");
+    assert_eq!(new_button.fill, color("#45c092"), "primary accent fill");
+    let new_icon = elements
+        .iter()
+        .find(|element| {
+            element.role == "icon" && element.path.starts_with(&format!("{}/", new_button.path))
+        })
+        .expect("new icon");
+    assert_eq!(
+        new_icon.text_color,
+        Some(color("#06150f")),
+        "on-accent icon ink"
+    );
+
+    // Search field: dark paper surface + hairline border over the canvas, ink input text.
+    let search_field = by_key(&elements, "library-search-field");
+    assert_eq!(search_field.fill, color("#111914"), "search paper");
+    assert_eq!(
+        search_field.border_color,
+        Some(color("#22312a")),
+        "search hairline border"
+    );
+    let search_input = rt
+        .find_by_role("textbox", strings::SEARCH_NOTES)
+        .expect("search textbox");
+    assert_eq!(
+        search_input.text_color,
+        Some(color("#e9f1eb")),
+        "search input ink"
+    );
 
     let count = elements
         .iter()
@@ -808,6 +842,35 @@ fn assert_scene_colors(scene: &str, elements: &[Json], p: &theme::StudyPalette, 
                 .expect("preview.md card in library snapshot");
             assert_eq!(j_str(card, "fill"), Some(paper.as_str()));
             assert_eq!(j_str(card, "borderColor"), Some(border.as_str()));
+            let new_button = elements
+                .iter()
+                .find(|element| {
+                    j_str(element, "role") == Some("button")
+                        && j_str(element, "label") == Some(strings::NEW)
+                })
+                .expect("new button in library snapshot");
+            assert_eq!(j_str(new_button, "fill"), Some(accent.as_str()));
+            let search = j_by_key(elements, "library-search-field");
+            assert_eq!(j_str(search, "fill"), Some(paper.as_str()));
+            assert_eq!(j_str(search, "borderColor"), Some(border.as_str()));
+            let toggle = elements
+                .iter()
+                .find(|element| {
+                    j_str(element, "role") == Some("button")
+                        && j_str(element, "label") == Some(&strings::collapse_folder("旅行"))
+                })
+                .expect("folder toggle in library snapshot");
+            assert_eq!(j_str(toggle, "fill"), Some(paper.as_str()));
+            assert_eq!(j_str(toggle, "borderColor"), Some(border.as_str()));
+            let action = elements
+                .iter()
+                .find(|element| {
+                    j_str(element, "role") == Some("button")
+                        && j_str(element, "label") == Some(&strings::action_label("旅行"))
+                })
+                .expect("folder action in library snapshot");
+            assert_eq!(j_str(action, "fill"), Some(paper.as_str()));
+            assert_eq!(j_str(action, "borderColor"), Some(border.as_str()));
         }
         "preview" => {
             let card = j_by_key(elements, "preview-card");
@@ -970,6 +1033,19 @@ fn theme_snapshot_baselines_match_png_and_tree() {
             .set_modified(fixed_mtime)
             .expect("pin fixture modification time");
     }
+    // Add one top-level folder (expanded by default) so the library baseline covers a folder
+    // row with toggle/action controls over a direct note card, followed by the root group.
+    let nested_dir = library_root.path().join("旅行");
+    std::fs::create_dir_all(&nested_dir).expect("create nested snapshot folder");
+    let nested_preview = nested_dir.join("preview.md");
+    std::fs::rename(library_root.path().join("preview.md"), &nested_preview)
+        .expect("move preview fixture into nested snapshot folder");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&nested_preview)
+        .expect("open nested fixture")
+        .set_modified(fixed_mtime)
+        .expect("pin nested fixture modification time");
     let library_str = library_root
         .path()
         .to_str()
@@ -1330,7 +1406,7 @@ fn button_count_in(elements: &[ElementInfo], subtree_key: &str) -> usize {
 
 #[test]
 fn no_manual_theme_toggle_exists_on_any_surface() {
-    // Library: only the 「更多」 round button in the header.
+    // Library: only the primary 「新建」 round button in the header.
     let mut rt = launch_theme(&fixtures_dir(), false);
     let library = rt.elements();
     assert_no_theme_toggle(&library);
@@ -1669,5 +1745,162 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
             })
             .expect("bold icon");
         assert_eq!(bold_icon.text_color, Some(p.ink));
+    }
+}
+
+#[test]
+fn library_p3_controls_search_menus_and_dialogs_use_study_tokens_in_both_themes() {
+    for dark in [false, true] {
+        let p = theme::StudyPalette::for_theme(dark);
+        let root = TempRoot::new("theme-p3");
+        root.file("根.md", "# 根\n");
+        root.file("旅行/周末.md", "# 周末\n");
+        let mut rt = launch_local(root.path(), dark);
+
+        let new_button = rt.find_by_role("button", strings::NEW).expect("new button");
+        assert_eq!(new_button.fill, p.accent);
+        let new_icon = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.role == "icon" && element.path.starts_with(&format!("{}/", new_button.path))
+            })
+            .expect("new plus icon");
+        assert_eq!(new_icon.text_color, Some(p.on_accent));
+
+        let search = rt
+            .find_by_role("textbox", strings::SEARCH_NOTES)
+            .expect("search input");
+        assert_eq!(search.text_color, Some(p.ink));
+        let search_field = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.role == "group"
+                    && element.fill == p.paper
+                    && element.border_color == Some(p.border)
+                    && element.rect[2] > 200.0
+                    && search.path.starts_with(&format!("{}/", element.path))
+            })
+            .expect("search field surface");
+        assert!(search_field.rect[2] > 200.0);
+
+        let toggle = rt
+            .find_by_role("button", &strings::collapse_folder("旅行"))
+            .expect("folder toggle");
+        assert_eq!(toggle.fill, p.paper);
+        assert_eq!(toggle.border_color, Some(p.border));
+        let action = rt
+            .find_by_role("button", &strings::action_label("旅行"))
+            .expect("folder action");
+        assert_eq!(action.fill, p.paper);
+        assert_eq!(action.border_color, Some(p.border));
+
+        replace_text_input(&mut rt, strings::SEARCH_NOTES, "周末");
+        let clear = rt
+            .find_by_role("button", strings::CLEAR_SEARCH)
+            .expect("clear search");
+        assert_eq!(clear.fill, p.accent_surface);
+        let status_text = strings::search_match_count(1);
+        let status = rt
+            .find_by_role("status", &status_text)
+            .expect("search status");
+        let status_label = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.path.starts_with(&format!("{}/", status.path))
+                    && element.text.as_deref() == Some(status_text.as_str())
+            })
+            .expect("search status text");
+        assert_eq!(status_label.text_color, Some(p.muted));
+        tap_button(&mut rt, strings::CLEAR_SEARCH);
+
+        tap_button(&mut rt, strings::NEW);
+        let menu = rt
+            .find_by_role("dialog", strings::NEW)
+            .expect("new menu dialog");
+        assert_eq!(menu.fill, p.paper);
+        let option = rt
+            .find_by_role("button", strings::MENU_NEW_NOTE)
+            .expect("menu option");
+        assert_eq!(option.fill, p.paper);
+        assert_eq!(option.border_color, Some(p.border));
+        let option_text = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.path.starts_with(&format!("{}/", option.path))
+                    && element.text.as_deref() == Some(strings::MENU_NEW_NOTE)
+            })
+            .expect("menu option text");
+        assert_eq!(option_text.text_color, Some(p.ink));
+
+        tap_button(&mut rt, strings::MENU_NEW_NOTE);
+        let form = rt
+            .find_by_role("dialog", strings::TITLE_NEW_NOTE)
+            .expect("new note dialog");
+        assert_eq!(form.fill, p.paper);
+        let name_input = rt
+            .find_by_role("textbox", strings::NAME_LABEL)
+            .expect("name input");
+        assert_eq!(name_input.text_color, Some(p.ink));
+        let create = rt
+            .find_by_role("button", strings::CREATE)
+            .expect("create button");
+        assert_eq!(create.fill, p.accent);
+        let create_label = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.path.starts_with(&format!("{}/", create.path))
+                    && element.text.as_deref() == Some(strings::CREATE)
+            })
+            .expect("create label");
+        assert_eq!(create_label.text_color, Some(p.on_accent));
+        let cancel = rt
+            .find_by_role("button", strings::CANCEL)
+            .expect("cancel button");
+        assert_eq!(cancel.fill, p.paper);
+        assert_eq!(cancel.border_color, Some(p.border));
+
+        replace_text_input(&mut rt, strings::NAME_LABEL, "坏/名");
+        tap_button(&mut rt, strings::CREATE);
+        let alert = rt
+            .find_by_role("alert", strings::NAME_INVALID)
+            .expect("validation alert");
+        assert_eq!(alert.fill, p.accent_surface);
+        assert_eq!(alert.border_color, Some(p.accent));
+        tap_button(&mut rt, strings::CANCEL);
+
+        tap_button(&mut rt, &strings::action_label("旅行"));
+        tap_button(&mut rt, strings::MENU_DELETE);
+        let delete_dialog = rt
+            .find_by_role("dialog", strings::TITLE_DELETE_FOLDER)
+            .expect("delete dialog");
+        assert_eq!(delete_dialog.fill, p.paper);
+        let delete_button = rt
+            .find_by_role("button", strings::DELETE)
+            .expect("delete confirm button");
+        assert_eq!(delete_button.fill, p.accent);
+        let delete_label = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .path
+                    .starts_with(&format!("{}/", delete_button.path))
+                    && element.text.as_deref() == Some(strings::DELETE)
+            })
+            .expect("delete label");
+        assert_eq!(delete_label.text_color, Some(p.on_accent));
+        let body_text = strings::delete_folder_body("旅行");
+        let warning = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some(body_text.as_str()))
+            .expect("delete warning text");
+        assert_eq!(warning.text_color, Some(p.ink));
+        tap_button(&mut rt, strings::CANCEL);
     }
 }

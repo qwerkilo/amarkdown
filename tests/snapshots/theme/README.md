@@ -6,7 +6,7 @@ PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。
 
 | 基线 | 场景 | 视口 |
 |---|---|---|
-| `light-library.png` / `dark-library.png` | 文件库（固定 mtime 的 fixtures 副本） | 390×844 |
+| `light-library.png` / `dark-library.png` | 文件库：顶栏「新建」+ 路径行「已自动保存」+ 搜索栏 + 默认展开的文件夹行（展开/收起钮、直接计数、操作钮）+ 嵌套笔记卡 + 根目录组（固定 mtime 的 fixtures 副本） | 390×844 |
 | `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲顶栏） | 390×1420 |
 | `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
 | `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/大纲顶栏） | 390×700 |
@@ -63,3 +63,12 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   （`- `/`1. `/`- [ ] `/`> `/`| --- |`/`---`/`$$`/`mermaid`，原有 `tabs`/`fold`/`rust`/`image` 不变）；
   面板布局、字号/墨色 token 与其余场景未变，其余 6 张基线保持逐字节不变；审计区域计数仍为
   234 文字 / 86 边框区域。
+
+- P3 文件管理落地后有意仅重新生成 `light-library.png` / `dark-library.png`：顶栏原「更多」圆钮替换为主色
+  「新建」圆钮（+ 图标），路径行下新增搜索栏（搜索图标、占位「搜索笔记」，非空时尾部「清除搜索」），
+  文件夹组改为递归树行（展开/收起圆钮、文件夹图标 + heading、直接 `N 个文件` 计数、行尾 `⋯` 操作钮），
+  并把 `preview.md` 放入默认展开的 `旅行/` 嵌套夹具以在基线中覆盖文件夹行与嵌套笔记卡及其行尾操作钮；
+  其余 6 张基线保持逐字节不变。当前 8 张基线共审计 **234 个文字区域**（27+37+33+20 每主题 ×2）、
+  **110 个边框区域**（24+9+14+8 每主题 ×2），全部通过；新增「新建」、搜索栏/清除钮、文件夹展开/操作钮、
+  行操作与菜单/表单/删除确认对话框的明暗 token 与对比度审计由
+  `library_p3_controls_search_menus_and_dialogs_use_study_tokens_in_both_themes` 与共享色板/对比度审计覆盖。

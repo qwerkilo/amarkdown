@@ -30,8 +30,9 @@ pub mod saf {
     /// Generic success result of `writeFile`.
     pub const RESULT_OK: &str = "ok";
 
-    /// Listing/read/write error codes in the JSON envelope and `lastError`.
+    /// Error codes in the JSON envelope, `lastError`, and mutation results.
     pub const ERROR_NOT_FOUND: &str = "not_found";
+    pub const ERROR_ALREADY_EXISTS: &str = "already_exists";
     pub const ERROR_REVOKED: &str = "revoked";
     pub const ERROR_INVALID_NAME: &str = "invalid_name";
     pub const ERROR_UNWRITABLE: &str = "unwritable";

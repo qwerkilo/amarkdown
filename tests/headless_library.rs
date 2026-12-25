@@ -799,12 +799,19 @@ fn library_accessibility_exposes_title_groups_cards_and_controls() {
         rt.find_by_role("navigation", strings::LIB_NAV).is_ok(),
         "library header landmark"
     );
-    let more = rt
-        .find_by_role("button", strings::MORE)
-        .expect("more button by role + name");
-    assert_eq!(more.key.as_deref(), Some("library-more"));
-    assert!(more.focusable);
-    assert_eq!(more.label.as_deref(), Some(strings::MORE));
+    let new_button = rt
+        .find_by_role("button", strings::NEW)
+        .expect("new button by role + name");
+    assert!(new_button.focusable);
+    assert_eq!(new_button.accessible_name.as_deref(), Some(strings::NEW));
+    let search = rt
+        .find_by_role("textbox", strings::SEARCH_NOTES)
+        .expect("search textbox by role + label");
+    assert!(search.focusable);
+    assert_eq!(
+        search.accessible_name.as_deref(),
+        Some(strings::SEARCH_NOTES)
+    );
 
     let title = rt
         .find_by_role("heading", strings::LIB_TITLE)
@@ -827,11 +834,16 @@ fn library_accessibility_exposes_title_groups_cards_and_controls() {
     }
 
     let a11y = rt.accessibility_json().to_string();
+    let action_travel = strings::action_label("旅行");
+    let collapse_travel = strings::collapse_folder("旅行");
     for expected in [
         strings::LIB_TITLE,
         strings::LIB_PATH,
         strings::LIB_NAV,
-        strings::MORE,
+        strings::NEW,
+        strings::SEARCH_NOTES,
+        action_travel.as_str(),
+        collapse_travel.as_str(),
         "旅行",
         "项目",
         "根目录",
@@ -934,7 +946,7 @@ fn headless_cli_renders_library_png_and_tree_with_groups_and_current_marker() {
     std::fs::write(
         &script,
         r#"[
-            {"t": 0.2, "type": "click", "key": "file-card-0-1"},
+            {"t": 0.2, "type": "click", "key": "file-card-旅行/周末露营清单.md"},
             {"t": 0.9, "type": "click", "key": "nav-back"}
         ]"#,
     )
@@ -948,13 +960,13 @@ fn headless_cli_renders_library_png_and_tree_with_groups_and_current_marker() {
         &[("AMARKDOWN_ROOT", root_str)],
     );
     let after_elements = tree_elements(&after.tree);
-    let current_card = j_find_key(after_elements, "file-card-0-1");
+    let current_card = j_find_key(after_elements, "file-card-旅行/周末露营清单.md");
     assert_eq!(j_str(current_card, "label"), Some("周末露营清单.md"));
     assert_eq!(j_str(current_card, "borderColor"), Some("#0e6b4fff"));
-    let other_card = j_find_key(after_elements, "file-card-0-0");
+    let other_card = j_find_key(after_elements, "file-card-旅行/京都四日.md");
     assert_eq!(j_str(other_card, "label"), Some("京都四日.md"));
     assert_eq!(j_str(other_card, "borderColor"), Some("#dde4dcff"));
-    let check = j_find_key(after_elements, "file-check-0-1");
+    let check = j_find_key(after_elements, "file-check-旅行/周末露营清单.md");
     assert_eq!(j_str(check, "role"), Some("image"));
     assert_eq!(j_str(check, "label"), Some(strings::CURRENT_FILE));
     assert_eq!(j_str(check, "fill"), Some("#0e6b4fff"));
