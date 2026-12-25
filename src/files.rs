@@ -172,19 +172,31 @@ fn exchange_paths(a: &Path, b: &Path) -> std::io::Result<()> {
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
-    // Portable fallback: explicit destination check before rename (not atomic on platforms
-    // without renameat2; production and CI targets are Linux/Android).
-    match std::fs::symlink_metadata(to) {
-        Ok(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "destination exists",
-            ));
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err),
+    // Portable safe fallback: `hard_link` refuses an existing destination atomically on Unix
+    // (no overwrite race), then the source name is removed. Directories cannot be hard-linked,
+    // so fail safely instead of falling back to an overwriting rename; production/CI targets are
+    // Linux/Android where `renameat2(RENAME_NOREPLACE)` handles all entry types atomically.
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "atomic no-replace directory rename unavailable on this platform",
+        ));
     }
-    std::fs::rename(from, to)
+    #[cfg(unix)]
+    {
+        std::fs::hard_link(from, to)?;
+        std::fs::remove_file(from)?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (from, to);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "atomic no-replace rename unavailable on this platform",
+        ))
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -287,8 +299,10 @@ impl LocalDir {
     /// and verify the replaced directory entry still has the identity captured before the write.
     /// A target deleted or renamed away yields `NotFound` without resurrecting it; a target
     /// replaced by another writer is restored and the write fails with `Unwritable` (best-effort
-    /// rollback if the second exchange fails). A failure at any step removes the temp file and
-    /// leaves the existing document untouched (never truncated or half-written).
+    /// rollback if the second exchange fails). On platforms/filesystems without atomic exchange
+    /// the write fails safely with `Unwritable` and leaves the target untouched. A failure at any
+    /// step removes the temp file and leaves the existing document untouched (never truncated or
+    /// half-written).
     pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
         self.write_with_hook(name, bytes, || {})
     }
@@ -342,7 +356,9 @@ impl LocalDir {
                 let _ = std::fs::remove_file(&tmp);
                 return Err(map_write_io(err));
             }
-            let replaced = std::fs::symlink_metadata(&tmp).ok().map(|m| entry_identity(&m));
+            let replaced = std::fs::symlink_metadata(&tmp)
+                .ok()
+                .map(|m| entry_identity(&m));
             if replaced.as_ref() == Some(&expected) {
                 let _ = std::fs::remove_file(&tmp);
                 return Ok(());
@@ -554,6 +570,28 @@ mod tests {
     }
 
     #[test]
+    fn rename_directory_does_not_overwrite_destination_created_after_precheck() {
+        let root = temp_root("rename-dir-race");
+        std::fs::create_dir(root.join("from")).unwrap();
+        std::fs::write(root.join("from/keep.md"), b"source").unwrap();
+        let dir = LocalDir::new(&root);
+
+        let error = dir
+            .rename_with_hook("from", "to", || {
+                std::fs::create_dir(root.join("to")).unwrap();
+                std::fs::write(root.join("to/external.md"), b"external").unwrap();
+            })
+            .unwrap_err();
+        assert_eq!(error, FileError::AlreadyExists);
+        assert_eq!(std::fs::read(root.join("from/keep.md")).unwrap(), b"source");
+        assert_eq!(
+            std::fs::read(root.join("to/external.md")).unwrap(),
+            b"external"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn write_does_not_resurrect_target_deleted_after_precheck() {
         let root = temp_root("write-delete-race");
         std::fs::write(root.join("note.md"), b"old").unwrap();
@@ -565,7 +603,10 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(error, FileError::NotFound);
-        assert!(!root.join("note.md").exists(), "deleted target stays absent");
+        assert!(
+            !root.join("note.md").exists(),
+            "deleted target stays absent"
+        );
         assert_eq!(leftover_temps(&root), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -599,7 +640,8 @@ mod tests {
         std::fs::create_dir(root.join("folder")).unwrap();
         let dir = LocalDir::new(&root);
 
-        dir.write("note.md", b"new bytes").expect("replace existing");
+        dir.write("note.md", b"new bytes")
+            .expect("replace existing");
         assert_eq!(std::fs::read(root.join("note.md")).unwrap(), b"new bytes");
         assert_eq!(leftover_temps(&root), Vec::<String>::new());
         assert_eq!(

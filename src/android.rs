@@ -424,12 +424,7 @@ unsafe fn call_with_string_and_bytes(
     }
 }
 
-fn call_string_with_bytes(
-    name: &CStr,
-    sig: &CStr,
-    path: &str,
-    bytes: &[u8],
-) -> Option<String> {
+fn call_string_with_bytes(name: &CStr, sig: &CStr, path: &str, bytes: &[u8]) -> Option<String> {
     with_env(|env| {
         // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
         unsafe {

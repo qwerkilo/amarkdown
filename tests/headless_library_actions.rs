@@ -5,11 +5,8 @@
 
 mod common;
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
-use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+use amarkdown::files::FileError;
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::{State, strings};
 use common::*;
 use rune::{Key, Runtime};
@@ -215,44 +212,24 @@ fn validation_errors_keep_dialog_open_and_never_write() {
     assert!(!root.path().join("坏").exists());
     assert!(!root.path().join(".隐藏.md").exists());
 
+    // A control character pasted into the field (key typing filters it, paste carries it) is
+    // rejected as an invalid name: inline error, dialog stays open, nothing is written.
+    replace_text_input(&mut rt, strings::NAME_LABEL, "");
+    focus_textbox(&mut rt, strings::NAME_LABEL);
+    rt.paste("坏\u{0001}名字");
+    rt.frame(0.0);
+    rt.frame(0.0);
+    advance(&mut rt, 0.1);
+    confirm(&mut rt, strings::CREATE);
+    assert!(has_role_name(&rt, "alert", strings::NAME_INVALID));
+    assert!(rt.find_by_role("dialog", strings::TITLE_NEW_NOTE).is_ok());
+    assert!(!root.path().join("坏").exists());
+
     // A valid name clears the inline error and closes the dialog.
     replace_text_input(&mut rt, strings::NAME_LABEL, "合法");
     confirm(&mut rt, strings::CREATE);
     assert!(root.path().join("合法.md").is_file());
     assert!(rt.find_by_role("dialog", strings::TITLE_NEW_NOTE).is_err());
-}
-
-struct RevokeOnCreate {
-    dir: LocalDir,
-    state: Arc<Mutex<FolderState>>,
-}
-
-impl FileProvider for RevokeOnCreate {
-    fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
-        self.dir.list_dir(dir)
-    }
-    fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
-        self.dir.read(name)
-    }
-    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        FileProvider::write(&self.dir, name, bytes)
-    }
-    fn create_file(&self, _name: &str, _bytes: &[u8]) -> Result<(), FileError> {
-        *self.state.lock().unwrap() = FolderState::Revoked;
-        Err(FileError::PermissionLost)
-    }
-    fn read_text(&self, name: &str) -> Result<String, FileError> {
-        FileProvider::read_text(&self.dir, name)
-    }
-}
-
-impl RootBackend for RevokeOnCreate {
-    fn root_state(&self) -> FolderState {
-        *self.state.lock().unwrap()
-    }
-    fn local_path(&self) -> Option<&Path> {
-        Some(self.dir.root())
-    }
 }
 
 #[test]
@@ -297,11 +274,8 @@ fn conflicts_and_provider_errors_show_inline_and_permission_loss_syncs_gate() {
     // Permission lost during create closes into the revoked gate and writes nothing.
     let leak_root = TempRoot::new("library-revoke");
     leak_root.file("a.md", "# a\n");
-    let state = Arc::new(Mutex::new(FolderState::Ready));
-    let backend = RevokeOnCreate {
-        dir: LocalDir::new(leak_root.path()),
-        state: Arc::clone(&state),
-    };
+    let (backend, control) = TestBackend::new(leak_root.path(), FolderState::Ready);
+    control.revoke_on_create(true);
     let app = State::with_root(NotesRoot::new(backend));
     let mut gate_rt = launch_state(app, false);
     open_new_menu(&mut gate_rt);
@@ -759,4 +733,270 @@ fn rename_and_delete_refresh_active_search_results() {
     assert!(!root.path().join("项目/其他清单.md").exists());
     tap_button(&mut rt, strings::CLEAR_SEARCH);
     assert!(!has_role_name(&rt, "button", "其他清单.md"));
+}
+
+#[test]
+fn root_group_menu_creates_in_root_and_stays_distinct_from_real_root_named_folder() {
+    let root = TempRoot::new("library-root-group-collision");
+    root.file("根笔记.md", "# 根\n");
+    root.file("根目录/夹内笔记.md", "# 夹内\n");
+    let mut rt = launch_in(root.path());
+
+    let root_heading = rt
+        .find_by_role("heading", strings::ROOT_GROUP)
+        .expect("virtual root group heading");
+    assert_eq!(
+        root_heading.accessible_name.as_deref(),
+        Some(strings::ROOT_GROUP)
+    );
+    assert_eq!(rt.find_all_by_role("heading", strings::ROOT_GROUP).len(), 1);
+    let real_heading_label = strings::folder_heading_label("根目录", "根目录");
+    let real_heading = rt
+        .find_by_role("heading", &real_heading_label)
+        .expect("real folder 根目录 heading is path/kind qualified");
+    assert_eq!(
+        real_heading.accessible_name.as_deref(),
+        Some(real_heading_label.as_str())
+    );
+
+    let root_action_name = strings::action_label(strings::ROOT_GROUP);
+    let real_action_name = strings::folder_action_label("根目录", "根目录");
+    assert_eq!(root_action_name, "操作：根目录");
+    assert_eq!(real_action_name, "操作：根目录（文件夹）");
+    assert!(rt.find_all_by_role("button", &root_action_name).len() == 1);
+    assert!(rt.find_all_by_role("button", &real_action_name).len() == 1);
+
+    // Root group menu only offers create-at-root actions (no rename/delete), and creating from it
+    // writes directly under the notes root.
+    tap_button(&mut rt, &root_action_name);
+    assert!(rt.find_by_role("dialog", strings::ROOT_GROUP).is_ok());
+    assert!(
+        rt.find_by_role("button", strings::MENU_NEW_NOTE_HERE)
+            .is_ok()
+    );
+    assert!(
+        rt.find_by_role("button", strings::MENU_NEW_FOLDER_HERE)
+            .is_ok()
+    );
+    assert!(rt.find_by_role("button", strings::MENU_RENAME).is_err());
+    assert!(rt.find_by_role("button", strings::MENU_DELETE).is_err());
+    tap_button(&mut rt, strings::MENU_NEW_NOTE_HERE);
+    replace_text_input(&mut rt, strings::NAME_LABEL, "根组新建");
+    confirm(&mut rt, strings::CREATE);
+    assert!(root.path().join("根组新建.md").is_file());
+    assert!(!root.path().join("根目录/根组新建.md").exists());
+    tap_button(&mut rt, strings::BACK);
+
+    // The real folder named 根目录 has the full folder menu and creates inside itself.
+    tap_button(&mut rt, &real_action_name);
+    assert!(rt.find_by_role("dialog", &real_heading_label).is_ok());
+    assert!(rt.find_by_role("button", strings::MENU_RENAME).is_ok());
+    assert!(rt.find_by_role("button", strings::MENU_DELETE).is_ok());
+    tap_button(&mut rt, strings::MENU_NEW_NOTE_HERE);
+    replace_text_input(&mut rt, strings::NAME_LABEL, "夹内新建");
+    confirm(&mut rt, strings::CREATE);
+    assert!(root.path().join("根目录/夹内新建.md").is_file());
+    tap_button(&mut rt, strings::BACK);
+    assert!(has_role_name(&rt, "button", "夹内新建.md"));
+}
+
+#[test]
+fn deleting_current_note_clears_derived_blocks_outline_and_find_state() {
+    let root = TempRoot::new("library-current-delete-derived");
+    root.file(
+        "甲.md",
+        "# 甲\n\n<!-- tabs -->\n# | 标签甲一\n甲一正文\n# | 标签甲二\n甲二正文\n<!-- /tabs -->\n\n<!-- fold -->\n## 甲的折叠\n\n甲折叠正文\n<!-- /fold -->\n",
+    );
+    root.file(
+        "乙.md",
+        "# 乙\n\n<!-- tabs -->\n# | 标签乙一\n乙一正文\n# | 标签乙二\n乙二正文\n<!-- /tabs -->\n\n<!-- fold -->\n## 乙的折叠\n\n乙折叠正文\n<!-- /fold -->\n",
+    );
+    let mut rt = launch_in(root.path());
+
+    open_card(&mut rt, "甲.md");
+    assert!(has_text(&rt.elements(), "甲一正文"));
+    rt.click_by_role("tab", "标签甲二");
+    advance(&mut rt, 0.2);
+    assert!(has_text(&rt.elements(), "甲二正文"));
+    assert!(!has_text(&rt.elements(), "甲一正文"));
+    tap_button(&mut rt, "甲的折叠");
+    assert!(has_text(&rt.elements(), "甲折叠正文"));
+    tap_button(&mut rt, strings::BACK);
+
+    open_row_menu(&mut rt, "甲.md");
+    tap_button(&mut rt, strings::MENU_DELETE);
+    confirm(&mut rt, strings::DELETE);
+    assert!(!root.path().join("甲.md").exists());
+
+    open_card(&mut rt, "乙.md");
+    let preview = rt.elements();
+    assert!(has_text(&preview, "乙一正文"));
+    assert!(
+        !has_text(&preview, "乙二正文"),
+        "old selected tab did not migrate into the next document"
+    );
+    assert!(
+        !has_text(&preview, "乙折叠正文"),
+        "old expanded fold did not migrate into the next document"
+    );
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert!(rt.find_by_role("button", strings::READING).is_ok());
+
+    // Outline/stats are recomputed for the next document and no stale overlay remains open.
+    tap_button(&mut rt, strings::OUTLINE);
+    let outline = rt.elements();
+    assert!(has_text(&outline, "乙"));
+    assert!(!has_text(&outline, "甲"));
+    assert!(rt.find_by_role("dialog", strings::OUTLINE).is_ok());
+    press_escape(&mut rt);
+
+    // Opening find on the next document starts with an empty query and closed panel state.
+    tap_button(&mut rt, strings::EDIT);
+    assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
+    tap_button(&mut rt, strings::FIND);
+    assert!(rt.find_by_role("search", strings::FIND_TITLE).is_ok());
+    let query = rt
+        .find_by_role("textbox", strings::FIND_QUERY_LABEL)
+        .expect("find query");
+    assert_eq!(query.text.as_deref(), Some(""));
+}
+
+#[test]
+fn external_rename_conflicts_for_note_and_folder_stay_inline_without_overwrite() {
+    let root = actions_fixture();
+    let mut rt = launch_in(root.path());
+
+    // External note target appears after listing: provider AlreadyExists keeps both files and
+    // leaves the rename dialog open.
+    root.file("旅行/外部新名.md", "# 外部\n");
+    open_row_menu(&mut rt, "周末露营清单.md");
+    tap_button(&mut rt, strings::MENU_RENAME);
+    replace_text_input(&mut rt, strings::NAME_LABEL, "外部新名");
+    confirm(&mut rt, strings::SAVE);
+    assert!(has_role_name(&rt, "alert", strings::FILE_EXISTS));
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_RENAME_NOTE)
+            .is_ok()
+    );
+    assert_eq!(
+        root.read_text("旅行/周末露营清单.md"),
+        "# 周末露营清单\n\n周六出发，营地信号差。\n"
+    );
+    assert_eq!(root.read_text("旅行/外部新名.md"), "# 外部\n");
+    tap_button(&mut rt, strings::CANCEL);
+
+    // External folder target appears after listing: provider AlreadyExists keeps source folder.
+    root.dir("外部目录");
+    root.file("外部目录/保持.md", "# 保持\n");
+    open_row_menu(&mut rt, "项目");
+    tap_button(&mut rt, strings::MENU_RENAME);
+    replace_text_input(&mut rt, strings::NAME_LABEL, "外部目录");
+    confirm(&mut rt, strings::SAVE);
+    assert!(has_role_name(&rt, "alert", strings::FOLDER_EXISTS));
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_RENAME_FOLDER)
+            .is_ok()
+    );
+    assert!(root.path().join("项目/发布清单.md").is_file());
+    assert_eq!(root.read_text("外部目录/保持.md"), "# 保持\n");
+    tap_button(&mut rt, strings::CANCEL);
+}
+
+#[test]
+fn unicode_fold_conflicts_match_search_folding() {
+    let root = actions_fixture();
+    root.file("Straße.md", "# Straße\n");
+    root.file("根目录/Straße.md", "# 子目录 Straße\n");
+    let mut rt = launch_in(root.path());
+
+    // Creating a note whose folded name equals an existing note (ß -> ss) is an inline conflict.
+    open_new_menu(&mut rt);
+    tap_button(&mut rt, strings::MENU_NEW_NOTE);
+    replace_text_input(&mut rt, strings::NAME_LABEL, "STRASSE");
+    confirm(&mut rt, strings::CREATE);
+    assert!(has_role_name(&rt, "alert", strings::FILE_EXISTS));
+    assert!(rt.find_by_role("dialog", strings::TITLE_NEW_NOTE).is_ok());
+    assert!(!root.path().join("STRASSE.md").exists());
+    assert_eq!(root.read_text("Straße.md"), "# Straße\n");
+    tap_button(&mut rt, strings::CANCEL);
+
+    // Renaming an existing root note to STRASSE conflicts with the root Straße.md.
+    open_row_menu(&mut rt, "根目录笔记.md");
+    tap_button(&mut rt, strings::MENU_RENAME);
+    replace_text_input(&mut rt, strings::NAME_LABEL, "STRASSE");
+    confirm(&mut rt, strings::SAVE);
+    assert!(has_role_name(&rt, "alert", strings::FILE_EXISTS));
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_RENAME_NOTE)
+            .is_ok()
+    );
+    assert!(root.path().join("根目录笔记.md").is_file());
+    assert_eq!(root.read_text("Straße.md"), "# Straße\n");
+}
+
+#[test]
+fn delete_confirmation_accepts_return_on_focused_delete_button() {
+    let root = actions_fixture();
+    let mut rt = launch_in(root.path());
+    open_row_menu(&mut rt, "根目录笔记.md");
+    tap_button(&mut rt, strings::MENU_DELETE);
+    let delete = rt
+        .find_by_role("button", strings::DELETE)
+        .expect("delete confirm button");
+    assert!(delete.focusable);
+    rt.focus_by_role("button", strings::DELETE);
+    advance(&mut rt, 0.05);
+    assert!(rt.find_by_role("button", strings::DELETE).unwrap().focused);
+    press_key(&mut rt, Key::Enter);
+    pump(&mut rt);
+    assert!(!root.path().join("根目录笔记.md").exists());
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_DELETE_NOTE)
+            .is_err()
+    );
+    assert!(!has_role_name(&rt, "button", "根目录笔记.md"));
+}
+
+#[test]
+fn dialogs_and_buttons_stay_above_keyboard_inset_on_both_viewports() {
+    for (viewport, keyboard) in [((390.0, 844.0), 300.0), ((360.0, 640.0), 240.0)] {
+        let visible = (viewport.0, viewport.1 - keyboard);
+        let root = actions_fixture();
+        let mut rt = launch_in_viewport(root.path(), viewport);
+        rt.set_keyboard_inset(keyboard);
+        advance(&mut rt, 0.2);
+
+        let search = rt
+            .find_by_role("textbox", strings::SEARCH_NOTES)
+            .expect("search field");
+        assert_rect_inside_viewport(search.rect, visible, "search field with keyboard");
+
+        // Long delete-folder confirmation fits above the keyboard with reachable buttons.
+        open_row_menu(&mut rt, "旅行");
+        tap_button(&mut rt, strings::MENU_DELETE);
+        let dialog = rt
+            .find_by_role("dialog", strings::TITLE_DELETE_FOLDER)
+            .expect("delete folder dialog");
+        assert_rect_inside_viewport(dialog.rect, visible, "delete dialog with keyboard");
+        let cancel = rt.find_by_role("button", strings::CANCEL).unwrap();
+        let delete = rt.find_by_role("button", strings::DELETE).unwrap();
+        assert_rect_inside_viewport(cancel.rect, visible, "delete cancel with keyboard");
+        assert_rect_inside_viewport(delete.rect, visible, "delete button with keyboard");
+        tap_button(&mut rt, strings::CANCEL);
+
+        // Form dialog and its input/buttons fit above the keyboard too.
+        open_new_menu(&mut rt);
+        tap_button(&mut rt, strings::MENU_NEW_NOTE);
+        let form = rt
+            .find_by_role("dialog", strings::TITLE_NEW_NOTE)
+            .expect("new note dialog");
+        assert_rect_inside_viewport(form.rect, visible, "form dialog with keyboard");
+        let input = rt.find_by_role("textbox", strings::NAME_LABEL).unwrap();
+        let create = rt.find_by_role("button", strings::CREATE).unwrap();
+        let cancel = rt.find_by_role("button", strings::CANCEL).unwrap();
+        assert_rect_inside_viewport(input.rect, visible, "name input with keyboard");
+        assert_rect_inside_viewport(create.rect, visible, "create button with keyboard");
+        assert_rect_inside_viewport(cancel.rect, visible, "cancel button with keyboard");
+        assert!(input.focused);
+    }
 }

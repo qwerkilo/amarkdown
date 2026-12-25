@@ -5,11 +5,8 @@
 
 mod common;
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
-use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+use amarkdown::files::FileError;
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::{State, strings};
 use common::*;
 
@@ -22,77 +19,6 @@ fn search_fixture() -> TempRoot {
     root.file("项目/Straße.md", "# Straße\n\n正文。\n");
     root.file("英文/CAFÉ.md", "# CAFÉ\n\n正文。\n");
     root
-}
-
-struct AccessBackend {
-    dir: LocalDir,
-    state: Arc<Mutex<FolderState>>,
-}
-
-impl AccessBackend {
-    fn ready(&self) -> bool {
-        *self.state.lock().unwrap() == FolderState::Ready
-    }
-}
-
-impl FileProvider for AccessBackend {
-    fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
-        if !self.ready() {
-            return Err(FileError::PermissionLost);
-        }
-        self.dir.list_dir(dir)
-    }
-    fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
-        if !self.ready() {
-            return Err(FileError::PermissionLost);
-        }
-        self.dir.read(name)
-    }
-    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        if !self.ready() {
-            return Err(FileError::PermissionLost);
-        }
-        FileProvider::write(&self.dir, name, bytes)
-    }
-    fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        if !self.ready() {
-            return Err(FileError::PermissionLost);
-        }
-        FileProvider::create_file(&self.dir, name, bytes)
-    }
-    fn create_dir(&self, name: &str) -> Result<(), FileError> {
-        if !self.ready() {
-            return Err(FileError::PermissionLost);
-        }
-        FileProvider::create_dir(&self.dir, name)
-    }
-    fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
-        if !self.ready() {
-            return Err(FileError::PermissionLost);
-        }
-        FileProvider::rename(&self.dir, from, to)
-    }
-    fn delete(&self, name: &str) -> Result<(), FileError> {
-        if !self.ready() {
-            return Err(FileError::PermissionLost);
-        }
-        FileProvider::delete(&self.dir, name)
-    }
-    fn read_text(&self, name: &str) -> Result<String, FileError> {
-        if !self.ready() {
-            return Err(FileError::PermissionLost);
-        }
-        FileProvider::read_text(&self.dir, name)
-    }
-}
-
-impl RootBackend for AccessBackend {
-    fn root_state(&self) -> FolderState {
-        *self.state.lock().unwrap()
-    }
-    fn local_path(&self) -> Option<&Path> {
-        Some(self.dir.root())
-    }
 }
 
 fn card_labels(elements: &[rune::ElementInfo]) -> Vec<String> {
@@ -173,10 +99,16 @@ fn search_bar_sits_under_path_row_and_filters_live_by_name_and_path() {
     assert!(has_role_name(&rt, "button", "发布清单.md"));
     assert!(!has_text(&restored, strings::NO_SEARCH_MATCHES));
 
-    // Query matching only the relative path ("日本") still finds the nested note.
+    // Query matching only the relative path ("日本" and a `/`-separated path) still finds the
+    // nested note.
     replace_text_input(&mut rt, strings::SEARCH_NOTES, "日本");
     assert!(has_role_name(&rt, "button", "京都四日.md"));
     assert!(!has_role_name(&rt, "button", "周末露营清单.md"));
+    replace_text_input(&mut rt, strings::SEARCH_NOTES, "旅行/日本");
+    assert!(has_role_name(&rt, "button", "京都四日.md"));
+    assert!(!has_role_name(&rt, "button", "周末露营清单.md"));
+    replace_text_input(&mut rt, strings::SEARCH_NOTES, "旅行/日本/京都");
+    assert!(has_role_name(&rt, "button", "京都四日.md"));
 }
 
 #[test]
@@ -287,18 +219,14 @@ fn search_query_and_results_persist_across_open_back_with_current_marker() {
 #[test]
 fn search_clears_on_folder_authorization_change_and_revoke() {
     let root = search_fixture();
-    let access = Arc::new(Mutex::new(FolderState::Ready));
-    let backend = AccessBackend {
-        dir: LocalDir::new(root.path()),
-        state: Arc::clone(&access),
-    };
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
     let state = State::with_root(NotesRoot::new(backend));
     let mut rt = launch_state(state, false);
     replace_text_input(&mut rt, strings::SEARCH_NOTES, "京都");
     assert!(has_role_name(&rt, "button", "京都四日.md"));
 
     // Revoking folder authorization shows the gate without a library search field.
-    *access.lock().unwrap() = FolderState::Revoked;
+    control.set_state(FolderState::Revoked);
     rt.window_focus(false);
     rt.window_focus(true);
     advance(&mut rt, 0.3);
@@ -308,7 +236,7 @@ fn search_clears_on_folder_authorization_change_and_revoke() {
     assert!(!has_text(&gate, "京都四日.md"));
 
     // Re-authorizing clears the previous query/results and shows the full tree again.
-    *access.lock().unwrap() = FolderState::Ready;
+    control.set_state(FolderState::Ready);
     rt.window_focus(false);
     rt.window_focus(true);
     advance(&mut rt, 0.3);
@@ -362,4 +290,156 @@ fn search_layout_fits_narrow_viewports_and_keyboard_inset() {
         }
         assert!(!elements.is_empty());
     }
+}
+
+#[test]
+fn search_folder_load_error_does_not_block_siblings_and_retry_recovers() {
+    let root = TempRoot::new("library-search-folder-error");
+    root.file("坏目录/恢复笔记.md", "# 恢复\n\n正文。\n");
+    root.file("正常/匹配清单.md", "# 匹配\n\n正文。\n");
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+    control.deny_list("坏目录", true);
+    let state = State::with_root(NotesRoot::new(backend));
+    let mut rt = launch_state(state, false);
+
+    let expected = strings::folder_error(FileError::Unreadable);
+    assert!(rt.find_by_role("alert", &expected).is_ok());
+    assert!(has_role_name(&rt, "button", "匹配清单.md"));
+
+    // Recursive loading for search records the failing folder's error but still returns matches
+    // in sibling folders.
+    replace_text_input(&mut rt, strings::SEARCH_NOTES, "匹配");
+    assert!(has_role_name(&rt, "button", "匹配清单.md"));
+    assert!(has_role_name(
+        &rt,
+        "status",
+        &strings::search_match_count(1)
+    ));
+    replace_text_input(&mut rt, strings::SEARCH_NOTES, "坏目录");
+    assert!(has_role_name(&rt, "status", strings::NO_SEARCH_MATCHES));
+    assert!(!has_role_name(&rt, "button", "恢复笔记.md"));
+
+    // Clear search, restore permission, retry the failed folder: the note appears and search
+    // finds it too.
+    tap_button(&mut rt, strings::CLEAR_SEARCH);
+    let expected = strings::folder_error(FileError::Unreadable);
+    assert!(rt.find_by_role("alert", &expected).is_ok());
+    control.deny_list("坏目录", false);
+    tap_button(&mut rt, strings::RETRY);
+    assert!(has_role_name(&rt, "button", "恢复笔记.md"));
+    assert!(rt.find_by_role("alert", &expected).is_err());
+    replace_text_input(&mut rt, strings::SEARCH_NOTES, "坏目录");
+    assert!(has_role_name(&rt, "button", "恢复笔记.md"));
+    assert!(has_role_name(
+        &rt,
+        "status",
+        &strings::search_match_count(1)
+    ));
+}
+
+#[test]
+fn search_results_large_match_set_stays_virtualized_and_scrollable() {
+    let root = TempRoot::new("library-search-large");
+    for index in 0..1500 {
+        root.file(
+            &format!("大目录/深层/note-{index:04}.md"),
+            &format!("# 笔记 {index:04}\n\n内容 {index:04}。\n"),
+        );
+    }
+    let mut rt = launch_in(root.path());
+    rt.set_wheel_glide(false);
+    replace_text_input(&mut rt, strings::SEARCH_NOTES, "note");
+    assert!(has_role_name(
+        &rt,
+        "status",
+        &strings::search_match_count(1500)
+    ));
+    let initial = rt.elements();
+    assert!(has_role_name(&rt, "button", "note-0000.md"));
+    assert!(!has_text(&initial, "note-1499.md"), "far match unmounted");
+    assert!(
+        initial.len() < 900,
+        "bounded search results tree: {} elements for 1500 matches",
+        initial.len()
+    );
+
+    for _ in 0..300 {
+        if has_role_name(&rt, "button", "note-1499.md") {
+            break;
+        }
+        rt.wheel(195.0, 480.0, -1500.0);
+        rt.frame(1.0 / 60.0);
+    }
+    for _ in 0..500 {
+        rt.frame(1.0 / 60.0);
+        if has_role_name(&rt, "button", "note-1499.md") {
+            break;
+        }
+    }
+    assert!(has_role_name(&rt, "button", "note-1499.md"));
+    let deep = rt.elements();
+    assert!(
+        deep.len() < 900,
+        "bounded deep search results tree: {} elements",
+        deep.len()
+    );
+    assert!(
+        !has_text(&deep, "note-0000.md"),
+        "early matches unmounted after scrolling"
+    );
+    assert!(rt.find_by_role("main", strings::LIB_MAIN).is_ok());
+}
+
+#[test]
+fn hidden_search_layer_stays_inactive_on_preview_edit_and_gate() {
+    let root = search_fixture();
+    let mut rt = launch_in(root.path());
+    replace_text_input(&mut rt, strings::SEARCH_NOTES, "京都");
+    assert!(has_role_name(&rt, "button", "京都四日.md"));
+
+    open_card(&mut rt, "京都四日.md");
+    assert!(
+        rt.find_by_role("textbox", strings::SEARCH_NOTES).is_err(),
+        "search field hidden on preview"
+    );
+    type_text(&mut rt, "不应写入搜索");
+    advance(&mut rt, 0.1);
+    tap_button(&mut rt, strings::BACK);
+    assert_eq!(input_text(&rt, strings::SEARCH_NOTES), "京都");
+    assert!(has_role_name(&rt, "button", "京都四日.md"));
+
+    open_card(&mut rt, "京都四日.md");
+    tap_button(&mut rt, strings::EDIT);
+    assert!(
+        rt.find_by_role("textbox", strings::SEARCH_NOTES).is_err(),
+        "search field hidden on edit"
+    );
+    ensure_editor_focused(&mut rt);
+    type_text(&mut rt, "!");
+    pump(&mut rt);
+    tap_button(&mut rt, strings::BACK);
+    assert_eq!(
+        input_text(&rt, strings::SEARCH_NOTES),
+        "京都",
+        "edit typing never reaches the hidden search input"
+    );
+    assert!(has_role_name(&rt, "button", "京都四日.md"));
+
+    let gate_root = search_fixture();
+    let (backend, control) = TestBackend::new(gate_root.path(), FolderState::Ready);
+    let state = State::with_root(NotesRoot::new(backend));
+    let mut gate = launch_state(state, false);
+    replace_text_input(&mut gate, strings::SEARCH_NOTES, "京都");
+    control.set_state(FolderState::Revoked);
+    gate.window_focus(false);
+    gate.window_focus(true);
+    advance(&mut gate, 0.3);
+    assert!(has_text(&gate.elements(), strings::REVOKED_TITLE));
+    assert!(
+        gate.find_by_role("textbox", strings::SEARCH_NOTES).is_err(),
+        "search field hidden on folder gate"
+    );
+    type_text(&mut gate, "无输入");
+    advance(&mut gate, 0.1);
+    assert!(has_text(&gate.elements(), strings::REVOKED_TITLE));
 }

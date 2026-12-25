@@ -215,7 +215,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         border_color: Some(p.border),
         ..PopoverMetrics::kit(&palette_kit)
     });
-    let mut layer: Vec<El> = vec![crate::library::search_layer(s, theme, cx)];
+    let mut layer: Vec<El> = crate::library::base_layers(s, theme, cx);
     let slash_button = row()
         .key("slash-button")
         .role("button")

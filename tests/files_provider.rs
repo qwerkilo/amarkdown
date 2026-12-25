@@ -6,6 +6,7 @@
 use std::sync::{Arc, Barrier};
 
 use amarkdown::files::{FileError, FileProvider, LocalDir, valid_relative_path};
+use amarkdown::library::{NameError, child_under, is_same_or_within, same_name, validate_name};
 use amarkdown::saf::{SafProvider, SafTransport};
 use common::TempRoot;
 
@@ -33,8 +34,14 @@ fn shared_path_rule_rejects_empty_dot_and_duplicate_segments() {
     assert!(valid_relative_path("", true));
     assert!(!valid_relative_path("", false));
     for path in ["/abs", "../escape", "a/../b", "a//b", "a/", "..", "."] {
-        assert!(!valid_relative_path(path, true), "valid_relative_path({path:?})");
-        assert!(!valid_relative_path(path, false), "valid_relative_path({path:?})");
+        assert!(
+            !valid_relative_path(path, true),
+            "valid_relative_path({path:?})"
+        );
+        assert!(
+            !valid_relative_path(path, false),
+            "valid_relative_path({path:?})"
+        );
     }
     for path in ["a.md", "旅行/周末.md", ".hidden.md"] {
         assert!(valid_relative_path(path, false), "{path:?}");
@@ -42,7 +49,17 @@ fn shared_path_rule_rejects_empty_dot_and_duplicate_segments() {
 
     let root = TempRoot::new("provider-paths");
     let dir = LocalDir::new(root.path());
-    for path in ["", "/abs", "../escape", "a/../b", "a//b", "./a.md", "a/", "..", "."] {
+    for path in [
+        "",
+        "/abs",
+        "../escape",
+        "a/../b",
+        "a//b",
+        "./a.md",
+        "a/",
+        "..",
+        ".",
+    ] {
         assert_eq!(
             dir.read(path).unwrap_err(),
             FileError::InvalidName,
@@ -115,7 +132,16 @@ impl SafTransport for RejectAllTransport {
 #[test]
 fn saf_provider_uses_the_same_path_rule_before_crossing_the_bridge() {
     let provider = SafProvider::new(RejectAllTransport);
-    for path in ["/abs", "../escape", "a/../b", "a//b", "./a", "a/", "..", "."] {
+    for path in [
+        "/abs",
+        "../escape",
+        "a/../b",
+        "a//b",
+        "./a",
+        "a/",
+        "..",
+        ".",
+    ] {
         assert_eq!(
             provider.list_dir(path).unwrap_err(),
             FileError::InvalidName,
@@ -230,8 +256,7 @@ fn rename_and_delete_report_missing_sources_and_preserve_existing_destinations()
     );
     assert_eq!(root.read_text("from.md"), "source");
 
-    dir.rename("from.md", "renamed.md")
-        .expect("rename file");
+    dir.rename("from.md", "renamed.md").expect("rename file");
     assert!(!root.path().join("from.md").exists());
     assert_eq!(root.read_text("renamed.md"), "source");
     dir.rename("keep", "kept").expect("rename folder");
@@ -239,7 +264,10 @@ fn rename_and_delete_report_missing_sources_and_preserve_existing_destinations()
     assert_eq!(root.read_text("kept/child.md"), "child");
 
     assert_eq!(dir.delete("missing.md").unwrap_err(), FileError::NotFound);
-    assert_eq!(dir.delete("missing-folder").unwrap_err(), FileError::NotFound);
+    assert_eq!(
+        dir.delete("missing-folder").unwrap_err(),
+        FileError::NotFound
+    );
     dir.delete("kept").expect("recursive folder delete");
     assert!(!root.path().join("kept").exists());
     assert_no_visible_temps(&root);
@@ -295,4 +323,43 @@ fn concurrent_rename_race_never_overwrites_destination_or_loses_source() {
             Err(other) => panic!("unexpected rename error: {other:?}"),
         }
     }
+}
+
+#[test]
+fn validate_name_rejects_control_characters_and_trims_outer_space() {
+    for raw in [
+        "坏\u{0001}名字",
+        "坏\t名字",
+        "坏\n名字",
+        "坏\r名字",
+        " 坏\u{0007}名字 ",
+    ] {
+        assert_eq!(validate_name(raw), Err(NameError::Invalid), "{raw:?}");
+    }
+    assert_eq!(validate_name("  合法名字  "), Ok("合法名字".to_owned()));
+    assert_eq!(validate_name("   "), Err(NameError::Empty));
+}
+
+#[test]
+fn same_name_uses_unicode_fold_symmetrically() {
+    assert!(same_name("Straße.md", "STRASSE.md"));
+    assert!(same_name("STRASSE.md", "Straße.md"));
+    assert!(same_name("CAFÉ.md", "café.md"));
+    assert!(!same_name("CAFÉ.md", "cafe.md"));
+    assert!(!same_name("周末.md", "周日.md"));
+    assert!(!same_name("a.md", "b.md"));
+}
+
+#[test]
+fn child_under_and_is_same_or_within_respect_slash_boundaries() {
+    assert_eq!(
+        child_under("旅行/日本/京都.md", "旅行"),
+        Some("日本/京都.md")
+    );
+    assert_eq!(child_under("旅行", "旅行"), None);
+    assert_eq!(child_under("旅行者/a.md", "旅行"), None);
+    assert_eq!(child_under("a.md", ""), Some("a.md"));
+    assert!(is_same_or_within("旅行", "旅行"));
+    assert!(is_same_or_within("旅行/日本", "旅行"));
+    assert!(!is_same_or_within("旅行者", "旅行"));
 }

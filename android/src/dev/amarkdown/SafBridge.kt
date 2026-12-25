@@ -383,10 +383,6 @@ object SafBridge {
             val created = DocumentsContract.createDocument(resolver, parentDocUri, MIME_MARKDOWN, name)
                 ?: return errorResult(Wire.ERROR_UNWRITABLE)
             val actualName = documentDisplayName(resolver, created)
-            if (actualName == null) {
-                deleteDocument(resolver, created)
-                return errorResult(Wire.ERROR_UNREADABLE)
-            }
             if (actualName != name) {
                 deleteDocument(resolver, created)
                 return errorResult(Wire.ERROR_ALREADY_EXISTS)
@@ -439,10 +435,6 @@ object SafBridge {
                 name,
             ) ?: return errorResult(Wire.ERROR_UNWRITABLE)
             val actualName = documentDisplayName(resolver, created)
-            if (actualName == null) {
-                deleteDocument(resolver, created)
-                return errorResult(Wire.ERROR_UNREADABLE)
-            }
             if (actualName != name) {
                 deleteDocument(resolver, created)
                 return errorResult(Wire.ERROR_ALREADY_EXISTS)

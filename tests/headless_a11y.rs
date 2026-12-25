@@ -9,46 +9,12 @@ use common::*;
 use std::path::Path;
 
 use amarkdown::app::{Screen, State};
-use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
+use amarkdown::files::{FileError, LocalDir};
 use amarkdown::image_picker::FileImagePicker;
-use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::strings;
 use amarkdown::theme::StudyPalette;
 use rune::{ElementInfo, Key, KeyEvent, Runtime};
-
-/// Local-directory backend with a scripted authorization state and optional unreadable subfolder.
-struct GateBackend {
-    dir: LocalDir,
-    state: FolderState,
-    fail_dir: Option<&'static str>,
-}
-
-impl FileProvider for GateBackend {
-    fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
-        if self.fail_dir == Some(dir) {
-            return Err(FileError::Unreadable);
-        }
-        self.dir.list_dir(dir)
-    }
-
-    fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
-        self.dir.read(name)
-    }
-
-    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        self.dir.write(name, bytes)
-    }
-}
-
-impl RootBackend for GateBackend {
-    fn root_state(&self) -> FolderState {
-        self.state
-    }
-
-    fn local_path(&self) -> Option<&Path> {
-        Some(self.dir.root())
-    }
-}
 
 fn launch_gate(
     root: &Path,
@@ -56,11 +22,10 @@ fn launch_gate(
     fail_dir: Option<&'static str>,
     dark: bool,
 ) -> Runtime<State> {
-    let backend = GateBackend {
-        dir: LocalDir::new(root),
-        state,
-        fail_dir,
-    };
+    let (backend, control) = TestBackend::new(root, state);
+    if let Some(dir) = fail_dir {
+        control.deny_list(dir, true);
+    }
     launch_state(State::with_root(NotesRoot::new(backend)), dark)
 }
 
@@ -384,8 +349,10 @@ fn library_empty_large_error_and_gate_states_pass_accessibility_audit() {
             dark,
         );
         assert_a11y_clean(&rt, scene);
-        let elements = rt.elements();
-        let row = by_key(&elements, "folder-empty-坏目录");
+        let expected = strings::folder_error(FileError::Unreadable);
+        let row = rt
+            .find_by_role("alert", &expected)
+            .expect("folder error alert by role + accessible name");
         assert_eq!(row.role, "alert");
         assert!(
             row.accessible_name

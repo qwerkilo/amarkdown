@@ -60,19 +60,28 @@ Tickets 01–11 plus the P1/P2/P3 navigation, writing and file-management milest
   Return) or Escape, and resets on opening a note, returning to the library or entering edit.
 - **File management (P3)**: recursive 书房 folder tree with default-expanded top-level folders,
   on-demand nested folder loading with inline error/retry, direct `N 个文件` counts, empty-folder
-  copy and 16pt depth indentation while staying virtualized for large nested trees; library search
-  under the path row (`搜索笔记` / `清除搜索`) filtering note names or `/` relative paths live
-  with Rune kit `search::Fold` Unicode case folding (Chinese exact), recursive loading of unloaded
-  folders, path-sorted result cards with relative folder metadata, `N 个匹配` / `没有匹配的笔记`
-  status, persistence across open/back and clearing on authorization changes; header primary
-  `新建` button plus per-row `操作：{name}` menus opening `Dialog` menus/form dialogs for creating
-  0-byte notes (opens Edit focused), creating folders, renaming notes/folders and recursive delete
-  with confirmation and inline validation/conflict/permission errors; current open document follows
-  rename of its note/ancestor folder and clears derived state when deleted; `FileProvider` gains
-  exclusive `create_file`/`create_dir`, non-overwriting `rename` and recursive `delete` across
-  `LocalDir`, `SafProvider` (new Kotlin `SafBridge` JNI methods + `already_exists` wire literal)
-  and `NotesRoot`, with `write` remaining replace-only. Device SAF create/rename/delete flows are
-  **unverified** (see `docs/android-saf-manual-verification.md`).
+  copy and 16pt depth indentation while staying virtualized for large nested trees; a real folder
+  named `根目录` stays distinct from the virtual root group via path-qualified accessible names and
+  independent keys; library search under the path row (`搜索笔记` / `清除搜索`) filtering note
+  names or `/` relative paths live with Rune kit `search::Fold` Unicode case folding (Chinese
+  exact), recursive loading of unloaded folders (per-directory errors never block siblings and
+  recover on retry), path-sorted virtualized result cards with relative folder metadata,
+  `N 个匹配` / `没有匹配的笔记` status, a hidden non-interactive search layer off the library,
+  persistence across open/back and clearing on authorization changes; header primary `新建` button
+  plus per-row `操作：{name}` menus opening `Dialog` menus/form dialogs for creating 0-byte notes
+  (opens Edit focused), creating folders, renaming notes/folders and recursive delete with
+  confirmation (button Return works) and inline validation/conflict/permission errors (`Straße` and
+  `STRASSE` conflict through the shared Unicode fold, provider `AlreadyExists` remains
+  authoritative; dialogs stay above the soft-keyboard inset); current open document follows rename
+  of its note/ancestor folder and clears derived state (blocks/fold/tabs/outline/stats/find/image/
+  reading) when deleted; `FileProvider` gains exclusive `create_file`/`create_dir`,
+  atomic non-overwriting `rename` (`renameat2(RENAME_NOREPLACE)`) and recursive `delete` across
+  `LocalDir`, `SafProvider` (new Kotlin `SafBridge` JNI methods + `already_exists` wire literal,
+  fresh cache on foreground/list/error/mutation, provider auto-rename cleanup/restore) and
+  `NotesRoot`, with `write` remaining replace-only (atomic temp + `renameat2(RENAME_EXCHANGE)` +
+  dev/ino verification, never resurrecting a deleted target or clobbering an externally replaced
+  one). Device SAF create/rename/delete flows are **unverified** (see
+  `docs/android-saf-manual-verification.md`).
 - **Slash palette**: typing `/` or tapping the round `/` button opens the scrollable 12-command
   书房 bubble in 「上游块」/「标准 Markdown」 groups; inserts standard templates at the caret,
   closes and refocuses the editor, while 「嵌入图片」 still starts the image picker.
@@ -122,9 +131,10 @@ Tickets 01–11 plus the P1/P2/P3 navigation, writing and file-management milest
 | `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
 | `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`) and P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`. |
-| `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers). |
+| `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers, scriptable `TestBackend` wrapper). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport (including P3 create/rename/delete protocol and error mapping; listed in `docs/amarkdown-audit.md`). |
-| `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation and format-edit range validation (listed in `docs/amarkdown-audit.md`). |
+| `tests/files_provider.rs` | Supplementary `LocalDir`/shared path/name/provider tests (edge errors, Unicode fold names, concurrent rename no-overwrite; listed in `docs/amarkdown-audit.md`). |
+| `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation, format-edit range validation and `close` cleanup (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
 | `tests/snapshots/theme/` | 8 light/dark PNG regression baselines + snapshot README. |
 | `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, terms. |
@@ -188,7 +198,10 @@ The integration suite launches the real app through the headless Rune seam:
   `tests/snapshots/theme/README.md` for regeneration.
 - **Protocol/audit suites**: `tests/saf_protocol.rs` exercises the Rust SAF protocol against a
   fake transport (including create/rename/delete, `AlreadyExists` mapping and path validation);
-  `tests/offline_audit.rs` and `tests/zh_cn_strings_audit.rs` scan sources, manifest and
+  `tests/files_provider.rs` and the `src/files.rs` unit tests cover `LocalDir` edge errors, shared
+  path/name validation and deterministic external rename/write races; `tests/offline_audit.rs`
+  and `tests/zh_cn_strings_audit.rs` scan sources, manifest, direct dependencies (`libc` is already
+  locked as a transitive Rune dependency and used only for the `renameat2` syscall wrapper) and
   lockfile. These are documented supplementary checks alongside the single headless feature seam
   (see `docs/amarkdown-audit.md`).
 

@@ -17,17 +17,17 @@ errors (`Revoked` / `Unreadable` / picker failure), never silently succeed.
 
 | JNI static method | Returns | Meaning |
 | --- | --- | --- |
-| `rootStatus(): String` | `"none"`, `"ready"`, `"revoked"` | No folder stored / authorized and reachable / permission lost, invalid URI or unreachable. Reachability is cached in Kotlin, invalidated on app foreground (`onAppForeground`), tree pick and SAF errors. Called only on lifecycle sync/error sync, never on a timer poll. |
+| `rootStatus(): String` | `"none"`, `"ready"`, `"revoked"` | No folder stored / authorized and reachable / permission lost, invalid URI or unreachable. Reachability is cached in Kotlin, invalidated on app foreground (`onAppForeground`, which also clears the doc-id cache), tree pick, listings and every SAF error (including early validation/missing/unwritable mutation returns). Called only on lifecycle sync/error sync, never on a timer poll. |
 | `pickFolder(): String` | `"ok"`, `"unavailable"`, `"failed"` | Launch request for `ACTION_OPEN_DOCUMENT_TREE`. Launch failure also records a `takePickError` code and is surfaced non-blockingly on the folder gate. |
 | `takePickError(): String` | `"none"`, `"permission_denied"`, `"failed"` | One-shot folder-picker failure recorded by `onTreePicked` (e.g. `takePersistableUriPermission` threw `SecurityException`). Consumed once by Rust and shown on the gate. |
-| `listDir(path): ByteArray` | UTF-8 JSON envelope | `{"ok":true,"entries":[{"name":"…","is_dir":false,"size":123,"modified":1700000000}]}` or `{"ok":false,"error":"<code>"}`. `modified` is seconds or `null`; `size` is 0 for directories and when the provider omits `COLUMN_SIZE`. Missing optional columns are tolerated via `getColumnIndex`; malformed rows are skipped. |
+| `listDir(path): ByteArray` | UTF-8 JSON envelope | `{"ok":true,"entries":[{"name":"…","is_dir":false,"size":123,"modified":1700000000}]}` or `{"ok":false,"error":"<code>"}`. Every listing starts from a fresh doc-id cache (`childCache` cleared), then repopulates only observed children, so paths that disappeared from the provider cannot leave stale resolutions behind. `modified` is seconds or `null`; `size` is 0 for directories and when the provider omits `COLUMN_SIZE`. Missing optional columns are tolerated via `getColumnIndex`; malformed rows are skipped. Any error invalidates cache and reachability. |
 | `readFile(path): ByteArray?` | bytes or `null` | `null` failure code is recorded in `lastError()`. Reads are bounded to 32 MiB (`too_large`). |
 | `lastError(): String` | error code | Error from the last failed `readFile`. |
-| `writeFile(path, bytes): String` | `"ok"` or error code | Best-effort non-truncating **replacement of an existing file only** (never creates or resurrects a missing/renamed/deleted file): create sibling temp document, write + flush + `fd.sync`, rename target to hidden backup, rename temp to original name, delete backup (restore backup if the swap fails). Never opens the target with `"wt"`. Providers without `createDocument` / `renameDocument` / `deleteDocument` fail with `"unwritable"` and leave the target untouched; swap restoring is best-effort if a provider fails mid-rename. |
-| `createFile(path, bytes): String` | `"ok"` or error code | Exclusive create of a new Markdown document (`text/markdown`) under an existing parent; prechecks destination absence (`already_exists`), creates via `DocumentsContract.createDocument`, writes + flush + `fd.sync`, and deletes the partial document on write failure. Updates cached doc id/reachability on success, invalidates cache on errors. |
-| `createDir(path): String` | `"ok"` or error code | Exclusive non-recursive directory create (`MIME_TYPE_DIR`) under an existing parent; existing destination returns `already_exists`, missing parent `not_found`. |
-| `rename(from, to): String` | `"ok"` or error code | Renames a file or directory in the same tree parent without overwriting: source must exist, destination must be absent (`already_exists`), parent must be the same directory; uses `DocumentsContract.renameDocument` and refreshes cache. Failures preserve source and destination. |
-| `delete(path): String` | `"ok"` or error code | Deletes a document, or a directory after recursively deleting its children (`deleteDocument`); returns errors honestly if any child deletion fails, and invalidates the cache. |
+| `writeFile(path, bytes): String` | `"ok"` or error code | Best-effort non-truncating **replacement of an existing file only** (never creates or resurrects a missing/renamed/deleted file): create sibling temp document, write + flush + `fd.sync`, rename target to hidden backup, rename temp to original name, verify the final display name equals the target name, delete backup (restore backup if the swap fails or a provider auto-renamed the final document; auto-rename returns `already_exists`). Never opens the target with `"wt"`. Providers without `createDocument` / `renameDocument` / `deleteDocument` fail with `"unwritable"` and leave the target untouched. Swap/cleanup restoring and deletes are best-effort if a provider fails mid-rename; all early-return/error paths invalidate cache and reachability. |
+| `createFile(path, bytes): String` | `"ok"` or error code | Exclusive create of a new Markdown document (`text/markdown`) under an existing parent; prechecks live destination absence (`already_exists`), creates via `DocumentsContract.createDocument`, verifies the resulting display name equals the requested name, writes + flush + `fd.sync`, and deletes the partial document on write failure. A provider auto-rename (for example `name (1)`) or unknown display name is cleaned up and reported as `already_exists`, never `"ok"`; cleanup deletes are best-effort because SAF has no transaction. Updates cached doc id/reachability on success; every early-return/error path invalidates cache and reachability. |
+| `createDir(path): String` | `"ok"` or error code | Exclusive non-recursive directory create (`MIME_TYPE_DIR`) under an existing parent; existing destination returns `already_exists`, missing parent `not_found`; verifies the resulting display name equals the requested name (auto-rename is deleted and reported as `already_exists`). All early-return/error paths invalidate cache and reachability. |
+| `rename(from, to): String` | `"ok"` or error code | Renames a file or directory in the **same tree parent only** without overwriting: source must exist, destination must be absent (`already_exists`), source/destination parents must exist and match (cross-parent requests return `invalid_name`); uses `DocumentsContract.renameDocument`, verifies the resulting display name equals the new name (provider auto-rename tries to restore the old name and returns `already_exists`), and refreshes cache. Failures preserve source and destination; all early-return/error paths invalidate cache and reachability. |
+| `delete(path): String` | `"ok"` or error code | Deletes a document, or a directory after recursively deleting its children (`deleteDocument`); returns errors honestly if any child deletion fails (partial children already deleted stay deleted because SAF deletion is not transactional), and invalidates cache/reachability on both success and failure. |
 
 Error codes: `not_found`, `already_exists`, `revoked`, `invalid_name`, `unwritable`, `unreadable`, `too_large`.
 `too_large` maps to Rust `FileError::TooLarge`; `already_exists` maps to `FileError::AlreadyExists`;
@@ -35,11 +35,15 @@ all others map to their named `FileError`. Unknown codes fall back to `Unreadabl
 method's documented fallback), never success.
 
 Path arguments are `/`-separated, root-relative UTF-8 strings; `""` names the root for
-`listDir` only, and create/rename/delete require non-root paths. Kotlin rejects empty segments,
-`.` and `..`; Rust `SafProvider` validates paths before crossing JNI. Kotlin resolves document
-ids through a small cache populated by listings/child queries (cleared on errors/changes) to
-avoid repeated path-walk `ContentResolver` queries; mutations invalidate/update it and lost
-permissions are surfaced as `revoked`.
+`listDir` only, and create/rename/delete require non-root paths. Kotlin and Rust share the same
+segment rule (reject empty segments, `.` and `..`); Rust's `LocalDir` and `SafProvider` both use
+`files::valid_relative_path` before touching disk/JNI. Kotlin resolves document ids through a
+small cache populated by fresh listings/child queries and cleared on foreground, tree pick,
+listings, mutations and every error, to avoid repeated path-walk `ContentResolver` queries while
+never trusting stale deleted paths; mutations also start from a fresh cache so prechecks reflect
+live provider children. Lost permissions are surfaced as `revoked`. Cleanup of temp/auto-renamed
+documents is best-effort on providers that reject `deleteDocument`; all real-SAF behavior remains
+device-UNVERIFIED (see `docs/android-saf-manual-verification.md`).
 
 ## ImageBridge
 

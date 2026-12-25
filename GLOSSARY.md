@@ -45,9 +45,9 @@ The notes root authorization together with the loaded library folder tree, its f
 _Avoid_: library controller, library manager, folder state.
 
 **Library folder tree**:
-The recursive tree of folders and Markdown notes under the notes root, with per-folder expansion, loaded and error state; top-level folders load eagerly and deeper folders load on demand.
+The recursive tree of folders and Markdown notes under the notes root, with per-folder expansion, loaded and error state; top-level folders load eagerly and deeper folders load on demand, while the virtual `根目录` group for root-level notes stays distinct from any real folder with that name.
 _Avoid_: file tree view, folder cache, nested listing.
 
 **Library search**:
-The live filter over note filenames or root-relative paths using Unicode case folding (Chinese exact), recursively loading unloaded folders; an empty query restores the expanded tree and its prior expansion state.
+The live filter over note filenames or `/` root-relative paths using Unicode case folding (Chinese exact), recursively loading unloaded folders without letting a per-folder error block siblings; an empty query restores the expanded tree and its prior expansion state, and the mounted search layer is hidden and non-interactive off the library screen.
 _Avoid_: global search, search index, find controller.

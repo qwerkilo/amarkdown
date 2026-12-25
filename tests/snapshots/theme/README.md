@@ -72,3 +72,8 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   **110 个边框区域**（24+9+14+8 每主题 ×2），全部通过；新增「新建」、搜索栏/清除钮、文件夹展开/操作钮、
   行操作与菜单/表单/删除确认对话框的明暗 token 与对比度审计由
   `library_p3_controls_search_menus_and_dialogs_use_study_tokens_in_both_themes` 与共享色板/对比度审计覆盖。
+
+- P3 评审修复（原子文件提供者/replace-only 不复活、SAF 桥缓存与自动改名/清理语义、搜索层布局改为页头共享常量、
+  隐藏层不可交互测试、对话框按安全区与软键盘 inset 留白、真实文件夹 `根目录` 与虚拟根组分离、P3 新增测试去除
+  内部 key 与硬编码 hex）未改变任何基线视觉；8 张基线保持逐字节一致，无需重新生成，审计计数仍为
+  **234 个文字区域 / 110 个边框区域**，全部通过。
