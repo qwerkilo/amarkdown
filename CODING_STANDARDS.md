@@ -20,10 +20,12 @@ diff.
   to recreate a vanished target. Android SAF writes use the temp/backup/rename best-effort
   sequence (documented device-unverified); never open the target in truncate mode as the first
   write.
-- **Source text is immutable in the view layer.** Parsing tabs/fold/enhanced-code blocks,
-  switching tabs, expanding folds and inserting via the palette must never rewrite or normalize
-  `source`. Custom fences degrade to ordinary fenced code when malformed or unknown; nested
-  standard fences inside `tabs`/`fold` stay inside their block.
+- **Source text is immutable in the view layer.** Parsing comment-delimited upstream `tabs`/`fold`
+  blocks and enhanced-code info-string fences, switching tabs, expanding folds and inserting via
+  the palette must never rewrite or normalize `source`. Malformed/unclosed comment groups
+  degrade to ordinary Markdown; malformed enhanced-code metadata and old `tabs`/`fold`
+  info-string fences stay ordinary fenced code. Nested standard fences inside `tabs`/`fold` stay
+  inside their block.
 - **Wire changes are cross-language changes.** Editing the Rust ↔ Kotlin bridge means updating
   `src/wire.rs`, `android/src/dev/amarkdown/Wire.kt` and `docs/android-wire-protocol.md`
   together, keeping constants in sync (no scattered stringly-typed literals).

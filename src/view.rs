@@ -290,7 +290,7 @@ pub(crate) fn save_status(s: &State, theme: &StudyTheme) -> El {
 }
 
 /// Renders the document through the block pipeline. Standard Markdown chunks keep using Rune
-/// kit's built-in `Markdown` component; recognised custom fences become isolated Rune elements.
+/// kit's built-in `Markdown` component; recognised custom blocks become isolated Rune elements.
 fn render_blocks(s: &State, theme: &StudyTheme) -> El {
     let blocks = s.blocks.blocks();
     if let [
@@ -395,19 +395,10 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
     );
 
     let mut body = col().key(format!("code-body-{id}")).w_full().py(8.0);
-    let total_lines = if code.code.is_empty() {
-        0
-    } else {
-        code.code.split('\n').count()
-    };
-    let clip_at = code.max_lines.filter(|&max_lines| total_lines > max_lines);
+    let total_lines = code.line_count();
+    let clip_at = code.clip_at();
     let expanded = s.blocks.code_expanded(id);
-    let visible_lines = clip_at.map_or(
-        total_lines,
-        |max_lines| {
-            if expanded { total_lines } else { max_lines }
-        },
-    );
+    let visible_lines = code.visible_line_count(expanded);
     if total_lines > 0 {
         let lines: Vec<&str> = code.code.split('\n').collect();
         let last = visible_lines.saturating_sub(1);

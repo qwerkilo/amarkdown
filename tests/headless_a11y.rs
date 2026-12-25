@@ -617,6 +617,58 @@ fn preview_blocks_images_and_missing_images_pass_accessibility_audit_in_both_the
         assert_eq!(group.label.as_deref(), Some("rust"));
         assert!(a11y_has(&rt, "safety.rs"));
         assert!(a11y_has(&rt, "rust"));
+
+        // Max-lines enhanced code block: the 展开/收起 toggle is a focused/expanded accessible
+        // button, clipped lines stay absent, and the tree is clean in both states.
+        tap_key(&mut rt, "nav-back");
+        open_card(&mut rt, "code-block-max-lines.md");
+        assert_a11y_clean(&rt, &format!("code-max-lines-{theme}"));
+        let source = rt.state.session.source().to_owned();
+        let elements = rt.elements();
+        let card_name = strings::code_block_label("rust", Some("long.rs"));
+        assert!(
+            elements.iter().any(|element| {
+                !element.exiting
+                    && element.role == "code"
+                    && element.accessible_name.as_deref() == Some(card_name.as_str())
+            }),
+            "{theme}: max-lines card exposes filename + language accessible name"
+        );
+        let toggle = rt
+            .find_by_role("button", strings::CODE_EXPAND)
+            .unwrap_or_else(|err| panic!("{theme}: expand toggle button: {err}"));
+        assert_eq!(toggle.role, "button");
+        assert_eq!(toggle.expanded, Some(false));
+        assert!(toggle.focusable, "{theme}: expand toggle focusable");
+        assert!(has_text(&elements, "fn line_one() {}"));
+        assert!(has_text(&elements, "fn line_three() {}"));
+        assert!(!has_text(&elements, "fn line_four() {}"));
+        assert!(!has_text(&elements, "fn line_five() {}"));
+
+        rt.click_by_role("button", strings::CODE_EXPAND);
+        advance(&mut rt, 0.2);
+        assert_a11y_clean(&rt, &format!("code-max-lines-expanded-{theme}"));
+        let elements = rt.elements();
+        let toggle = rt
+            .find_by_role("button", strings::CODE_COLLAPSE)
+            .unwrap_or_else(|err| panic!("{theme}: collapse toggle button: {err}"));
+        assert_eq!(toggle.label.as_deref(), Some(strings::CODE_COLLAPSE));
+        assert_eq!(toggle.expanded, Some(true));
+        assert!(toggle.focusable, "{theme}: collapse toggle focusable");
+        assert!(has_text(&elements, "fn line_four() {}"));
+        assert!(has_text(&elements, "fn line_five() {}"));
+        assert_eq!(rt.state.session.source(), source);
+
+        rt.click_by_role("button", strings::CODE_COLLAPSE);
+        advance(&mut rt, 0.2);
+        assert_a11y_clean(&rt, &format!("code-max-lines-collapsed-{theme}"));
+        let elements = rt.elements();
+        assert!(!has_text(&elements, "fn line_four() {}"));
+        let toggle = rt
+            .find_by_role("button", strings::CODE_EXPAND)
+            .unwrap_or_else(|err| panic!("{theme}: expand toggle after collapse: {err}"));
+        assert_eq!(toggle.expanded, Some(false));
+        assert_eq!(rt.state.session.source(), source);
     }
 }
 

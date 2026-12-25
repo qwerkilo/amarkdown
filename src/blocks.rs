@@ -128,6 +128,34 @@ impl CodeBlock {
             .iter()
             .any(|range| range.contains(line))
     }
+
+    fn count_code_lines(code: &str) -> usize {
+        if code.is_empty() {
+            0
+        } else {
+            code.split('\n').count()
+        }
+    }
+
+    /// Number of code body lines (0 for an empty body).
+    pub fn line_count(&self) -> usize {
+        Self::count_code_lines(&self.code)
+    }
+
+    /// The `max-lines=N` cap when the body is longer than the cap; `None` when unclipped.
+    pub fn clip_at(&self) -> Option<usize> {
+        self.max_lines
+            .filter(|&max_lines| self.line_count() > max_lines)
+    }
+
+    /// Number of code lines visible in the current expanded/collapsed state.
+    pub fn visible_line_count(&self, expanded: bool) -> usize {
+        let total = self.line_count();
+        match self.clip_at() {
+            Some(max_lines) if !expanded => max_lines,
+            _ => total,
+        }
+    }
 }
 
 /// Parsed body of a content-tabs group.
@@ -158,7 +186,6 @@ pub struct BlockView {
     shape: Vec<CustomKind>,
     active_tabs: HashMap<usize, usize>,
     expanded_folds: HashMap<usize, bool>,
-    fold_defaults: HashMap<usize, bool>,
     expanded_code: HashMap<usize, bool>,
 }
 
@@ -178,12 +205,6 @@ impl BlockView {
             self.expanded_code.clear();
         }
         self.shape = shape;
-        self.fold_defaults.clear();
-        for block in &blocks {
-            if let BlockKind::Fold { id, fold } = &block.kind {
-                self.fold_defaults.insert(*id, fold.open);
-            }
-        }
         self.blocks = blocks;
         self.synced_source = Some(source.to_owned());
     }
@@ -206,11 +227,15 @@ impl BlockView {
     /// Whether the `fold` block with custom-block id `id` is expanded: the user's toggle
     /// override when present, else the block's parsed default (`<!-- fold open -->` or collapsed).
     pub fn fold_expanded(&self, id: usize) -> bool {
-        self.expanded_folds
-            .get(&id)
-            .copied()
-            .or_else(|| self.fold_defaults.get(&id).copied())
-            .unwrap_or(false)
+        self.expanded_folds.get(&id).copied().unwrap_or_else(|| {
+            self.blocks
+                .iter()
+                .find_map(|block| match &block.kind {
+                    BlockKind::Fold { id: block_id, fold } if *block_id == id => Some(fold.open),
+                    _ => None,
+                })
+                .unwrap_or(false)
+        })
     }
 
     /// Toggles the expanded/collapsed UI state of a `fold` block (never edits `source`).
@@ -271,10 +296,15 @@ fn parse(source: &str) -> Vec<Block> {
             };
             let inner = &source[lines[i].end..lines[close].start];
             if let Some(kind) = custom_block(open.info, inner, custom_id) {
-                push_markdown_chunk(&source[markdown_start..lines[i].start], &mut blocks);
-                blocks.push(Block { kind });
-                custom_id += 1;
-                markdown_start = lines[close].end;
+                emit_custom_block(
+                    &mut blocks,
+                    source,
+                    &mut markdown_start,
+                    lines[i].start,
+                    lines[close].end,
+                    &mut custom_id,
+                    kind,
+                );
             }
             i = close + 1;
             continue;
@@ -288,15 +318,19 @@ fn parse(source: &str) -> Vec<Block> {
                 break;
             };
             if let Some(tabs) = parse_tabs(&lines[i + 1..close]) {
-                push_markdown_chunk(&source[markdown_start..lines[i].start], &mut blocks);
-                blocks.push(Block {
-                    kind: BlockKind::Tabs {
-                        id: custom_id,
-                        tabs,
-                    },
-                });
-                custom_id += 1;
-                markdown_start = lines[close].end;
+                let kind = BlockKind::Tabs {
+                    id: custom_id,
+                    tabs,
+                };
+                emit_custom_block(
+                    &mut blocks,
+                    source,
+                    &mut markdown_start,
+                    lines[i].start,
+                    lines[close].end,
+                    &mut custom_id,
+                    kind,
+                );
             }
             i = close + 1;
             continue;
@@ -307,15 +341,19 @@ fn parse(source: &str) -> Vec<Block> {
             };
             let open = trimmed == FOLD_OPEN_EXPANDED;
             if let Some(fold) = parse_fold(&lines[i + 1..close], open) {
-                push_markdown_chunk(&source[markdown_start..lines[i].start], &mut blocks);
-                blocks.push(Block {
-                    kind: BlockKind::Fold {
-                        id: custom_id,
-                        fold,
-                    },
-                });
-                custom_id += 1;
-                markdown_start = lines[close].end;
+                let kind = BlockKind::Fold {
+                    id: custom_id,
+                    fold,
+                };
+                emit_custom_block(
+                    &mut blocks,
+                    source,
+                    &mut markdown_start,
+                    lines[i].start,
+                    lines[close].end,
+                    &mut custom_id,
+                    kind,
+                );
             }
             i = close + 1;
             continue;
@@ -345,6 +383,22 @@ fn push_markdown_chunk(text: &str, blocks: &mut Vec<Block>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn emit_custom_block(
+    blocks: &mut Vec<Block>,
+    source: &str,
+    markdown_start: &mut usize,
+    open_start: usize,
+    close_end: usize,
+    next_custom_id: &mut usize,
+    kind: BlockKind,
+) {
+    push_markdown_chunk(&source[*markdown_start..open_start], blocks);
+    blocks.push(Block { kind });
+    *next_custom_id += 1;
+    *markdown_start = close_end;
+}
+
 /// Dispatches a closed top-level fence by its info string. Only enhanced code blocks are
 /// recognised; every other fence (including old `tabs` / `fold` fences) stays in the surrounding
 /// Markdown chunk as an ordinary fenced code block.
@@ -371,51 +425,38 @@ fn find_closing_fence(
 /// outer scan run past its own closer (returning `None`), which degrades the outer group to
 /// ordinary Markdown.
 fn find_tabs_closer(lines: &[SourceLine<'_>], open_line: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut fence: Option<(u8, usize)> = None;
-    for (offset, line) in lines.iter().enumerate().skip(open_line + 1) {
-        let text = line.text;
-        if let Some((marker, len)) = fence {
-            if is_closing_fence(text, marker, len) {
-                fence = None;
-            }
-            continue;
-        }
-        if let Some(open) = opening_fence(text) {
-            fence = Some((open.marker, open.len));
-            continue;
-        }
-        let trimmed = text.trim();
-        if trimmed == TABS_OPEN {
-            depth += 1;
-        } else if trimmed == TABS_CLOSE {
-            if depth == 0 {
-                return Some(offset);
-            }
-            depth -= 1;
-        }
-    }
-    None
+    find_block_closer(lines, open_line, TABS_CLOSE, Some(TABS_OPEN))
 }
 
 /// Finds the first `<!-- /fold -->` closer for the opener at `open_line`, skipping fenced code
 /// blocks.
 fn find_fold_closer(lines: &[SourceLine<'_>], open_line: usize) -> Option<usize> {
-    let mut fence: Option<(u8, usize)> = None;
+    find_block_closer(lines, open_line, FOLD_CLOSE, None)
+}
+
+/// Shared closer scanner: skips fenced code blocks and optionally tracks nested groups opened by
+/// `nested_opener` (which must be balanced before `close_delimiter` closes the outer group).
+fn find_block_closer(
+    lines: &[SourceLine<'_>],
+    open_line: usize,
+    close_delimiter: &str,
+    nested_opener: Option<&str>,
+) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut fence = FenceState::default();
     for (offset, line) in lines.iter().enumerate().skip(open_line + 1) {
         let text = line.text;
-        if let Some((marker, len)) = fence {
-            if is_closing_fence(text, marker, len) {
-                fence = None;
+        if fence.consume(text) {
+            continue;
+        }
+        let trimmed = text.trim();
+        if nested_opener.is_some_and(|opener| trimmed == opener) {
+            depth += 1;
+        } else if trimmed == close_delimiter {
+            if depth == 0 {
+                return Some(offset);
             }
-            continue;
-        }
-        if let Some(open) = opening_fence(text) {
-            fence = Some((open.marker, open.len));
-            continue;
-        }
-        if text.trim() == FOLD_CLOSE {
-            return Some(offset);
+            depth -= 1;
         }
     }
     None
@@ -441,7 +482,7 @@ fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
 
     let mut title: Option<String> = None;
     let mut selected: Option<Vec<(usize, usize)>> = None;
-    let mut max_lines: Option<Option<usize>> = None;
+    let mut max_lines = MaxLinesSpec::Unset;
     while !rest.is_empty() {
         if let Some(after) = rest.strip_prefix("title=") {
             if title.is_some() {
@@ -464,16 +505,16 @@ fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
             rest = &after[end + 1..];
         } else {
             let after = rest.strip_prefix("max-lines=")?;
-            if max_lines.is_some() {
+            if !matches!(max_lines, MaxLinesSpec::Unset) {
                 return None;
             }
             let end = after.find(char::is_whitespace).unwrap_or(after.len());
             let value = &after[..end];
-            max_lines = Some(if value == "none" {
-                None
+            max_lines = if value == "none" {
+                MaxLinesSpec::Unlimited
             } else {
-                Some(parse_positive_usize(value)?)
-            });
+                MaxLinesSpec::Limited(parse_positive_usize(value)?)
+            };
             rest = &after[end..];
         }
         if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
@@ -481,7 +522,7 @@ fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
         }
         rest = rest.trim_start();
     }
-    if title.is_none() && selected.is_none() && max_lines.is_none() {
+    if title.is_none() && selected.is_none() && matches!(max_lines, MaxLinesSpec::Unset) {
         return None;
     }
 
@@ -491,17 +532,28 @@ fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
         .map(|line| line.text)
         .collect::<Vec<_>>()
         .join("\n");
-    let line_count = if code.is_empty() { 0 } else { lines.len() };
-    let highlighted_lines = selected
-        .map(|ranges| clamp_ranges(ranges, line_count))
-        .unwrap_or_default();
-    Some(CodeBlock {
+    let mut block = CodeBlock {
         language: language.to_owned(),
         title,
-        highlighted_lines,
-        max_lines: max_lines.flatten(),
+        highlighted_lines: Vec::new(),
+        max_lines: match max_lines {
+            MaxLinesSpec::Limited(max_lines) => Some(max_lines),
+            MaxLinesSpec::Unlimited | MaxLinesSpec::Unset => None,
+        },
         code,
-    })
+    };
+    let line_count = block.line_count();
+    block.highlighted_lines = selected
+        .map(|ranges| clamp_ranges(ranges, line_count))
+        .unwrap_or_default();
+    Some(block)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MaxLinesSpec {
+    Unset,
+    Unlimited,
+    Limited(usize),
 }
 
 /// Parses one positive decimal token (`max-lines=<N>`).
@@ -611,20 +663,53 @@ fn parse_fold(lines: &[SourceLine<'_>], open: bool) -> Option<FoldBlock> {
 
 fn parse_fold_summary(line: &str) -> Option<String> {
     if let Some(content) = atx_heading_content(line) {
-        let summary = content.trim();
+        let content = strip_atx_closing_hashes(content);
+        let summary = strip_standalone_bold(content).unwrap_or(content);
         return (!summary.is_empty()).then(|| summary.to_owned());
     }
-    let trimmed = line.trim();
-    let inner = trimmed
-        .strip_prefix("**")
-        .and_then(|rest| rest.strip_suffix("**"))
-        .or_else(|| {
-            trimmed
-                .strip_prefix("__")
-                .and_then(|rest| rest.strip_suffix("__"))
-        })?;
-    let summary = inner.trim();
+    let summary = strip_standalone_bold(line.trim())?;
     (!summary.is_empty()).then(|| summary.to_owned())
+}
+
+/// Strips an optional CommonMark ATX closing `#` sequence (preceded by whitespace or alone).
+fn strip_atx_closing_hashes(content: &str) -> &str {
+    let trimmed = content.trim_end();
+    let trailing_hashes = trimmed
+        .bytes()
+        .rev()
+        .take_while(|&byte| byte == b'#')
+        .count();
+    if trailing_hashes == 0 {
+        return trimmed;
+    }
+    let before = &trimmed[..trimmed.len() - trailing_hashes];
+    if before.is_empty() {
+        return "";
+    }
+    if before.ends_with(' ') || before.ends_with('\t') {
+        return before.trim_end();
+    }
+    trimmed
+}
+
+/// Returns the trimmed inner text when `text` is exactly one standalone bold span (`**…**` or
+/// `__…__`) with non-empty content and no internal matching delimiter or extra bold markers.
+fn strip_standalone_bold(text: &str) -> Option<&str> {
+    for (delimiter, marker) in [("**", '*'), ("__", '_')] {
+        if let Some(rest) = text.strip_prefix(delimiter)
+            && let Some(inner) = rest.strip_suffix(delimiter)
+        {
+            let inner = inner.trim();
+            if inner.is_empty() || inner.contains(delimiter) {
+                return None;
+            }
+            if inner.starts_with(marker) || inner.ends_with(marker) {
+                return None;
+            }
+            return Some(inner);
+        }
+    }
+    None
 }
 
 /// Parses a `<!-- tabs -->`…`<!-- /tabs -->` body into preamble and sections. Returns `None` when
@@ -634,22 +719,16 @@ fn parse_tabs(lines: &[SourceLine<'_>]) -> Option<TabsBlock> {
     let mut preamble = String::new();
     let mut title: Option<String> = None;
     let mut body: Vec<&str> = Vec::new();
-    let mut fence: Option<(u8, usize)> = None;
+    let mut fence = FenceState::default();
+    let mut lists: Vec<ListItemIndent> = Vec::new();
+    let mut lazy_continuation = false;
+    let mut after_blank = false;
     let mut index = 0usize;
 
     while index < lines.len() {
         let line = lines[index].text;
-        if let Some((marker, len)) = fence {
+        if fence.consume(line) {
             body.push(line);
-            if is_closing_fence(line, marker, len) {
-                fence = None;
-            }
-            index += 1;
-            continue;
-        }
-        if let Some(open) = opening_fence(line) {
-            body.push(line);
-            fence = Some((open.marker, open.len));
             index += 1;
             continue;
         }
@@ -661,6 +740,64 @@ fn parse_tabs(lines: &[SourceLine<'_>]) -> Option<TabsBlock> {
                 body.push(nested.text);
             }
             index = close + 1;
+            continue;
+        }
+        if line.trim().is_empty() {
+            if !lists.is_empty() {
+                lazy_continuation = false;
+                after_blank = true;
+            }
+            body.push(line);
+            index += 1;
+            continue;
+        }
+        if let Some(marker) = parse_list_marker(line) {
+            while let Some(entry) = lists.last() {
+                if entry.content_indent > marker.marker_indent {
+                    lists.pop();
+                } else {
+                    break;
+                }
+            }
+            lazy_continuation = marker.has_content;
+            lists.push(marker);
+            after_blank = false;
+            body.push(line);
+            index += 1;
+            continue;
+        }
+        let mut inside_list = !lists.is_empty();
+        if inside_list {
+            let indent = leading_indent_columns(line);
+            let block_starter =
+                atx_heading_content(line).is_some() || line.trim_start().starts_with('>');
+            let content_indent = lists.last().map_or(0, |entry| entry.content_indent);
+            if indent >= content_indent {
+                lazy_continuation = !block_starter;
+                after_blank = false;
+            } else if lazy_continuation && !after_blank && !block_starter {
+                // A lazy paragraph continuation keeps the active list (and its item indent) open.
+                after_blank = false;
+            } else {
+                while let Some(entry) = lists.last() {
+                    if entry.content_indent > indent {
+                        lists.pop();
+                    } else {
+                        break;
+                    }
+                }
+                if lists.is_empty() {
+                    inside_list = false;
+                    lazy_continuation = false;
+                } else {
+                    lazy_continuation = !block_starter;
+                    after_blank = false;
+                }
+            }
+        }
+        if inside_list {
+            body.push(line);
+            index += 1;
             continue;
         }
         if let Some(label) = parse_tab_heading(line) {
@@ -687,6 +824,76 @@ fn parse_tabs(lines: &[SourceLine<'_>]) -> Option<TabsBlock> {
         body: trim_body(&body),
     });
     Some(TabsBlock { preamble, sections })
+}
+
+#[derive(Clone, Copy)]
+struct ListItemIndent {
+    marker_indent: usize,
+    content_indent: usize,
+    has_content: bool,
+}
+
+/// Leading indentation of `line` in columns (tabs advance to the next multiple of 4).
+fn leading_indent_columns(line: &str) -> usize {
+    let mut columns = 0usize;
+    for byte in line.bytes() {
+        match byte {
+            b' ' => columns += 1,
+            b'\t' => columns = (columns / 4 + 1) * 4,
+            _ => break,
+        }
+    }
+    columns
+}
+
+/// Parses a CommonMark list item marker line (`- `, `* `, `+ `, `1. ` or `1) `) and returns the
+/// item's marker/content indentation. Thematic breaks and non-list lines return `None`.
+fn parse_list_marker(line: &str) -> Option<ListItemIndent> {
+    let marker_indent = leading_indent_columns(line);
+    let rest = line.trim_start_matches([' ', '\t']);
+    let bytes = rest.as_bytes();
+    let marker_len = match bytes.first()? {
+        b'-' | b'+' | b'*' => 1,
+        first if first.is_ascii_digit() => {
+            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+            if digits > 9 {
+                return None;
+            }
+            match bytes.get(digits)? {
+                b'.' | b')' => digits + 1,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let after = &rest[marker_len..];
+    let has_content = !after.trim().is_empty();
+    if after.is_empty() {
+        return Some(ListItemIndent {
+            marker_indent,
+            content_indent: marker_indent + marker_len + 1,
+            has_content,
+        });
+    }
+    if !after.starts_with([' ', '\t']) {
+        return None;
+    }
+    let mut columns = marker_indent + marker_len;
+    let after_start = columns;
+    for byte in after.bytes() {
+        match byte {
+            b' ' => columns += 1,
+            b'\t' => columns = (columns / 4 + 1) * 4,
+            _ => break,
+        }
+    }
+    let spacing = columns - after_start;
+    let spacing = if spacing > 4 { 1 } else { spacing };
+    Some(ListItemIndent {
+        marker_indent,
+        content_indent: marker_indent + marker_len + spacing,
+        has_content,
+    })
 }
 
 /// Returns the trimmed content of an ATX heading line (1–6 `#`, up to 3 leading spaces, required
@@ -761,6 +968,30 @@ struct OpeningFence<'a> {
     marker: u8,
     len: usize,
     info: &'a str,
+}
+
+/// Tracks one fenced code block while scanning source lines.
+#[derive(Default)]
+struct FenceState {
+    open: Option<(u8, usize)>,
+}
+
+impl FenceState {
+    /// Advances over `line`; returns `true` when the line belongs to a fenced code block (opener,
+    /// closer or body) and block scanning must skip it.
+    fn consume(&mut self, line: &str) -> bool {
+        if let Some((marker, len)) = self.open {
+            if is_closing_fence(line, marker, len) {
+                self.open = None;
+            }
+            return true;
+        }
+        if let Some(open) = opening_fence(line) {
+            self.open = Some((open.marker, open.len));
+            return true;
+        }
+        false
+    }
 }
 
 /// CommonMark opening fence: up to 3 leading spaces, a run of 3+ backticks or tildes, then the

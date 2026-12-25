@@ -308,10 +308,11 @@ impl Default for State {
     }
 }
 
-/// Per-frame poll: performs the debounced autosave write when due and collects one-shot results
-/// from the image session (asynchronous platform pickers and encode jobs). Folder authorization
-/// is never timer-polled; it is synced on lifecycle transitions and after permission/list/read/
-/// write errors instead.
+/// Per-frame poll: performs the debounced autosave write when due, polls the Rune math client
+/// (`Client::changed`, picking up background-render wake notifications) and collects one-shot
+/// results from the image session (asynchronous platform pickers and encode jobs). Folder
+/// authorization is never timer-polled; it is synced on lifecycle transitions and after
+/// permission/list/read/write errors instead.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let outcome = s.session.poll(t, &s.library);
     let mut changed = outcome.changed;

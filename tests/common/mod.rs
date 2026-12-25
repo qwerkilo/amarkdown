@@ -54,6 +54,26 @@ pub fn pump_until(rt: &mut Runtime<State>, what: &str, done: impl Fn(&State) -> 
     }
 }
 
+/// Pumps headlessly (frame 0) until `done` observes the live element tree, yielding host time for
+/// real background workers (such as the Rune math typesetter) instead of using a wall-clock
+/// deadline. After readiness, advances a short virtual step so layout settles.
+pub fn pump_until_elements(
+    rt: &mut Runtime<State>,
+    what: &str,
+    done: impl Fn(&[ElementInfo]) -> bool,
+) -> Vec<ElementInfo> {
+    for _ in 0..100_000 {
+        rt.frame(0.0);
+        let elements = rt.elements();
+        if done(&elements) {
+            advance(rt, 0.1);
+            return rt.elements();
+        }
+        std::thread::yield_now();
+    }
+    panic!("timed out pumping frames for {what}");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Headless app launchers.
 // ---------------------------------------------------------------------------------------------

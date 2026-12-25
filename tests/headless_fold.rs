@@ -1103,3 +1103,122 @@ fn headless_cli_scripted_fold_tap_twice_collapses_again() {
         "collapsed-again chevron points right: {chev_w}x{chev_h}"
     );
 }
+
+#[test]
+fn fold_multi_span_and_triple_marker_bold_summaries_fall_back_to_markdown() {
+    let root = TempRoot::new("fold-strict-bold");
+    let source = r#"# 折叠粗体回退
+
+<!-- fold -->
+**A** and **B**
+
+多粗体正文
+<!-- /fold -->
+
+<!-- fold -->
+__A__ and __B__
+
+下划线多粗体正文
+<!-- /fold -->
+
+<!-- fold -->
+***Bold***
+
+三星号正文
+<!-- /fold -->
+
+<!-- fold -->
+**未闭合
+
+未闭合正文
+<!-- /fold -->
+"#;
+    root.file("strict.md", source);
+    let rt = open_in(root.path(), "strict.md");
+    assert_eq!(rt.state.session.source(), source);
+    let elements = rt.elements();
+
+    let fold_controls = elements
+        .iter()
+        .filter(|element| {
+            !element.exiting
+                && element.role == "button"
+                && element.help.as_deref() == Some(strings::FOLD_TOGGLE_HELP)
+        })
+        .count();
+    assert_eq!(
+        fold_controls, 0,
+        "non-standalone, multi-span, triple-marker and unclosed bold summaries fall back"
+    );
+    for body in ["多粗体正文", "下划线多粗体正文", "三星号正文", "未闭合正文"]
+    {
+        assert!(
+            has_text(&elements, body),
+            "fallback group body stays visible: {body:?}"
+        );
+    }
+    assert!(elements.iter().all(|element| {
+        !element
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("<!--"))
+    }));
+    assert_eq!(rt.state.session.source(), source);
+}
+
+#[test]
+fn fold_summaries_strip_closing_hashes_and_outer_bold_wrappers() {
+    let root = TempRoot::new("fold-summary-markers");
+    let source = r#"# 摘要标记
+
+<!-- fold -->
+## 摘要尾井 ##
+
+尾井正文
+<!-- /fold -->
+
+<!-- fold open -->
+## **加粗摘要**
+
+加粗正文
+<!-- /fold -->
+
+<!-- fold -->
+## __下划线标题__
+
+下划线正文
+<!-- /fold -->
+
+<!-- fold -->
+__下划线粗体摘要__
+
+下划线粗体正文
+<!-- /fold -->
+"#;
+    root.file("markers.md", source);
+    let mut rt = open_in(root.path(), "markers.md");
+    assert_eq!(rt.state.session.source(), source);
+
+    let elements = rt.elements();
+    let labels: Vec<&str> = elements
+        .iter()
+        .filter(|element| {
+            !element.exiting
+                && element.role == "button"
+                && element.help.as_deref() == Some(strings::FOLD_TOGGLE_HELP)
+        })
+        .map(|element| element.label.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        ["摘要尾井", "加粗摘要", "下划线标题", "下划线粗体摘要"],
+        "ATX closing hashes and outer bold wrappers are stripped from summaries"
+    );
+    assert!(has_text(&elements, "加粗正文"), "fold open body is visible");
+    assert!(!has_text(&elements, "尾井正文"));
+
+    rt.click_by_role("button", "摘要尾井");
+    pump(&mut rt);
+    assert!(has_text(&rt.elements(), "尾井正文"));
+    assert_eq!(rt.state.session.source(), source);
+}
