@@ -6,10 +6,10 @@ PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。
 
 | 基线 | 场景 | 视口 |
 |---|---|---|
-| `light-library.png` / `dark-library.png` | 文件库：顶栏「新建」+ 路径行「已自动保存」+ 搜索栏 + 默认展开的文件夹行（展开/收起钮、直接计数、操作钮）+ 嵌套笔记卡 + 根目录组（固定 mtime 的 fixtures 副本） | 390×844 |
-| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲顶栏） | 390×1420 |
-| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
-| `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/大纲顶栏） | 390×700 |
+| `light-library.png` / `dark-library.png` | 文件库：顶栏「新建」+ 设置齿轮 + 路径行「已自动保存」+ 搜索栏 + 默认展开的文件夹行（展开/收起钮、直接计数、操作钮）+ 嵌套笔记卡 + 根目录组（固定 mtime 的 fixtures 副本） | 390×844 |
+| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲/分享顶栏） | 390×1420 |
+| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲/分享顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
+| `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/返回/阅读/大纲/分享顶栏） | 390×700 |
 
 ## 如何重新生成基线
 
@@ -77,3 +77,5 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   隐藏层不可交互测试、对话框按安全区与软键盘 inset 留白、真实文件夹 `根目录` 与虚拟根组分离、P3 新增测试去除
   内部 key 与硬编码 hex）未改变任何基线视觉；8 张基线保持逐字节一致，无需重新生成，审计计数仍为
   **234 个文字区域 / 110 个边框区域**，全部通过。
+
+- P4 设置与分享落地后有意重新生成全部 8 张基线：library 两张顶栏在「新建」左侧新增设置齿轮圆钮（纸面 + hairline 边框 + 墨色齿轮图标），preview/blocks/edit-palette 六张在预览/编辑顶栏右侧新增分享圆钮（返回 / 阅读或查找 / 大纲 / 分享，纸面圆钮）；默认标准字号保持不变，默认代码块自动换行开启不改变既有短行代码块外观；8 张基线审计 **234 个文字区域**（27+37+33+20 每主题 ×2，与 P3 相同）与 **118 个边框区域**（25+10+15+9 每主题 ×2，较 P3 每主题 +4：齿轮、预览分享、编辑分享、blocks 顶栏分享），全部通过；新增设置/分享/提示的明暗 token 与对比度审计由 `settings_share_and_notices_use_study_tokens_in_both_themes` 与共享色板/对比度审计覆盖。

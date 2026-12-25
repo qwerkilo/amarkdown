@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
 use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+use amarkdown::share::{ShareError, Sharer};
 use amarkdown::{State, app_with_state, strings};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
 use rune_json::Value as Json;
@@ -95,9 +96,25 @@ pub fn launch_with_local(root: &Path) -> (Runtime<State>, LocalDir) {
 }
 
 pub fn launch_state(state: State, dark: bool) -> Runtime<State> {
-    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(dark, 2.0));
+    launch_state_in(state, dark, WINDOW)
+}
+
+pub fn launch_state_in(state: State, dark: bool, size: (f32, f32)) -> Runtime<State> {
+    let mut rt = app_with_state(state).headless_runtime(size, Env::new(dark, 2.0));
     pump(&mut rt);
     rt
+}
+
+pub fn launch_state_with_clipboard(
+    state: State,
+    dark: bool,
+    size: (f32, f32),
+) -> (Runtime<State>, rune::clipboard::MemoryClipboard) {
+    let mut rt = app_with_state(state).headless_runtime(size, Env::new(dark, 2.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    pump(&mut rt);
+    (rt, clipboard)
 }
 
 pub fn launch_local(root: &Path, dark: bool) -> Runtime<State> {
@@ -442,6 +459,12 @@ pub fn tap_key(rt: &mut Runtime<State>, key: &str) {
     advance(rt, 0.3);
 }
 
+/// Clicks the single live accessible element with `role` and accessible name `name`.
+pub fn tap_role(rt: &mut Runtime<State>, role: &str, name: &str) {
+    rt.click_by_role(role, name);
+    advance(rt, 0.3);
+}
+
 /// Clicks the single live accessible button with accessible name `name`.
 pub fn tap_button(rt: &mut Runtime<State>, name: &str) {
     rt.click_by_role("button", name);
@@ -474,6 +497,28 @@ pub fn input_text(rt: &Runtime<State>, label: &str) -> String {
         .unwrap_or_else(|err| panic!("textbox {label}: {err}"))
         .text
         .unwrap_or_default()
+}
+
+/// Outer laid-out wrapper rect of a labelled text area (long document text may report a taller
+/// inner text box rect than the scrollable field box).
+pub fn textbox_wrapper_rect(rt: &Runtime<State>, label: &str) -> [f32; 4] {
+    let elements = rt.elements();
+    let mut index = elements
+        .iter()
+        .position(|element| {
+            !element.exiting
+                && element.role == "textbox"
+                && element.accessible_name.as_deref() == Some(label)
+        })
+        .unwrap_or_else(|| panic!("no labelled textbox {label:?}"));
+    let inner = elements[index].rect;
+    while let Some(parent) = elements[index].parent {
+        index = parent;
+        if elements[index].role == "textbox" {
+            return elements[index].rect;
+        }
+    }
+    inner
 }
 
 /// Sends one key with explicit modifiers and renders a frame.
@@ -723,4 +768,73 @@ pub fn files_with_ext(dir: &Path, ext: &str) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Injectable share-sheet fake and accessibility state query helpers.
+// ---------------------------------------------------------------------------------------------
+
+/// Test double for the platform [`Sharer`] seam: records every call and returns a configured
+/// outcome.
+#[derive(Clone)]
+pub struct FakeSharer {
+    calls: Arc<Mutex<Vec<(String, String)>>>,
+    outcome: Arc<Mutex<Result<(), ShareError>>>,
+}
+
+impl FakeSharer {
+    pub fn returning(outcome: Result<(), ShareError>) -> Self {
+        Self {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            outcome: Arc::new(Mutex::new(outcome)),
+        }
+    }
+
+    pub fn ok() -> Self {
+        Self::returning(Ok(()))
+    }
+
+    pub fn calls(&self) -> Vec<(String, String)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Sharer for FakeSharer {
+    fn share(&self, subject: &str, markdown: &str) -> Result<(), ShareError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((subject.to_owned(), markdown.to_owned()));
+        *self.outcome.lock().unwrap()
+    }
+}
+
+fn find_a11y_by_role_name<'a>(node: &'a Json, role: &str, name: &str) -> Option<&'a Json> {
+    if node.get("role").and_then(Json::as_str) == Some(role)
+        && node.get("name").and_then(Json::as_str) == Some(name)
+    {
+        return Some(node);
+    }
+    node.get("children")
+        .and_then(Json::as_array)?
+        .iter()
+        .find_map(|child| find_a11y_by_role_name(child, role, name))
+}
+
+/// Accessibility states of the first node with `role` and accessible `name`; `None` when absent.
+pub fn a11y_states_for(rt: &Runtime<State>, role: &str, name: &str) -> Option<Vec<String>> {
+    let tree = rt.accessibility_json();
+    let node = find_a11y_by_role_name(&tree, role, name)?;
+    Some(
+        node.get("states")
+            .and_then(Json::as_array)
+            .map(|states| {
+                states
+                    .iter()
+                    .filter_map(Json::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    )
 }

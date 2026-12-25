@@ -287,6 +287,33 @@ pub const SAVE_FAILED: &str = "保存失败";
 /// Accessible name of the retry action shown next to a failed autosave.
 pub const RETRY_SAVE: &str = "重试保存";
 
+/// Accessible name/help of the library header's round 「设置」 gear button and the settings
+/// dialog title.
+pub const SETTINGS: &str = "设置";
+pub const SETTINGS_HELP: &str = "打开外观与文档设置";
+/// Settings dialog section headings and option labels.
+pub const SETTINGS_APPEARANCE: &str = "外观";
+pub const APPEARANCE_SYSTEM: &str = "跟随系统";
+pub const APPEARANCE_LIGHT: &str = "浅色";
+pub const APPEARANCE_DARK: &str = "深色";
+pub const SETTINGS_DOCUMENT_FONT: &str = "文档字体";
+pub const FONT_STANDARD: &str = "标准";
+pub const FONT_LARGE: &str = "大";
+pub const FONT_EXTRA_LARGE: &str = "特大";
+pub const SETTINGS_WRAP: &str = "换行";
+pub const WRAP_CODE_LABEL: &str = "代码块自动换行";
+
+/// Accessible name/help of the preview/edit top bar's round 「分享」 button.
+pub const SHARE: &str = "分享";
+pub const SHARE_HELP: &str = "复制或分享 Markdown";
+/// Share sheet title, target file name label, actions and transient notices.
+pub const SHARE_SHEET_TITLE: &str = "分享文档";
+pub const COPY_MARKDOWN: &str = "复制 Markdown";
+pub const SHARE_MARKDOWN: &str = "分享 Markdown";
+pub const COPIED_MARKDOWN: &str = "已复制 Markdown";
+pub const COPY_FAILED_MARKDOWN: &str = "无法复制 Markdown";
+pub const SHARE_FAILED: &str = "无法打开系统分享";
+
 /// Count label of a folder group header, e.g. `2 个文件`.
 pub fn folder_count(count: usize) -> String {
     format!("{count} 个文件")

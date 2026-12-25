@@ -1213,3 +1213,121 @@ fn library_p3_tree_search_menus_and_dialogs_pass_accessibility_audit_in_both_the
         tap_button(&mut rt, strings::CANCEL);
     }
 }
+
+#[test]
+fn settings_share_sheets_and_notices_pass_accessibility_audit_in_both_themes() {
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let root = TempRoot::new("p4-a11y");
+        root.file("山间小记.md", "# 山间小记\n\n正文。\n");
+        let (mut rt, _clipboard) =
+            launch_state_with_clipboard(State::new(root.path()), dark, WINDOW);
+
+        // Library gear opens the named settings dialog with named radios, switch and headings.
+        let gear = rt
+            .find_by_role("button", strings::SETTINGS)
+            .unwrap_or_else(|err| panic!("{theme}: settings gear: {err}"));
+        assert!(gear.focusable);
+        assert_eq!(gear.help.as_deref(), Some(strings::SETTINGS_HELP));
+        tap_button(&mut rt, strings::SETTINGS);
+        assert_a11y_clean(&rt, &format!("settings-dialog-{theme}"));
+        let dialog = rt
+            .find_by_role("dialog", strings::SETTINGS)
+            .expect("named settings dialog");
+        assert_eq!(dialog.accessible_name.as_deref(), Some(strings::SETTINGS));
+        assert!(rt.find_by_role("heading", strings::SETTINGS).is_ok());
+        for name in [
+            strings::APPEARANCE_SYSTEM,
+            strings::APPEARANCE_LIGHT,
+            strings::APPEARANCE_DARK,
+            strings::FONT_STANDARD,
+            strings::FONT_LARGE,
+            strings::FONT_EXTRA_LARGE,
+        ] {
+            let radio = rt
+                .find_by_role("radio", name)
+                .unwrap_or_else(|err| panic!("{theme}: radio {name}: {err}"));
+            assert!(radio.focusable);
+            assert_eq!(radio.accessible_name.as_deref(), Some(name));
+        }
+        let switch = rt
+            .find_by_role("switch", strings::WRAP_CODE_LABEL)
+            .expect("wrap switch");
+        assert!(switch.focusable);
+        assert_eq!(
+            switch.accessible_name.as_deref(),
+            Some(strings::WRAP_CODE_LABEL)
+        );
+        tap_button(&mut rt, strings::CLOSE);
+        assert_a11y_clean(&rt, &format!("settings-closed-{theme}"));
+
+        // Preview share sheet: named dialog, heading, filename and focusable action buttons.
+        open_card(&mut rt, "山间小记.md");
+        let share = rt
+            .find_by_role("button", strings::SHARE)
+            .unwrap_or_else(|err| panic!("{theme}: preview share: {err}"));
+        assert!(share.focusable);
+        assert_eq!(share.help.as_deref(), Some(strings::SHARE_HELP));
+        assert_a11y_clean(&rt, &format!("preview-share-button-{theme}"));
+        tap_button(&mut rt, strings::SHARE);
+        assert_a11y_clean(&rt, &format!("share-sheet-preview-{theme}"));
+        let sheet = rt
+            .find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .expect("named share sheet");
+        assert_eq!(
+            sheet.accessible_name.as_deref(),
+            Some(strings::SHARE_SHEET_TITLE)
+        );
+        assert!(
+            rt.find_by_role_in(&sheet.path, "heading", strings::SHARE_SHEET_TITLE)
+                .is_ok()
+        );
+        assert!(a11y_has(&rt, "山间小记.md"));
+        for action in [
+            strings::COPY_MARKDOWN,
+            strings::SHARE_MARKDOWN,
+            strings::CANCEL,
+        ] {
+            let button = rt
+                .find_by_role_in(&sheet.path, "button", action)
+                .unwrap_or_else(|err| panic!("{theme}: sheet action {action}: {err}"));
+            assert!(button.focusable);
+        }
+        tap_button(&mut rt, strings::CANCEL);
+        assert_a11y_clean(&rt, &format!("share-sheet-closed-{theme}"));
+
+        // Edit share sheet + copy status notice.
+        tap_button(&mut rt, strings::EDIT);
+        let share = rt
+            .find_by_role("button", strings::SHARE)
+            .unwrap_or_else(|err| panic!("{theme}: edit share: {err}"));
+        assert!(share.focusable);
+        tap_button(&mut rt, strings::SHARE);
+        assert_a11y_clean(&rt, &format!("share-sheet-edit-{theme}"));
+        tap_button(&mut rt, strings::COPY_MARKDOWN);
+        advance(&mut rt, 0.05);
+        assert_a11y_clean(&rt, &format!("copy-status-notice-{theme}"));
+        let notice = rt
+            .find_by_role("status", strings::COPIED_MARKDOWN)
+            .expect("named copy status notice");
+        assert_eq!(
+            notice.accessible_name.as_deref(),
+            Some(strings::COPIED_MARKDOWN)
+        );
+
+        // Share failure alert notice (host default sharer is unavailable).
+        tap_button(&mut rt, strings::SHARE);
+        tap_button(&mut rt, strings::SHARE_MARKDOWN);
+        advance(&mut rt, 0.05);
+        assert_a11y_clean(&rt, &format!("share-alert-notice-{theme}"));
+        let alert = rt
+            .find_by_role("alert", strings::SHARE_FAILED)
+            .expect("named share failure alert");
+        assert_eq!(
+            alert.accessible_name.as_deref(),
+            Some(strings::SHARE_FAILED)
+        );
+        tap_button(&mut rt, strings::BACK);
+        assert_a11y_clean(&rt, &format!("library-after-actions-{theme}"));
+    }
+}

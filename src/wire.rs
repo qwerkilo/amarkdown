@@ -65,5 +65,25 @@ pub mod image {
     pub const STATUS_TOO_LARGE: &str = "too_large";
 }
 
+/// Settings bridge (`dev.amarkdown.SettingsBridge`) string protocol.
+pub mod settings {
+    /// `setSetting`: value stored.
+    pub const RESULT_OK: &str = "ok";
+    /// `setSetting`: no bound Activity / store unavailable.
+    pub const RESULT_UNAVAILABLE: &str = "unavailable";
+    /// `setSetting`: SharedPreferences write failed.
+    pub const RESULT_FAILED: &str = "failed";
+}
+
+/// Share sheet bridge (`dev.amarkdown.ShareBridge`) string protocol.
+pub mod share {
+    /// `shareText`: system chooser launched.
+    pub const RESULT_OK: &str = "ok";
+    /// `shareText`: no bound Activity.
+    pub const RESULT_UNAVAILABLE: &str = "unavailable";
+    /// `shareText`: launching the chooser threw.
+    pub const RESULT_FAILED: &str = "failed";
+}
+
 /// Android picker input size cap shared by `ImageBridge` and `SafBridge.readFile` (32 MiB).
 pub const MAX_ANDROID_INPUT_BYTES: usize = 32 * 1024 * 1024;

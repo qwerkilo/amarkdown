@@ -16,10 +16,14 @@ use rune_core::android_jni::{JniAttachArgs, JniInvokeOps, notify_vm, with_attach
 
 use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome, PickedImage};
 use crate::saf::{SafProvider, SafTransport};
+use crate::settings::{SettingsError, SettingsStore, settings_result_from_wire};
+use crate::share::{ShareError, Sharer, share_result_from_wire};
 use crate::wire::{image as image_wire, saf as saf_wire};
 
 const BRIDGE_CLASS: &CStr = c"dev/amarkdown/SafBridge";
 const IMAGE_BRIDGE_CLASS: &CStr = c"dev/amarkdown/ImageBridge";
+const SETTINGS_BRIDGE_CLASS: &CStr = c"dev/amarkdown/SettingsBridge";
+const SHARE_BRIDGE_CLASS: &CStr = c"dev/amarkdown/ShareBridge";
 const SIG_STRING: &CStr = c"()Ljava/lang/String;";
 const SIG_BYTES: &CStr = c"()[B";
 const SIG_LIST: &CStr = c"(Ljava/lang/String;)[B";
@@ -322,38 +326,61 @@ fn call_string(name: &CStr, sig: &CStr) -> Option<String> {
 
 /// Calls a static `SafBridge` method taking string arguments and returning a Java `String`.
 fn call_string_method(name: &CStr, sig: &CStr, args: &[&str]) -> Option<String> {
+    call_string_method_on(BRIDGE_CLASS, name, sig, args)
+}
+
+/// Calls a static method on `class_name` taking string arguments and returning a Java `String`.
+fn call_string_method_on(
+    class_name: &CStr,
+    name: &CStr,
+    sig: &CStr,
+    args: &[&str],
+) -> Option<String> {
     with_env(|env| {
         // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
         unsafe {
-            let class = find_bridge(env)?;
-            let result = (|| {
-                let mut jargs: Vec<jstring> = Vec::with_capacity(args.len());
-                for arg in args {
-                    match new_jstring(env, arg) {
-                        Some(jarg) => jargs.push(jarg),
-                        None => {
-                            for jarg in jargs {
-                                delete_local(env, jarg);
-                            }
-                            return None;
-                        }
-                    }
-                }
-                let values: Vec<jvalue> = jargs.iter().map(|jarg| jvalue { l: *jarg }).collect();
-                let object = call_static_object(env, class, name, sig, &values);
-                for jarg in jargs {
-                    delete_local(env, jarg);
-                }
-                let string = object?;
-                let text = read_jstring(env, string);
-                delete_local(env, string);
-                text
-            })();
+            let class = find_class(env, class_name)?;
+            let result = call_static_with_strings(env, class, name, sig, args);
             delete_local(env, class);
             result
         }
     })
     .flatten()
+}
+
+/// Calls `name` on `class` with `args`, copying the returned Java string before releasing local
+/// references.
+unsafe fn call_static_with_strings(
+    env: *mut JNIEnv,
+    class: jclass,
+    name: &CStr,
+    sig: &CStr,
+    args: &[&str],
+) -> Option<String> {
+    // SAFETY: `env` and `class` are valid; every created local ref is deleted before returning.
+    unsafe {
+        let mut jargs: Vec<jstring> = Vec::with_capacity(args.len());
+        for arg in args {
+            match new_jstring(env, arg) {
+                Some(jarg) => jargs.push(jarg),
+                None => {
+                    for jarg in jargs {
+                        delete_local(env, jarg);
+                    }
+                    return None;
+                }
+            }
+        }
+        let values: Vec<jvalue> = jargs.iter().map(|jarg| jvalue { l: *jarg }).collect();
+        let object = call_static_object(env, class, name, sig, &values);
+        for jarg in jargs {
+            delete_local(env, jarg);
+        }
+        let string = object?;
+        let text = read_jstring(env, string);
+        delete_local(env, string);
+        text
+    }
 }
 
 /// Calls a no-argument static method returning a Java `byte[]`, copying the bytes before
@@ -569,4 +596,52 @@ impl ImagePicker for AndroidImagePicker {
 /// The Android image picker seam used by `State::default`.
 pub fn image_picker() -> AndroidImagePicker {
     AndroidImagePicker
+}
+
+/// Android [`SettingsStore`]: reads/writes SharedPreferences through Kotlin's `SettingsBridge`.
+pub struct AndroidSettings;
+
+impl SettingsStore for AndroidSettings {
+    fn get(&self, key: &str) -> Option<String> {
+        call_string_method_on(SETTINGS_BRIDGE_CLASS, c"getSetting", SIG_ONE_STRING, &[key])
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), SettingsError> {
+        match call_string_method_on(
+            SETTINGS_BRIDGE_CLASS,
+            c"setSetting",
+            SIG_TWO_STRINGS,
+            &[key, value],
+        ) {
+            Some(code) => settings_result_from_wire(&code),
+            None => Err(SettingsError::Unavailable),
+        }
+    }
+}
+
+/// The Android settings store used by `State::default`.
+pub fn settings_store() -> AndroidSettings {
+    AndroidSettings
+}
+
+/// Android [`Sharer`]: opens the system chooser through Kotlin's `ShareBridge`.
+pub struct AndroidSharer;
+
+impl Sharer for AndroidSharer {
+    fn share(&self, subject: &str, markdown: &str) -> Result<(), ShareError> {
+        match call_string_method_on(
+            SHARE_BRIDGE_CLASS,
+            c"shareText",
+            SIG_TWO_STRINGS,
+            &[subject, markdown],
+        ) {
+            Some(code) => share_result_from_wire(&code),
+            None => Err(ShareError::Unavailable),
+        }
+    }
+}
+
+/// The Android share seam used by `State::default`.
+pub fn sharer() -> AndroidSharer {
+    AndroidSharer
 }
