@@ -249,7 +249,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     }
     body = body.child(content).child(floating);
 
-    let mut layer: Vec<El> = Vec::new();
+    let mut layer: Vec<El> = vec![library::search_layer(s, theme, cx)];
     outline_sheet(s, theme, &mut layer);
     root(body, layer)
 }

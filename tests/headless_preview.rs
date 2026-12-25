@@ -539,7 +539,7 @@ fn ui_copy_is_zh_cn_centralized_and_controls_have_accessible_names() {
     // zh-CN strings live in the central catalogue.
     assert_eq!(strings::LANG, "zh-Hans-CN");
     assert_eq!(strings::BACK, "返回");
-    assert_eq!(strings::MORE, "更多");
+    assert_eq!(strings::NEW, "新建");
     assert_eq!(strings::OUTLINE, "大纲");
     assert_eq!(strings::DOC_NAV, "文档工具栏");
 

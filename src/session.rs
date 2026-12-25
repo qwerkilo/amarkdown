@@ -138,6 +138,22 @@ impl EditingSession {
         }
     }
 
+    /// Updates the open document's root-relative path and display name after its note or an
+    /// ancestor folder was renamed. Source buffer and autosave state are untouched.
+    pub fn relocate(&mut self, new_rel: &str) {
+        if let Some(doc) = self.doc.as_mut() {
+            doc.rel_path = new_rel.to_owned();
+            doc.name = library::file_name(new_rel).to_owned();
+        }
+    }
+
+    /// Closes the open document, clearing its source buffer, editor binding and autosave state.
+    pub fn close(&mut self) {
+        self.doc = None;
+        self.editor = TextEdit::default();
+        self.autosave = Autosave::default();
+    }
+
     /// Mirrors the editor buffer's text into the open document after an edit and updates the
     /// debounce deadline. Rapid edits only push the deadline out; the latest source wins.
     pub fn edit_changed(&mut self, now: f64) -> EditOutcome {
