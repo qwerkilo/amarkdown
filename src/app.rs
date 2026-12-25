@@ -84,7 +84,7 @@ pub struct State {
     sharer: Box<dyn Sharer>,
     /// Whether the document share sheet is showing over preview/edit.
     pub share_sheet_open: bool,
-    /// Transient non-blocking copy/share notice shown on document screens.
+    /// Transient non-blocking copy/share toast shown over document screens.
     pub document_notice: Option<DocumentNotice>,
 }
 
@@ -495,10 +495,12 @@ impl State {
     }
 
     /// Enters chrome-free reading mode on the preview screen, closing any open outline overlay
-    /// so the dialog cannot linger over the chrome-free view (source/caret are left untouched).
+    /// and clearing any transient notice so nothing lingers over the chrome-free view
+    /// (source/caret are left untouched).
     pub fn enter_reading_mode(&mut self) {
         if self.screen == Screen::Preview && self.session.doc().is_some() {
             self.outline_open = false;
+            self.document_notice = None;
             self.reading_mode = true;
         }
     }

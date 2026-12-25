@@ -8,8 +8,10 @@ use common::*;
 use amarkdown::State;
 use amarkdown::files::LocalDir;
 use amarkdown::root::NotesRoot;
-use amarkdown::share::{ShareError, UnavailableSharer};
+use amarkdown::settings::{KEY_FONT_SIZE, MemorySettings, SettingsStore};
+use amarkdown::share::ShareError;
 use amarkdown::strings;
+use amarkdown::theme::StudyPalette;
 use rune::{Key, Runtime};
 
 fn actions_fixture() -> TempRoot {
@@ -38,6 +40,56 @@ fn open_sheet(rt: &mut Runtime<State>) {
         rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
             .is_ok(),
         "share sheet should open named 分享文档"
+    );
+}
+
+fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] - 0.5
+        && a[0] + a[2] > b[0] + 0.5
+        && a[1] < b[1] + b[3] - 0.5
+        && a[1] + a[3] > b[1] + 0.5
+}
+
+fn assert_rects_near(a: [f32; 4], b: [f32; 4], what: &str) {
+    assert!(
+        a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() <= 0.75),
+        "{what}: layout changed when the notice appeared: {a:?} vs {b:?}"
+    );
+}
+
+fn preview_card_rect(rt: &Runtime<State>) -> [f32; 4] {
+    let p = StudyPalette::light();
+    let elements = rt.elements();
+    let idx = elements
+        .iter()
+        .position(|e| {
+            !e.exiting
+                && e.text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("原始内容"))
+        })
+        .expect("preview body text");
+    let mut current = elements[idx].parent;
+    while let Some(i) = current {
+        let e = &elements[i];
+        if e.fill == p.paper && e.border_color == Some(p.border) {
+            return e.rect;
+        }
+        current = e.parent;
+    }
+    panic!("preview paper card ancestor not found");
+}
+
+fn assert_bottom_toast(rect: [f32; 4], visible: (f32, f32), what: &str) {
+    assert_rect_inside_viewport(rect, visible, what);
+    let bottom_gap = visible.1 - (rect[1] + rect[3]);
+    assert!(
+        (bottom_gap - 20.0).abs() <= 2.0,
+        "{what}: toast should be bottom-anchored above the safe area/keyboard: rect={rect:?} gap={bottom_gap}"
+    );
+    assert!(
+        rect[1] > visible.1 * 0.5,
+        "{what}: toast should sit in the bottom band: rect={rect:?}"
     );
 }
 
@@ -436,7 +488,6 @@ fn share_errors_show_alert_notice_and_close_sheet() {
     tap_quick(&mut rt, "button", strings::SHARE_MARKDOWN);
     advance(&mut rt, 0.05);
     assert!(has_notice(&rt, "alert", strings::SHARE_FAILED));
-    let _ = UnavailableSharer;
 }
 
 #[test]
@@ -463,6 +514,286 @@ fn no_open_document_means_no_share_or_copy_action() {
     assert!(fake.calls().is_empty());
     assert!(clipboard.text().is_none());
     assert_eq!(root.read_text("山间小记.md"), "# 山间小记\n\n原始内容。\n");
+}
+
+#[test]
+fn notice_is_bottom_toast_clear_of_actions_and_card_and_clears_in_reading() {
+    let root = actions_fixture();
+    root.file("另一篇.md", "# 另一篇\n\n别处内容。\n");
+    let state = action_state(&root, FakeSharer::ok());
+    let (mut rt, _clipboard) = launch_state_with_clipboard(state, false, (390.0, 844.0));
+    open_card(&mut rt, "山间小记.md");
+    let main_before = rt
+        .find_by_role("main", strings::PREVIEW_MAIN)
+        .expect("preview main")
+        .rect;
+    let preview_card_before = preview_card_rect(&rt);
+    open_sheet(&mut rt);
+    tap_quick(&mut rt, "button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.05);
+    let notice = rt
+        .find_by_role("status", strings::COPIED_MARKDOWN)
+        .expect("preview copy notice");
+    assert_bottom_toast(notice.rect, (390.0, 844.0), "preview notice");
+    let fab = rt
+        .find_by_role("button", strings::EDIT)
+        .expect("preview edit FAB");
+    assert!(
+        !rects_overlap(notice.rect, fab.rect),
+        "preview toast must not cover the edit FAB: notice={:?} fab={:?}",
+        notice.rect,
+        fab.rect
+    );
+    assert!(
+        !rects_overlap(notice.rect, preview_card_before),
+        "preview toast must not cover the preview card/typing area: notice={:?} card={:?}",
+        notice.rect,
+        preview_card_before
+    );
+    assert_rects_near(
+        rt.find_by_role("main", strings::PREVIEW_MAIN)
+            .expect("preview main after notice")
+            .rect,
+        main_before,
+        "preview main",
+    );
+    assert_rects_near(preview_card_rect(&rt), preview_card_before, "preview card");
+
+    // Edit screen: bottom toast stays below the source card and clear of both action buttons.
+    tap_quick(&mut rt, "button", strings::EDIT);
+    assert!(
+        !has_notice(&rt, "status", strings::COPIED_MARKDOWN),
+        "entering edit clears the preview notice"
+    );
+    let edit_card_before = rt
+        .find_by_role("region", strings::EDIT_CARD)
+        .expect("editor card")
+        .rect;
+    let edit_main_before = rt
+        .find_by_role("main", strings::EDIT_MAIN)
+        .expect("edit main")
+        .rect;
+    open_sheet(&mut rt);
+    tap_quick(&mut rt, "button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.05);
+    let notice = rt
+        .find_by_role("status", strings::COPIED_MARKDOWN)
+        .expect("edit copy notice");
+    assert_bottom_toast(notice.rect, (390.0, 844.0), "edit notice");
+    let slash = rt
+        .find_by_role("button", strings::PALETTE_OPEN)
+        .expect("slash button");
+    let preview_fab = rt
+        .find_by_role("button", strings::PREVIEW)
+        .expect("preview FAB");
+    assert!(
+        !rects_overlap(notice.rect, slash.rect) && !rects_overlap(notice.rect, preview_fab.rect),
+        "edit toast must not cover the slash/preview actions: notice={:?} slash={:?} fab={:?}",
+        notice.rect,
+        slash.rect,
+        preview_fab.rect
+    );
+    assert!(
+        !rects_overlap(notice.rect, edit_card_before),
+        "edit toast must not cover the editor card/typing area: notice={:?} card={:?}",
+        notice.rect,
+        edit_card_before
+    );
+    assert_rects_near(
+        rt.find_by_role("region", strings::EDIT_CARD)
+            .expect("editor card after notice")
+            .rect,
+        edit_card_before,
+        "editor card",
+    );
+    assert_rects_near(
+        rt.find_by_role("main", strings::EDIT_MAIN)
+            .expect("edit main after notice")
+            .rect,
+        edit_main_before,
+        "edit main",
+    );
+
+    // Keyboard inset: the same toast sits above the keyboard and reserves no card height.
+    rt.set_keyboard_inset(240.0);
+    advance(&mut rt, 0.05);
+    let visible = (390.0, 844.0 - 240.0);
+    let edit_card_kb = rt
+        .find_by_role("region", strings::EDIT_CARD)
+        .expect("editor card with keyboard")
+        .rect;
+    assert_rect_inside_viewport(edit_card_kb, visible, "editor card above keyboard");
+    open_sheet(&mut rt);
+    tap_quick(&mut rt, "button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.05);
+    let notice = rt
+        .find_by_role("status", strings::COPIED_MARKDOWN)
+        .expect("keyboard copy notice");
+    assert_bottom_toast(notice.rect, visible, "keyboard notice");
+    assert!(
+        !rects_overlap(notice.rect, edit_card_kb),
+        "keyboard toast must stay below the editor card: notice={:?} card={:?}",
+        notice.rect,
+        edit_card_kb
+    );
+    let slash = rt
+        .find_by_role("button", strings::PALETTE_OPEN)
+        .expect("slash button with keyboard");
+    let preview_fab = rt
+        .find_by_role("button", strings::PREVIEW)
+        .expect("preview FAB with keyboard");
+    assert!(
+        !rects_overlap(notice.rect, slash.rect) && !rects_overlap(notice.rect, preview_fab.rect),
+        "keyboard toast must clear the action buttons: notice={:?} slash={:?} fab={:?}",
+        notice.rect,
+        slash.rect,
+        preview_fab.rect
+    );
+    assert_rects_near(
+        rt.find_by_role("region", strings::EDIT_CARD)
+            .expect("editor card after keyboard notice")
+            .rect,
+        edit_card_kb,
+        "editor card with keyboard",
+    );
+
+    // Reading mode hides/clears the notice; leaving reading mode does not restore it.
+    rt.set_keyboard_inset(0.0);
+    advance(&mut rt, 0.05);
+    tap_quick(&mut rt, "button", strings::PREVIEW);
+    open_sheet(&mut rt);
+    tap_quick(&mut rt, "button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.05);
+    assert!(has_notice(&rt, "status", strings::COPIED_MARKDOWN));
+    tap_quick(&mut rt, "button", strings::READING);
+    assert!(
+        rt.find_by_role("button", strings::READING_EXIT).is_ok(),
+        "reading mode active"
+    );
+    assert!(
+        !has_notice(&rt, "status", strings::COPIED_MARKDOWN),
+        "entering reading mode clears/hides the notice"
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some(strings::COPIED_MARKDOWN)),
+        "reading mode shows no notice text"
+    );
+    tap_quick(&mut rt, "button", strings::READING_EXIT);
+    assert!(
+        rt.find_by_role("button", strings::READING).is_ok(),
+        "normal preview restored after reading mode"
+    );
+    assert!(
+        !has_notice(&rt, "status", strings::COPIED_MARKDOWN),
+        "exiting reading mode does not restore the cleared notice"
+    );
+
+    // Opening another document also leaves no stale notice.
+    open_sheet(&mut rt);
+    tap_quick(&mut rt, "button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.05);
+    assert!(has_notice(&rt, "status", strings::COPIED_MARKDOWN));
+    tap_quick(&mut rt, "button", strings::BACK);
+    open_card(&mut rt, "另一篇.md");
+    assert!(
+        !has_notice(&rt, "status", strings::COPIED_MARKDOWN),
+        "switching documents shows no stale notice"
+    );
+}
+
+#[test]
+fn notice_with_find_keyboard_and_extra_large_layout_fits_360x640() {
+    let root = TempRoot::new("actions-combined-layout");
+    let mut doc = String::from("# 长文标题\n\n");
+    for i in 0..120 {
+        doc.push_str(&format!(
+            "第 {i} 段：山间小路慢慢走，沿途记下路标与水源。\n\n"
+        ));
+    }
+    root.file("长文.md", &doc);
+    let store = MemorySettings::new();
+    store.set(KEY_FONT_SIZE, "extra_large").unwrap();
+    let state = State::with_settings(NotesRoot::local(LocalDir::new(root.path())), store);
+    let (mut rt, _clipboard) = launch_state_with_clipboard(state, false, (360.0, 640.0));
+    rt.set_keyboard_inset(240.0);
+    advance(&mut rt, 0.1);
+    open_card(&mut rt, "长文.md");
+    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::FIND);
+    advance(&mut rt, 0.5);
+    let visible = (360.0, 640.0 - 240.0);
+    let topbar = rt
+        .find_by_role("navigation", strings::DOC_NAV)
+        .expect("edit topbar");
+    let toolbar = rt
+        .find_by_role("toolbar", strings::FORMAT_BAR)
+        .expect("format toolbar");
+    let panel = rt
+        .find_by_role("search", strings::FIND_TITLE)
+        .expect("find panel");
+    let card_before = rt
+        .find_by_role("region", strings::EDIT_CARD)
+        .expect("editor card")
+        .rect;
+    let editor_before = textbox_wrapper_rect(&rt, strings::EDITOR_LABEL);
+    for (what, rect) in [
+        ("topbar", topbar.rect),
+        ("toolbar", toolbar.rect),
+        ("find panel", panel.rect),
+        ("editor card", card_before),
+        ("editor wrapper", editor_before),
+    ] {
+        assert_rect_inside_viewport(rect, visible, &format!("combined layout {what}"));
+    }
+    assert!(
+        topbar.rect[1] + topbar.rect[3] <= toolbar.rect[1] + 0.5
+            && toolbar.rect[1] + toolbar.rect[3] <= panel.rect[1] + 0.5
+            && panel.rect[1] + panel.rect[3] <= card_before[1] + 0.5,
+        "combined layout chrome stacks in order without overlap: topbar={:?} toolbar={:?} panel={:?} card={:?}",
+        topbar.rect,
+        toolbar.rect,
+        panel.rect,
+        card_before
+    );
+    assert!(
+        editor_before[1] >= card_before[1] - 0.5
+            && editor_before[1] + editor_before[3] <= card_before[1] + card_before[3] + 1.0,
+        "editor wrapper stays inside card at ExtraLarge + find + keyboard"
+    );
+    open_sheet(&mut rt);
+    tap_quick(&mut rt, "button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.05);
+    let notice = rt
+        .find_by_role("status", strings::COPIED_MARKDOWN)
+        .expect("combined layout notice");
+    assert_bottom_toast(notice.rect, visible, "combined layout notice");
+    let card_after = rt
+        .find_by_role("region", strings::EDIT_CARD)
+        .expect("editor card after notice")
+        .rect;
+    let editor_after = textbox_wrapper_rect(&rt, strings::EDITOR_LABEL);
+    assert_rects_near(card_after, card_before, "combined editor card");
+    assert_rects_near(editor_after, editor_before, "combined editor wrapper");
+    let fab = rt
+        .find_by_role("button", strings::PREVIEW)
+        .expect("preview FAB");
+    let slash = rt
+        .find_by_role("button", strings::PALETTE_OPEN)
+        .expect("slash button");
+    assert!(
+        !rects_overlap(notice.rect, card_after)
+            && !rects_overlap(notice.rect, fab.rect)
+            && !rects_overlap(notice.rect, slash.rect),
+        "combined toast is non-blocking: notice={:?} card={:?} fab={:?} slash={:?}",
+        notice.rect,
+        card_after,
+        fab.rect,
+        slash.rect
+    );
+    assert_rect_inside_viewport(fab.rect, visible, "preview FAB in combined layout");
+    assert_rect_inside_viewport(slash.rect, visible, "slash button in combined layout");
 }
 
 #[test]

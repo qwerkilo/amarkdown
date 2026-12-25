@@ -605,7 +605,7 @@ static ICON_PLUS: Icon = Icon {
 const LIB_HEADER_PX: f32 = 18.0;
 const LIB_HEADER_PT: f32 = 18.0;
 const LIB_HEADER_GAP: f32 = 8.0;
-const LIB_TITLE_ROW_HEIGHT: f32 = 38.0;
+const LIB_TITLE_ROW_HEIGHT: f32 = app_view::ROUND_BUTTON_SIZE;
 const LIB_PATH_ROW_HEIGHT: f32 = 24.0;
 const LIB_SEARCH_ROW_HEIGHT: f32 = 28.0;
 const LIB_SEARCH_TOP: f32 =
@@ -641,7 +641,7 @@ fn primary_round_button(
         .label(label)
         .focusable(true)
         .press_on_return()
-        .size(38.0, 38.0)
+        .size(app_view::ROUND_BUTTON_SIZE, app_view::ROUND_BUTTON_SIZE)
         .center()
         .radius(999.0)
         .fill(p.accent)
@@ -781,7 +781,9 @@ fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El 
     let window = cx.window_size();
     let visible =
         s.library.folder_state() == FolderState::Ready && s.screen == crate::app::Screen::Library;
-    let left = (window.0 - right - LIB_HEADER_PX - 38.0 - 8.0 - 38.0).max(0.0);
+    let left =
+        (window.0 - right - LIB_HEADER_PX - 2.0 * app_view::ROUND_BUTTON_SIZE - LIB_HEADER_GAP)
+            .max(0.0);
     app_view::round_button(
         theme,
         "library-settings",
@@ -1795,12 +1797,11 @@ fn settings_radio_row(
         .on_press(move |s: &mut State| on_press(s))
 }
 
-fn settings_row_group(theme: &StudyTheme, rows: impl IntoIterator<Item = El>) -> El {
+fn settings_row_group(rows: impl IntoIterator<Item = El>) -> El {
     let mut group = col().w_full().gap(6.0);
     for row in rows {
         group = group.child(row);
     }
-    let _ = theme;
     group
 }
 
@@ -1882,58 +1883,52 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
             )
             .on_press(|s: &mut State| s.close_settings()),
         );
-    let appearance = settings_row_group(
-        theme,
-        [
-            settings_radio_row(
-                theme,
-                "settings-appearance-system",
-                strings::APPEARANCE_SYSTEM,
-                s.settings.appearance == AppearanceMode::System,
-                |s| s.set_appearance_mode(AppearanceMode::System),
-            ),
-            settings_radio_row(
-                theme,
-                "settings-appearance-light",
-                strings::APPEARANCE_LIGHT,
-                s.settings.appearance == AppearanceMode::Light,
-                |s| s.set_appearance_mode(AppearanceMode::Light),
-            ),
-            settings_radio_row(
-                theme,
-                "settings-appearance-dark",
-                strings::APPEARANCE_DARK,
-                s.settings.appearance == AppearanceMode::Dark,
-                |s| s.set_appearance_mode(AppearanceMode::Dark),
-            ),
-        ],
-    );
-    let fonts = settings_row_group(
-        theme,
-        [
-            settings_radio_row(
-                theme,
-                "settings-font-standard",
-                strings::FONT_STANDARD,
-                s.settings.font_size == FontSize::Standard,
-                |s| s.set_font_size(FontSize::Standard),
-            ),
-            settings_radio_row(
-                theme,
-                "settings-font-large",
-                strings::FONT_LARGE,
-                s.settings.font_size == FontSize::Large,
-                |s| s.set_font_size(FontSize::Large),
-            ),
-            settings_radio_row(
-                theme,
-                "settings-font-extra-large",
-                strings::FONT_EXTRA_LARGE,
-                s.settings.font_size == FontSize::ExtraLarge,
-                |s| s.set_font_size(FontSize::ExtraLarge),
-            ),
-        ],
-    );
+    let appearance = settings_row_group([
+        settings_radio_row(
+            theme,
+            "settings-appearance-system",
+            strings::APPEARANCE_SYSTEM,
+            s.settings.appearance == AppearanceMode::System,
+            |s| s.set_appearance_mode(AppearanceMode::System),
+        ),
+        settings_radio_row(
+            theme,
+            "settings-appearance-light",
+            strings::APPEARANCE_LIGHT,
+            s.settings.appearance == AppearanceMode::Light,
+            |s| s.set_appearance_mode(AppearanceMode::Light),
+        ),
+        settings_radio_row(
+            theme,
+            "settings-appearance-dark",
+            strings::APPEARANCE_DARK,
+            s.settings.appearance == AppearanceMode::Dark,
+            |s| s.set_appearance_mode(AppearanceMode::Dark),
+        ),
+    ]);
+    let fonts = settings_row_group([
+        settings_radio_row(
+            theme,
+            "settings-font-standard",
+            strings::FONT_STANDARD,
+            s.settings.font_size == FontSize::Standard,
+            |s| s.set_font_size(FontSize::Standard),
+        ),
+        settings_radio_row(
+            theme,
+            "settings-font-large",
+            strings::FONT_LARGE,
+            s.settings.font_size == FontSize::Large,
+            |s| s.set_font_size(FontSize::Large),
+        ),
+        settings_radio_row(
+            theme,
+            "settings-font-extra-large",
+            strings::FONT_EXTRA_LARGE,
+            s.settings.font_size == FontSize::ExtraLarge,
+            |s| s.set_font_size(FontSize::ExtraLarge),
+        ),
+    ]);
     let scroll = col()
         .key("settings-scroll")
         .w_full()

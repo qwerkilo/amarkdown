@@ -8,7 +8,7 @@ use common::*;
 
 use amarkdown::State;
 use amarkdown::files::LocalDir;
-use amarkdown::root::NotesRoot;
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::settings::{
     AppearanceMode, FontSize, KEY_APPEARANCE, KEY_FONT_SIZE, KEY_WRAP_CODE, MemorySettings,
     SettingsError, SettingsStore,
@@ -71,6 +71,93 @@ fn assert_library_theme(rt: &Runtime<State>, palette: &StudyPalette, what: &str)
         Some(palette.border),
         "{what}: gear border"
     );
+}
+
+/// Asserts the full-screen app canvas element repainted with `palette.canvas`.
+fn assert_canvas_fill(
+    rt: &Runtime<State>,
+    palette: &StudyPalette,
+    viewport: (f32, f32),
+    what: &str,
+) {
+    let found = rt.elements().into_iter().any(|element| {
+        !element.exiting
+            && element.role == "group"
+            && element.fill == palette.canvas
+            && near(element.rect[0], 0.0)
+            && near(element.rect[1], 0.0)
+            && near(element.rect[2], viewport.0)
+            && near(element.rect[3], viewport.1)
+    });
+    assert!(
+        found,
+        "{what}: app canvas group is not filled with palette.canvas"
+    );
+}
+
+fn assert_gear_hidden(rt: &mut Runtime<State>, scene: &str) {
+    assert!(
+        rt.find_by_role("button", strings::SETTINGS).is_err(),
+        "{scene}: hidden settings gear must not resolve by role"
+    );
+    let a11y = rt.accessibility_json().to_string();
+    assert!(
+        !a11y.contains(strings::SETTINGS),
+        "{scene}: hidden settings gear must not be in the accessibility tree"
+    );
+    assert!(
+        rt.try_focus_by_role("button", strings::SETTINGS).is_err(),
+        "{scene}: hidden settings gear must not be focusable by role"
+    );
+}
+
+fn unhit_point_inside(rt: &Runtime<State>, rect: [f32; 4]) -> (f32, f32) {
+    let interactive: Vec<[f32; 4]> = rt
+        .elements()
+        .into_iter()
+        .filter(|element| {
+            !element.exiting
+                && element.layout.is_some()
+                && matches!(
+                    element.role,
+                    "button"
+                        | "tab"
+                        | "textbox"
+                        | "link"
+                        | "checkbox"
+                        | "radio"
+                        | "switch"
+                        | "slider"
+                        | "combobox"
+                        | "option"
+                        | "menuitem"
+                )
+        })
+        .map(|element| element.rect)
+        .collect();
+    for (fx, fy) in [
+        (0.5, 0.5),
+        (0.03, 0.97),
+        (0.97, 0.03),
+        (0.03, 0.03),
+        (0.97, 0.97),
+    ] {
+        let x = rect[0] + rect[2] * fx;
+        let y = rect[1] + rect[3] * fy;
+        let covered = interactive
+            .iter()
+            .any(|r| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]);
+        if !covered {
+            return (x, y);
+        }
+    }
+    panic!("no uncovered point inside hidden gear rect {rect:?}");
+}
+
+fn click_at(rt: &mut Runtime<State>, point: (f32, f32)) {
+    rt.pointer_down(point.0, point.1);
+    rt.pointer_up(point.0, point.1);
+    advance(rt, 0.3);
 }
 
 /// Observable settings-dialog colours for `palette`: paper panel, ink title, muted section
@@ -244,6 +331,7 @@ fn appearance_radios_force_light_and_dark_immediately_and_theme_the_dialog() {
     tap_role(&mut rt, "radio", strings::APPEARANCE_LIGHT);
     pump(&mut rt);
     assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_canvas_fill(&rt, &light, (390.0, 844.0), "forced light settings canvas");
     assert_settings_theme(&rt, &light, "forced light settings");
     assert!(states_has(
         &rt,
@@ -265,6 +353,7 @@ fn appearance_radios_force_light_and_dark_immediately_and_theme_the_dialog() {
     open_settings(&mut rt);
     tap_role(&mut rt, "radio", strings::APPEARANCE_DARK);
     pump(&mut rt);
+    assert_canvas_fill(&rt, &dark, (390.0, 844.0), "forced dark settings canvas");
     assert_settings_theme(&rt, &dark, "forced dark settings");
     assert!(states_has(
         &rt,
@@ -299,10 +388,22 @@ fn forced_appearance_overrides_system_on_preview_edit_outline_palette_and_notice
         let store = seeded(&[(KEY_APPEARANCE, mode.as_str())]);
         let state = State::with_settings(NotesRoot::local(LocalDir::new(root.path())), store);
         let (mut rt, _clipboard) = launch_state_with_clipboard(state, system_dark, (390.0, 844.0));
+        assert_canvas_fill(
+            &rt,
+            &p,
+            (390.0, 844.0),
+            &format!("{mode:?} forced library canvas"),
+        );
         assert_library_theme(&rt, &p, &format!("{mode:?} forced library"));
 
         // Preview body ink and top-bar share button follow the forced appearance.
         open_card(&mut rt, "山间小记.md");
+        assert_canvas_fill(
+            &rt,
+            &p,
+            (390.0, 844.0),
+            &format!("{mode:?} forced preview canvas"),
+        );
         let elements = rt.elements();
         let preview_text = text_containing(&elements, "清晨出发");
         assert_eq!(
@@ -333,6 +434,12 @@ fn forced_appearance_overrides_system_on_preview_edit_outline_palette_and_notice
 
         // Editor card, editor ink and slash palette follow the forced appearance.
         tap_button(&mut rt, strings::EDIT);
+        assert_canvas_fill(
+            &rt,
+            &p,
+            (390.0, 844.0),
+            &format!("{mode:?} forced edit canvas"),
+        );
         let card = rt
             .find_by_role("region", strings::EDIT_CARD)
             .expect("editor card region");
@@ -544,7 +651,6 @@ fn settings_write_failure_is_non_blocking_and_keeps_in_memory_choice() {
     // App still runs after a failed write (next frame fine).
     advance(&mut rt, 0.2);
     assert_library_theme(&rt, &StudyPalette::dark(), "after failed write");
-    let _ = (AppearanceMode::Dark, FontSize::ExtraLarge);
 }
 
 fn seeded(pairs: &[(&str, &str)]) -> MemorySettings {
@@ -630,6 +736,14 @@ fn document_font_size_scales_preview_content_and_editor_text() {
         let scale = size.scale();
         let store = seeded(&[(KEY_FONT_SIZE, size.as_str())]);
         let mut rt = launch_with_store(&root, store, false, (390.0, 844.0));
+        let library_title = rt
+            .find_by_role("heading", strings::LIB_TITLE)
+            .expect("library title heading");
+        let (title_size, title_lh) = style_size(&library_title, "library title chrome");
+        assert!(
+            near(title_size, 26.0) && near(title_lh, 32.0),
+            "library title chrome stays fixed at {size:?}: {title_size} / {title_lh}"
+        );
         open_card(&mut rt, "字体.md");
         let elements = rt.elements();
 
@@ -760,16 +874,161 @@ fn document_font_size_scales_preview_content_and_editor_text() {
             near(editor_size, 13.5 * scale) && near(editor_lh, 24.0 * scale),
             "editor scale {scale}: {editor_size} / {editor_lh}"
         );
-        let chrome_title = rt
-            .find_by_role("button", strings::BACK)
-            .expect("back button");
-        let _ = chrome_title;
         let elements = rt.elements();
+        let doc_name = text_exact(&elements, "字体.md");
+        let (name_size, name_lh) = style_size(doc_name, "edit doc name chrome");
+        assert!(
+            near(name_size, 13.0) && near(name_lh, 18.0),
+            "edit doc name chrome stays fixed at {size:?}: {name_size} / {name_lh}"
+        );
         let hint = text_exact(&elements, strings::EDIT_HINT);
         let (hint_size, _) = style_size(hint, "edit hint");
         assert!(
             near(hint_size, 11.5),
             "UI hint chrome stays fixed: {hint_size}"
+        );
+    }
+}
+
+#[test]
+fn settings_gear_stays_hidden_noninteractive_and_unfocusable_off_library() {
+    let root = settings_fixture();
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+    let state = State::with_settings(NotesRoot::new(backend), MemorySettings::new());
+    let mut rt = launch_state_in(state, false, (390.0, 844.0));
+    let gear = rt
+        .find_by_role("button", strings::SETTINGS)
+        .expect("library settings gear");
+    assert!(gear.focusable);
+    let gear_rect = gear.rect;
+
+    open_card(&mut rt, "山间小记.md");
+    assert_gear_hidden(&mut rt, "preview");
+    let point = unhit_point_inside(&rt, gear_rect);
+    click_at(&mut rt, point);
+    assert!(
+        rt.find_by_role("dialog", strings::SETTINGS).is_err(),
+        "clicking the hidden gear rect on preview must not open settings"
+    );
+    assert!(
+        rt.find_by_role("button", strings::READING).is_ok(),
+        "preview remains the visible screen"
+    );
+
+    tap_button(&mut rt, strings::EDIT);
+    assert_gear_hidden(&mut rt, "edit");
+    let point = unhit_point_inside(&rt, gear_rect);
+    click_at(&mut rt, point);
+    assert!(
+        rt.find_by_role("dialog", strings::SETTINGS).is_err(),
+        "clicking the hidden gear rect on edit must not open settings"
+    );
+    assert!(
+        rt.find_by_role("toolbar", strings::FORMAT_BAR).is_ok(),
+        "edit remains the visible screen"
+    );
+
+    // Returning to the library restores the visible, focusable gear.
+    tap_button(&mut rt, strings::BACK);
+    let restored = rt
+        .find_by_role("button", strings::SETTINGS)
+        .expect("gear visible again after returning to library");
+    assert!(restored.focusable);
+    assert!(
+        rt.find_by_role("heading", strings::LIB_TITLE).is_ok(),
+        "library restored"
+    );
+
+    // Authorization loss transitions to the folder gate; the gear stays hidden there too.
+    control.set_state(FolderState::Revoked);
+    rt.window_focus(false);
+    rt.window_focus(true);
+    advance(&mut rt, 0.3);
+    assert!(
+        has_text(&rt.elements(), strings::REVOKED_TITLE),
+        "revoked folder gate shown"
+    );
+    assert_gear_hidden(&mut rt, "folder gate");
+    let point = unhit_point_inside(&rt, gear_rect);
+    click_at(&mut rt, point);
+    assert!(
+        rt.find_by_role("dialog", strings::SETTINGS).is_err(),
+        "clicking the hidden gear rect on the folder gate must not open settings"
+    );
+    assert!(
+        has_text(&rt.elements(), strings::REVOKED_TITLE),
+        "folder gate remains visible"
+    );
+}
+
+#[test]
+fn extra_large_max_lines_toggle_scales_and_stays_inside_code_card() {
+    let root = TempRoot::new("settings-max-lines");
+    root.file(
+        "裁剪.md",
+        "# 裁剪\n\n```rust title=\"长.rs\" {1} max-lines=1\nfn one() {}\nfn two() {}\nfn three() {}\n```\n",
+    );
+    for (size, viewport) in [
+        (FontSize::Standard, (390.0, 844.0)),
+        (FontSize::ExtraLarge, (360.0, 640.0)),
+    ] {
+        let scale = size.scale();
+        let store = seeded(&[(KEY_FONT_SIZE, size.as_str())]);
+        let mut rt = launch_with_store(&root, store, false, viewport);
+        open_card(&mut rt, "裁剪.md");
+        let card_label = strings::code_block_label("rust", Some("长.rs"));
+        for (label, expanded) in [
+            (strings::CODE_EXPAND, false),
+            (strings::CODE_COLLAPSE, true),
+        ] {
+            if expanded {
+                tap_button(&mut rt, strings::CODE_EXPAND);
+            }
+            let button = rt
+                .find_by_role("button", label)
+                .unwrap_or_else(|err| panic!("{size:?} toggle {label}: {err}"));
+            let elements = rt.elements();
+            let label_text = child_text(&elements, &button, label);
+            let (text_size, text_lh) = style_size(label_text, "code toggle label");
+            assert!(
+                near(text_size, 12.5 * scale) && near(text_lh, 18.0 * scale),
+                "{size:?} {label} label scale: {text_size} / {text_lh}"
+            );
+            let card = rt
+                .find_by_role("code", &card_label)
+                .expect("enhanced code card");
+            assert_rect_inside_viewport(card.rect, viewport, "enhanced code card width");
+            assert!(
+                button.rect[0] >= card.rect[0] - 0.5
+                    && button.rect[1] >= card.rect[1] - 0.5
+                    && button.rect[0] + button.rect[2] <= card.rect[0] + card.rect[2] + 0.5
+                    && button.rect[1] + button.rect[3] <= card.rect[1] + card.rect[3] + 0.5,
+                "{size:?} {label} toggle inside code card: button={:?} card={:?}",
+                button.rect,
+                card.rect
+            );
+            if expanded {
+                assert_eq!(button.expanded, Some(true));
+                let expanded_line = text_exact(&elements, "fn three() {}");
+                assert!(
+                    expanded_line.rect[1] >= card.rect[1] && expanded_line.rect[1] < button.rect[1],
+                    "expanded third line renders above the toggle"
+                );
+            } else {
+                assert_eq!(button.expanded, Some(false));
+            }
+        }
+        // Collapse path flips back to the expanded label with the same scaled typography.
+        tap_button(&mut rt, strings::CODE_COLLAPSE);
+        let collapsed = rt
+            .find_by_role("button", strings::CODE_EXPAND)
+            .expect("collapsed again");
+        let collapsed_elements = rt.elements();
+        let label_text = child_text(&collapsed_elements, &collapsed, strings::CODE_EXPAND);
+        let (text_size, text_lh) = style_size(label_text, "code toggle collapsed again");
+        assert!(
+            near(text_size, 12.5 * scale) && near(text_lh, 18.0 * scale),
+            "{size:?} re-collapsed label scale: {text_size} / {text_lh}"
         );
     }
 }
@@ -1005,6 +1264,126 @@ fn elements_wrapped(rt: &Runtime<State>, needle: &str) -> bool {
     let elements = rt.elements();
     let idx = find_text_index(&elements, needle);
     scroll_ancestor(&elements, idx).is_none()
+}
+
+fn ancestor_with_role(elements: &[ElementInfo], index: usize, role: &str) -> Option<usize> {
+    let mut current = elements[index].parent;
+    while let Some(parent) = current {
+        if !elements[parent].exiting && elements[parent].role == role {
+            return Some(parent);
+        }
+        current = elements[parent].parent;
+    }
+    None
+}
+
+fn assert_rects_near(a: [f32; 4], b: [f32; 4], what: &str) {
+    assert!(
+        a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() <= 0.75),
+        "{what}: rect changed between wrap modes: {a:?} vs {b:?}"
+    );
+}
+
+#[test]
+fn code_wrap_only_changes_code_blocks_not_tables_quotes_or_diff() {
+    let root = TempRoot::new("settings-wrap-scope");
+    let long = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
+    root.file(
+        "混排.md",
+        &format!(
+            "# 混排\n\n```rust\nlet mixed_built_in = \"{long}\";\n```\n\n```\nlet plain_fence_line = \"{long}\";\n```\n\n| 第一列标题文字 | 第二列标题文字 | 第三列标题文字 | 第四列标题文字 |\n| --- | --- | --- | --- |\n| 第一格内容 | 第二格内容 | 第三格内容 | 第四格内容 |\n\n> 引用段落需要保持相同的折行宽度与位置，不随代码块换行设置改变。\n\n```diff\n- tent: heavyweight canvas tent with poles\n+ tent: ultralight tent with carbon poles\n```\n"
+        ),
+    );
+    let mut layouts = Vec::new();
+    for wrap in [true, false] {
+        let store = seeded(&[(KEY_WRAP_CODE, if wrap { "true" } else { "false" })]);
+        let mut rt = launch_with_store(&root, store, false, (390.0, 844.0));
+        open_card(&mut rt, "混排.md");
+        let elements = rt.elements();
+        for needle in ["let mixed_built_in", "let plain_fence_line"] {
+            let idx = find_text_index(&elements, needle);
+            let text = &elements[idx];
+            if wrap {
+                assert!(
+                    text.rect[3] > 30.0,
+                    "wrapped {needle} spans multiple lines: {:?}",
+                    text.rect
+                );
+                assert!(
+                    scroll_ancestor(&elements, idx).is_none(),
+                    "wrapped {needle} has no horizontal scroller"
+                );
+            } else {
+                assert!(
+                    text.rect[3] <= 26.0,
+                    "unwrapped {needle} stays one line: {:?}",
+                    text.rect
+                );
+                assert!(
+                    text.rect[2] > 390.0,
+                    "unwrapped {needle} is wider than viewport: {:?}",
+                    text.rect
+                );
+                let scroll_idx = scroll_ancestor(&elements, idx)
+                    .unwrap_or_else(|| panic!("unwrapped {needle} sits in a horizontal scroller"));
+                let viewport = &elements[scroll_idx];
+                assert!(
+                    viewport.rect[0] >= -0.5
+                        && viewport.rect[0] + viewport.rect[2] <= 390.5
+                        && viewport.clips,
+                    "unwrapped {needle} scroll viewport fits viewport and clips: {:?}",
+                    viewport.rect
+                );
+                let card_idx = ancestor_with_role(&elements, idx, "code")
+                    .unwrap_or_else(|| panic!("{needle} card role=code"));
+                let card = &elements[card_idx];
+                assert!(
+                    card.rect[0] >= -0.5 && card.rect[0] + card.rect[2] <= 390.5,
+                    "unwrapped {needle} code card stays inside viewport: {:?}",
+                    card.rect
+                );
+            }
+        }
+        let table = elements
+            .iter()
+            .find(|e| !e.exiting && e.role == "table")
+            .expect("GFM table");
+        let cell = text_exact(&elements, "第一格内容");
+        let quote = elements
+            .iter()
+            .find(|e| !e.exiting && e.role == "blockquote")
+            .expect("blockquote");
+        let quote_text = text_containing(&elements, "引用段落需要保持");
+        let diff_idx = find_text_index(&elements, "- tent: heavyweight");
+        let diff_panel_idx =
+            ancestor_with_role(&elements, diff_idx, "code").expect("diff panel role=code");
+        let relative = |rect: [f32; 4], origin: [f32; 4]| -> [f32; 4] {
+            [rect[0] - origin[0], rect[1] - origin[1], rect[2], rect[3]]
+        };
+        let table_rect = table.rect;
+        let quote_rect = quote.rect;
+        let diff_rect = elements[diff_panel_idx].rect;
+        layouts.push((
+            [table_rect[0], table_rect[2], table_rect[3], 0.0],
+            relative(cell.rect, table_rect),
+            [quote_rect[0], quote_rect[2], quote_rect[3], 0.0],
+            relative(quote_text.rect, quote_rect),
+            [diff_rect[0], diff_rect[2], diff_rect[3], 0.0],
+            relative(elements[diff_idx].rect, diff_rect),
+        ));
+        assert!(
+            table.rect[2] <= 350.5,
+            "table stays fitted to the content column (wrap={wrap}): {:?}",
+            table.rect
+        );
+    }
+    let (a, b) = (&layouts[0], &layouts[1]);
+    assert_rects_near(a.0, b.0, "table");
+    assert_rects_near(a.1, b.1, "table cell");
+    assert_rects_near(a.2, b.2, "quote");
+    assert_rects_near(a.3, b.3, "quote text");
+    assert_rects_near(a.4, b.4, "diff panel");
+    assert_rects_near(a.5, b.5, "diff line");
 }
 
 #[test]

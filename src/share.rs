@@ -59,7 +59,7 @@ impl DocumentNoticeKind {
     }
 }
 
-/// A transient non-blocking notice shown on the document screens until `until` (app clock).
+/// A transient non-blocking bottom toast shown over the document screens until `until` (app clock).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentNotice {
     /// Status or alert semantics.

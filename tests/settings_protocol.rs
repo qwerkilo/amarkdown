@@ -28,6 +28,8 @@ fn defaults_parse_serialize_and_effective_appearance() {
     }
     assert_eq!(AppearanceMode::parse("AUTO"), None);
     assert_eq!(AppearanceMode::parse(""), None);
+    assert_eq!(AppearanceMode::parse("   "), None);
+    assert_eq!(AppearanceMode::parse("\t\n"), None);
     assert!(!AppearanceMode::System.effective_dark(false));
     assert!(AppearanceMode::System.effective_dark(true));
     assert!(!AppearanceMode::Light.effective_dark(true));
@@ -40,6 +42,8 @@ fn defaults_parse_serialize_and_effective_appearance() {
         assert_eq!(FontSize::parse(size.as_str()), Some(size));
     }
     assert_eq!(FontSize::parse("huge"), None);
+    assert_eq!(FontSize::parse(""), None);
+    assert_eq!(FontSize::parse("  large\t"), None);
     assert_eq!(FontSize::Standard.scale(), 1.0);
     assert!((FontSize::Large.scale() - 1.15).abs() < 1e-6);
     assert!((FontSize::ExtraLarge.scale() - 1.30).abs() < 1e-6);
@@ -79,6 +83,13 @@ fn app_settings_load_falls_back_per_field_and_preserves_valid_values() {
         ..loaded
     };
     assert_eq!(off.wrap_code_value(), "false");
+    // Blank/whitespace stored values are malformed and fall back per field.
+    let blanks = MemorySettings::new();
+    blanks.set(KEY_APPEARANCE, "").unwrap();
+    blanks.set(KEY_FONT_SIZE, "   ").unwrap();
+    blanks.set(KEY_WRAP_CODE, "\t").unwrap();
+    let loaded = AppSettings::load(&blanks);
+    assert_eq!(loaded, AppSettings::default());
 }
 
 #[test]
