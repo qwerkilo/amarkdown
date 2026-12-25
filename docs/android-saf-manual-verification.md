@@ -230,24 +230,26 @@ adb push fixtures /sdcard/Download/我的笔记
 
 - [ ] 文件库顶栏「新建」左侧显示圆形「设置」齿轮；点击打开「设置」纸面浮层，标题/分区「外观」「文档字体」
       「换行」与各控件可由读屏按 radio/switch 名称与 checked 状态识别；Esc/遮罩/关闭钮关闭并把焦点还给齿轮；
-      预览/编辑/阅读模式下齿轮隐藏且不可聚焦/不可点击。
+      预览/编辑/文件夹授权 gate（及阅读模式）下齿轮隐藏且不可聚焦/不可点击，点击其原位置不打开设置。
 - [ ] 外观选择「浅色」/「深色」立即覆盖系统当前明暗（库、预览、编辑、大纲、斜杠面板、设置面板自身、
       文件对话框、分享面板与复制/分享提示同帧切换）；选回「跟随系统」后实时跟随系统快捷设置切换；重启应用
       （或强杀后重进）三个设置项仍保持。
-- [ ] 文档字体「标准 / 大 / 特大」：预览正文/标题/列表/引用/表格/代码/增强代码块/tabs/fold/TOC/math 与
-      编辑源码文字随档位放大，顶栏/按钮/库卡片/对话框/面板等 UI 字号不变；390×844 与 360×640 长文档编辑页
-      在格式工具栏与「查找」面板打开且软键盘弹出时编辑器仍位于卡片与键盘上方、不被裁切/重叠。
+- [ ] 文档字体「标准 / 大 / 特大」：预览正文/标题/列表/引用/表格/代码/增强代码块（含「展开/收起」切换
+      文字）/tabs/fold/TOC/math 与编辑源码文字随档位放大，顶栏/按钮/库卡片/对话框/面板等 UI 字号不变；
+      390×844 与 360×640 长文档编辑页在格式工具栏与「查找」面板打开且软键盘弹出时编辑器仍位于卡片与键盘
+      上方、不被裁切/重叠。
 - [ ] 「代码块自动换行」默认开启：预览中很长的内置围栏代码与增强代码块在卡片内折行、卡片不撑宽；
-      关闭后两种长行均变为卡片内横向滚动（可拖动查看行尾）且不溢出屏幕；重新打开折行恢复；编辑源码始终
-      换行且可横向查看（不被错误裁切）。
+      关闭后仅这两种代码块变为卡片内横向滚动（可拖动查看行尾）且不溢出屏幕，表格/引用/diff 块布局保持
+      不变；重新打开折行恢复；编辑源码始终换行（无横向滚动，不被裁切）。
 - [ ] 预览顶栏按钮为 返回/阅读/大纲/分享，编辑顶栏为 返回/查找/大纲/分享；390×844 与 360×640 下长文件名
       在顶栏与分享面板内截断不挤占按钮。
 - [ ] 在预览与编辑页分别打开「分享文档」浮层：显示当前文件名与三个按钮，「复制 Markdown」「分享 Markdown」
       「取消」可由键盘聚焦/Return 激活；Esc/遮罩/取消关闭并把焦点还给触发按钮。
 - [ ] 编辑未保存内容（约 0.6 秒防抖前）后点「复制 Markdown」：系统剪贴板粘贴到任意应用得到最新内存内容
-      （含未保存编辑），文件/滚动/阅读模式/自动保存状态不被改动；关闭浮层并显示约 2 秒「已复制 Markdown」
-      非阻断状态提示，重复复制会重新计时，切页或返回立即清除。若系统剪贴板写入失败（受限设备/模拟器可
-      构造）显示「无法复制 Markdown」约 2 秒且不崩溃、不改文档。
+      （含未保存编辑），文件/滚动/阅读模式/自动保存状态不被改动；关闭浮层并在左下方（安全区/软键盘之上、
+      避开卡片/编辑区与右下按钮）显示约 2 秒「已复制 Markdown」非阻断 toast 提示，不改变卡片/编辑器高度；
+      重复复制会重新计时，切页/返回/切换文档立即清除，进入预览阅读模式时消失且退出阅读后不恢复。若系统
+      剪贴板写入失败（受限设备/模拟器可构造）显示「无法复制 Markdown」约 2 秒且不崩溃、不改文档。
 - [ ] 点「分享 Markdown」：弹出 Android 系统分享选择器（`ACTION_SEND` `text/plain`，主题为文件名、正文为
       最新 Markdown 源码），选择任意目标应用（如笔记/邮件/IM）收到完整源码；取消系统选择器不显示错误；
       若设备没有可处理分享的应用/启动异常，应用显示约 2 秒「无法打开系统分享」非阻断提示且文档/磁盘不变。
@@ -256,17 +258,18 @@ adb push fixtures /sdcard/Download/我的笔记
 - [ ] `adb shell run-as dev.amarkdown cat shared_prefs/amarkdown_settings.xml` 可看到保存的
       `appearance`/`font_size`/`wrap_code`（可测试写入失败场景：只读/存储异常时应用不崩溃、当前选择仍生效）。
 
-## 本机已完成的验证（2026-12-25 P4 落地后复验，非真机）
+## 本机已完成的验证（2026-12-25 P4 评审修复后复验，非真机）
 
-- `cargo test --offline`：**280 个测试**全部通过（与 `docs/amarkdown-audit.md` 一致；P4 新增
-  `tests/headless_settings.rs` 9 项、`tests/headless_document_actions.rs` 8 项、`tests/settings_protocol.rs`
-  5 项，扩展 `headless_a11y`/`headless_library`/`headless_theme` 各 1 项）。
+- `cargo test --offline`：**285 个测试**全部通过（与 `docs/amarkdown-audit.md` 一致；P4 共新增
+  `tests/headless_settings.rs` 12 项、`tests/headless_document_actions.rs` 10 项、
+  `tests/settings_protocol.rs` 5 项，扩展 `headless_a11y`/`headless_library`/`headless_theme` 各 1 项）。
 - `cargo fmt --check`、`cargo clippy --offline --all-targets -- -D warnings`：通过。
 - `cargo check --target aarch64-linux-android --offline`：通过（`src/android.rs` 新增
   `SettingsBridge`/`ShareBridge` JNI 绑定与既有 SAF/Image 绑定在 Android 目标下类型检查通过）。
 - Kotlin：用 Gradle 发行版自带的 `kotlin-compiler-embeddable-2.0.21.jar` 对 Rune 宿主 Kotlin
   源码 + `android/src/dev/amarkdown/{MainActivity,SafBridge,ImageBridge,SettingsBridge,ShareBridge,Wire}.kt`
-  针对 `platforms/android-34/android.jar` 编译通过（`K2JVMCompiler` 退出码 0）。
+  针对 `platforms/android-34/android.jar` 编译通过（`K2JVMCompiler` 退出码 0；含
+  `SettingsBridge.unbind` 按绑定 Activity 身份判断的修复）。
 - Android 真机安装/启动/SAF/JNI/相册/IME/返回手势/系统主题切换/新建重命名删除与递归删除/设置持久化/
   系统分享选择器/剪贴板：**全部未验证**（无设备）。
 - 已知未完成构建项：

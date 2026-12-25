@@ -152,10 +152,14 @@ fn dark_preview_uses_dark_study_palette() {
         })
         .expect("rust code text");
     assert_eq!(rust.text_color, Some(color("#dfece3")));
+    // Wrapped built-in code keeps Rune's language group wrapper (role=group, transparent)
+    // around the filled role=code card; diff fences are a single role=code panel. Exactly those
+    // two filled code panels use the dark code background.
     let panels: Vec<&ElementInfo> = elements
         .iter()
         .filter(|element| {
-            matches!(element.role, "code" | "group")
+            !element.exiting
+                && element.role == "code"
                 && element.fill == color("#0a100d")
                 && element.rect[2] > 100.0
         })
@@ -163,8 +167,45 @@ fn dark_preview_uses_dark_study_palette() {
     assert_eq!(
         panels.len(),
         2,
-        "rust and diff code panels use dark #0a100d"
+        "rust and diff role=code panels use dark #0a100d"
     );
+    let rust_panel = panels
+        .iter()
+        .find(|panel| {
+            elements.iter().any(|text| {
+                !text.exiting
+                    && text
+                        .text
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with("fn main() {"))
+                    && text.path.starts_with(&format!("{}/", panel.path))
+            })
+        })
+        .expect("rust role=code panel contains the highlighted code");
+    assert_eq!(rust_panel.border_color, Some(color("#17362b")));
+    let diff_panel = panels
+        .iter()
+        .find(|panel| {
+            elements.iter().any(|text| {
+                !text.exiting
+                    && text.text.as_deref() == Some("- tent: 1.2 kg")
+                    && text.path.starts_with(&format!("{}/", panel.path))
+            })
+        })
+        .expect("diff role=code panel contains the diff lines");
+    assert_eq!(diff_panel.border_color, Some(color("#17362b")));
+    let rust_group = rt
+        .find_by_role("group", "rust")
+        .expect("wrapped built-in code keeps its language group wrapper");
+    assert!(
+        rust_panel
+            .path
+            .starts_with(&format!("{}/", rust_group.path)),
+        "rust code panel sits inside its language group: panel={} group={}",
+        rust_panel.path,
+        rust_group.path
+    );
+    assert_eq!(rust_group.fill, color("#00000000"));
     for line in ["- tent: 1.2 kg", "+ tent: 0.9 kg", "+ stakes: 4"] {
         assert_eq!(
             text_exact(&elements, line).text_color,

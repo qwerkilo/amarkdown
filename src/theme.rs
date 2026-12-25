@@ -175,6 +175,15 @@ pub const EDITOR_TEXT_PADDING: f32 = 12.0;
 pub const EDITOR_FONT_SIZE: f32 = 13.5;
 /// Standard source editor line height before document font-size scaling.
 pub const EDITOR_LINE_HEIGHT: f32 = 24.0;
+/// Standard code-block font size before document font-size scaling.
+pub const CODE_FONT_SIZE: f32 = 13.0;
+/// Standard code-block line height before document font-size scaling.
+pub const CODE_LINE_HEIGHT: f32 = 20.0;
+/// Code-block inner padding on both axes.
+pub const CODE_BLOCK_PADDING: f32 = 12.0;
+/// Built-in Markdown code-block corner radius and hairline border.
+pub const CODE_BLOCK_RADIUS: f32 = 14.0;
+pub const CODE_BLOCK_BORDER: f32 = 0.5;
 
 /// The resolved 书房 appearance tokens for one effective appearance and document font size,
 /// shared by the library, preview, editor and slash palette. UI chrome keeps fixed sizes; only
@@ -246,7 +255,11 @@ fn markdown_style(k: &Kit, p: StudyPalette, syntax: SyntaxTheme, scale: f32) -> 
         .heading_font(4, TextStyle::new(13.0 * scale, 600.0).lh(20.0 * scale))
         .heading_font(5, TextStyle::new(13.0 * scale, 600.0).lh(20.0 * scale))
         .heading_font(6, TextStyle::new(13.0 * scale, 600.0).lh(20.0 * scale))
-        .code_block_font(TextStyle::new(13.0 * scale, 400.0).lh(20.0 * scale).mono())
+        .code_block_font(
+            TextStyle::new(CODE_FONT_SIZE * scale, 400.0)
+                .lh(CODE_LINE_HEIGHT * scale)
+                .mono(),
+        )
         .heading_margin(1, 4.0, 10.0)
         .heading_margin(2, 20.0, 8.0)
         .heading_margin(3, 16.0, 6.0)
@@ -257,8 +270,8 @@ fn markdown_style(k: &Kit, p: StudyPalette, syntax: SyntaxTheme, scale: f32) -> 
         .inline_code_text(p.ink)
         .quote(p.accent, 3.0, 12.0, p.muted)
         .code_block(p.code_bg, p.code_highlight)
-        .code_block_radius(14.0)
-        .code_block_padding(12.0, 12.0)
+        .code_block_radius(CODE_BLOCK_RADIUS)
+        .code_block_padding(CODE_BLOCK_PADDING, CODE_BLOCK_PADDING)
         .code_block_text(p.code_ink)
         .diff(p.code_highlight, p.diff_removed)
         .diff_text(p.code_ink, p.code_ink)

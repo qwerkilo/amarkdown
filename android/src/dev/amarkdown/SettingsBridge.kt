@@ -16,25 +16,25 @@ object SettingsBridge {
     private const val PREFS = "amarkdown_settings"
 
     @Volatile
-    private var appContext: Context? = null
+    private var activityRef: Activity? = null
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun bind(activity: Activity) {
-        appContext = activity.applicationContext
+        activityRef = activity
     }
 
     fun unbind(activity: Activity) {
-        if (appContext === activity.applicationContext) {
-            appContext = null
+        if (activityRef === activity) {
+            activityRef = null
         }
     }
 
     /** Returns the stored value for [key], or null when absent/unavailable. */
     @JvmStatic
     fun getSetting(key: String): String? {
-        val context = appContext ?: return null
+        val context = activityRef?.applicationContext ?: return null
         return try {
             prefs(context).getString(key, null)
         } catch (_: Exception) {
@@ -45,7 +45,7 @@ object SettingsBridge {
     /** Persists [key] = [value]; returns "ok", "unavailable" or "failed". */
     @JvmStatic
     fun setSetting(key: String, value: String): String {
-        val context = appContext ?: return Wire.SETTINGS_RESULT_UNAVAILABLE
+        val context = activityRef?.applicationContext ?: return Wire.SETTINGS_RESULT_UNAVAILABLE
         return try {
             val ok = prefs(context).edit().putString(key, value).commit()
             if (ok) Wire.SETTINGS_RESULT_OK else Wire.SETTINGS_RESULT_FAILED

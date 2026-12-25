@@ -269,10 +269,13 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     if !reading {
         body = body.child(topbar);
     }
-    if let Some(notice) = document_notice(s, theme) {
-        body = body.child(row().w_full().px(14.0).pt(6.0).child(notice));
-    }
     body = body.child(content).child(floating);
+    if !reading
+        && let Some(notice) =
+            document_notice(s, theme, window, [top, right, bottom, left], bottom_inset)
+    {
+        body = body.child(notice);
+    }
 
     library::root_with_base_layers(s, theme, cx, body, |layer| {
         outline_sheet(s, theme, layer);
@@ -622,12 +625,13 @@ fn markdown_chunk(
 ) -> El {
     let p = theme.palette;
     let images = s.images.clone();
+    let wrap = s.settings.wrap_code;
     let mut markdown = Markdown::new(text.to_owned())
         .key(key)
         .style(theme.markdown.clone())
         .selectable(true)
-        .scroll_wide(!s.settings.wrap_code)
-        .wrap_code(s.settings.wrap_code)
+        .scroll_wide(false)
+        .wrap_code(wrap)
         .missing_image(MissingImage::AltText)
         .images(move |src: &str| images.get(src))
         .image_frame(move |el, _frame| {
@@ -636,6 +640,53 @@ fn markdown_chunk(
                 .max_w(4000.0)
                 .clip_rounded(20.0)
         });
+    if !wrap {
+        // Keep tables, quotes and diff fences on the default constrained-width path. Only
+        // built-in fenced code blocks get a horizontal scroller: wrap each code card in a
+        // fixed-width frame whose content width is measured from its longest source line.
+        let scale = theme.font_scale;
+        let palette = p;
+        let code_font = TextStyle::new(crate::theme::CODE_FONT_SIZE * scale, 400.0)
+            .lh(crate::theme::CODE_LINE_HEIGHT * scale)
+            .mono();
+        markdown = markdown
+            .code_frame(move |card, frame| {
+                let max_line_w = frame
+                    .source
+                    .split('\n')
+                    .map(|line| rune::text::measure(line, &[], code_font, None).0)
+                    .fold(0.0f32, f32::max);
+                let content_w = (max_line_w.ceil() + 2.0).max(1.0);
+                let inner = card
+                    .role("")
+                    .w(content_w)
+                    .px(0.0)
+                    .py(0.0)
+                    .radius(0.0)
+                    .clip_rounded(0.0)
+                    .fill(Color::TRANSPARENT)
+                    .border(0.0, Color::TRANSPARENT);
+                col()
+                    .role("code")
+                    .w_full()
+                    .min_w(0.0)
+                    .radius(crate::theme::CODE_BLOCK_RADIUS)
+                    .clip_rounded(crate::theme::CODE_BLOCK_RADIUS)
+                    .fill(palette.code_bg)
+                    .border(crate::theme::CODE_BLOCK_BORDER, palette.code_highlight)
+                    .px(crate::theme::CODE_BLOCK_PADDING)
+                    .py(crate::theme::CODE_BLOCK_PADDING)
+                    .child(
+                        col()
+                            .key("scroll")
+                            .w_full()
+                            .min_w(0.0)
+                            .scroll_x()
+                            .child(inner),
+                    )
+            })
+            .code_frame_key(scale.to_bits());
+    }
     if let Some((start, outline)) = anchors {
         let keys = outline.block_keys_in(start, start + text.len());
         if !keys.is_empty() {
@@ -810,7 +861,9 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
 
     let title_font = TextStyle::new(12.5 * scale, 600.0).lh(18.0 * scale);
     let tag_font = TextStyle::new(11.0 * scale, 600.0).lh(14.0 * scale);
-    let code_font = TextStyle::new(13.0 * scale, 400.0).lh(20.0 * scale).mono();
+    let code_font = TextStyle::new(crate::theme::CODE_FONT_SIZE * scale, 400.0)
+        .lh(crate::theme::CODE_LINE_HEIGHT * scale)
+        .mono();
 
     let mut header = row()
         .key(format!("code-header-{id}"))
@@ -968,7 +1021,7 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
                 .on_press(move |s: &mut State| s.blocks.toggle_code(id))
                 .child(
                     text(label)
-                        .font(TextStyle::new(12.5, 700.0).lh(18.0))
+                        .font(TextStyle::new(12.5 * scale, 700.0).lh(18.0 * scale))
                         .color(p.accent),
                 ),
         );
@@ -1172,6 +1225,9 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
         .child(card)
 }
 
+/// Shared 38pt round button size used by header action buttons.
+pub(crate) const ROUND_BUTTON_SIZE: f32 = 38.0;
+
 /// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls
 /// still carry their accessible role, name and keyboard activation.
 pub(crate) fn round_button(
@@ -1188,7 +1244,7 @@ pub(crate) fn round_button(
         .label(label)
         .focusable(true)
         .press_on_return()
-        .size(38.0, 38.0)
+        .size(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
         .center()
         .radius(999.0)
         .fill(p.paper)
@@ -1196,16 +1252,28 @@ pub(crate) fn round_button(
         .child(icon(glyph, size).color(p.ink))
 }
 
-/// Non-blocking copy/share notice shown below the document top bar while active.
-pub(crate) fn document_notice(s: &State, theme: &StudyTheme) -> Option<El> {
+/// Bottom-anchored, non-blocking copy/share toast for preview/edit in normal mode. Pinned in the
+/// bottom clearance band above the safe area/keyboard inset and to the left of the bottom-right
+/// FAB/action buttons, so it never reserves layout height or covers the scrolling card/editor
+/// typing area or those buttons.
+pub(crate) fn document_notice(
+    s: &State,
+    theme: &StudyTheme,
+    window: (f32, f32),
+    safe_area: [f32; 4],
+    bottom_inset: f32,
+) -> Option<El> {
     let notice = s.document_notice.as_ref()?;
     let p = theme.palette;
+    let [_, right, _, left] = safe_area;
+    let max_w = ((window.0 - left - right) * 0.5 - 8.0).max(120.0);
     Some(
         row()
             .key("document-notice")
             .role(notice.kind.role())
             .label(notice.text)
-            .w_full()
+            .pin(Some(left + 12.0), None, None, Some(bottom_inset + 20.0))
+            .max_w(max_w)
             .items_center()
             .px(12.0)
             .py(9.0)

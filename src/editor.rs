@@ -22,8 +22,6 @@ const EDIT_CONTENT_VERTICAL: f32 = 100.0;
 const EDIT_HINT_HEIGHT: f32 = 34.0;
 const EDIT_HINT_RULE_HEIGHT: f32 = 1.0;
 const EDITOR_CARD_BORDER: f32 = 2.0;
-/// Extra vertical space the transient copy/share notice adds above the format toolbar.
-const DOCUMENT_NOTICE_EXTRA_HEIGHT: f32 = 46.0;
 /// Extra vertical space the inline find panel adds above the source card when open: the content
 /// gap (8pt) plus the panel's outer height (8pt py top/bottom + two 28pt single-line input rows
 /// + 6pt row gap).
@@ -45,11 +43,6 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     } else {
         0.0
     };
-    let notice_extra = if s.document_notice.is_some() {
-        DOCUMENT_NOTICE_EXTRA_HEIGHT
-    } else {
-        0.0
-    };
     let line_height = theme.editor_line_height();
     let source_max_h = (window.1
         - top
@@ -61,8 +54,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         - EDIT_HINT_RULE_HEIGHT
         - EDITOR_CARD_BORDER
         - 2.0 * theme::EDITOR_TEXT_PADDING
-        - find_panel_extra
-        - notice_extra)
+        - find_panel_extra)
         .max(line_height);
     // Keep the auto-grow minimum rows inside the available height so short viewports (for
     // example with the find panel open or a larger document font) reflow instead of overflowing
@@ -298,14 +290,15 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .pr(right)
         .pb(bottom_inset)
         .pl(left)
-        .child(topbar);
-    if let Some(notice) = crate::view::document_notice(s, theme) {
-        body = body.child(row().w_full().px(12.0).pt(6.0).child(notice));
-    }
-    let body = body
+        .child(topbar)
         .child(format_toolbar(theme))
         .child(content)
         .child(actions);
+    if let Some(notice) =
+        crate::view::document_notice(s, theme, window, [top, right, bottom, left], bottom_inset)
+    {
+        body = body.child(notice);
+    }
 
     outline_sheet(s, theme, &mut layer);
     share_sheet(

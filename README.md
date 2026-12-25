@@ -87,35 +87,44 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   (`跟随系统` / `浅色` / `深色`, default follow system, forced modes override live system changes on
   every surface including the dialog and notices), document font radios (`标准` / `大` / `特大` at
   1.0 / 1.15 / 1.30 applying to preview content and source editor text while UI chrome stays
-  fixed; Markdown body/headings/tables/quotes/code, enhanced code blocks, tabs, folds, `[TOC]` and
-  inline/display math scale) and a `code_block wrap` switch (`代码块自动换行`, default on; wraps
-  built-in Markdown fences and enhanced code blocks, off scrolls them horizontally inside their
-  cards, editor source always wraps). Settings live behind a `SettingsStore` seam with per-field
-  fallback on malformed/missing values and non-blocking write failures; host default is
-  `MemorySettings`, Android persists to private `amarkdown_settings` SharedPreferences via
-  `SettingsBridge`. Preview (`阅读 / 大纲 / 分享`) and edit (`查找 / 大纲 / 分享`) top bars open a
-  `分享文档` sheet naming the file with `复制 Markdown` (real clipboard via Rune `Tx::copy`,
-  latest in-memory source including unsaved edits, 2s `已复制 Markdown` / `无法复制 Markdown`
-  notices) and `分享 Markdown` through a `Sharer` seam (host unavailable default, Android
-  `ACTION_SEND` chooser via `ShareBridge`, 2s `无法打开系统分享` alert on failure); copy/share
-  never mutate source, disk, scroll or autosave state.
+  fixed; Markdown body/headings/tables/quotes/code, enhanced code blocks and their 展开/收起 toggle,
+  tabs, folds, `[TOC]` and inline/display math scale) and a `code_block wrap` switch
+  (`代码块自动换行`, default on; wraps built-in Markdown fences and enhanced code blocks, off
+  scrolls only those code blocks horizontally inside their cards while tables, quotes and diff
+  fences keep their constrained layout, editor source always wraps). Settings live behind a
+  `SettingsStore` seam with per-field fallback on malformed/missing/blank values and non-blocking
+  write failures; host default is `MemorySettings`, Android persists to private
+  `amarkdown_settings` SharedPreferences via `SettingsBridge` (identity-checked
+  `bind`/`unbind`). Preview (`返回 / 阅读 / 大纲 / 分享`) and edit
+  (`返回 / 查找 / 大纲 / 分享`) top bars open a `分享文档` sheet naming the file with
+  `复制 Markdown` (real clipboard via Rune `Tx::copy_then`, latest in-memory source including
+  unsaved edits, 2s `已复制 Markdown` / `无法复制 Markdown` bottom-anchored non-blocking toasts)
+  and `分享 Markdown` through a `Sharer` seam (host unavailable default, Android `ACTION_SEND`
+  chooser via `ShareBridge`, 2s `无法打开系统分享` alert on failure). Toasts sit in the bottom
+  safe-area/keyboard clearance band, clear of the card/editor and bottom-right action buttons, do
+  not reserve layout height, auto-dismiss after 2s via poll/wake, and are cleared/hidden in
+  preview reading mode; copy/share never mutate source, disk, scroll or autosave state.
 - **Slash palette**: typing `/` or tapping the round `/` button opens the scrollable 12-command
   书房 bubble in 「上游块」/「标准 Markdown」 groups; inserts standard templates at the caret,
   closes and refocuses the editor, while 「嵌入图片」 still starts the image picker.
 - **Image embedding**: gallery picker / clipboard paste, re-encode to JPEG ≤ 2,000,000 bytes,
   embedded as a single-file `![alt](data:image/jpeg;base64,…)`; distinct error copy for picker
   launch vs read failure vs oversize input vs corrupt image. Image work runs off the UI thread.
-- **Android shell & SAF bridge**: thin Kotlin `MainActivity` / `SafBridge` / `ImageBridge` over
-  JNI (documented in `docs/android-wire-protocol.md`); persisted folder tree URI, optional SAF
-  columns tolerated, bounded reads, cached doc-id resolutions, best-effort non-truncating SAF
-  write, exclusive create file/folder, same-parent non-overwriting rename and recursive delete
-  (cache/reachability refreshed on changes and errors), folder errors surfaced on the gate,
-  lifecycle-driven authorization sync (no timer poll), background picker byte read. **Real-device
-  flows remain unverified in this environment** — see `docs/android-saf-manual-verification.md`.
+- **Android shell & SAF bridge**: thin Kotlin `MainActivity` / `SafBridge` / `ImageBridge` /
+  `SettingsBridge` / `ShareBridge` over JNI (documented in `docs/android-wire-protocol.md`);
+  persisted folder tree URI, optional SAF columns tolerated, bounded reads, cached doc-id
+  resolutions, best-effort non-truncating SAF write, exclusive create file/folder, same-parent
+  non-overwriting rename and recursive delete (cache/reachability refreshed on changes and
+  errors), folder errors surfaced on the gate, lifecycle-driven authorization sync (no timer
+  poll), background picker byte read, private SharedPreferences settings persistence and system
+  share chooser launch. **Real-device flows remain unverified in this environment** — see
+  `docs/android-saf-manual-verification.md`.
 - **Theme, language, offline**: appearance defaults to the system light/dark 书房 palette and can
-  be forced light or dark in Settings (P4), zh-CN copy centralized in `src/strings.rs`,
-  accessibility labels/roles audited, no network permissions/dependencies/calls,
-  empty/long/multi-block/malformed fixtures covered.
+  be forced light or dark in Settings (P4); document font size (`标准` / `大` / `特大`) scales
+  preview content and source editor text while UI chrome stays fixed, and preview code-block
+  wrapping is configurable; zh-CN copy centralized in `src/strings.rs`, accessibility
+  labels/roles audited, no network permissions/dependencies/calls, empty/long/multi-block/malformed
+  fixtures covered.
 
 ## Layout
 
@@ -123,7 +132,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | --- | --- |
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
-| `src/app.rs` | `State` (screen routing, outline sheet, find/replace orchestration, slash palette, selection formatting, reading mode, image-session effects, library-session outcome/effect application including relocating or clearing the open document and opening created notes in Edit, Rune math client), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/app.rs` | `State` (screen routing, outline/share sheets, settings dialog state, bottom notice toast, find/replace orchestration, slash palette, selection formatting, reading mode, image-session effects, library-session outcome/effect application including relocating or clearing the open document and opening created notes in Edit, Rune math client), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
 | `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text (literal `_`/`*`, links/references/autolinks), source offsets and stable content-derived preview anchor keys. |
 | `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode full-case-fold matching (`rune_kit::search::Fold`) or `Aa` exact matching, current/total match state, and find/replace commands returning `FindEffect`. |
 | `src/format.rs` | `FormatAction` (11 toolbar actions) and pure `apply(source, selection, action) -> FormatEdit` UTF-8-safe wrap/toggle/link/block transformations plus toolbar-only line icons. |
@@ -132,14 +141,14 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/library_session.rs` | `LibrarySession`: notes-root authorization, recursive tree with expansion/lazy-load cache, flattened rows, scroll/search/dialog state and error banners; pick/sync/reload/reconcile commands returning `LibraryOutcome`, tree/search/dialog commands returning `LibraryEffect` (created note, rename/delete effects), and `FileProvider` forwarding to the root. |
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only, plus narrow `relocate` / `close` methods for library rename/delete reconciliation. |
 | `src/image_session.rs` | `ImageSession`: image picker seam, background encode job with latest-wins replacement, pending state, zh-CN error copy and `ImageEffect` for app wiring. |
-| `src/library.rs` | Recursive library tree model (`Library`, `Folder`, `Note`, `LibraryRow`), pure name/search helpers, shared header/state panels, persistent search field, virtualized tree/search lists, row menus, form/delete `Dialog`s, folder gate. |
-| `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size/字 count + autosave status), paper card, reading mode chrome/exit FAB, tabs/fold/code blocks (preamble, max-lines toggle), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline sheet, image frame hook. |
-| `src/editor.rs` | Edit screen: top bar (back/查找/大纲), horizontally scrollable 11-action format toolbar, inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, scrollable slash popover, image error banner. |
+| `src/library.rs` | Recursive library tree model (`Library`, `Folder`, `Note`, `LibraryRow`), pure name/search helpers, shared header/state panels, persistent search field and settings gear base layers, virtualized tree/search lists, row menus, form/delete `Dialog`s, settings `Dialog` (appearance/font-size/code-wrap), folder gate. |
+| `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size/字 count + autosave status), paper card, reading mode chrome/exit FAB, tabs/fold/code blocks (preamble, scaled max-lines toggle, code-only wrap scroll frame off-mode), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline sheet, share sheet, bottom-anchored document notice toast, image frame hook. |
+| `src/editor.rs` | Edit screen: top bar (返回/查找/大纲/分享), horizontally scrollable 11-action format toolbar, inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, scrollable slash popover, image error banner, share sheet and bottom toast hooks. |
 | `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`. |
 | `src/palette.rs` | Twelve slash commands in two groups (上游块 four + 标准 Markdown eight) with one metadata table per command, icons and vertically scrollable bubble view. |
 | `src/settings.rs` | P4 settings model (`AppSettings`, `AppearanceMode`, `FontSize`, code wrapping), per-field parse/serialize fallback, `SettingsStore` seam with `MemorySettings`, and wire result mapping. |
-| `src/share.rs` | P4 document actions model (`DocumentNotice` / notice kinds, 2s deadline), `Sharer` seam with host `UnavailableSharer`, and wire result mapping. |
-| `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
+| `src/share.rs` | P4 document actions model (`DocumentNotice` / notice kinds, 2s deadline for the bottom toast), `Sharer` seam with host `UnavailableSharer`, and wire result mapping. |
+| `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens (including font-size-scaled editor/markdown tokens), `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
 | `src/files.rs` | `FileProvider` seam (list/read/replace-only write, exclusive `create_file`/`create_dir`, non-overwriting `rename`, recursive `delete`) + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
 | `src/root.rs` | `NotesRoot`, folder authorization state and platform backend seam (`RootBackend`). |
 | `src/saf.rs` | `SafBridge` protocol provider (`SafProvider`/`SafTransport`) with wire status/error mapping including `AlreadyExists` and create/rename/delete operations. |
@@ -148,7 +157,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/images.rs` | Data-URL decoding cache and the re-encode-to-2 MB JPEG pipeline. |
 | `src/wire.rs` | Shared Rust wire status/error constants mirrored by Kotlin `Wire.kt`. |
 | `src/strings.rs` | Central zh-CN copy, shared error→reason mapping and metadata formatters. |
-| `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt`, `ShareBridge.kt`, `Wire.kt`. |
+| `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt` (SharedPreferences settings), `ShareBridge.kt` (system share chooser), `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
 | `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs` and P4 `headless_settings.rs`, `headless_document_actions.rs`. |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers, scriptable `TestBackend` wrapper). |
