@@ -10,6 +10,10 @@ use rune_kit::search::Fold;
 
 use crate::app::State;
 use crate::files::{Entry, FileError, FileProvider};
+use crate::frame::{
+    LIB_HEADER_GAP, LIB_HEADER_PT, LIB_HEADER_PX, LIB_PATH_ROW_HEIGHT, LIB_SEARCH_ROW_HEIGHT,
+    LIB_TITLE_ROW_HEIGHT, ROUND_BUTTON_SIZE, ScreenFrame,
+};
 use crate::library_session::{self, LibraryDialog, MenuAction, MenuKind};
 use crate::root::FolderState;
 use crate::settings::{AppearanceMode, FontSize};
@@ -600,17 +604,6 @@ static ICON_PLUS: Icon = Icon {
     body: r#"<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
-/// Library header layout constants shared by the header builder and the persistent search layer
-/// so its pinned top offset and width can never drift from the reserved slot.
-pub(crate) const LIB_HEADER_PX: f32 = 18.0;
-pub(crate) const LIB_HEADER_PT: f32 = 18.0;
-pub(crate) const LIB_HEADER_GAP: f32 = 8.0;
-const LIB_TITLE_ROW_HEIGHT: f32 = app_view::ROUND_BUTTON_SIZE;
-const LIB_PATH_ROW_HEIGHT: f32 = 24.0;
-const LIB_SEARCH_ROW_HEIGHT: f32 = 28.0;
-pub(crate) const LIB_SEARCH_TOP: f32 =
-    LIB_HEADER_PT + LIB_TITLE_ROW_HEIGHT + LIB_HEADER_GAP + LIB_PATH_ROW_HEIGHT + LIB_HEADER_GAP;
-
 /// Path pill shared by the library and folder-gate headers.
 fn library_path_pill(theme: &StudyTheme) -> El {
     let p = theme.palette;
@@ -641,7 +634,7 @@ fn primary_round_button(
         .label(label)
         .focusable(true)
         .press_on_return()
-        .size(app_view::ROUND_BUTTON_SIZE, app_view::ROUND_BUTTON_SIZE)
+        .size(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
         .center()
         .radius(999.0)
         .fill(p.accent)
@@ -814,8 +807,9 @@ fn state_panel(
 /// picker.
 pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let [top, right, bottom, left] = cx.safe_area();
-    let bottom_inset = bottom.max(cx.keyboard_inset());
+    let frame = ScreenFrame::read(cx);
+    let [top, right, _, left] = frame.safe_area;
+    let bottom_inset = frame.bottom_inset;
     let revoked = s.library.folder_state() == FolderState::Revoked;
     let (key, role, glyph, title, body, action) = if revoked {
         (
@@ -913,8 +907,9 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
 
 pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let [top, right, bottom, left] = cx.safe_area();
-    let bottom_inset = bottom.max(cx.keyboard_inset());
+    let frame = ScreenFrame::read(cx);
+    let [top, right, _, left] = frame.safe_area;
+    let bottom_inset = frame.bottom_inset;
 
     let header = library_header(s, theme, true, true);
 

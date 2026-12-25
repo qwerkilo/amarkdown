@@ -5,6 +5,14 @@ use rune::{Color, Cx, El, Icon, KeyEvent, Shadow, TextStyle, Tx, col, icon, row,
 use rune_kit::{Placement, Popover, PopoverMetrics, TextArea, TextInput};
 
 use crate::app::State;
+use crate::frame::{
+    EDIT_CONTENT_GAP, EDIT_CONTENT_VERTICAL, EDIT_HINT_HEIGHT, EDIT_HINT_LINE_HEIGHT,
+    EDIT_HINT_PAD_Y, EDIT_HINT_RULE_HEIGHT, EDIT_SCROLL_PT, EDIT_TOPBAR_HEIGHT, EDIT_TOPBAR_PB,
+    EDITOR_CARD_BORDER, EDITOR_CARD_BORDER_WIDTH, FAB_CLEARANCE, FIND_PANEL_EXTRA_HEIGHT,
+    FIND_PANEL_PAD_Y, FIND_PANEL_ROW_GAP, FIND_PANEL_ROW_HEIGHT, FLOATING_BOTTOM_GAP,
+    FLOATING_MARGIN_X, FORMAT_BAR_HEIGHT, FORMAT_BAR_PAD_Y, FORMAT_BUTTON_SIZE, PALETTE_GUTTER,
+    PALETTE_VERTICAL_RESERVE, ScreenFrame, TOPBAR_PT, TOPBAR_PX,
+};
 use crate::palette;
 use crate::strings;
 use crate::theme::{self, StudyTheme};
@@ -13,29 +21,12 @@ use crate::view::{
     ICON_SEARCH, ICON_SHARE, fab_button, outline_sheet, round_button, save_status, share_sheet,
 };
 
-/// Fixed vertical budget of the edit screen stacked above/below the source card: the top bar
-/// (12 + 38 + 8), formatting toolbar (4 + 38 + 4), content padding (4 top + 96 bottom FAB
-/// clearance), hint bar (9 + 16 + 9), its 1pt rule, and the card's 2pt border.
-const EDIT_TOPBAR_HEIGHT: f32 = 58.0;
-const FORMAT_BAR_HEIGHT: f32 = 46.0;
-const EDIT_CONTENT_VERTICAL: f32 = 100.0;
-const EDIT_HINT_HEIGHT: f32 = 34.0;
-const EDIT_HINT_RULE_HEIGHT: f32 = 1.0;
-const EDITOR_CARD_BORDER: f32 = 2.0;
-/// Extra vertical space the inline find panel adds above the source card when open: the content
-/// gap (8pt) plus the panel's outer height (8pt py top/bottom + two 28pt single-line input rows
-/// + 6pt row gap).
-const FIND_PANEL_EXTRA_HEIGHT: f32 = 8.0 + 16.0 + 28.0 + 6.0 + 28.0;
-/// Vertical space reserved around the slash palette bubble: 20pt FAB bottom inset + 54pt FAB +
-/// 12pt gutter + 12pt top margin. The bubble scrolls inside whatever height remains.
-const PALETTE_VERTICAL_RESERVE: f32 = 20.0 + 54.0 + 12.0 + 12.0;
-
 pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let k = theme.editor_kit.clone();
     let p = theme.palette;
-    let [top, right, bottom, left] = cx.safe_area();
-    let bottom_inset = bottom.max(cx.keyboard_inset());
-    let window = cx.window_size();
+    let frame = ScreenFrame::read(cx);
+    let [top, right, _, left] = frame.safe_area;
+    let bottom_inset = frame.bottom_inset;
     // Height left for the TextArea inside the bounded source card: window minus safe areas and
     // the fixed chrome, minus the open find panel so the editor/card reflow instead of clipping.
     let find_panel_extra = if s.find.panel_open() {
@@ -44,18 +35,15 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         0.0
     };
     let line_height = theme.editor_line_height();
-    let source_max_h = (window.1
-        - top
-        - bottom_inset
-        - EDIT_TOPBAR_HEIGHT
-        - FORMAT_BAR_HEIGHT
-        - EDIT_CONTENT_VERTICAL
-        - EDIT_HINT_HEIGHT
-        - EDIT_HINT_RULE_HEIGHT
-        - EDITOR_CARD_BORDER
-        - 2.0 * theme::EDITOR_TEXT_PADDING
-        - find_panel_extra)
-        .max(line_height);
+    let chrome_reserve = EDIT_TOPBAR_HEIGHT
+        + FORMAT_BAR_HEIGHT
+        + EDIT_CONTENT_VERTICAL
+        + EDIT_HINT_HEIGHT
+        + EDIT_HINT_RULE_HEIGHT
+        + EDITOR_CARD_BORDER
+        + 2.0 * theme::EDITOR_TEXT_PADDING
+        + find_panel_extra;
+    let source_max_h = frame.available_height(chrome_reserve).max(line_height);
     // Keep the auto-grow minimum rows inside the available height so short viewports (for
     // example with the find panel open or a larger document font) reflow instead of overflowing
     // the card.
@@ -96,9 +84,9 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .items_center()
         .justify_between()
         .gap(10.0)
-        .px(14.0)
-        .pt(12.0)
-        .pb(8.0)
+        .px(TOPBAR_PX)
+        .pt(TOPBAR_PT)
+        .pb(EDIT_TOPBAR_PB)
         .child(back)
         .child(info)
         .child(
@@ -121,7 +109,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .items_center()
         .gap(7.0)
         .px(14.0)
-        .py(9.0)
+        .py(EDIT_HINT_PAD_Y)
         .child(
             text(strings::EDIT_HINT_SLASH)
                 .key("editor-hint-slash")
@@ -131,7 +119,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .child(
             text(strings::EDIT_HINT)
                 .key("editor-hint-text")
-                .font(TextStyle::new(11.5, 400.0).lh(16.0))
+                .font(TextStyle::new(11.5, 400.0).lh(EDIT_HINT_LINE_HEIGHT))
                 .color(p.muted),
         );
 
@@ -164,10 +152,16 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .min_h(0.0)
         .fill(p.paper)
         .radius(18.0)
-        .border(1.0, p.border)
+        .border(EDITOR_CARD_BORDER_WIDTH, p.border)
         .clip_rounded(18.0)
         .child(hint)
-        .child(row().key("editor-hint-rule").w_full().h(1.0).fill(p.border))
+        .child(
+            row()
+                .key("editor-hint-rule")
+                .w_full()
+                .h(EDIT_HINT_RULE_HEIGHT)
+                .fill(p.border),
+        )
         .child(source);
 
     let error_banner = s.image_session.error().map(|message| {
@@ -201,13 +195,13 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(12.0)
-        .pt(4.0)
-        .pb(96.0);
+        .pt(EDIT_SCROLL_PT)
+        .pb(FAB_CLEARANCE);
     if s.find.panel_open() {
-        content = content.gap(8.0).child(find_panel(s, theme));
+        content = content.gap(EDIT_CONTENT_GAP).child(find_panel(s, theme));
     }
     if let Some(banner) = error_banner {
-        content = content.gap(8.0).child(banner);
+        content = content.gap(EDIT_CONTENT_GAP).child(banner);
     }
     let content = content.child(card);
 
@@ -248,13 +242,13 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .color(p.ink),
         )
         .on_press(|s: &mut State| s.surface.open_palette());
-    let palette_max_h = (window.1 - top - bottom_inset - PALETTE_VERTICAL_RESERVE).max(160.0);
+    let palette_max_h = frame.available_height(PALETTE_VERTICAL_RESERVE).max(160.0);
     let slash_trigger = Popover::new("slash-palette")
         .trigger(slash_button)
         .anchor_key("preview-fab")
         .open(s.surface.palette_open())
         .placement(Placement::TopEnd)
-        .gutter(12.0)
+        .gutter(PALETTE_GUTTER)
         .width(248.0)
         .padding(0.0)
         .label(strings::PALETTE_TITLE)
@@ -274,7 +268,12 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .build(&palette_kit, &mut palette_layers);
     let actions = row()
         .key("edit-actions")
-        .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
+        .pin(
+            None,
+            None,
+            Some(FLOATING_MARGIN_X),
+            Some(bottom_inset + FLOATING_BOTTOM_GAP),
+        )
         .items_center()
         .gap(12.0)
         .child(slash_trigger)
@@ -294,9 +293,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .child(format_toolbar(theme))
         .child(content)
         .child(actions);
-    if let Some(notice) =
-        crate::view::document_notice(s, theme, window, [top, right, bottom, left], bottom_inset)
-    {
+    if let Some(notice) = crate::view::document_notice(s, theme, &frame) {
         body = body.child(notice);
     }
 
@@ -316,7 +313,7 @@ fn format_toolbar(theme: &StudyTheme) -> El {
         .items_center()
         .gap(8.0)
         .px(14.0)
-        .py(4.0);
+        .py(FORMAT_BAR_PAD_Y);
     for action in crate::format::ALL_ACTIONS {
         strip = strip.child(
             row()
@@ -326,7 +323,7 @@ fn format_toolbar(theme: &StudyTheme) -> El {
                 .help(action.help())
                 .focusable(true)
                 .press_on_return()
-                .size(38.0, 38.0)
+                .size(FORMAT_BUTTON_SIZE, FORMAT_BUTTON_SIZE)
                 .center()
                 .radius(12.0)
                 .fill(p.paper)
@@ -410,7 +407,7 @@ fn find_panel(s: &State, theme: &StudyTheme) -> El {
         .checked(case_on)
         .focusable(true)
         .press_on_return()
-        .h(28.0)
+        .h(FIND_PANEL_ROW_HEIGHT)
         .px(7.0)
         .center()
         .radius(8.0)
@@ -494,8 +491,8 @@ fn find_panel(s: &State, theme: &StudyTheme) -> El {
         .border(1.0, p.border)
         .radius(14.0)
         .px(10.0)
-        .py(8.0)
-        .gap(6.0)
+        .py(FIND_PANEL_PAD_Y)
+        .gap(FIND_PANEL_ROW_GAP)
         .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_find_panel_key(ev, tx))
         .child(query_row)
         .child(replace_row)
@@ -528,13 +525,13 @@ fn panel_button(
         .press_on_return();
     button = match content {
         PanelButtonContent::Icon(_) => button
-            .size(28.0, 28.0)
+            .size(FIND_PANEL_ROW_HEIGHT, FIND_PANEL_ROW_HEIGHT)
             .center()
             .radius(999.0)
             .fill(p.paper)
             .border(1.0, p.border),
         PanelButtonContent::Text => button
-            .h(28.0)
+            .h(FIND_PANEL_ROW_HEIGHT)
             .px(8.0)
             .center()
             .radius(8.0)

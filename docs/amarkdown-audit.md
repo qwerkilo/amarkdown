@@ -5,8 +5,8 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新 Study sheet 段落（§15）与 `tests/snapshots/theme/README.md`：
-> **290 项测试、234 个文字区域 / 118 个边框区域**（Study sheet 抽取后；AppSurface 抽取后为 289 项，P4 评审修复后为 285 项）。
+> 保留作历史记录、不再回改。当前权威计数见最新 Screen frame 段落（§16）与 `tests/snapshots/theme/README.md`：
+> **290 项测试、234 个文字区域 / 118 个边框区域**（Screen frame 与 Study sheet 抽取后均为 290 项；AppSurface 抽取后为 289 项，P4 评审修复后为 285 项）。
 
 本文件记录最终收尾审计的自动检查方式与结果；所有检查都可通过 `cargo test --offline` 重复执行。
 除 `fixtures/` 的只读语料外，测试生成的文档都写在系统临时目录并通过 `TempRoot` 清理，不改动仓库文件。
@@ -454,3 +454,15 @@ cargo test --offline --test offline_audit
 - **统一书房对话框（`src/sheet.rs` 的 `StudySheet`）**：大纲、分享、设置与库菜单/表单/确认四处 `Dialog` 统一经 `StudySheet` 构建：共享宽度公式 `(window.0 - 48).clamp(260, 342)`、scrim `palette.ink.alpha(0.35)`、`body_padded(true)`、`click_outside(true)`、供焦触发键、容器安全区/键盘留白（`16 + top/right/left`，`16 + max(bottom, keyboard_inset)`）与高度模式（`Fit` / `Fixed` 按可用高度收缩 / `Max`）。分享/设置无内置标题栏；大纲保留标题栏 + `关闭` 按钮；库对话框保留内置标题栏且无关闭按钮（外观与重构前一致）。各对话框的关闭/Esc/遮罩回调与焦点归还原触发钮不变。
 - **共享根层挂载（`sheet::app_root`）**：持久搜索框与设置齿轮基础层、`base_layers`/`root_with_base_layers` 从 `src/library.rs` 移入 `src/sheet.rs`，preview / edit / library / folder gate 四个根统一经 `app_root` 挂载基础层 + 该屏 overlay 层（斜杠 popover 仍由 editor 组装；大纲/分享/库/设置 sheet 挂在各自 closure）。
 - **主题基线**：`Study sheet` 抽取在 390×844 标准视图下未改变既有对话框几何；8 张主题 PNG 逐字节保持不变，审计区域数保持 **234 文字 / 118 边框区域**；`scripts/check.sh`（fmt、clippy `-D warnings`、全部 290 项离线测试、Kotlin 类型检查 109 类）、`cargo check --target aarch64-linux-android --offline`、`git diff --check` 均通过。GLOSSARY 的 Study sheet 术语在基线提交 `f40d1cb`；未写 ADR、未改历史 ticket。
+
+## 16. Screen frame 与固定 chrome 指标抽取
+
+- **全量测试**：`cargo test --offline` 共 **290 个测试**全部通过（与 Study sheet 抽取后一致；本次为行为等价重构，未新增或删除测试）。全部几何验收套件原样通过，未修改任何几何断言。
+- **`ScreenFrame`（`src/frame.rs`）**：统一解析每帧的窗口尺寸、安全区 `[top, right, bottom, left]` 与 `bottom_inset = max(safe_area[2], keyboard_inset)`，提供 `available_width()`（窗口宽减左右安全区，下限 0）与 `available_height(reserve)`（窗口高减顶安全区、`bottom_inset` 与预留高度，下限 0）。`view::preview`、`editor::edit`、`library::folder_gate`、`library::view`、`StudySheet::show`、持久搜索层与齿轮层均由 `ScreenFrame::read(cx)` 读取；`view::document_notice` 改为接收 `&ScreenFrame`。sheet 自身的宽度/间距常量保留在 `src/sheet.rs`。
+- **固定 chrome 指标（`src/frame.rs`）**：
+  - 共享：`ROUND_BUTTON_SIZE`（由 `view.rs` 迁入）、`TOPBAR_PX/PT`、`FAB_HEIGHT`、`FLOATING_MARGIN_X`、`FLOATING_BOTTOM_GAP`、`FAB_CLEARANCE`、`NOTICE_LEFT_GAP`；
+  - 编辑：`EDIT_TOPBAR_PB`、`EDIT_TOPBAR_HEIGHT = TOPBAR_PT + ROUND_BUTTON_SIZE + EDIT_TOPBAR_PB`、`FORMAT_BUTTON_SIZE`、`FORMAT_BAR_PAD_Y`、`FORMAT_BAR_HEIGHT = FORMAT_BUTTON_SIZE + 2*FORMAT_BAR_PAD_Y`、`EDIT_SCROLL_PT`、`EDIT_CONTENT_VERTICAL = EDIT_SCROLL_PT + FAB_CLEARANCE`、`EDIT_HINT_PAD_Y`、`EDIT_HINT_LINE_HEIGHT`、`EDIT_HINT_HEIGHT`、`EDIT_HINT_RULE_HEIGHT`、`EDITOR_CARD_BORDER_WIDTH`、`EDITOR_CARD_BORDER`、`EDIT_CONTENT_GAP`、`FIND_PANEL_PAD_Y/ROW_HEIGHT/ROW_GAP`、`FIND_PANEL_EXTRA_HEIGHT`、`PALETTE_GUTTER`、`PALETTE_TOP_MARGIN`、`PALETTE_VERTICAL_RESERVE`；
+  - 库：`LIB_HEADER_PX/PT/GAP`、`LIB_TITLE_ROW_HEIGHT`、`LIB_PATH_ROW_HEIGHT`、`LIB_SEARCH_ROW_HEIGHT`、`LIB_SEARCH_TOP` 从 `library.rs` 迁入，`library.rs` 页头与 `sheet.rs` 搜索/齿轮层共同引用。
+  所有预算常量由 builder 实际使用的同一组原始常量推导，消除“第二份字面量”；一次性局部 padding/字号/颜色/列表行几何保持原位。
+- **行为等价**：所有数值与重构前一致（58/46/100/34/1/2/86/98/96 等预算值不变），无视觉布局变化；8 张主题 golden PNG 逐字节保持不变，审计区域数保持 **234 文字 / 118 边框区域**。
+- **验证**：`scripts/check.sh`（fmt、clippy `-D warnings`、290 项离线测试、Kotlin 检查 109 类）、`cargo check --target aarch64-linux-android --offline`、`git diff --check` 通过。GLOSSARY 的 Screen frame 术语在基线提交 `7a90be0`；README 布局表与架构说明同步；历史段落中的旧常量归属保持冻结，未写 ADR、未改历史 ticket。

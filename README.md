@@ -139,6 +139,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode full-case-fold matching (`rune_kit::search::Fold`) or `Aa` exact matching, current/total match state, and find/replace commands returning `FindEffect`. |
 | `src/format.rs` | `FormatAction` (11 toolbar actions) and pure `apply(source, selection, action) -> FormatEdit` UTF-8-safe wrap/toggle/link/block transformations plus toolbar-only line icons. |
 | `src/icons.rs` | Shared line icons used by both the selection format toolbar and the slash palette. |
+| `src/frame.rs` | `ScreenFrame` (window size, safe-area insets, keyboard-adjusted bottom inset, usable width/height) plus named fixed 书房 chrome metrics shared by screen builders and height budgets: top bars, FAB/notice slots and clearance, editor bars/hint/find-palette reserve, library header/search/gear placement. |
 | `src/stats.rs` | `DocumentStats`: pure CJK-aware word, character (with/without whitespace) and paragraph statistics. |
 | `src/library_session.rs` | `LibrarySession`: notes-root authorization, recursive tree with expansion/lazy-load cache, flattened rows, scroll/search/dialog state and error banners; pick/sync/reload/reconcile commands returning `LibraryOutcome`, tree/search/dialog commands returning `LibraryEffect` (created note, rename/delete effects), and `FileProvider` forwarding to the root. |
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only, plus narrow `relocate` / `close` methods for library rename/delete reconciliation. |
@@ -198,6 +199,13 @@ outline, share, settings and library dialogs; every sheet gets the same width fo
 safe-area/keyboard padding and height clamp, with content authored by its domain view.
 `sheet::app_root` mounts the persistent search field and settings gear base layers under each
 screen root plus that screen's overlay layers (palette popover, sheets).
+
+`ScreenFrame` (`src/frame.rs`) resolves the window size, safe-area insets and keyboard-adjusted
+bottom inset once per frame for preview, editor, library, folder gate, sheets and persistent
+layers. The fixed 书房 chrome metrics live in the same module so each builder and its height
+budget read the same values instead of parallel literals (top bars, format bar, hint/rule,
+source-card border, find-panel/palette reserve, FAB/notice clearance and library header/search/
+gear placement).
 
 ## Toolchain and build
 
