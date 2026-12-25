@@ -19,3 +19,7 @@ _Avoid_: image controller, image picker state, embed helper.
 **Study theme**:
 The resolved 书房 appearance tokens for one system appearance, shared by the library, preview, editor, and slash palette.
 _Avoid_: theme bundle, theme state, theme manager.
+
+**Library session**:
+The notes root authorization together with the loaded library listing, its scroll and error view state, and the operations that refresh and reconcile them.
+_Avoid_: library controller, library manager, folder state.
