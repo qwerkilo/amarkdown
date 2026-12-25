@@ -230,14 +230,14 @@ fn long_document_renders_within_budget_with_bounded_tree_and_scrolls() {
 
 fn interleaved_source() -> &'static str {
     "# 开头标题\n\n开篇段落。\n\n\
-```tabs\n## 甲标签\n- 甲内容\n\n## 乙标签\n- 乙内容\n```\n\n\
+<!-- tabs -->\n# | 甲标签\n- 甲内容\n\n# | 乙标签\n- 乙内容\n<!-- /tabs -->\n\n\
 中间段落一。\n\n\
-```fold\n折叠摘要甲\n折叠正文甲\n```\n\n\
+<!-- fold -->\n## 折叠摘要甲\n\n折叠正文甲\n<!-- /fold -->\n\n\
 中间段落二。\n\n\
 ```rust title=\"first.rs\" {1}\nfn first() {}\n```\n\n\
 中间段落三。\n\n\
-```tabs\n## 丙标签\n- 丙内容\n```\n\n\
-```fold\n折叠摘要乙\n折叠正文乙\n```\n\n\
+<!-- tabs -->\n# | 丙标签\n- 丙内容\n<!-- /tabs -->\n\n\
+<!-- fold -->\n**折叠摘要乙**\n\n折叠正文乙\n<!-- /fold -->\n\n\
 ```python title=\"second.py\" {2}\nx = 1\ny = 2\n```\n\n\
 ## 结尾标题\n\n收尾段落。\n"
 }
@@ -382,10 +382,10 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
         root.copy_fixture(fixture);
     }
     let mut rt = launch_local(root.path(), false);
-    for (fixture, fallback_text) in [
-        ("malformed.md", "未知语言的代码"),
-        ("fold-malformed.md", "没有闭合的折叠块"),
-        ("code-block-malformed.md", "fn broken() {}"),
+    for (fixture, fallback_text, needs_code) in [
+        ("malformed.md", "未知语言的代码", true),
+        ("fold-malformed.md", "没有闭合的折叠块", false),
+        ("code-block-malformed.md", "fn broken() {}", true),
     ] {
         open_card(&mut rt, fixture);
         assert_eq!(rt.state.screen, Screen::Preview, "{fixture}: preview opens");
@@ -399,7 +399,14 @@ fn malformed_fences_corrupt_images_and_read_failures_degrade_without_crashing() 
             .iter()
             .filter(|element| !element.exiting && element.role == "code")
             .count();
-        assert!(code_cards >= 1, "{fixture}: fallback code block rendered");
+        if needs_code {
+            assert!(code_cards >= 1, "{fixture}: fallback code block rendered");
+        } else {
+            assert_eq!(
+                code_cards, 0,
+                "{fixture}: malformed comment group stays ordinary Markdown"
+            );
+        }
         let fallback = text_containing(&elements, fallback_text);
         assert!(
             fallback.role == "text" || fallback.role == "code",

@@ -9,7 +9,7 @@ The open document together with its source buffer and autosave state; the unit t
 _Avoid_: editor state, document controller, session manager, autosave helper.
 
 **Block view**:
-The ordered blocks recognised in an open document's source together with their per-block view state (selected tab, expanded fold).
+The ordered blocks recognised in an open document's source together with their per-block view state (selected tab, expanded fold, expanded clipped code block).
 _Avoid_: parsed blocks, block state, block controller.
 
 **Image session**:

@@ -21,6 +21,10 @@ pub const TAB_PANEL: &str = "标签内容";
 pub const FOLD: &str = "折叠块";
 /// Accessible description on a fold block's expand/collapse toggle row.
 pub const FOLD_TOGGLE_HELP: &str = "点击展开或收起";
+/// Label of the enhanced code block toggle that reveals lines hidden by `max-lines=N`.
+pub const CODE_EXPAND: &str = "展开";
+/// Label of the enhanced code block toggle that re-clips a `max-lines=N` block.
+pub const CODE_COLLAPSE: &str = "收起";
 
 /// Library page title and its accessibility heading name.
 pub const LIB_TITLE: &str = "我的笔记";
@@ -92,11 +96,13 @@ pub const PALETTE_IMAGE_NAME: &str = "嵌入图片";
 pub const PALETTE_IMAGE_DESC: &str = "从相册选图或粘贴图片，以内嵌图片写入文档";
 /// Default Markdown alt text for embedded images when the source has no usable file name.
 pub const IMAGE_ALT_DEFAULT: &str = "图片";
-/// Standard `tabs` fence with two sections, inserted by the palette command: a closed fence
-/// with a trailing newline. The headings and list bodies are document sample content.
-pub const SNIPPET_TABS: &str = "\n\n```tabs\n## 标签一\n- 内容一\n\n## 标签二\n- 内容二\n```\n";
-/// Standard `fold` fence with a non-empty summary line, inserted by the palette command.
-pub const SNIPPET_FOLD: &str = "\n\n```fold\n补充备注…\n```\n";
+/// Upstream content-tabs group with two marked-heading tabs, inserted by the palette command.
+/// The `|` headings and list bodies are document sample content.
+pub const SNIPPET_TABS: &str =
+    "\n\n<!-- tabs -->\n# | 标签一\n- 内容一\n\n# | 标签二\n- 内容二\n<!-- /tabs -->\n";
+/// Upstream fold group with a bold summary and a short body, inserted by the palette command.
+pub const SNIPPET_FOLD: &str =
+    "\n\n<!-- fold -->\n**补充备注…**\n\n展开查看补充说明。\n<!-- /fold -->\n";
 /// Standard enhanced code fence with a filename title and a highlighted line.
 pub const SNIPPET_CODE: &str =
     "\n\n```rust title=\"demo.rs\" {1}\nfn main() {\n    println!(\"hi\");\n}\n```\n";

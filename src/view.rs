@@ -314,7 +314,7 @@ fn render_blocks(s: &State, theme: &StudyTheme) -> El {
                     }
                     BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs),
                     BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold),
-                    BlockKind::Code { id, code } => code_block(theme, *id, code),
+                    BlockKind::Code { id, code } => code_block(s, theme, *id, code),
                 }),
         )
 }
@@ -342,10 +342,12 @@ fn markdown_chunk(text: &str, s: &State, theme: &StudyTheme, key: impl Into<Stri
 
 /// An enhanced code block in 书房 style: a deep ink-green rounded card with a header band
 /// (filename when `title=` was given, plus a language tag pill) over a monospace code body.
-/// Lines listed in `{N,M}` paint a full-width `#1c3d30` row behind their text; lines are rich
+/// Lines covered by `{…}` paint a full-width `#1c3d30` row behind their text; lines are rich
 /// text coloured by Rune's built-in syntax highlighter with the same dark Study syntax theme as
 /// the built-in Markdown code blocks. A language without a dedicated lexer stays plain ink.
-fn code_block(theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
+/// `max-lines=N` clips the body to the first N code lines behind an accessible 展开/收起 toggle
+/// whose per-block state lives in the block view; `max-lines=none` and omitted caps show all.
+fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
     let p = theme.palette;
     let known_lang = rune_highlights::Lang::from_name(&code.language).is_some();
     let all_spans: Rc<[Span]> = if known_lang && !code.code.is_empty() {
@@ -393,16 +395,29 @@ fn code_block(theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
     );
 
     let mut body = col().key(format!("code-body-{id}")).w_full().py(8.0);
-    if !code.code.is_empty() {
+    let total_lines = if code.code.is_empty() {
+        0
+    } else {
+        code.code.split('\n').count()
+    };
+    let clip_at = code.max_lines.filter(|&max_lines| total_lines > max_lines);
+    let expanded = s.blocks.code_expanded(id);
+    let visible_lines = clip_at.map_or(
+        total_lines,
+        |max_lines| {
+            if expanded { total_lines } else { max_lines }
+        },
+    );
+    if total_lines > 0 {
         let lines: Vec<&str> = code.code.split('\n').collect();
-        let last = lines.len() - 1;
+        let last = visible_lines.saturating_sub(1);
         let mut offset = 0usize;
-        for (index, line) in lines.iter().enumerate() {
+        for (index, line) in lines.iter().take(visible_lines).enumerate() {
             let line_no = index + 1;
             let line_start = offset;
             let line_end = line_start + line.len();
             offset = line_end + 1;
-            let highlighted = code.highlighted_lines.binary_search(&line_no).is_ok();
+            let highlighted = code.is_highlighted(line_no);
 
             let mut spans = Vec::new();
             if !all_spans.is_empty() && !line.is_empty() {
@@ -450,7 +465,7 @@ fn code_block(theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
         }
     }
 
-    let card = col()
+    let mut card = col()
         .key(format!("code-block-{id}"))
         .role("code")
         .label(strings::code_block_label(
@@ -464,6 +479,33 @@ fn code_block(theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
         .border(1.0, p.code_highlight)
         .child(header)
         .child(body);
+    if clip_at.is_some() {
+        let label = if expanded {
+            strings::CODE_COLLAPSE
+        } else {
+            strings::CODE_EXPAND
+        };
+        card = card.child(
+            row()
+                .key(format!("code-toggle-{id}"))
+                .role("button")
+                .label(label)
+                .expanded(expanded)
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .justify_center()
+                .px(14.0)
+                .py(9.0)
+                .fill(p.accent_surface)
+                .on_press(move |s: &mut State| s.blocks.toggle_code(id))
+                .child(
+                    text(label)
+                        .font(TextStyle::new(12.5, 700.0).lh(18.0))
+                        .color(p.accent),
+                ),
+        );
+    }
 
     col()
         .key(format!("code-group-{id}"))
@@ -475,9 +517,10 @@ fn code_block(theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
         .child(card)
 }
 
-/// A `tabs` block in 书房 style: horizontal pill strip over a white bordered panel that holds
-/// the selected section rendered as standard Markdown. Selection is per-block UI state in the
-/// block view; tapping a pill never mutates the document source.
+/// A content-tabs block in 书房 style: optional preamble Markdown above a horizontal pill strip
+/// over a white bordered panel that holds the selected section rendered as standard Markdown.
+/// Selection is per-block UI state in the block view; tapping a pill never mutates the document
+/// source.
 fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El {
     let p = theme.palette;
     let selected = s
@@ -529,14 +572,21 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
         .px(16.0)
         .py(12.0)
         .child(body);
-    col()
+    let mut block = col()
         .key(format!("tabs-block-{id}"))
         .w_full()
         .pt(4.0)
         .pb(16.0)
-        .gap(10.0)
-        .child(strip)
-        .child(panel)
+        .gap(10.0);
+    if !tabs.preamble.is_empty() {
+        block = block.child(markdown_chunk(
+            &tabs.preamble,
+            s,
+            theme,
+            format!("tabs-preamble-{id}"),
+        ));
+    }
+    block.child(strip).child(panel)
 }
 
 /// Maximum number of Unicode scalar values kept in a collapsed fold summary before appending
@@ -544,8 +594,8 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
 /// even earlier; this deterministic cap keeps the summary text itself bounded and testable.
 const FOLD_SUMMARY_MAX_CHARS: usize = 24;
 
-/// Collapsed fold summary: the first body line, cut to [`FOLD_SUMMARY_MAX_CHARS`] and suffixed
-/// with `…` when overlong.
+/// Collapsed fold summary text cut to [`FOLD_SUMMARY_MAX_CHARS`] and suffixed with `…` when
+/// overlong.
 fn fold_summary_text(summary: &str) -> String {
     if summary.chars().count() <= FOLD_SUMMARY_MAX_CHARS {
         return summary.to_owned();
@@ -557,10 +607,11 @@ fn fold_summary_text(summary: &str) -> String {
     cut
 }
 
-/// A `fold` block in 书房 style: white paper rounded card with a hairline border, an accent icon
+/// A fold block in 书房 style: white paper rounded card with a hairline border, an accent icon
 /// square with a state chevron and a single-line summary row (button role, `expanded` state).
-/// Tapping the row toggles this block's UI state only; expanded bodies show the full fence body
-/// (including its first line) rendered as standard Markdown via the shared chunk renderer.
+/// Tapping the row toggles this block's UI state only, starting from the parsed default
+/// (`<!-- fold open -->` or collapsed); expanded bodies render the remaining lines after the
+/// summary as standard Markdown via the shared chunk renderer.
 fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El {
     let p = theme.palette;
     let open = s.blocks.fold_expanded(id);

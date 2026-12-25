@@ -52,6 +52,9 @@ pub struct State {
     pub blocks: BlockView,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
+    /// Rune kit math renderer client: owns this window's wake callback for background LaTeX
+    /// rasterization and tells the poll hook when rendered bitmaps are ready to draw.
+    pub math: rune_kit::math::Client,
     /// In-progress image choice/preparation/embedding operation and its pending state/error.
     pub image_session: ImageSession,
     /// Whether the slash command palette is showing over the edit screen.
@@ -75,6 +78,7 @@ impl State {
             session: EditingSession::default(),
             blocks: BlockView::default(),
             images: ImageStore::default(),
+            math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
             palette_open: false,
         }
@@ -311,6 +315,7 @@ impl Default for State {
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let outcome = s.session.poll(t, &s.library);
     let mut changed = outcome.changed;
+    changed |= s.math.changed();
     if outcome.error.is_some() {
         changed |= s.library.notice_failure().changed;
     }
@@ -325,6 +330,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 /// The `AppSpec` used by both the windowed/headless binary and the headless test runtime.
 pub fn app_spec() -> AppSpec<State> {
     let mut spec = AppSpec::new(strings::APP_TITLE, WINDOW_SIZE, State::default, view::view);
+    spec.setup = Some(|s, waker| s.math.set_waker(waker));
     spec.poll = Some(poll);
     spec
 }
