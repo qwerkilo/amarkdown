@@ -9,7 +9,7 @@ use rune::{
     row, text,
 };
 use rune_kit::syntax::Highlighter;
-use rune_kit::{Dialog, Markdown, MissingImage};
+use rune_kit::{Markdown, MissingImage};
 
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
@@ -17,6 +17,7 @@ use crate::library;
 use crate::outline::Outline;
 use crate::root::FolderState;
 use crate::session::SaveStatus;
+use crate::sheet::{SheetHeight, StudySheet};
 use crate::strings;
 use crate::theme::StudyTheme;
 
@@ -277,16 +278,9 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         body = body.child(notice);
     }
 
-    library::root_with_base_layers(s, theme, cx, body, |layer| {
-        outline_sheet(s, theme, layer);
-        share_sheet(
-            s,
-            theme,
-            window,
-            [top, right, bottom, left],
-            bottom_inset,
-            layer,
-        );
+    crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
+        outline_sheet(s, theme, cx, layer);
+        share_sheet(s, theme, cx, layer);
     })
 }
 
@@ -700,7 +694,12 @@ fn markdown_chunk(
 /// document statistics summary, and a scrollable list of heading entries indented by level.
 /// Choosing an entry closes the sheet and jumps to the heading in preview or editor; close
 /// button / Escape / scrim tap dismiss it and return focus to the trigger.
-pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) {
+pub(crate) fn outline_sheet(
+    s: &State,
+    theme: &StudyTheme,
+    cx: &mut Cx<State>,
+    layer: &mut Vec<El>,
+) {
     if !s.surface.outline_open() {
         return;
     }
@@ -761,19 +760,12 @@ pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) 
         .gap(12.0)
         .child(stats_summary(s, theme))
         .child(list);
-    let mut kit = theme.kit.clone();
-    kit.c.scrim = p.ink.alpha(0.35);
-    Dialog::new("outline-sheet", strings::OUTLINE)
-        .open(true)
-        .width(342.0)
-        .height(480.0)
-        .body_padded(true)
-        .close_label(strings::CLOSE)
-        .focus_return(trigger)
-        .click_outside(true)
+    StudySheet::new("outline-sheet", strings::OUTLINE, trigger)
+        .height(SheetHeight::Fixed(480.0))
+        .with_header()
+        .body(body)
         .on_close(|s: &mut State| s.surface.close_outline())
-        .child(body)
-        .build(&kit, layer);
+        .show(theme, cx, layer);
 }
 
 /// Four-cell document statistics summary shown at the top of the outline sheet: 字数 /
@@ -1331,14 +1323,7 @@ fn share_action_button(
 /// The document share sheet: 书房 paper dialog with the file name and 复制 / 分享 / 取消 action
 /// rows. Copy takes the latest in-memory source through the clipboard outcome callback; share
 /// hands the file name and source to the platform seam. Scrim/Escape/取消 close it.
-pub(crate) fn share_sheet(
-    s: &State,
-    theme: &StudyTheme,
-    window: (f32, f32),
-    safe_area: [f32; 4],
-    bottom_inset: f32,
-    layer: &mut Vec<El>,
-) {
+pub(crate) fn share_sheet(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
     if !s.surface.share_sheet_open() {
         return;
     }
@@ -1394,31 +1379,9 @@ pub(crate) fn share_sheet(
             false,
             |s, _tx| s.surface.close_share_sheet(),
         ));
-    let width = (window.0 - 48.0).clamp(260.0, 342.0);
-    let mut kit = theme.kit.clone();
-    kit.c.scrim = p.ink.alpha(0.35);
-    let mut dialog_layer = Vec::new();
-    Dialog::new("share-sheet", strings::SHARE_SHEET_TITLE)
-        .open(true)
-        .width(width)
-        .fit()
-        .body_padded(true)
-        .header(false)
-        .close_button(false)
-        .click_outside(true)
-        .focus_return(trigger)
+    StudySheet::new("share-sheet", strings::SHARE_SHEET_TITLE, trigger)
+        .height(SheetHeight::Fit)
+        .body(body)
         .on_close(|s: &mut State| s.surface.close_share_sheet())
-        .child(body)
-        .build(&kit, &mut dialog_layer);
-    let [top, right, _, left] = safe_area;
-    if let Some(container) = dialog_layer.pop() {
-        dialog_layer.push(
-            container
-                .pt(16.0 + top)
-                .pr(16.0 + right)
-                .pb(16.0 + bottom_inset)
-                .pl(16.0 + left),
-        );
-    }
-    layer.extend(dialog_layer);
+        .show(theme, cx, layer);
 }

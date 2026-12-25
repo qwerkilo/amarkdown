@@ -5,8 +5,8 @@
 use rune::{
     Cx, El, GrowthSpec, Icon, KeyEvent, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon, row, text,
 };
+use rune_kit::TextInput;
 use rune_kit::search::Fold;
-use rune_kit::{Dialog, TextInput, root};
 
 use crate::app::State;
 use crate::files::{Entry, FileError, FileProvider};
@@ -602,13 +602,13 @@ static ICON_PLUS: Icon = Icon {
 
 /// Library header layout constants shared by the header builder and the persistent search layer
 /// so its pinned top offset and width can never drift from the reserved slot.
-const LIB_HEADER_PX: f32 = 18.0;
-const LIB_HEADER_PT: f32 = 18.0;
-const LIB_HEADER_GAP: f32 = 8.0;
+pub(crate) const LIB_HEADER_PX: f32 = 18.0;
+pub(crate) const LIB_HEADER_PT: f32 = 18.0;
+pub(crate) const LIB_HEADER_GAP: f32 = 8.0;
 const LIB_TITLE_ROW_HEIGHT: f32 = app_view::ROUND_BUTTON_SIZE;
 const LIB_PATH_ROW_HEIGHT: f32 = 24.0;
 const LIB_SEARCH_ROW_HEIGHT: f32 = 28.0;
-const LIB_SEARCH_TOP: f32 =
+pub(crate) const LIB_SEARCH_TOP: f32 =
     LIB_HEADER_PT + LIB_TITLE_ROW_HEIGHT + LIB_HEADER_GAP + LIB_PATH_ROW_HEIGHT + LIB_HEADER_GAP;
 
 /// Path pill shared by the library and folder-gate headers.
@@ -648,7 +648,7 @@ fn primary_round_button(
         .child(icon(glyph, 18.0).color(p.on_accent))
 }
 
-fn library_search_field(s: &State, theme: &StudyTheme) -> El {
+pub(crate) fn library_search_field(s: &State, theme: &StudyTheme) -> El {
     let p = theme.palette;
     let query_nonempty = !s.library.search_query_text().is_empty();
     let mut builder = TextInput::new(s.library.search_edit())
@@ -751,76 +751,7 @@ fn library_header(s: &State, theme: &StudyTheme, show_new: bool, show_status: bo
     header
 }
 
-/// Persistent search field overlay shared by every screen. It is visible and interactive only
-/// on the authorized library screen, and hidden (still mounted) everywhere else so Rune retains
-/// the input node safely across screen transitions.
-pub(crate) fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
-    let [top, right, _, left] = cx.safe_area();
-    let window = cx.window_size();
-    let visible = s.library.folder_state() == FolderState::Ready
-        && s.surface.screen() == crate::app::Screen::Library;
-    let width = (window.0 - left - right - 2.0 * LIB_HEADER_PX).max(0.0);
-    library_search_field(s, theme)
-        .pin(
-            Some(left + LIB_HEADER_PX),
-            Some(top + LIB_SEARCH_TOP),
-            None,
-            None,
-        )
-        .w(width)
-        .hidden(!visible)
-}
-
-/// Persistent settings gear layer shared by every screen root: it is mounted across screen
-/// transitions (so Rune never parks/unmounts the header control mid-transition, the same
-/// pattern as the persistent search field) and is visible/interactive only on the authorized
-/// library screen. Visually positioned in the title row to the left of the primary 「新建」
-/// button.
-fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
-    let [top, right, _, _] = cx.safe_area();
-    let window = cx.window_size();
-    let visible = s.library.folder_state() == FolderState::Ready
-        && s.surface.screen() == crate::app::Screen::Library;
-    let left =
-        (window.0 - right - LIB_HEADER_PX - 2.0 * app_view::ROUND_BUTTON_SIZE - LIB_HEADER_GAP)
-            .max(0.0);
-    app_view::round_button(
-        theme,
-        "library-settings",
-        strings::SETTINGS,
-        &app_view::ICON_SETTINGS,
-        18.0,
-    )
-    .help(strings::SETTINGS_HELP)
-    .pin(Some(left), Some(top + LIB_HEADER_PT), None, None)
-    .hidden(!visible)
-    .on_press(|s: &mut State| s.surface.open_settings())
-}
-
-/// Base overlay layers shared by every screen root: the persistent, conditionally hidden search
-/// field (kept mounted across transitions so Rune retains its input node safely) and settings
-/// gear.
-pub(crate) fn base_layers(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> Vec<El> {
-    vec![
-        search_layer(s, theme, cx),
-        settings_gear_layer(s, theme, cx),
-    ]
-}
-
-/// Wraps a screen body with the shared base layers plus any screen-specific overlay layers.
-pub(crate) fn root_with_base_layers(
-    s: &State,
-    theme: &StudyTheme,
-    cx: &mut Cx<State>,
-    body: El,
-    add_layers: impl FnOnce(&mut Vec<El>),
-) -> El {
-    let mut layer = base_layers(s, theme, cx);
-    add_layers(&mut layer);
-    root(body, layer)
-}
-
-/// Shared state panel: tinted icon square + title + body over an optional heading role, with
+/// Header shared by the library and folder-gate surfaces: big title plus a path-pill row. The
 /// extras (error banner, action button) appended below.
 #[allow(clippy::too_many_arguments)]
 fn state_panel(
@@ -977,7 +908,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
         .child(header)
         .child(scroller);
 
-    root_with_base_layers(s, theme, cx, body, |_| {})
+    crate::sheet::app_root(s, theme, cx, body, |_, _| {})
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
@@ -1072,10 +1003,10 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     }
     let body = body.child(scroller);
 
-    let mut layer = base_layers(s, theme, cx);
-    library_dialog(s, theme, cx, &mut layer);
-    settings_dialog(s, theme, cx, &mut layer);
-    root(body, layer)
+    crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
+        library_dialog(s, theme, cx, layer);
+        settings_dialog(s, theme, cx, layer);
+    })
 }
 
 fn search_status(theme: &StudyTheme, key: &'static str, message: String) -> El {
@@ -1855,12 +1786,6 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
         return;
     }
     let p = theme.palette;
-    let [top, right, bottom, left] = cx.safe_area();
-    let bottom_inset = bottom.max(cx.keyboard_inset());
-    let window = cx.window_size();
-    let width = (window.0 - 48.0).clamp(260.0, 342.0);
-    let available_h = (window.1 - top - bottom_inset - 32.0).max(180.0);
-    let height = available_h.min(500.0);
     let header = row()
         .w_full()
         .items_center()
@@ -1956,31 +1881,11 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
         .gap(12.0)
         .child(header)
         .child(scroll);
-    let mut kit = theme.kit.clone();
-    kit.c.scrim = p.ink.alpha(0.35);
-    let mut dialog_layer = Vec::new();
-    Dialog::new("settings-dialog", strings::SETTINGS)
-        .open(true)
-        .width(width)
-        .height(height)
-        .body_padded(true)
-        .header(false)
-        .close_button(false)
-        .click_outside(true)
-        .focus_return("library-settings")
+    crate::sheet::StudySheet::new("settings-dialog", strings::SETTINGS, "library-settings")
+        .height(crate::sheet::SheetHeight::Max(500.0))
+        .body(body)
         .on_close(|s: &mut State| s.surface.close_settings())
-        .child(body)
-        .build(&kit, &mut dialog_layer);
-    if let Some(container) = dialog_layer.pop() {
-        dialog_layer.push(
-            container
-                .pt(16.0 + top)
-                .pr(16.0 + right)
-                .pb(16.0 + bottom_inset)
-                .pl(16.0 + left),
-        );
-    }
-    layer.extend(dialog_layer);
+        .show(theme, cx, layer);
 }
 
 fn library_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
@@ -1988,7 +1893,6 @@ fn library_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut
         return;
     };
     let p = theme.palette;
-    let width = (cx.window_size().0 - 48.0).clamp(260.0, 342.0);
     let trigger = match dialog {
         LibraryDialog::Menu { trigger, .. }
         | LibraryDialog::Form { trigger, .. }
@@ -2069,34 +1973,12 @@ fn library_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut
         }
     };
 
-    let mut kit = theme.kit.clone();
-    kit.c.scrim = p.ink.alpha(0.35);
-    let mut dialog_layer = Vec::new();
-    Dialog::new("library-dialog", title)
-        .open(true)
-        .width(width)
-        .fit()
-        .body_padded(true)
-        .close_button(false)
-        .click_outside(true)
-        .focus_return(trigger)
+    crate::sheet::StudySheet::new("library-dialog", title, trigger)
+        .height(crate::sheet::SheetHeight::Fit)
+        .with_title()
+        .body(body)
         .on_close(|s: &mut State| {
             s.cancel_library_dialog();
         })
-        .child(body)
-        .build(&kit, &mut dialog_layer);
-    // Rune kit's Dialog centres in the full window; keep the panel above the soft keyboard and
-    // inside the safe area by extending the layer container's padding on the shared layer.
-    let [top, right, bottom, left] = cx.safe_area();
-    let bottom_inset = bottom.max(cx.keyboard_inset());
-    if let Some(container) = dialog_layer.pop() {
-        dialog_layer.push(
-            container
-                .pt(16.0 + top)
-                .pr(16.0 + right)
-                .pb(16.0 + bottom_inset)
-                .pl(16.0 + left),
-        );
-    }
-    layer.extend(dialog_layer);
+        .show(theme, cx, layer);
 }

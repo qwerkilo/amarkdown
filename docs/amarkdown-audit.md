@@ -5,8 +5,8 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新 AppSurface 段落（§14）与 `tests/snapshots/theme/README.md`：
-> **289 项测试、234 个文字区域 / 118 个边框区域**（AppSurface 抽取后；P4 评审修复后为 285 项）。
+> 保留作历史记录、不再回改。当前权威计数见最新 Study sheet 段落（§15）与 `tests/snapshots/theme/README.md`：
+> **290 项测试、234 个文字区域 / 118 个边框区域**（Study sheet 抽取后；AppSurface 抽取后为 289 项，P4 评审修复后为 285 项）。
 
 本文件记录最终收尾审计的自动检查方式与结果；所有检查都可通过 `cargo test --offline` 重复执行。
 除 `fixtures/` 的只读语料外，测试生成的文档都写在系统临时目录并通过 `TempRoot` 清理，不改动仓库文件。
@@ -446,3 +446,11 @@ cargo test --offline --test offline_audit
 - **授权撤销 gate 清理 surface（`revoked_authorization_gate_clears_reading_overlays_and_notice`）**：通过 `TestBackend` 将授权改为 `Revoked` 并触发焦点同步，`无法访问「我的笔记」文件夹` gate 显示；公开查询与重新授权后可观察结果确认阅读模式、设置 dialog、分享 sheet、复制提示与编辑页 palette 均被清理且不泄漏回重新授权后的库/编辑屏（修复旧实现仅在 `entered_library` 清阅读而无视撤销时全部浮层/提示的漂移）。
 - **主题基线**：本次为可逆内部状态归属重构，无视觉变更；未设置 `AMARKDOWN_REGEN_SNAPSHOTS` 的金色快照测试通过，8 张主题 PNG 与 HEAD 逐字节一致，审计区域数保持 **234 文字 / 118 边框区域**。
 - **实现备注**：新增 `src/surface.rs` 的 `AppSurface`（`Screen`、互斥 overlay、阅读模式、`DocumentNotice`/`DocumentNoticeKind`/`NOTICE_SECONDS` 从 `src/app.rs`/`src/share.rs` 迁入）；`State` 只保留 `pub surface: AppSurface` 与高层编排，移除纯转发与旧公开字段/方法；`State::show_document_notice` 调 `surface.show_notice` 后仍 `tx.wake_at(deadline)`，`poll` 合并 `surface.poll_notice(t)`；视图/编辑器/库直接调用 `state.surface.*`；所有可变更 `folder_state` 的路径在非 `Ready` 时统一 `surface.show_library()`。未写 ADR、未改历史 ticket；GLOSSARY 的 App surface 术语已在基线提交 `8f89c8e`。
+
+## 15. Study sheet 架构抽取（书房对话框与共享根层）
+
+- **全量测试**：`cargo test --offline` 共 **290 个测试**全部通过（AppSurface 抽取后 289 + 本次新增 `tests/headless_outline.rs::outline_sheet_fits_safe_area_and_stays_above_keyboard_inset` 1 项）。
+- **新增验收（`outline_sheet_fits_safe_area_and_stays_above_keyboard_inset`）**：在 390×844（无键盘 / 300pt 键盘）与 360×640（240pt 键盘）三种视口下打开大纲浮层，断言 dialog、内置关闭按钮与首个标题条目均位于可见视口（键盘 inset 之上），宽度不超过 342pt，高度不超过可用预算 `(window.1 - keyboard - 32).max(180)`；覆盖此前大纲浮层不按安全区/键盘留白、固定 480 高在窄屏或键盘弹出时溢出的缺陷。
+- **统一书房对话框（`src/sheet.rs` 的 `StudySheet`）**：大纲、分享、设置与库菜单/表单/确认四处 `Dialog` 统一经 `StudySheet` 构建：共享宽度公式 `(window.0 - 48).clamp(260, 342)`、scrim `palette.ink.alpha(0.35)`、`body_padded(true)`、`click_outside(true)`、供焦触发键、容器安全区/键盘留白（`16 + top/right/left`，`16 + max(bottom, keyboard_inset)`）与高度模式（`Fit` / `Fixed` 按可用高度收缩 / `Max`）。分享/设置无内置标题栏；大纲保留标题栏 + `关闭` 按钮；库对话框保留内置标题栏且无关闭按钮（外观与重构前一致）。各对话框的关闭/Esc/遮罩回调与焦点归还原触发钮不变。
+- **共享根层挂载（`sheet::app_root`）**：持久搜索框与设置齿轮基础层、`base_layers`/`root_with_base_layers` 从 `src/library.rs` 移入 `src/sheet.rs`，preview / edit / library / folder gate 四个根统一经 `app_root` 挂载基础层 + 该屏 overlay 层（斜杠 popover 仍由 editor 组装；大纲/分享/库/设置 sheet 挂在各自 closure）。
+- **主题基线**：`Study sheet` 抽取在 390×844 标准视图下未改变既有对话框几何；8 张主题 PNG 逐字节保持不变，审计区域数保持 **234 文字 / 118 边框区域**；`scripts/check.sh`（fmt、clippy `-D warnings`、全部 290 项离线测试、Kotlin 类型检查 109 类）、`cargo check --target aarch64-linux-android --offline`、`git diff --check` 均通过。GLOSSARY 的 Study sheet 术语在基线提交 `f40d1cb`；未写 ADR、未改历史 ticket。

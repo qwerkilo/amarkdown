@@ -23,6 +23,7 @@ pub mod saf;
 pub mod session;
 pub mod settings;
 pub mod share;
+mod sheet;
 pub mod stats;
 pub mod strings;
 pub mod surface;
