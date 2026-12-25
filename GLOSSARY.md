@@ -28,6 +28,10 @@ _Avoid_: search box, find controller, replace state.
 Pure counts derived from the open document's source: CJK-aware word count, characters with and without whitespace, and blank-line separated paragraphs, shown in the outline sheet summary and preview metadata.
 _Avoid_: word counter, stats cache, analysis pane.
 
+**Reading mode**:
+A chrome-free preview of the open document that hides navigation, metadata, and editing affordances until dismissed.
+_Avoid_: distraction-free mode, immersive view, focus mode.
+
 **Image session**:
 The in-progress operation of choosing, preparing, and embedding an image into the open note, including its pending state and any error.
 _Avoid_: image controller, image picker state, embed helper.

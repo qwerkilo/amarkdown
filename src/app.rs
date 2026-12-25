@@ -7,6 +7,7 @@ use rune::{AppSpec, Key, KeyEvent, Mods, Tx};
 use crate::blocks::BlockView;
 use crate::files::LocalDir;
 use crate::find::{FindEffect, FindSession};
+use crate::format::FormatAction;
 use crate::image_picker::ImagePicker;
 use crate::image_session::{ImageEffect, ImageSession};
 use crate::images::ImageStore;
@@ -69,6 +70,8 @@ pub struct State {
     pub image_session: ImageSession,
     /// Whether the slash command palette is showing over the edit screen.
     pub palette_open: bool,
+    /// Whether the preview is in chrome-free reading mode.
+    pub reading_mode: bool,
 }
 
 impl State {
@@ -95,6 +98,7 @@ impl State {
             math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
             palette_open: false,
+            reading_mode: false,
         }
     }
 
@@ -122,6 +126,7 @@ impl State {
 
     fn apply_library_outcome(&mut self, outcome: LibraryOutcome) {
         if outcome.entered_library {
+            self.reading_mode = false;
             self.screen = Screen::Library;
         }
     }
@@ -137,6 +142,7 @@ impl State {
                 self.outline_open = false;
                 self.find.reset();
                 self.image_session.reset();
+                self.reading_mode = false;
                 self.screen = Screen::Preview;
                 self.library.dismiss_open_error();
                 true
@@ -163,6 +169,7 @@ impl State {
         self.image_session.reset();
         self.outline_open = false;
         self.find.reset();
+        self.reading_mode = false;
         self.screen = Screen::Library;
         self.library.dismiss_open_error();
     }
@@ -171,6 +178,7 @@ impl State {
     pub fn enter_edit(&mut self) {
         if self.session.doc().is_some() {
             self.outline_open = false;
+            self.reading_mode = false;
             let _ = self.find.close();
             self.screen = Screen::Edit;
         }
@@ -180,9 +188,23 @@ impl State {
     pub fn show_preview(&mut self) {
         if self.session.doc().is_some() {
             self.outline_open = false;
+            self.reading_mode = false;
             let _ = self.find.close();
             self.screen = Screen::Preview;
         }
+    }
+
+    /// Enters chrome-free reading mode on the preview screen.
+    pub fn enter_reading_mode(&mut self) {
+        if self.screen == Screen::Preview && self.session.doc().is_some() {
+            self.outline_open = false;
+            self.reading_mode = true;
+        }
+    }
+
+    /// Leaves reading mode and restores the normal preview chrome.
+    pub fn exit_reading_mode(&mut self) {
+        self.reading_mode = false;
     }
 
     /// Opens the outline overlay sheet for the open document.
@@ -369,6 +391,21 @@ impl State {
         self.palette_open = false;
     }
 
+    /// Applies a formatting toolbar action to the source editor's current selection/caret through
+    /// the editing session (keeping document source, undo history and autosave in sync), then
+    /// returns focus to the editor. Does nothing outside the edit screen.
+    pub fn apply_format(&mut self, action: FormatAction, tx: &mut Tx) {
+        if self.screen != Screen::Edit || self.session.doc().is_none() {
+            return;
+        }
+        let selection = self.session.editor().range();
+        let source = self.session.source().to_owned();
+        let edit = crate::format::apply(&source, selection, action);
+        let outcome = self.session.apply_format_edit(&edit, tx.clock());
+        self.apply_edit_outcome(outcome, tx);
+        tx.focus("source-editor", false);
+    }
+
     /// Inserts the standard fenced snippet for `command` at the editor caret (or appends it to
     /// the end of `source` when the editor has no usable caret/edit state), mirrors the result
     /// into the open document so the existing autosave path runs, closes the palette and returns
@@ -518,11 +555,25 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     changed
 }
 
+/// Unhandled-key hook: bare Escape leaves preview reading mode.
+fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    if s.screen == Screen::Preview
+        && s.reading_mode
+        && ev.key == Key::Escape
+        && ev.mods == Mods::default()
+    {
+        s.exit_reading_mode();
+        return true;
+    }
+    false
+}
+
 /// The `AppSpec` used by both the windowed/headless binary and the headless test runtime.
 pub fn app_spec() -> AppSpec<State> {
     let mut spec = AppSpec::new(strings::APP_TITLE, WINDOW_SIZE, State::default, view::view);
     spec.setup = Some(|s, waker| s.math.set_waker(waker));
     spec.poll = Some(poll);
+    spec.on_key = Some(on_key);
     spec
 }
 

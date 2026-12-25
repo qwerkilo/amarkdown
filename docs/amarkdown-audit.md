@@ -28,8 +28,9 @@ heading 必须有名称与 level；navigation/main/region/dialog/tablist/tabpane
 - 文件库：常规分组、当前文件勾选、打开失败横幅、空状态、大目录虚拟化滚动（240 文件，树 < 700 元素）、根目录读取失败、子目录不可读；
 - 首次引导与授权失效两个 gate；
 - 预览：默认 fixture（标题/列表/引用/表格/链接/代码/图表/内嵌图/缺失图/损坏图）、内容标签切换、折叠块展开、增强代码块、`code-block-max-lines.md` 的 `max-lines` 裁剪与「展开/收起」切换按钮（role/label、可聚焦、expanded 状态、两种状态均通过 `assert_a11y_clean`，浅/深色各一轮）、外链/损坏/嵌入图；
-- 编辑页：源码 `TextArea`、提示行、状态行（已自动保存 / 保存中… / 保存失败 + 重试）、「预览」FAB、`/` 圆钮、斜杠面板打开/关闭（Escape）、面板四项与说明、损坏图片的 `alert` 错误横幅；
+- 编辑页：源码 `TextArea`、提示行、状态行（已自动保存 / 保存中… / 保存失败 + 重试）、「预览」FAB、`/` 圆钮、斜杠面板打开/关闭（Escape）、面板十二项（上游块四项 + 标准 Markdown 八项，含分组标题/分隔线）与说明、损坏图片的 `alert` 错误横幅、11 项选择格式工具栏（`role=toolbar` 名称「格式工具栏」、每项 role=button/名称/帮助/可聚焦/≥36pt 触摸目标）均在明暗两套主题通过审计；
 - P1 阅读与导航：预览/编辑顶栏「大纲」按钮与浮层（标题列表、空态「没有标题」、关闭按钮/Esc/遮罩关闭与焦点归还）、嵌套 `list`/`listitem` `[TOC]` 树与条目、编辑页「查找」面板（空查询/有匹配/无匹配状态、`Aa` 开关、禁用按钮、输入与按钮命名）、浮层顶部四项统计摘要，均在浅/深色各一轮通过 `assert_a11y_clean`。审计规则对 `inert`（模态浮层背景）与 `disabled` 控件仍检查 role 与非空无障碍名称，仅跳过可聚焦要求；其余交互控件仍要求名称与键盘可达。
+- P2 写作工具：预览顶栏「阅读」圆钮（名称/可聚焦/明暗 paper 与 hairline 边框 token）、阅读模式（隐藏顶栏/元信息/编辑 FAB 后 `main` 命名区域、`退出阅读` 按钮名称/可聚焦/明暗 accent 与 on-accent token、文档内容与 `checkbox` 名称保留）、Esc 退出后恢复普通预览；`tests/headless_a11y.rs::reading_mode_passes_accessibility_audit_in_both_themes` 在明暗两套主题通过 `assert_a11y_clean`，且普通预览保留 `阅读` + `大纲` 按钮。
 
 审计后修复的缺口：
 
@@ -61,6 +62,11 @@ heading 必须有名称与 level；navigation/main/region/dialog/tablist/tabpane
   输入标签/占位、上一个/下一个/区分大小写（`Aa`）/替换/全部替换/无匹配、四项统计标签，以及
   `preview_meta` 追加 ` · N 字`、`word_count`、`stat_entry`、`find_match_status` 辅助；
   `text(...)`/`label(...)`/`placeholder(...)` 等均只传动态表达式或 `strings::*`；
+- P2 新增文案全部集中在 `src/strings.rs`：格式工具栏地标与 11 项动作名称/帮助（`FORMAT_BAR`/
+  `FORMAT_*`/`FORMAT_*_DESC`）、链接默认文字与 `url` 占位（`FORMAT_LINK_TEXT`/`FORMAT_LINK_URL`）、
+  斜杠面板两组标题（`PALETTE_GROUP_UPSTREAM`/`PALETTE_GROUP_MARKDOWN`）、新增 8 项名称/帮助/语法提示
+  与 8 个标准模板（`SNIPPET_*`）、预览「阅读」与「退出阅读」（`READING`/`READING_EXIT`）；
+  `format.rs`、`palette.rs`、`editor.rs`、`view.rs`、`app.rs` 只引用 `strings::*`；
 - 其余源码中出现的汉字均只在注释/文档注释里（词法扫描已排除）；测试代码、fixture 语料与代码示例不在界面文案范围内。
 
 ## 4. 离线 / 无遥测审计（`tests/offline_audit.rs`）
@@ -242,3 +248,51 @@ cargo test --offline --test offline_audit
   **Document statistics** 及 *Avoid* 行；`docs/amarkdown-design.md`、`README.md`、
   `docs/amarkdown-upstream-alignment.md` 与 `.scratch/amarkdown/spec.md`（含验收条目 55 的控件清单）
   更新为当前大纲/嵌套 TOC/查找会话（Rune kit `Fold`）/统计术语与行为。
+
+## 11. P2 写作工具收尾审计（选择格式工具栏、扩展斜杠面板、预览阅读模式）
+
+- **全量测试**：`cargo test --offline` 共 **189 个测试**全部通过（P1 基线 173 + P2 新增 16：
+  `tests/headless_format.rs` 9、`tests/headless_reading.rs` 3、`tests/headless_palette.rs` 新增 2
+  （并把原四命令测试更新为 12 项两组）、`tests/headless_a11y.rs` 新增 1、`tests/headless_theme.rs`
+  新增 1；`headless_image_embed.rs` 中面板按钮计数随有意扩展更新为 12）。功能验收全部走单一
+  headless 应用接缝，只断言可观察行为（role / 无障碍名称 / 可见文本 / 几何 / 焦点 / 实际键入后的
+  编辑器文本 / 文件字节 / PNG）；新测试不使用内部元素 key、不读写私有编辑器状态，选区由真实键盘
+  `KeyEvent` + `Mods` 辅助驱动（`tests/common/mod.rs` 新增共享触摸滑动 `swipe` 用于横向/纵向滚动）。
+- **格式工具栏（`tests/headless_format.rs`）**：编辑页顶栏下常驻 `role=toolbar`「格式工具栏」，11 个
+  动作依序为加粗/斜体/删除线/行内代码/行内公式/链接/标题/引用块/项目符号/编号列表/待办列表，均断言
+  role=button、label/accessible_name/help 来自 strings、可聚焦、≥36pt，390×844 与 360×640 下几何在
+  视口内且与顶栏/查找面板/卡片无重叠；末端动作初始被横向裁剪，真实触摸横滑后完整可见并可点击；空选区
+  逐个动作验证插入标记对/块前缀 + 光标位置（动作后键入字符验证）与防抖落盘字节；链接空/选区分别生成
+  `[链接](url)` 与 `[word](url)` 并验证键入替换选中的 `url` 占位符；选区包裹保留内层文本选中（键入
+  验证）、自身包裹与紧邻两侧标记 toggle off、`***word***` 加粗/斜体歧义确定性行为；块操作单/多行、
+  有序编号、缩进保留、尾随空行排除与第二次点击 toggle off、空行/行首/行尾光标位移；保存失败（只读
+  LocalDir）保留编辑器草稿与现有文件字节、显示「保存失败」、恢复后可重试写入；键盘聚焦 Return 激活、
+  动作后焦点回编辑器、Ctrl/Cmd+Z 撤销恢复源码。
+- **扩展斜杠面板（`tests/headless_palette.rs`）**：顶部标题下「上游块」四项 + 细分隔线 +「标准
+  Markdown」八项，固定顺序、每组图标方块/名称墨色/右侧等宽语法提示、按钮总数 12 无搜索框、无障碍
+  名称/帮助/分组文本齐全；360×640 下气泡保持 248pt 宽度与视口内，底部命令初始在滚动视口外，真实触摸
+  纵滑后逐项显现并点击，8 个新命令逐项验证插入模板原文（无序/有序/任务/引用/2×2 表格/`---`/`$$`
+  数学块/Mermaid `graph TD`）到编辑器文本、防抖后文件字节、保存状态与焦点回编辑器；300pt 软键盘下
+  面板保持在键盘上方且可滚动选择底部 Mermaid；Return 键盘激活表格命令；原有四项命令、插入替换选区、
+  无可用光标回退追加与损坏图片错误流程测试保持通过。
+- **预览阅读模式（`tests/headless_reading.rs`）**：预览顶栏「阅读」圆钮与「大纲」并排且 role/名称/
+  可聚焦/纸面 hairline token 正确；点击后隐藏顶栏/返回/阅读/大纲/编辑 FAB/元信息行/分类胶囊，保留
+  `main` 文档滚动区与卡片内容，标题上移至收回的 chrome 空间；文档内链接文本与任务复选框仍在树中且
+  `try_click` 可点击，不离开阅读模式；右下角浮动「退出阅读」按钮（accent FAB、16pt/20pt 锚定、
+  36pt+ 触摸目标、可见文本、可聚焦）点击后完整恢复 chrome，不改源码/文件字节；页面级与按钮聚焦态
+  Esc 均退出；`open_note` 成功、`back_to_library`、`enter_edit`（及随后的「预览」）重置阅读态并保持
+  源码字节不变；明暗两套主题 `assert_a11y_clean` 与 token 颜色断言通过。
+- **主题快照与对比度**：有意重新生成 6 张非 library 基线（`light/dark-preview`：顶栏新增「阅读」；
+  `light/dark-edit-palette`：新增 11 项格式工具栏、12 项两组斜杠面板使卡片/编辑器按预算收缩；
+  `light/dark-blocks`：顶栏新增「阅读」），`light/dark-library` 逐字节不变。当前 8 张基线审计
+  **234 文字 / 86 边框区域**（原 198/64），全部通过；另有
+  `format_toolbar_and_reading_mode_use_study_tokens_in_both_themes` 覆盖格式工具栏、阅读按钮与
+  阅读模式「退出阅读」按钮在明暗两套书房 token 下的填充/边框/文字/图标颜色，全局
+  `contrast_audit_meets_documented_thresholds_in_both_themes` 覆盖其前景/背景 token 对比度。
+- **离线与文案**：未新增依赖、权限或网络调用；`tests/offline_audit.rs` 与
+  `tests/zh_cn_strings_audit.rs` 保持通过；P2 新文案全部在 `src/strings.rs`，由
+  `ui_rendering_sources_do_not_pass_literal_text_to_widgets` 扫描确认视图源码只传 `strings::*`
+  或动态表达式。
+- **文档同步**：`GLOSSARY.md` 增补 **Reading mode**；`docs/amarkdown-design.md`、
+  `docs/amarkdown-upstream-alignment.md`、`.scratch/amarkdown/spec.md`、`README.md` 与
+  `tests/snapshots/theme/README.md` 更新为 P2 已实现行为、测试与快照审计计数。

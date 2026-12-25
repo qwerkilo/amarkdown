@@ -728,9 +728,39 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         tap_key(&mut rt, "edit-fab");
         assert_eq!(rt.state.screen, Screen::Edit);
 
-        // Edit surface: named top bar, main region, TextArea, status and both FABs.
+        // Edit surface: named top bar, format toolbar, main region, TextArea, status and FABs.
         assert_a11y_clean(&rt, &format!("edit-{theme}"));
         assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+        let toolbar = rt
+            .find_by_role("toolbar", strings::FORMAT_BAR)
+            .unwrap_or_else(|err| panic!("{theme}: format toolbar: {err}"));
+        assert_eq!(
+            toolbar.accessible_name.as_deref(),
+            Some(strings::FORMAT_BAR)
+        );
+        for name in [
+            strings::FORMAT_BOLD,
+            strings::FORMAT_ITALIC,
+            strings::FORMAT_STRIKETHROUGH,
+            strings::FORMAT_INLINE_CODE,
+            strings::FORMAT_INLINE_MATH,
+            strings::FORMAT_LINK,
+            strings::FORMAT_HEADING,
+            strings::FORMAT_QUOTE,
+            strings::FORMAT_BULLET_LIST,
+            strings::FORMAT_ORDERED_LIST,
+            strings::FORMAT_TASK_LIST,
+        ] {
+            let action = rt
+                .find_by_role_in(&toolbar.path, "button", name)
+                .unwrap_or_else(|err| panic!("{theme}: format action {name}: {err}"));
+            assert!(action.focusable, "{theme}: {name} focusable");
+            assert_eq!(action.accessible_name.as_deref(), Some(name));
+            assert!(
+                action.help.as_deref().is_some_and(|help| !help.is_empty()),
+                "{theme}: {name} help text"
+            );
+        }
         let main = rt
             .find_by_role("main", strings::EDIT_MAIN)
             .unwrap_or_else(|err| panic!("{theme}: edit main: {err}"));
@@ -768,7 +798,7 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         assert!(a11y_has(&rt, strings::EDIT_HINT));
         assert!(a11y_has(&rt, strings::EDIT_HINT_SLASH));
 
-        // Slash palette: named dialog with four named, described command buttons.
+        // Slash palette: named dialog with twelve named, described command buttons in two groups.
         tap_key(&mut rt, "slash-button");
         assert!(rt.state.palette_open);
         assert_a11y_clean(&rt, &format!("palette-{theme}"));
@@ -779,32 +809,34 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
             dialog.accessible_name.as_deref(),
             Some(strings::PALETTE_TITLE)
         );
-        for (key, name, help) in [
+        assert!(a11y_has(&rt, strings::PALETTE_GROUP_UPSTREAM));
+        assert!(a11y_has(&rt, strings::PALETTE_GROUP_MARKDOWN));
+        for (name, help) in [
+            (strings::PALETTE_TABS_NAME, strings::PALETTE_TABS_DESC),
+            (strings::PALETTE_FOLD_NAME, strings::PALETTE_FOLD_DESC),
+            (strings::PALETTE_CODE_NAME, strings::PALETTE_CODE_DESC),
+            (strings::PALETTE_IMAGE_NAME, strings::PALETTE_IMAGE_DESC),
             (
-                "palette-item-tabs",
-                strings::PALETTE_TABS_NAME,
-                strings::PALETTE_TABS_DESC,
+                strings::PALETTE_UNORDERED_LIST_NAME,
+                strings::PALETTE_UNORDERED_LIST_DESC,
             ),
             (
-                "palette-item-fold",
-                strings::PALETTE_FOLD_NAME,
-                strings::PALETTE_FOLD_DESC,
+                strings::PALETTE_ORDERED_LIST_NAME,
+                strings::PALETTE_ORDERED_LIST_DESC,
             ),
             (
-                "palette-item-code",
-                strings::PALETTE_CODE_NAME,
-                strings::PALETTE_CODE_DESC,
+                strings::PALETTE_TASK_LIST_NAME,
+                strings::PALETTE_TASK_LIST_DESC,
             ),
-            (
-                "palette-item-image",
-                strings::PALETTE_IMAGE_NAME,
-                strings::PALETTE_IMAGE_DESC,
-            ),
+            (strings::PALETTE_QUOTE_NAME, strings::PALETTE_QUOTE_DESC),
+            (strings::PALETTE_TABLE_NAME, strings::PALETTE_TABLE_DESC),
+            (strings::PALETTE_DIVIDER_NAME, strings::PALETTE_DIVIDER_DESC),
+            (strings::PALETTE_MATH_NAME, strings::PALETTE_MATH_DESC),
+            (strings::PALETTE_MERMAID_NAME, strings::PALETTE_MERMAID_DESC),
         ] {
             let item = rt
-                .find_by_role("button", name)
+                .find_by_role_in(&dialog.path, "button", name)
                 .unwrap_or_else(|err| panic!("{theme}: palette item {name}: {err}"));
-            assert_eq!(item.key.as_deref(), Some(key));
             assert!(item.focusable);
             assert_eq!(item.accessible_name.as_deref(), Some(name));
             assert_eq!(item.help.as_deref(), Some(help));
@@ -1111,5 +1143,52 @@ fn find_panel_passes_accessibility_audit_in_both_themes() {
         advance(&mut rt, 0.3);
         assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
         assert_a11y_clean(&rt, &format!("find-closed-{theme}"));
+    }
+}
+
+#[test]
+fn reading_mode_passes_accessibility_audit_in_both_themes() {
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let root = TempRoot::new("reading-a11y");
+        root.file(
+            "note.md",
+            "# 标题\n\n正文 [链接](https://example.test)\n\n- [ ] 待办事项\n",
+        );
+        let mut rt = launch_local(root.path(), dark);
+        open_card(&mut rt, "note.md");
+
+        // The new 阅读 button is named, focusable and sits alongside 大纲.
+        let reading = rt
+            .find_by_role("button", strings::READING)
+            .unwrap_or_else(|err| panic!("{theme}: reading button: {err}"));
+        assert!(reading.focusable);
+        assert_eq!(reading.accessible_name.as_deref(), Some(strings::READING));
+        assert_eq!(
+            reading.fill,
+            color(if dark { "#111914" } else { "#fbfcf9" })
+        );
+        assert!(rt.find_by_role("button", strings::OUTLINE).is_ok());
+        assert_a11y_clean(&rt, &format!("preview-reading-button-{theme}"));
+
+        tap_button(&mut rt, strings::READING);
+        assert_a11y_clean(&rt, &format!("reading-{theme}"));
+        let exit = rt
+            .find_by_role("button", strings::READING_EXIT)
+            .unwrap_or_else(|err| panic!("{theme}: exit reading button: {err}"));
+        assert!(exit.focusable);
+        assert_eq!(exit.accessible_name.as_deref(), Some(strings::READING_EXIT));
+        assert_eq!(exit.fill, color(if dark { "#45c092" } else { "#0e6b4f" }));
+        assert!(rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok());
+        assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_err());
+        assert!(rt.find_by_role("button", strings::EDIT).is_err());
+        assert!(a11y_has(&rt, strings::READING_EXIT));
+        assert!(a11y_has(&rt, strings::PREVIEW_MAIN));
+
+        press_key(&mut rt, Key::Escape);
+        advance(&mut rt, 0.3);
+        assert_a11y_clean(&rt, &format!("reading-exited-{theme}"));
+        assert!(rt.find_by_role("button", strings::READING).is_ok());
+        assert!(rt.find_by_role("button", strings::READING_EXIT).is_err());
     }
 }

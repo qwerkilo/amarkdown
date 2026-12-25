@@ -14,9 +14,10 @@ use crate::view::{
 };
 
 /// Fixed vertical budget of the edit screen stacked above/below the source card: the top bar
-/// (12 + 38 + 8), content padding (4 top + 96 bottom FAB clearance), hint bar (9 + 16 + 9), its
-/// 1pt rule, and the card's 2pt border.
+/// (12 + 38 + 8), formatting toolbar (4 + 38 + 4), content padding (4 top + 96 bottom FAB
+/// clearance), hint bar (9 + 16 + 9), its 1pt rule, and the card's 2pt border.
 const EDIT_TOPBAR_HEIGHT: f32 = 58.0;
+const FORMAT_BAR_HEIGHT: f32 = 46.0;
 const EDIT_CONTENT_VERTICAL: f32 = 100.0;
 const EDIT_HINT_HEIGHT: f32 = 34.0;
 const EDIT_HINT_RULE_HEIGHT: f32 = 1.0;
@@ -27,6 +28,9 @@ const EDITOR_LINE_HEIGHT: f32 = 24.0;
 /// gap (8pt) plus the panel's outer height (8pt py top/bottom + two 28pt single-line input rows
 /// + 6pt row gap).
 const FIND_PANEL_EXTRA_HEIGHT: f32 = 8.0 + 16.0 + 28.0 + 6.0 + 28.0;
+/// Vertical space reserved around the slash palette bubble: 20pt FAB bottom inset + 54pt FAB +
+/// 12pt gutter + 12pt top margin. The bubble scrolls inside whatever height remains.
+const PALETTE_VERTICAL_RESERVE: f32 = 20.0 + 54.0 + 12.0 + 12.0;
 
 pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let k = theme.editor_kit.clone();
@@ -44,6 +48,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         - top
         - bottom_inset
         - EDIT_TOPBAR_HEIGHT
+        - FORMAT_BAR_HEIGHT
         - EDIT_CONTENT_VERTICAL
         - EDIT_HINT_HEIGHT
         - EDIT_HINT_RULE_HEIGHT
@@ -237,6 +242,8 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .color(p.ink),
         )
         .on_press(|s: &mut State| s.open_palette());
+    let palette_max_h =
+        (cx.window_size().1 - top - bottom_inset - PALETTE_VERTICAL_RESERVE).max(160.0);
     let slash_trigger = Popover::new("slash-palette")
         .trigger(slash_button)
         .anchor_key("preview-fab")
@@ -257,7 +264,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
             color: Color::BLACK.alpha(0.18),
             inset: false,
         }])
-        .child(palette::body(theme))
+        .child(palette::body(theme, palette_max_h))
         .on_close(|s: &mut State| s.close_palette())
         .build(&palette_kit, &mut layer);
     let actions = row()
@@ -279,11 +286,51 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .pb(bottom_inset)
         .pl(left)
         .child(topbar)
+        .child(format_toolbar(theme))
         .child(content)
         .child(actions);
 
     outline_sheet(s, theme, &mut layer);
     rune_kit::root(body, layer)
+}
+
+/// Selection formatting toolbar: an always-visible horizontally scrollable strip of 38pt icon
+/// buttons directly below the edit top bar.
+fn format_toolbar(theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    let mut strip = row()
+        .key("format-bar-content")
+        .items_center()
+        .gap(8.0)
+        .px(14.0)
+        .py(4.0);
+    for action in crate::format::ALL_ACTIONS {
+        strip = strip.child(
+            row()
+                .key(format!("format-{}", action.key()))
+                .role("button")
+                .label(action.label())
+                .help(action.help())
+                .focusable(true)
+                .press_on_return()
+                .size(38.0, 38.0)
+                .center()
+                .radius(12.0)
+                .fill(p.paper)
+                .border(1.0, p.border)
+                .child(icon(action.icon(), 18.0).color(p.ink))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.apply_format(action, tx)),
+        );
+    }
+    col()
+        .key("format-bar")
+        .role("toolbar")
+        .label(strings::FORMAT_BAR)
+        .w_full()
+        .h(FORMAT_BAR_HEIGHT)
+        .scroll_x()
+        .scroll_edge_fade(12.0)
+        .child(strip)
 }
 
 /// Inline find & replace panel below the edit top bar: query field with status, previous/next,

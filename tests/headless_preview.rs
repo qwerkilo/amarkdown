@@ -466,7 +466,7 @@ fn preview_uses_study_light_palette_and_shape_tokens() {
     );
 
     // Round top-bar controls: paper circles with hairline border.
-    for name in [strings::BACK, strings::OUTLINE] {
+    for name in [strings::BACK, strings::READING, strings::OUTLINE] {
         let button = rt
             .find_by_role("button", name)
             .unwrap_or_else(|err| panic!("round top-bar button {name}: {err}"));
@@ -552,6 +552,12 @@ fn ui_copy_is_zh_cn_centralized_and_controls_have_accessible_names() {
     assert_eq!(back.label.as_deref(), Some("返回"));
     assert_eq!(back.accessible_name.as_deref(), Some("返回"));
 
+    let reading = rt.find_by_role("button", "阅读").expect("reading button");
+    assert_eq!(reading.role, "button");
+    assert!(reading.focusable);
+    assert_eq!(reading.label.as_deref(), Some("阅读"));
+    assert_eq!(reading.accessible_name.as_deref(), Some("阅读"));
+
     let outline = rt.find_by_role("button", "大纲").expect("outline button");
     assert_eq!(outline.role, "button");
     assert!(outline.focusable);
@@ -566,6 +572,7 @@ fn ui_copy_is_zh_cn_centralized_and_controls_have_accessible_names() {
     let a11y = rt.accessibility_json().to_string();
     for expected in [
         "返回",
+        "阅读",
         "大纲",
         "文档工具栏",
         "山间小记",
@@ -819,6 +826,7 @@ fn headless_cli_renders_element_tree_and_png_covering_every_fixture_block() {
     }
     for expected in [
         "返回",
+        "阅读",
         "大纲",
         "文档工具栏",
         "rust",

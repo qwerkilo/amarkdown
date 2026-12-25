@@ -12,7 +12,7 @@
 
 - **P0 扩展语法兼容**：上游 `tabs`、`fold`、增强代码块，启用 Rune 原生 math。
 - **P1 阅读与导航（已实现）**：文档大纲/TOC、查找替换、文档统计（字数/字符）。
-- **P2 写作工具**：选择格式工具栏、扩展 slash/快捷插入、阅读/专注模式（可控时）。
+- **P2 写作工具（已实现）**：选择格式工具栏、扩展 slash/快捷插入、阅读/专注模式（可控时）。
 - **P3 文件管理**：新建/重命名/删除笔记、嵌套文件夹树/库内搜索。
 - **P4 设置与分享**：外观模式（跟随系统/浅/深）、字体/换行设置、复制/分享 Markdown；导出延后。
 
@@ -68,3 +68,26 @@
 - 保持唯一 headless app seam；主题 golden PNG 尽量不变，仅当 fixture 进入快照且变化有意时重新生成并说明。
 - 同步更新 `docs/amarkdown-design.md`、`.scratch/amarkdown/spec.md`、`README.md`。不写 ADR。
 - P1 验收：`tests/headless_outline.rs`、`tests/headless_find.rs`、`tests/headless_stats.rs` 经同一 headless seam 覆盖大纲/TOC、查找替换、统计与明暗两套无障碍；因预览/编辑顶栏与元信息有意变化，重新生成 6 张非 library 主题基线（`light/dark-preview`、`light/dark-edit-palette`、`light/dark-blocks`；见 `tests/snapshots/theme/README.md`），`light/dark-library` 两图保持逐字节不变。
+
+## P2 规范（已确认并实现）
+
+### 选择格式工具栏
+
+- 编辑页顶栏下方常驻横向可滚动 `role=toolbar` 工具栏（`strings::FORMAT_BAR`），11 个 ≥36pt 图标按钮依序为：加粗、斜体、删除线、行内代码、行内公式、链接、标题、引用块、项目符号、编号列表、待办列表；全部有 `strings.rs` 的无障碍名称与帮助，可点击/键盘聚焦激活，390pt 与 360pt 视口可通过横滑到达末尾动作。布局预算扣除工具栏高度，工具栏与查找面板同时打开时长文档卡片与编辑器在 390×844、360×640 均不裁剪/重叠。
+- 纯变换 `format::apply(source, selection, action) -> FormatEdit` 不改源码：行内标记 `**`/`*`/`~~`/`` ` ``/`$` 对非空选区包裹（若选区自身已包裹或选区紧邻两侧有成对标记则只移除一层），空选区插入成对标记、光标置中；链接生成 `[选中](url)` 或 `[链接](url)` 并选中 `url` 占位符。块操作作用于目标行（非空选区含全部相交行，结束于下一行行首时排除尾随空行；空选区当前行）：标题 `## `、引用 `> `、项目符号 `- `、待办 `- [ ] ` 全目标行已有前缀时逐行移除否则逐行添加；有序列表全目标行匹配 `^([ \t]*)\d+\. ` 时移除标记（保留行首缩进），否则逐行前置 `1. `、`2. `、… 顺序编号；有选区时选区覆盖变换后的目标行，空光标按前缀长度差移动，源字节边界安全（空文档/空选区/多行/CRLF）。动作经 `EditingSession::apply_format_edit` 更新编辑器缓冲、撤销历史与既有防抖自动保存，失败保存保留草稿/重试语义，完成后回焦 `source-editor`。
+
+### 扩展斜杠命令面板
+
+- `SlashCommand` 扩为 12 项：先保留上游块四项（内容标签、折叠块、增强代码块、嵌入图片），再新增标准 Markdown 八项（无序列表、有序列表、任务列表、引用、表格、分割线、数学公式、Mermaid 图表）。分组由命令元数据驱动，面板标题下依次为「上游块」四行、细分隔线、「标准 Markdown」八行；名称/帮助/语法提示与模板全部在 `strings.rs`（无序/有序/任务/引用/2×2 GFM 表格/`---`/`$$` E=mc² 块/Mermaid `graph TD` 模板）。
+- 气泡保持 248pt 宽，主体按窗口/安全区/软键盘高度上限纵向滚动（390×844 全展开可见；360×640 与 300pt 键盘时滚动可达底部）；12 项均可点击/键盘激活且带 `role=button`、名称与帮助。选择模板经 `EditingSession::insert_snippet` 在光标/选区插入、关闭面板、回焦编辑器并走既有自动保存；「嵌入图片」仍启动选图流程。
+
+### 预览阅读模式
+
+- 预览顶栏在「大纲」旁新增「阅读」圆钮（`strings::READING`）；进入后隐藏顶栏（`DOC_NAV`）、预览元信息行与「编辑」FAB，保留 `main` 文档滚动区与卡片内容，底部内容内边距从 96pt 收回为 24pt，不保留编辑 FAB 空间。
+- 阅读模式内右下角浮动「退出阅读」按钮（`strings::READING_EXIT`，可聚焦/Return 激活）按 16pt/20pt 锚定在安全区上方；Esc 经 `AppSpec::on_key` 在预览阅读态关闭阅读模式。仅切换 `State::reading_mode`，不改源码/磁盘/光标，文档内链接、任务复选框与图片点击不被拦截。`open_note` 成功、`back_to_library`、`enter_edit`（以及 `show_preview`/回库）重置阅读态。
+
+### 验证与文档
+
+- 验收：`tests/headless_format.rs`、`tests/headless_palette.rs`、`tests/headless_reading.rs` 经单一 headless seam 覆盖全部 actions、空/非空选区、自包裹/外包围 toggle、块操作/编号/缩进、链接占位符选区、自动保存字节、失败草稿安全、几何 390×844/360×640、12 项面板滚动插入、阅读模式按钮/Esc/重置/内容交互；`tests/headless_a11y.rs` 与 `tests/headless_theme.rs` 覆盖明暗主题无障碍与 token 对比度。
+- 主题基线：6 张非 library 基线有意重新生成（`light/dark-preview`、`light/dark-edit-palette`、`light/dark-blocks`），`light/dark-library` 保持逐字节不变；当前审计 234 文字 / 86 边框区域（见 `tests/snapshots/theme/README.md`）。
+- 同步更新 `docs/amarkdown-design.md`、`.scratch/amarkdown/spec.md`、`README.md` 与 `GLOSSARY.md`（**Reading mode**）；不写 ADR。

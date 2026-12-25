@@ -121,7 +121,7 @@ fn dark_preview_uses_dark_study_palette() {
         Some(color("#22312a")),
         "dark hairline border"
     );
-    for name in [strings::BACK, strings::OUTLINE] {
+    for name in [strings::BACK, strings::READING, strings::OUTLINE] {
         let button = rt
             .find_by_role("button", name)
             .unwrap_or_else(|err| panic!("dark preview button {name}: {err}"));
@@ -1336,7 +1336,7 @@ fn no_manual_theme_toggle_exists_on_any_surface() {
     assert_no_theme_toggle(&library);
     assert_eq!(button_count_in(&library, "library-header"), 1);
 
-    // Preview: back / more only in the top bar.
+    // Preview: back / reading / outline in the top bar.
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
     let preview = rt.elements();
@@ -1345,9 +1345,9 @@ fn no_manual_theme_toggle_exists_on_any_surface() {
         .iter()
         .filter(|element| !element.exiting && element.role == "button" && element.rect[1] < 60.0)
         .count();
-    assert_eq!(topbar, 2, "preview top bar has only back and more");
+    assert_eq!(topbar, 3, "preview top bar has back, reading and outline");
 
-    // Edit + palette: back / more / `/` / 预览, and the four fixed commands; no theme control.
+    // Edit + palette: back / find / outline, `/` and 预览, and the twelve commands; no theme control.
     rt.click("edit-fab");
     pump(&mut rt);
     let edit = rt.elements();
@@ -1372,8 +1372,8 @@ fn no_manual_theme_toggle_exists_on_any_surface() {
         })
         .count();
     assert_eq!(
-        palette_buttons, 4,
-        "palette has only the four fixed commands"
+        palette_buttons, 12,
+        "palette has only the twelve fixed commands"
     );
 }
 
@@ -1604,5 +1604,86 @@ fn contrast_audit_meets_documented_thresholds_in_both_themes() {
             dark_code_bg,
             4.5,
         );
+    }
+}
+
+#[test]
+fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
+    for dark in [false, true] {
+        let (paper, border, ink, accent, on_accent) = if dark {
+            (
+                color("#111914"),
+                color("#22312a"),
+                color("#e9f1eb"),
+                color("#45c092"),
+                color("#06150f"),
+            )
+        } else {
+            (
+                color("#fbfcf9"),
+                color("#dde4dc"),
+                color("#14201b"),
+                color("#0e6b4f"),
+                color("#ffffff"),
+            )
+        };
+        let root = TempRoot::new("theme-p2");
+        root.file("note.md", "# 标题\n\n正文。\n");
+        let mut rt = launch_local(root.path(), dark);
+        open_card(&mut rt, "note.md");
+
+        // Preview reading button: paper round button with hairline border and ink icon.
+        let reading = rt
+            .find_by_role("button", strings::READING)
+            .expect("reading button");
+        assert_eq!(reading.fill, paper);
+        assert_eq!(reading.border_color, Some(border));
+        let reading_icon = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.role == "icon" && element.path.starts_with(&format!("{}/", reading.path))
+            })
+            .expect("reading icon");
+        assert_eq!(reading_icon.text_color, Some(ink));
+
+        // Reading mode exit FAB: accent fill with on-accent label.
+        rt.click_by_role("button", strings::READING);
+        advance(&mut rt, 0.2);
+        let exit = rt
+            .find_by_role("button", strings::READING_EXIT)
+            .expect("exit reading button");
+        assert_eq!(exit.fill, accent);
+        let exit_label = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.text.as_deref() == Some(strings::READING_EXIT)
+                    && element.path.starts_with(&format!("{}/", exit.path))
+            })
+            .expect("exit reading label");
+        assert_eq!(exit_label.text_color, Some(on_accent));
+        rt.click_by_role("button", strings::READING_EXIT);
+        advance(&mut rt, 0.2);
+
+        // Edit toolbar buttons: paper square controls with hairline border and ink icons.
+        rt.click_by_role("button", strings::EDIT);
+        advance(&mut rt, 0.2);
+        let toolbar = rt
+            .find_by_role("toolbar", strings::FORMAT_BAR)
+            .expect("format toolbar");
+        let bold = rt
+            .find_by_role_in(&toolbar.path, "button", strings::FORMAT_BOLD)
+            .expect("bold toolbar button");
+        assert_eq!(bold.fill, paper);
+        assert_eq!(bold.border_color, Some(border));
+        let bold_icon = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.role == "icon" && element.path.starts_with(&format!("{}/", bold.path))
+            })
+            .expect("bold icon");
+        assert_eq!(bold_icon.text_color, Some(ink));
     }
 }

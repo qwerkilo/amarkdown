@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use amarkdown::files::LocalDir;
 use amarkdown::root::NotesRoot;
 use amarkdown::{State, app_with_state, strings};
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
 use rune_json::Value as Json;
 
 pub const WINDOW: (f32, f32) = (390.0, 844.0);
@@ -367,6 +367,26 @@ pub fn press_repeat(rt: &mut Runtime<State>, key: Key, mods: Mods, count: usize)
         press_key_mods(rt, key.clone(), mods);
     }
     advance(rt, 0.05);
+}
+
+/// Drags one finger across the screen (used for real touch scrolling in headless tests).
+pub fn swipe(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32)) {
+    let mut t = 10.0;
+    let steps = 8;
+    rt.touch(1, TouchPhase::Started, from.0, from.1, t);
+    rt.frame(1.0 / 60.0);
+    for step in 1..=steps {
+        let f = step as f32 / steps as f32;
+        let x = from.0 + (to.0 - from.0) * f;
+        let y = from.1 + (to.1 - from.1) * f;
+        t += 0.02;
+        rt.touch(1, TouchPhase::Moved, x, y, t);
+        rt.frame(1.0 / 60.0);
+    }
+    t += 0.02;
+    rt.touch(1, TouchPhase::Ended, to.0, to.1, t);
+    rt.frame(1.0 / 60.0);
+    advance(rt, 0.25);
 }
 
 /// Opens a note card from the library and switches to the edit screen through the 编辑 FAB.

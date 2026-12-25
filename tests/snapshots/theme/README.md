@@ -7,8 +7,8 @@ PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。
 | 基线 | 场景 | 视口 |
 |---|---|---|
 | `light-library.png` / `dark-library.png` | 文件库（固定 mtime 的 fixtures 副本） | 390×844 |
-| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/大纲顶栏） | 390×1420 |
-| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲顶栏）+ 斜杠命令面板打开 | 390×844 |
+| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲顶栏） | 390×1420 |
+| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项） | 390×844 |
 | `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/大纲顶栏） | 390×700 |
 
 ## 如何重新生成基线
@@ -44,13 +44,17 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   对比度（正文/链接/代码等 ≥ 4.5，次要文字与大字 ≥ 3.0；色板/代码 token 另由
   `contrast_audit_meets_documented_thresholds_in_both_themes` 审计，syntax 颜色对两个代码
   底色均 ≥ 4.5）；字形像素相对背景最高对比度 ≥ 3.0；每个边框相对其描边表面 ≥ 1.2。
-- 当前 8 张基线共审计 198 个文字区域（27+37+15+20 每主题 ×2）、64 个边框区域（12+8+5+7 每主题 ×2），全部通过
-  （已覆盖新增的预览元信息行/状态与图片边框；P0 上游语法迁移后 library 基线因 fixture 体积/新增
-  `code-block-max-lines.md` 卡片、blocks 基线因 `blocks.md` 文档字节数变化而有意重新生成，其余
-  4 张基线保持逐字节不变）。
 - P1 阅读与导航落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
   `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
   编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
-  重新生成后审计计数不变（仍为 198 文字 / 64 边框区域）。
+  重新生成后当时审计计数为 198 文字 / 64 边框区域。
 
 - P1 评审修复（大纲/TOC 嵌套与稳定锚点、查找面板布局与 Rune kit `Fold`、统计/无障碍测试改为可观察断言）未改变任何视觉样式，8 张基线保持与 `aaed3a8` 逐字节一致，无需重新生成。
+- P2 写作工具落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
+  `light/dark-blocks`）：预览/块场景顶栏新增「阅读」圆钮；编辑场景顶栏下新增 11 项选择格式工具栏
+  （卡片与编辑器按预算下移/收缩）；斜杠面板扩展为两组 12 项并在 390×844 全展开可见；
+  `light/dark-library` 两张基线保持逐字节不变。当前 8 张基线共审计 **234 个文字区域**
+  （27+37+33+20 每主题 ×2）、**86 个边框区域**（12+9+14+8 每主题 ×2），全部通过；新增格式工具栏、
+  阅读按钮与阅读模式「退出阅读」按钮的明暗 token 与对比度审计由
+  `contrast_audit_meets_documented_thresholds_in_both_themes` 与
+  `format_toolbar_and_reading_mode_use_study_tokens_in_both_themes` 覆盖。
