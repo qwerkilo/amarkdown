@@ -13,17 +13,19 @@ use crate::image_session::{ImageEffect, ImageSession};
 use crate::images::ImageStore;
 use crate::library_session::{LibraryEffect, LibraryOutcome, LibrarySession, MenuAction};
 use crate::palette::SlashCommand;
-use crate::root::NotesRoot;
+use crate::root::{FolderState, NotesRoot};
 use crate::settings::{self, AppSettings, AppearanceMode, FontSize, SettingsStore};
-use crate::share::{DocumentNotice, DocumentNoticeKind, NOTICE_SECONDS, Sharer};
+use crate::share::Sharer;
 use crate::stats::DocumentStats;
 use crate::strings;
+use crate::surface::{AppSurface, DocumentNoticeKind};
 use crate::view;
 
 pub use crate::library_session::OpenError;
 pub use crate::session::{
     AUTOSAVE_DEBOUNCE, Document, EditOutcome, EditingSession, OpenFailure, PollOutcome, SaveStatus,
 };
+pub use crate::surface::Screen;
 
 /// Host-only environment variable that points the local directory provider at another notes root.
 /// Ignored on Android, where the SAF tree is the only notes root.
@@ -34,21 +36,13 @@ pub const OPEN_ENV: &str = "AMARKDOWN_OPEN";
 /// Default portrait phone viewport in points.
 pub const WINDOW_SIZE: (f32, f32) = (390.0, 844.0);
 
-/// Which of the app's main surfaces is showing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Screen {
-    Library,
-    Preview,
-    Edit,
-}
-
-/// Everything the current screen derives from: the library session (notes root, loaded listing
-/// and its view state), the open document and the app's UI-local caches.
+/// Everything the current screen derives from: the app surface, library session (notes root,
+/// loaded listing and its view state), the open document and the app's UI-local caches.
 pub struct State {
+    /// Active main screen with its overlays, reading mode and document notice.
+    pub surface: AppSurface,
     /// The library session: notes-root authorization, loaded listing, scroll and error state.
     pub library: LibrarySession,
-    /// Current surface; the app starts on the library.
-    pub screen: Screen,
     /// The open document, its source buffer and autosave state, kept while browsing the library
     /// so its card stays marked.
     pub session: EditingSession,
@@ -57,8 +51,6 @@ pub struct State {
     pub blocks: BlockView,
     /// Headings of the open document's source, recomputed whenever the source changes.
     pub outline: crate::outline::Outline,
-    /// Whether the outline overlay sheet is showing over the preview/edit screen.
-    pub outline_open: bool,
     /// Edit-screen find & replace session: query/replacement buffers, matches and panel state.
     pub find: FindSession,
     /// Word/character/paragraph statistics of the open document, recomputed on source changes.
@@ -70,22 +62,12 @@ pub struct State {
     pub math: rune_kit::math::Client,
     /// In-progress image choice/preparation/embedding operation and its pending state/error.
     pub image_session: ImageSession,
-    /// Whether the slash command palette is showing over the edit screen.
-    pub palette_open: bool,
-    /// Whether the preview is in chrome-free reading mode.
-    pub reading_mode: bool,
     /// Current user settings (appearance, document font size, preview code wrapping).
     pub settings: AppSettings,
     /// Narrow persistence store for [`State::settings`].
     settings_store: Box<dyn SettingsStore>,
-    /// Whether the 书房 settings dialog is showing over the library.
-    pub settings_open: bool,
     /// Platform share-sheet seam.
     sharer: Box<dyn Sharer>,
-    /// Whether the document share sheet is showing over preview/edit.
-    pub share_sheet_open: bool,
-    /// Transient non-blocking copy/share toast shown over document screens.
-    pub document_notice: Option<DocumentNotice>,
 }
 
 impl State {
@@ -115,25 +97,19 @@ impl State {
     ) -> Self {
         let settings = AppSettings::load(store.as_ref());
         Self {
+            surface: AppSurface::default(),
             library: LibrarySession::new(root),
-            screen: Screen::Library,
             session: EditingSession::default(),
             blocks: BlockView::default(),
             outline: crate::outline::Outline::default(),
-            outline_open: false,
             find: FindSession::default(),
             stats: DocumentStats::default(),
             images: ImageStore::default(),
             math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
-            palette_open: false,
-            reading_mode: false,
             settings,
             settings_store: store,
-            settings_open: false,
             sharer,
-            share_sheet_open: false,
-            document_notice: None,
         }
     }
 
@@ -147,18 +123,6 @@ impl State {
     pub fn with_sharer<S: Sharer + 'static>(mut self, sharer: S) -> Self {
         self.sharer = Box::new(sharer);
         self
-    }
-
-    /// Opens the 书房 settings dialog over the library header.
-    pub fn open_settings(&mut self) {
-        if self.screen == Screen::Library {
-            self.settings_open = true;
-        }
-    }
-
-    /// Closes the settings dialog (close button, scrim or Escape); focus returns to the gear.
-    pub fn close_settings(&mut self) {
-        self.settings_open = false;
     }
 
     /// Selects an appearance mode, applies it immediately and persists it (write failure keeps
@@ -186,27 +150,15 @@ impl State {
             .set(settings::KEY_WRAP_CODE, self.settings.wrap_code_value());
     }
 
-    /// Opens the document share sheet on preview/edit.
-    pub fn open_share_sheet(&mut self) {
-        if self.screen != Screen::Library && self.session.doc().is_some() {
-            self.share_sheet_open = true;
-        }
-    }
-
-    /// Closes the document share sheet (cancel, scrim, Escape or after an action).
-    pub fn close_share_sheet(&mut self) {
-        self.share_sheet_open = false;
-    }
-
     /// Copies the current in-memory source (including unsaved edits) to the clipboard, closes
     /// the share sheet, and reports success/failure with a transient notice.
     pub fn copy_markdown(&mut self, tx: &mut Tx) {
-        if !self.share_sheet_open || self.session.doc().is_none() {
+        if !self.surface.share_sheet_open() || self.session.doc().is_none() {
             return;
         }
         let text = self.session.source().to_owned();
         tx.copy_then(text, |s: &mut State, result, tx| {
-            s.share_sheet_open = false;
+            s.surface.close_share_sheet();
             let now = tx.clock();
             match result {
                 Ok(()) => s.show_document_notice(
@@ -228,7 +180,7 @@ impl State {
     /// Hands the file name and current in-memory Markdown source to the platform share seam,
     /// closes the share sheet, and shows a non-blocking alert if sharing failed.
     pub fn share_markdown(&mut self, tx: &mut Tx) {
-        if !self.share_sheet_open || self.session.doc().is_none() {
+        if !self.surface.share_sheet_open() || self.session.doc().is_none() {
             return;
         }
         let Some(doc) = self.session.doc() else {
@@ -237,7 +189,7 @@ impl State {
         let subject = doc.name.clone();
         let markdown = self.session.source().to_owned();
         let result = self.sharer.share(&subject, &markdown);
-        self.share_sheet_open = false;
+        self.surface.close_share_sheet();
         if result.is_err() {
             let now = tx.clock();
             self.show_document_notice(DocumentNoticeKind::Alert, strings::SHARE_FAILED, now, tx);
@@ -251,14 +203,8 @@ impl State {
         now: f64,
         tx: &mut Tx,
     ) {
-        let until = now + NOTICE_SECONDS;
-        self.document_notice = Some(DocumentNotice { kind, text, until });
+        let until = self.surface.show_notice(kind, text, now);
         tx.wake_at(until);
-    }
-
-    fn clear_document_overlays(&mut self) {
-        self.share_sheet_open = false;
-        self.document_notice = None;
     }
 
     /// Asks the platform to open its folder picker (SAF folder picker on Android), surfacing a
@@ -277,18 +223,31 @@ impl State {
         self.apply_library_outcome(outcome);
     }
 
-    fn apply_library_outcome(&mut self, outcome: LibraryOutcome) {
-        if outcome.entered_library {
-            self.clear_reading_mode();
-            self.screen = Screen::Library;
+    /// Applies a library lifecycle outcome; entering the library or losing folder authorization
+    /// returns the surface to the library gate and clears overlays, reading mode and notice.
+    /// Returns whether the surface changed.
+    fn apply_library_outcome(&mut self, outcome: LibraryOutcome) -> bool {
+        if outcome.entered_library || self.library.folder_state() != FolderState::Ready {
+            self.surface.show_library();
+            true
+        } else {
+            false
         }
+    }
+
+    /// Applies a library failure: reconciles folder authorization and clears the surface when the
+    /// folder is no longer ready. Returns whether a redraw is due.
+    fn apply_library_failure(&mut self) -> bool {
+        let outcome = self.library.notice_failure();
+        let changed = outcome.changed;
+        changed || self.apply_library_outcome(outcome)
     }
 
     /// Applies a library file-management effect: reconciles lost folder permission, moves or
     /// clears the open document after renames/deletes, and opens newly created notes in Edit.
     fn apply_library_effect(&mut self, effect: LibraryEffect, tx: Option<&mut Tx>) {
         if effect.folder_sync {
-            let _ = self.library.notice_failure();
+            let _ = self.apply_library_failure();
         }
         if let Some(rename) = effect.renamed
             && let Some(doc) = self.session.doc()
@@ -327,14 +286,7 @@ impl State {
         self.stats = DocumentStats::default();
         self.images = ImageStore::default();
         self.image_session.reset();
-        self.outline_open = false;
-        self.palette_open = false;
-        self.settings_open = false;
-        self.clear_reading_mode();
-        self.clear_document_overlays();
-        if self.screen != Screen::Library {
-            self.screen = Screen::Library;
-        }
+        self.surface.show_library();
     }
 
     /// Expands/collapses a library folder (loading it on demand).
@@ -433,22 +385,19 @@ impl State {
         match self.session.open(&self.library, rel_path) {
             Ok(()) => {
                 self.refresh_document_derived();
-                self.outline_open = false;
                 self.find.reset();
                 self.image_session.reset();
-                self.clear_reading_mode();
-                self.settings_open = false;
-                self.clear_document_overlays();
-                self.screen = Screen::Preview;
+                self.surface.open_document();
                 self.library.dismiss_open_error();
                 true
             }
             Err(OpenFailure::Flush(_)) => {
-                self.library.notice_failure();
+                let _ = self.apply_library_failure();
                 false
             }
             Err(OpenFailure::Read(error)) => {
-                self.library.open_failed(rel_path, error);
+                let outcome = self.library.open_failed(rel_path, error);
+                self.apply_library_outcome(outcome);
                 false
             }
         }
@@ -459,72 +408,29 @@ impl State {
     /// retry affordance, so leaving the document can never discard in-memory edits.
     pub fn back_to_library(&mut self) {
         if self.session.flush(&self.library).is_err() {
-            self.library.notice_failure();
+            let _ = self.apply_library_failure();
             return;
         }
         self.image_session.reset();
-        self.outline_open = false;
         self.find.reset();
-        self.clear_reading_mode();
-        self.settings_open = false;
-        self.clear_document_overlays();
-        self.screen = Screen::Library;
+        self.surface.show_library();
         self.library.dismiss_open_error();
     }
 
     /// Switches the open document from preview to the source editor.
     pub fn enter_edit(&mut self) {
         if self.session.doc().is_some() {
-            self.outline_open = false;
-            self.clear_reading_mode();
-            self.clear_document_overlays();
             let _ = self.find.close();
-            self.screen = Screen::Edit;
+            self.surface.enter_edit();
         }
     }
 
     /// Switches the open document from the source editor back to the rendered preview.
     pub fn show_preview(&mut self) {
         if self.session.doc().is_some() {
-            self.outline_open = false;
-            self.clear_reading_mode();
-            self.clear_document_overlays();
             let _ = self.find.close();
-            self.screen = Screen::Preview;
+            self.surface.show_preview();
         }
-    }
-
-    /// Enters chrome-free reading mode on the preview screen, closing any open outline overlay
-    /// and clearing any transient notice so nothing lingers over the chrome-free view
-    /// (source/caret are left untouched).
-    pub fn enter_reading_mode(&mut self) {
-        if self.screen == Screen::Preview && self.session.doc().is_some() {
-            self.outline_open = false;
-            self.document_notice = None;
-            self.reading_mode = true;
-        }
-    }
-
-    /// Leaves reading mode and restores the normal preview chrome.
-    pub fn exit_reading_mode(&mut self) {
-        self.clear_reading_mode();
-    }
-
-    /// Clears the chrome-free reading flag shared by every exit and navigation transition.
-    fn clear_reading_mode(&mut self) {
-        self.reading_mode = false;
-    }
-
-    /// Opens the outline overlay sheet for the open document.
-    pub fn open_outline(&mut self) {
-        if self.screen != Screen::Library && self.session.doc().is_some() {
-            self.outline_open = true;
-        }
-    }
-
-    /// Closes the outline overlay sheet.
-    pub fn close_outline(&mut self) {
-        self.outline_open = false;
     }
 
     /// Jumps to the outline heading at `index`: preview scrolls the heading into view; edit
@@ -534,7 +440,7 @@ impl State {
             return;
         };
         let offset = entry.offset;
-        match self.screen {
+        match self.surface.screen() {
             Screen::Preview => {
                 if let Some(key) = self.outline.anchor_key(index) {
                     tx.scroll_into_view(key.to_owned());
@@ -550,7 +456,7 @@ impl State {
 
     /// Closes the outline sheet and jumps to heading `index`.
     pub fn activate_outline_entry(&mut self, index: usize, tx: &mut Tx) {
-        self.outline_open = false;
+        self.surface.close_outline();
         self.jump_to_heading(index, tx);
     }
 
@@ -558,7 +464,7 @@ impl State {
     /// selection prefills the query; otherwise the document's retained query is kept. The query
     /// input receives focus and the active match is selected in the editor.
     pub fn open_find(&mut self, tx: &mut Tx) {
-        if self.screen != Screen::Edit || self.session.doc().is_none() {
+        if self.surface.screen() != Screen::Edit || self.session.doc().is_none() {
             return;
         }
         let selected = self.session.editor().selected().to_owned();
@@ -607,7 +513,7 @@ impl State {
             return;
         }
         let _ = self.find.close();
-        if self.screen == Screen::Edit {
+        if self.surface.screen() == Screen::Edit {
             tx.focus("source-editor", false);
         }
     }
@@ -640,7 +546,7 @@ impl State {
 
     /// Replaces the active match through the editing session, preserving autosave/draft rules.
     pub fn replace_find_current(&mut self, tx: &mut Tx) {
-        if self.screen != Screen::Edit {
+        if self.surface.screen() != Screen::Edit {
             return;
         }
         let now = tx.clock();
@@ -650,7 +556,7 @@ impl State {
 
     /// Replaces every match in one pass through the editing session (no-op with no matches).
     pub fn replace_find_all(&mut self, tx: &mut Tx) {
-        if self.screen != Screen::Edit {
+        if self.surface.screen() != Screen::Edit {
             return;
         }
         let now = tx.clock();
@@ -684,26 +590,14 @@ impl State {
 
     /// True when the edit screen has an open document that image insertion can target.
     fn can_embed(&self) -> bool {
-        self.screen == Screen::Edit && self.session.doc().is_some()
-    }
-
-    /// Opens the slash command palette over the editor without touching `source`.
-    pub fn open_palette(&mut self) {
-        if self.can_embed() {
-            self.palette_open = true;
-        }
-    }
-
-    /// Closes the slash command palette without touching `source`.
-    pub fn close_palette(&mut self) {
-        self.palette_open = false;
+        self.surface.screen() == Screen::Edit && self.session.doc().is_some()
     }
 
     /// Applies a formatting toolbar action to the source editor's current selection/caret through
     /// the editing session (keeping document source, undo history and autosave in sync), then
     /// returns focus to the editor. Does nothing outside the edit screen.
     pub fn apply_format(&mut self, action: FormatAction, tx: &mut Tx) {
-        if self.screen != Screen::Edit || self.session.doc().is_none() {
+        if self.surface.screen() != Screen::Edit || self.session.doc().is_none() {
             return;
         }
         let (selection_start, selection_end) = self.session.editor().range();
@@ -723,7 +617,7 @@ impl State {
         if let Some(snippet) = command.snippet() {
             let outcome = self.session.insert_snippet(snippet, tx.clock());
             self.apply_edit_outcome(outcome, tx);
-            self.palette_open = false;
+            self.surface.close_palette();
             tx.focus("source-editor", false);
         } else if self.can_embed() {
             let effect = self.image_session.request_pick();
@@ -745,7 +639,7 @@ impl State {
                 self.apply_edit_outcome(outcome, tx);
             }
             if close_palette_focus {
-                self.palette_open = false;
+                self.surface.close_palette();
                 tx.focus("source-editor", false);
             }
         }
@@ -773,7 +667,7 @@ impl State {
         let plain_slash = matches!(&ev.key, Key::Text(text) if text == "/")
             && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo);
         if plain_slash && !self.session.editor().is_composing() && self.can_embed() {
-            self.palette_open = true;
+            self.surface.open_palette();
             return true;
         }
         false
@@ -877,31 +771,25 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let mut changed = outcome.changed;
     changed |= s.math.changed();
     if outcome.error.is_some() {
-        changed |= s.library.notice_failure().changed;
+        changed |= s.apply_library_failure();
     }
     let effect = s.image_session.poll();
     changed |= s.apply_image_effect(effect, tx);
     if let Some(interval) = s.image_session.poll_interval() {
         tx.wake_after(interval);
     }
-    if s.document_notice
-        .as_ref()
-        .is_some_and(|notice| t >= notice.until)
-    {
-        s.document_notice = None;
-        changed = true;
-    }
+    changed |= s.surface.poll_notice(t);
     changed
 }
 
 /// Unhandled-key hook: bare Escape leaves preview reading mode.
 fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    if s.screen == Screen::Preview
-        && s.reading_mode
+    if s.surface.screen() == Screen::Preview
+        && s.surface.is_reading()
         && ev.key == Key::Escape
         && ev.mods == Mods::default()
     {
-        s.exit_reading_mode();
+        s.surface.exit_reading();
         return true;
     }
     false
@@ -934,19 +822,19 @@ pub fn app_with_state(state: State) -> rune::App<State> {
                 // authorization is re-checked on Android (no high-frequency SAF polling).
                 s.sync_folder();
             } else if s.session.flush(&s.library).is_err() {
-                s.library.notice_failure();
+                let _ = s.apply_library_failure();
             }
         })
         .on_visibility(|s: &mut State, visible, _tx| {
             if visible {
                 s.sync_folder();
             } else if s.session.flush(&s.library).is_err() {
-                s.library.notice_failure();
+                let _ = s.apply_library_failure();
             }
         })
         .on_close(|s: &mut State, _tx| {
             if s.session.flush(&s.library).is_err() {
-                s.library.notice_failure();
+                let _ = s.apply_library_failure();
             }
         })
 }

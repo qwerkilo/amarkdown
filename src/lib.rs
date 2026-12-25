@@ -25,6 +25,7 @@ pub mod settings;
 pub mod share;
 pub mod stats;
 pub mod strings;
+pub mod surface;
 pub mod theme;
 pub mod view;
 pub mod wire;

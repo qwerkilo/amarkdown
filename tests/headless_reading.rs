@@ -391,7 +391,7 @@ fn entering_reading_mode_closes_an_open_outline_overlay_intentionally() {
     );
     // The modal outline makes the background 阅读 button unreachable, so invoke the public
     // transition directly to verify the intentional outline reset documented in the spec.
-    rt.update(|s, _| s.enter_reading_mode());
+    rt.update(|s, _| s.surface.enter_reading());
     pump(&mut rt);
     assert!(
         rt.find_by_role("dialog", strings::OUTLINE).is_err(),

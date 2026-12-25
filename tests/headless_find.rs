@@ -602,7 +602,7 @@ fn find_replace_all_failure_preserves_draft_blocks_navigation_and_retries() {
     // Back from edit is refused while the flush keeps failing; the draft and retry stay put.
     tap_button(&mut rt, strings::BACK);
     assert_eq!(
-        rt.state.screen,
+        rt.state.surface.screen(),
         amarkdown::app::Screen::Edit,
         "leaving edit is blocked on failed flush"
     );
@@ -612,7 +612,7 @@ fn find_replace_all_failure_preserves_draft_blocks_navigation_and_retries() {
 
     // Switching to preview keeps the unsaved draft and failure state; leaving preview is blocked.
     tap_button(&mut rt, strings::PREVIEW);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
     assert_eq!(save_status(&rt), strings::SAVE_FAILED);
     assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_ok());
     assert!(
@@ -621,7 +621,7 @@ fn find_replace_all_failure_preserves_draft_blocks_navigation_and_retries() {
     );
     tap_button(&mut rt, strings::BACK);
     assert_eq!(
-        rt.state.screen,
+        rt.state.surface.screen(),
         amarkdown::app::Screen::Preview,
         "leaving preview is blocked while the save is failing"
     );
@@ -636,7 +636,7 @@ fn find_replace_all_failure_preserves_draft_blocks_navigation_and_retries() {
     assert_eq!(root.read_text("note.md"), draft);
     assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_err());
     tap_button(&mut rt, strings::BACK);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Library);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Library);
 }
 
 #[test]
@@ -661,14 +661,14 @@ fn find_state_survives_preview_and_resets_when_returning_to_library_or_switching
 
     // Leaving edit for preview closes the panel without resetting the query/replacement/case.
     tap_button(&mut rt, strings::PREVIEW);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
     assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
     assert!(
         rt.find_by_role("button", strings::FIND).is_err(),
         "preview has no 查找 control"
     );
     tap_button(&mut rt, strings::EDIT);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
     open_find(&mut rt);
     assert_eq!(input_text(&rt, strings::FIND_QUERY_LABEL), "alpha");
     assert_eq!(input_text(&rt, strings::FIND_REPLACE_LABEL), "字");
@@ -680,7 +680,7 @@ fn find_state_survives_preview_and_resets_when_returning_to_library_or_switching
 
     // Returning to the library and opening another note resets query, replacement and case.
     tap_button(&mut rt, strings::BACK);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Library);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Library);
     open_edit(&mut rt, "two.md");
     open_find(&mut rt);
     assert_eq!(input_text(&rt, strings::FIND_QUERY_LABEL), "");

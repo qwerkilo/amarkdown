@@ -155,7 +155,7 @@ fn stats_summary_and_preview_meta_update_after_typing_and_replace_all() {
     advance(&mut rt, 0.8);
     assert_eq!(root.read_text("note.md"), after_replace);
     tap_button(&mut rt, strings::PREVIEW);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
     assert_preview_meta(&rt, "note.md", after_replace.len(), 15);
 }
 

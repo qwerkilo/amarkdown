@@ -1194,10 +1194,10 @@ fn dark_edit_and_slash_palette_use_dark_study_palette() {
     pump(&mut rt);
     rt.click("edit-fab");
     pump(&mut rt);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
     rt.click("slash-button");
     pump(&mut rt);
-    assert!(rt.state.palette_open, "slash palette is open");
+    assert!(rt.state.surface.palette_open(), "slash palette is open");
     let elements = rt.elements();
 
     // Dark canvas, dark paper source card, hairline rule and hint inks.
@@ -1290,18 +1290,18 @@ fn runtime_system_dark_switch_updates_ui_and_preserves_edit_state() {
     assert!(editor_text.contains("夜间追加"));
     rt.click("slash-button");
     pump(&mut rt);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Edit);
-    assert!(rt.state.palette_open);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
+    assert!(rt.state.surface.palette_open());
 
     // Live switch to dark: every surface rebuilds in dark colours, state stays intact.
     rt.set_system_dark(true);
     pump(&mut rt);
     assert_eq!(
-        rt.state.screen,
+        rt.state.surface.screen(),
         amarkdown::app::Screen::Edit,
         "screen preserved"
     );
-    assert!(rt.state.palette_open, "palette preserved");
+    assert!(rt.state.surface.palette_open(), "palette preserved");
     assert_eq!(
         rt.find_by_role("textbox", amarkdown::strings::EDITOR_LABEL)
             .expect("editor after switch")
@@ -1322,8 +1322,8 @@ fn runtime_system_dark_switch_updates_ui_and_preserves_edit_state() {
     // And back to light without losing the same state.
     rt.set_system_dark(false);
     pump(&mut rt);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Edit);
-    assert!(rt.state.palette_open);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
+    assert!(rt.state.surface.palette_open());
     assert_eq!(
         rt.find_by_role("textbox", amarkdown::strings::EDITOR_LABEL)
             .expect("editor after switching back")

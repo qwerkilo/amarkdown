@@ -73,7 +73,7 @@ fn preview_edit_fab_opens_monospace_editor_and_preview_fab_returns() {
 
     // Tap it: edit surface with top bar doc name/status, hint line, monospace TextArea and 预览 FAB.
     tap(&mut rt, "edit-fab");
-    assert_eq!(rt.state.screen, Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), Screen::Edit);
     let elements = rt.elements();
     let hint = by_key(&elements, "editor-hint").clone();
     let card = by_key(&elements, "editor-card").clone();
@@ -137,7 +137,7 @@ fn preview_edit_fab_opens_monospace_editor_and_preview_fab_returns() {
 
     // Tap 预览: back to the rendered preview and the 编辑 FAB returns.
     tap(&mut rt, "preview-fab");
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     assert!(rt.find_by_role("button", "编辑").is_ok());
     assert!(rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err());
 
@@ -181,7 +181,11 @@ fn enter_inserts_newline_and_toggling_preserves_edits() {
     type_text(&mut rt, "第三行");
     let edited = "# 标题\n\n正文。第一行\n第二行\n第三行";
     assert_eq!(rt.state.session.source(), edited);
-    assert_eq!(rt.state.screen, Screen::Edit, "Enter keeps the editor open");
+    assert_eq!(
+        rt.state.surface.screen(),
+        Screen::Edit,
+        "Enter keeps the editor open"
+    );
     assert!(
         rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok(),
         "editor still visible after Enter"
@@ -193,7 +197,7 @@ fn enter_inserts_newline_and_toggling_preserves_edits() {
 
     // Toggle to preview: the latest source is rendered (heading + edited lines).
     tap(&mut rt, "preview-fab");
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     let elements = rt.elements();
     assert!(rt.find_by_role("heading", "标题").is_ok());
     let edited_text = text_containing(&elements, "第一行");
@@ -410,7 +414,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
     // failed status, retry affordance and in-memory source intact.
     tap(&mut rt, "edit-back");
     assert_eq!(
-        rt.state.screen,
+        rt.state.surface.screen(),
         Screen::Edit,
         "back is blocked on failed flush"
     );
@@ -425,7 +429,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
 
     // Toggling to preview keeps the unsaved source and failed status; back is blocked there too.
     tap(&mut rt, "preview-fab");
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
     let preview_back = rt
         .find_by_role("button", strings::BACK)
@@ -433,7 +437,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
     assert!(preview_back.focusable);
     tap(&mut rt, "nav-back");
     assert_eq!(
-        rt.state.screen,
+        rt.state.surface.screen(),
         Screen::Preview,
         "leaving the preview is blocked while the save is failing"
     );
@@ -444,7 +448,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
     // Simulate a failed-save document left behind on the library surface (e.g. restored state):
     // tapping another card must not replace the dirty document; the library header exposes the
     // failed status + retry instead.
-    rt.update(|s, _| s.screen = Screen::Library);
+    rt.update(|s, _| s.surface.show_library());
     rt.frame(0.0);
     let library = rt.elements();
     assert!(has_text(&library, strings::SAVE_FAILED));
@@ -460,7 +464,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
         edited,
         "dirty in-memory source preserved"
     );
-    assert_eq!(rt.state.screen, Screen::Library);
+    assert_eq!(rt.state.surface.screen(), Screen::Library);
     assert_eq!(root.bytes("note.md"), original.as_bytes());
     assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
 
@@ -476,7 +480,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
 
     rt.click_by_role("button", "other.md");
     advance(&mut rt, 0.2);
-    assert_eq!(rt.state.screen, Screen::Preview);
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     assert_eq!(
         rt.state.session.doc().map(|doc| doc.name.as_str()),
         Some("other.md")
@@ -500,7 +504,7 @@ fn open_note_flushes_before_read_and_keeps_previous_document_on_read_failure() {
 
     // Simulate a dirty session browsing the library (e.g. restored state), while the card to
     // open disappears before the read attempt.
-    rt.update(|s, _| s.screen = Screen::Library);
+    rt.update(|s, _| s.surface.show_library());
     rt.frame(0.0);
     std::fs::remove_file(root.path().join("other.md")).unwrap();
     rt.click_by_role("button", "other.md");
@@ -509,7 +513,7 @@ fn open_note_flushes_before_read_and_keeps_previous_document_on_read_failure() {
     // The pending draft was flushed before the read attempt (still inside the 600ms debounce).
     assert_eq!(root.bytes("note.md"), edited.as_bytes());
     // The read failure shows the banner but keeps the previous document/session intact.
-    assert_eq!(rt.state.screen, Screen::Library);
+    assert_eq!(rt.state.surface.screen(), Screen::Library);
     let elements = rt.elements();
     assert!(has_text(&elements, strings::OPEN_ERROR_TITLE));
     assert_eq!(
@@ -537,13 +541,13 @@ fn open_note_flush_failure_keeps_current_document_without_library_banner() {
     type_text(&mut rt, "改");
     let edited = "# 原文\n改";
 
-    rt.update(|s, _| s.screen = Screen::Library);
+    rt.update(|s, _| s.surface.show_library());
     rt.frame(0.0);
     rt.click_by_role("button", "other.md");
     advance(&mut rt, 0.2);
 
     // A failed flush blocks the switch: no read of the other file and no open-error banner.
-    assert_eq!(rt.state.screen, Screen::Library);
+    assert_eq!(rt.state.surface.screen(), Screen::Library);
     let elements = rt.elements();
     assert!(!has_text(&elements, strings::OPEN_ERROR_TITLE));
     assert!(rt.find("library-error").is_none());
@@ -623,7 +627,7 @@ fn reopening_file_shows_last_saved_content() {
     // Back to the library and reopen the same file: preview renders the saved text and the
     // editor reopens with exactly those bytes.
     tap(&mut rt, "edit-back");
-    assert_eq!(rt.state.screen, Screen::Library);
+    assert_eq!(rt.state.surface.screen(), Screen::Library);
     open_doc(&mut rt, "note.md");
     assert_eq!(rt.state.session.source(), edited);
     let elements = rt.elements();
@@ -722,7 +726,7 @@ fn leaving_the_document_flushes_pending_edits_and_closing_flushes_too() {
 
     // Tapping back right after an edit flushes instead of losing the pending debounce.
     tap(&mut rt, "edit-back");
-    assert_eq!(rt.state.screen, Screen::Library);
+    assert_eq!(rt.state.surface.screen(), Screen::Library);
     let after_back = "# 原文\n\n内容。\n离开前";
     assert_eq!(root.bytes("note.md"), after_back.as_bytes());
 

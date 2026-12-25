@@ -601,7 +601,7 @@ pub fn swipe(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32)) {
 pub fn open_edit(rt: &mut Runtime<State>, name: &str) {
     open_card(rt, name);
     tap_button(rt, strings::EDIT);
-    assert_eq!(rt.state.screen, amarkdown::app::Screen::Edit);
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
 }
 
 /// Launches the app at an explicit viewport size for layout geometry checks.
