@@ -784,3 +784,45 @@ fn toc_and_outline_jump_to_duplicate_headings_and_survive_inserted_heading() {
         "existing heading jump still lands on 目标 after insertion: {target:?}"
     );
 }
+
+#[test]
+fn outline_sheet_fits_safe_area_and_stays_above_keyboard_inset() {
+    for (viewport, keyboard) in [
+        ((390.0, 844.0), 0.0),
+        ((390.0, 844.0), 300.0),
+        ((360.0, 640.0), 240.0),
+    ] {
+        let root = TempRoot::new("outline-geometry");
+        root.file("guide.md", MAIN_DOC);
+        let state = State::new(root.path());
+        let mut rt = launch_state_in(state, false, viewport);
+        rt.set_keyboard_inset(keyboard);
+        advance(&mut rt, 0.1);
+        open_doc(&mut rt, "guide.md");
+        tap_button(&mut rt, strings::OUTLINE);
+        let dialog = outline_dialog(&rt);
+        let visible = (viewport.0, viewport.1 - keyboard);
+        let what = format!("outline sheet viewport={viewport:?} keyboard={keyboard}");
+        assert_rect_inside_viewport(dialog.rect, visible, &what);
+        let budget_h = (viewport.1 - keyboard - 32.0).max(180.0);
+        assert!(
+            dialog.rect[2] <= 342.0 + 0.5,
+            "{what}: width stays within study sheet cap: {:?}",
+            dialog.rect
+        );
+        assert!(
+            dialog.rect[3] <= budget_h + 0.5,
+            "{what}: height stays within available budget {budget_h}: {:?}",
+            dialog.rect
+        );
+        let close = rt
+            .find_by_role("button", strings::CLOSE)
+            .expect("outline close button");
+        assert_rect_inside_viewport(close.rect, visible, &format!("{what} close button"));
+        let first = dialog_buttons(&rt, &dialog)
+            .into_iter()
+            .next()
+            .expect("outline entry");
+        assert_rect_inside_viewport(first.rect, visible, &format!("{what} first entry"));
+    }
+}

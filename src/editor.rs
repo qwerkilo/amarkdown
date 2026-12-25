@@ -221,7 +221,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         border_color: Some(p.border),
         ..PopoverMetrics::kit(&palette_kit)
     });
-    let mut layer: Vec<El> = crate::library::base_layers(s, theme, cx);
+    let mut palette_layers: Vec<El> = Vec::new();
     let slash_button = row()
         .key("slash-button")
         .role("button")
@@ -271,7 +271,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         }])
         .child(palette::body(theme, palette_max_h))
         .on_close(|s: &mut State| s.surface.close_palette())
-        .build(&palette_kit, &mut layer);
+        .build(&palette_kit, &mut palette_layers);
     let actions = row()
         .key("edit-actions")
         .pin(None, None, Some(16.0), Some(bottom_inset + 20.0))
@@ -300,16 +300,11 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         body = body.child(notice);
     }
 
-    outline_sheet(s, theme, &mut layer);
-    share_sheet(
-        s,
-        theme,
-        window,
-        [top, right, bottom, left],
-        bottom_inset,
-        &mut layer,
-    );
-    rune_kit::root(body, layer)
+    crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
+        layer.extend(palette_layers);
+        outline_sheet(s, theme, cx, layer);
+        share_sheet(s, theme, cx, layer);
+    })
 }
 
 /// Selection formatting toolbar: an always-visible horizontally scrollable strip of 38pt icon
