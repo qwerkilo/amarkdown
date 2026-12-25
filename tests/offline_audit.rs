@@ -102,6 +102,7 @@ fn cargo_dependencies_are_the_offline_rune_stack_with_no_network_client() {
     assert_eq!(
         direct,
         [
+            "libc",
             "rune",
             "rune-core",
             "rune-highlights",

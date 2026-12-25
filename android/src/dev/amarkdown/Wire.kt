@@ -7,7 +7,7 @@ package dev.amarkdown
  * update the Rust constants and that document together.
  */
 object Wire {
-    // SafBridge.rootStatus / pickFolder / writeFile / listing errors.
+    // SafBridge.rootStatus / pickFolder / writeFile / createFile / createDir / rename / delete / listing errors.
     const val SAF_STATUS_NONE = "none"
     const val SAF_STATUS_READY = "ready"
     const val SAF_STATUS_REVOKED = "revoked"

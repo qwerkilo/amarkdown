@@ -410,6 +410,7 @@ fn creates_renames_and_deletes_documents_through_the_bridge() {
         ("not_found", FileError::NotFound, "not found"),
         ("revoked", FileError::PermissionLost, "revoked"),
         ("unwritable", FileError::Unwritable, "unwritable"),
+        ("invalid_name", FileError::InvalidName, "invalid name"),
     ] {
         fake.set_create_dir_result(code);
         assert_eq!(

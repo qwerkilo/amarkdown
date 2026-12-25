@@ -5,7 +5,7 @@
 //! protocol in plain Rust, so [`SafProvider`] can be exercised on the host with a fake transport;
 //! the Android-only `crate::android` module implements the transport with JNI calls.
 
-use crate::files::{Entry, FileError, FileProvider};
+use crate::files::{Entry, FileError, FileProvider, valid_relative_path};
 use crate::root::{FolderError, FolderState, RootBackend};
 use crate::wire::saf as wire;
 
@@ -79,14 +79,20 @@ fn parse_pick_error(code: &str) -> Option<FolderError> {
     }
 }
 
-/// Validates a `/`-separated path relative to the SAF tree root. The empty path names the root
-/// itself and is only valid for directory listings.
-fn valid_path(path: &str, allow_empty: bool) -> bool {
-    if path.is_empty() {
-        return allow_empty;
+fn parse_result(result: &str) -> Result<(), FileError> {
+    if result.trim() == wire::RESULT_OK {
+        Ok(())
+    } else {
+        Err(parse_error(result))
     }
-    path.split('/')
-        .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+fn require_path(path: &str, allow_root: bool) -> Result<(), FileError> {
+    if valid_relative_path(path, allow_root) {
+        Ok(())
+    } else {
+        Err(FileError::InvalidName)
+    }
 }
 
 fn json_str<'a>(value: &'a rune_json::Value, key: &str) -> Option<&'a str> {
@@ -155,78 +161,40 @@ impl RootBackend for SafProvider {
 
 impl FileProvider for SafProvider {
     fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
-        if !valid_path(dir, true) {
-            return Err(FileError::InvalidName);
-        }
+        require_path(dir, true)?;
         parse_listing(&self.transport.list_dir(dir))
     }
 
     fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
-        if !valid_path(name, false) {
-            return Err(FileError::InvalidName);
-        }
+        require_path(name, false)?;
         self.transport
             .read_file(name)
             .ok_or_else(|| parse_error(&self.transport.last_error()))
     }
 
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        if !valid_path(name, false) {
-            return Err(FileError::InvalidName);
-        }
-        let result = self.transport.write_file(name, bytes);
-        if result.trim() == wire::RESULT_OK {
-            Ok(())
-        } else {
-            Err(parse_error(&result))
-        }
+        require_path(name, false)?;
+        parse_result(&self.transport.write_file(name, bytes))
     }
 
     fn create_file(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
-        if !valid_path(name, false) {
-            return Err(FileError::InvalidName);
-        }
-        let result = self.transport.create_file(name, bytes);
-        if result.trim() == wire::RESULT_OK {
-            Ok(())
-        } else {
-            Err(parse_error(&result))
-        }
+        require_path(name, false)?;
+        parse_result(&self.transport.create_file(name, bytes))
     }
 
     fn create_dir(&self, name: &str) -> Result<(), FileError> {
-        if !valid_path(name, false) {
-            return Err(FileError::InvalidName);
-        }
-        let result = self.transport.create_dir(name);
-        if result.trim() == wire::RESULT_OK {
-            Ok(())
-        } else {
-            Err(parse_error(&result))
-        }
+        require_path(name, false)?;
+        parse_result(&self.transport.create_dir(name))
     }
 
     fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
-        if !valid_path(from, false) || !valid_path(to, false) {
-            return Err(FileError::InvalidName);
-        }
-        let result = self.transport.rename(from, to);
-        if result.trim() == wire::RESULT_OK {
-            Ok(())
-        } else {
-            Err(parse_error(&result))
-        }
+        require_path(from, false)?;
+        require_path(to, false)?;
+        parse_result(&self.transport.rename(from, to))
     }
 
     fn delete(&self, name: &str) -> Result<(), FileError> {
-        if !valid_path(name, false) {
-            return Err(FileError::InvalidName);
-        }
-        let result = self.transport.delete(name);
-        if result.trim() == wire::RESULT_OK {
-            Ok(())
-        } else {
-            Err(parse_error(&result))
-        }
+        require_path(name, false)?;
+        parse_result(&self.transport.delete(name))
     }
 }

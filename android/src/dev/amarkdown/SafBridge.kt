@@ -22,10 +22,17 @@ import java.util.UUID
  * Errors are returned as short wire codes (`Wire`); the Rust `SafProvider` maps them to
  * displayable errors. All calls happen on the UI thread inside Rune's Android host.
  *
+ * The doc-id cache and reachability probe are invalidated on app foreground, tree pick, and every
+ * SAF error (including early validation/missing/unwritable mutation returns); `listDir` starts
+ * from a fresh cache so disappeared children cannot leave stale path resolutions behind.
+ * Mutations verify the provider's resulting display name; provider auto-renames (for example
+ * `name (1)`) are cleaned up/restored and reported as `already_exists`, never `ok`.
+ *
  * Writes are a best-effort non-truncating replacement: create a sibling temp document, write +
  * flush + fd.sync, rename the target to a hidden backup, rename the temp document to the target
- * name, then delete the backup (restoring the backup if the swap fails). Providers lacking
- * create/rename/delete support fail safely without ever opening the target with "wt".
+ * name, verify the final display name, then delete the backup (restoring the backup if the swap
+ * fails). Providers lacking create/rename/delete support fail safely without ever opening the
+ * target with "wt". Cleanup deletes are best-effort because SAF has no atomic transaction.
  */
 object SafBridge {
     const val REQUEST_PICK_TREE = 0x5240
@@ -73,11 +80,13 @@ object SafBridge {
     }
 
     /**
-     * Called from the Activity when the app returns to the foreground: invalidates the cached
-     * reachability probe so the next lifecycle folder sync re-checks the tree against the system.
+     * Called from the Activity when the app returns to the foreground: invalidates both the
+     * reachability probe and the cached doc-id resolutions so the next lifecycle folder sync and
+     * listings re-check the tree against the system.
      */
     fun onAppForeground() {
         reachability = null
+        invalidateCache()
     }
 
     /** "none" when no folder was chosen, "ready" when authorized and reachable, else "revoked". */
@@ -160,15 +169,18 @@ object SafBridge {
     /** Lists a directory under the tree as a UTF-8 JSON envelope. */
     @JvmStatic
     fun listDir(path: String): ByteArray {
-        val segments = parseSegments(path) ?: return errorJson(Wire.ERROR_INVALID_NAME)
-        val tree = currentTree() ?: return errorJson(Wire.ERROR_REVOKED)
+        val segments = parseSegments(path) ?: return errorJsonResult(Wire.ERROR_INVALID_NAME)
+        val tree = currentTree() ?: return errorJsonResult(Wire.ERROR_REVOKED)
+        // Start every listing from a fresh cache so paths that disappeared from the provider are
+        // not left behind as stale doc-id resolutions.
+        invalidateCache()
         return try {
             val resolved = resolve(tree, segments)
             if (resolved == null || !resolved.isDir) {
-                return errorJson(Wire.ERROR_NOT_FOUND)
+                return errorJsonResult(Wire.ERROR_NOT_FOUND)
             }
             val children = queryChildren(tree, resolved.docId)
-                ?: return errorJson(Wire.ERROR_UNREADABLE)
+                ?: return errorJsonResult(Wire.ERROR_UNREADABLE)
             val entries = JSONArray()
             val dirPath = segments.joinToString("/")
             for (child in children) {
@@ -193,16 +205,14 @@ object SafBridge {
             val envelope = JSONObject()
             envelope.put("ok", true)
             envelope.put("entries", entries)
+            reachability = Reachability(tree.uri.toString(), true)
             envelope.toString().toByteArray(Charsets.UTF_8)
         } catch (_: SecurityException) {
-            invalidateAfterError()
-            errorJson(Wire.ERROR_REVOKED)
+            errorJsonAfterError(Wire.ERROR_REVOKED)
         } catch (_: FileNotFoundException) {
-            invalidateAfterError()
-            errorJson(Wire.ERROR_NOT_FOUND)
+            errorJsonAfterError(Wire.ERROR_NOT_FOUND)
         } catch (_: Exception) {
-            invalidateAfterError()
-            errorJson(Wire.ERROR_UNREADABLE)
+            errorJsonAfterError(Wire.ERROR_UNREADABLE)
         }
     }
 
@@ -211,24 +221,14 @@ object SafBridge {
     fun readFile(path: String): ByteArray? {
         val segments = parseSegments(path)
         if (segments == null || segments.isEmpty()) {
-            lastErrorCode = Wire.ERROR_INVALID_NAME
-            return null
+            return failRead(Wire.ERROR_INVALID_NAME)
         }
-        val tree = currentTree() ?: run {
-            lastErrorCode = Wire.ERROR_REVOKED
-            return null
-        }
+        val tree = currentTree() ?: return failRead(Wire.ERROR_REVOKED)
         return try {
             val resolved = resolve(tree, segments)
             when {
-                resolved == null -> {
-                    lastErrorCode = Wire.ERROR_NOT_FOUND
-                    null
-                }
-                resolved.isDir -> {
-                    lastErrorCode = Wire.ERROR_UNREADABLE
-                    null
-                }
+                resolved == null -> failRead(Wire.ERROR_NOT_FOUND)
+                resolved.isDir -> failRead(Wire.ERROR_UNREADABLE)
                 else -> {
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(
                         tree.uri,
@@ -236,35 +236,26 @@ object SafBridge {
                     )
                     val input = tree.ctx.contentResolver.openInputStream(docUri)
                     if (input == null) {
-                        lastErrorCode = Wire.ERROR_UNREADABLE
-                        null
+                        failRead(Wire.ERROR_UNREADABLE)
                     } else {
                         val result = input.use { readBounded(it) }
                         when (result) {
                             is StreamRead.Ok -> {
                                 lastErrorCode = Wire.RESULT_OK
+                                reachability = Reachability(tree.uri.toString(), true)
                                 result.bytes
                             }
-                            StreamRead.TooLarge -> {
-                                lastErrorCode = Wire.ERROR_TOO_LARGE
-                                null
-                            }
+                            StreamRead.TooLarge -> failRead(Wire.ERROR_TOO_LARGE)
                         }
                     }
                 }
             }
         } catch (_: SecurityException) {
-            invalidateAfterError()
-            lastErrorCode = Wire.ERROR_REVOKED
-            null
+            failRead(Wire.ERROR_REVOKED)
         } catch (_: FileNotFoundException) {
-            invalidateAfterError()
-            lastErrorCode = Wire.ERROR_NOT_FOUND
-            null
+            failRead(Wire.ERROR_NOT_FOUND)
         } catch (_: Exception) {
-            invalidateAfterError()
-            lastErrorCode = Wire.ERROR_UNREADABLE
-            null
+            failRead(Wire.ERROR_UNREADABLE)
         }
     }
 
@@ -276,14 +267,17 @@ object SafBridge {
     @JvmStatic
     fun writeFile(path: String, bytes: ByteArray): String {
         val segments = parseSegments(path)
-        if (segments == null || segments.isEmpty()) return Wire.ERROR_INVALID_NAME
-        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        if (segments == null || segments.isEmpty()) return errorResult(Wire.ERROR_INVALID_NAME)
+        val tree = currentTree() ?: return errorResult(Wire.ERROR_REVOKED)
         val resolver = tree.ctx.contentResolver
+        // Fresh cache so prechecks reflect live provider children, never stale resolved paths.
+        invalidateCache()
         return try {
-            val parent = resolve(tree, segments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
-            if (!parent.isDir) return Wire.ERROR_NOT_FOUND
-            val target = resolve(tree, segments) ?: return Wire.ERROR_NOT_FOUND
-            if (target.isDir) return Wire.ERROR_UNREADABLE
+            val parent = resolve(tree, segments.dropLast(1))
+                ?: return errorResult(Wire.ERROR_NOT_FOUND)
+            if (!parent.isDir) return errorResult(Wire.ERROR_NOT_FOUND)
+            val target = resolve(tree, segments) ?: return errorResult(Wire.ERROR_NOT_FOUND)
+            if (target.isDir) return errorResult(Wire.ERROR_UNREADABLE)
 
             val targetName = segments.last()
             val mime = target.mime?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
@@ -295,11 +289,11 @@ object SafBridge {
                 DocumentsContract.createDocument(resolver, parentDocUri, mime, tempName)
             } catch (_: Exception) {
                 null
-            } ?: return Wire.ERROR_UNWRITABLE
+            } ?: return errorResult(Wire.ERROR_UNWRITABLE)
 
             if (!writeAndSync(resolver, tempUri, bytes)) {
                 deleteDocument(resolver, tempUri)
-                return Wire.ERROR_UNWRITABLE
+                return errorResult(Wire.ERROR_UNWRITABLE)
             }
 
             val targetUri =
@@ -312,7 +306,7 @@ object SafBridge {
             }
             if (backupUri == null) {
                 deleteDocument(resolver, tempUri)
-                return Wire.ERROR_UNWRITABLE
+                return errorResult(Wire.ERROR_UNWRITABLE)
             }
 
             val finalUri = try {
@@ -328,8 +322,20 @@ object SafBridge {
                     // Best effort; cache invalidation below forces re-resolution.
                 }
                 deleteDocument(resolver, tempUri)
-                invalidateCache()
-                return Wire.ERROR_UNWRITABLE
+                return errorResult(Wire.ERROR_UNWRITABLE)
+            }
+
+            val finalDisplayName = documentDisplayName(resolver, finalUri)
+            if (finalDisplayName != targetName) {
+                // A provider auto-rename (or a newly appeared conflict) means we cannot claim the
+                // target was replaced; remove our copy and restore the backed-up original.
+                deleteDocument(resolver, finalUri)
+                try {
+                    DocumentsContract.renameDocument(resolver, backupUri, targetName)
+                } catch (_: Exception) {
+                    // Best effort; cache invalidation forces re-resolution.
+                }
+                return errorResult(Wire.ERROR_ALREADY_EXISTS)
             }
 
             deleteDocument(resolver, backupUri)
@@ -349,14 +355,11 @@ object SafBridge {
             reachability = Reachability(tree.uri.toString(), true)
             Wire.RESULT_OK
         } catch (_: SecurityException) {
-            invalidateAfterError()
-            Wire.ERROR_REVOKED
+            errorResult(Wire.ERROR_REVOKED)
         } catch (_: FileNotFoundException) {
-            invalidateAfterError()
-            Wire.ERROR_NOT_FOUND
+            errorResult(Wire.ERROR_NOT_FOUND)
         } catch (_: Exception) {
-            invalidateAfterError()
-            Wire.ERROR_UNWRITABLE
+            errorResult(Wire.ERROR_UNWRITABLE)
         }
     }
 
@@ -364,22 +367,33 @@ object SafBridge {
     @JvmStatic
     fun createFile(path: String, bytes: ByteArray): String {
         val segments = parseSegments(path)
-        if (segments == null || segments.isEmpty()) return Wire.ERROR_INVALID_NAME
-        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        if (segments == null || segments.isEmpty()) return errorResult(Wire.ERROR_INVALID_NAME)
+        val tree = currentTree() ?: return errorResult(Wire.ERROR_REVOKED)
         val resolver = tree.ctx.contentResolver
+        // Fresh cache so prechecks reflect live provider children, never stale resolved paths.
+        invalidateCache()
         return try {
-            val parent = resolve(tree, segments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
-            if (!parent.isDir) return Wire.ERROR_NOT_FOUND
-            if (resolve(tree, segments) != null) return Wire.ERROR_ALREADY_EXISTS
+            val parent = resolve(tree, segments.dropLast(1))
+                ?: return errorResult(Wire.ERROR_NOT_FOUND)
+            if (!parent.isDir) return errorResult(Wire.ERROR_NOT_FOUND)
+            if (resolve(tree, segments) != null) return errorResult(Wire.ERROR_ALREADY_EXISTS)
             val parentDocUri =
                 DocumentsContract.buildDocumentUriUsingTree(tree.uri, parent.docId)
             val name = segments.last()
             val created = DocumentsContract.createDocument(resolver, parentDocUri, MIME_MARKDOWN, name)
-                ?: return Wire.ERROR_UNWRITABLE
+                ?: return errorResult(Wire.ERROR_UNWRITABLE)
+            val actualName = documentDisplayName(resolver, created)
+            if (actualName == null) {
+                deleteDocument(resolver, created)
+                return errorResult(Wire.ERROR_UNREADABLE)
+            }
+            if (actualName != name) {
+                deleteDocument(resolver, created)
+                return errorResult(Wire.ERROR_ALREADY_EXISTS)
+            }
             if (!writeAndSync(resolver, created, bytes)) {
                 deleteDocument(resolver, created)
-                invalidateCache()
-                return Wire.ERROR_UNWRITABLE
+                return errorResult(Wire.ERROR_UNWRITABLE)
             }
             val docId = try {
                 DocumentsContract.getDocumentId(created)
@@ -393,14 +407,11 @@ object SafBridge {
             reachability = Reachability(tree.uri.toString(), true)
             Wire.RESULT_OK
         } catch (_: SecurityException) {
-            invalidateAfterError()
-            Wire.ERROR_REVOKED
+            errorResult(Wire.ERROR_REVOKED)
         } catch (_: FileNotFoundException) {
-            invalidateAfterError()
-            Wire.ERROR_NOT_FOUND
+            errorResult(Wire.ERROR_NOT_FOUND)
         } catch (_: Exception) {
-            invalidateAfterError()
-            Wire.ERROR_UNWRITABLE
+            errorResult(Wire.ERROR_UNWRITABLE)
         }
     }
 
@@ -408,13 +419,16 @@ object SafBridge {
     @JvmStatic
     fun createDir(path: String): String {
         val segments = parseSegments(path)
-        if (segments == null || segments.isEmpty()) return Wire.ERROR_INVALID_NAME
-        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        if (segments == null || segments.isEmpty()) return errorResult(Wire.ERROR_INVALID_NAME)
+        val tree = currentTree() ?: return errorResult(Wire.ERROR_REVOKED)
         val resolver = tree.ctx.contentResolver
+        // Fresh cache so prechecks reflect live provider children, never stale resolved paths.
+        invalidateCache()
         return try {
-            val parent = resolve(tree, segments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
-            if (!parent.isDir) return Wire.ERROR_NOT_FOUND
-            if (resolve(tree, segments) != null) return Wire.ERROR_ALREADY_EXISTS
+            val parent = resolve(tree, segments.dropLast(1))
+                ?: return errorResult(Wire.ERROR_NOT_FOUND)
+            if (!parent.isDir) return errorResult(Wire.ERROR_NOT_FOUND)
+            if (resolve(tree, segments) != null) return errorResult(Wire.ERROR_ALREADY_EXISTS)
             val parentDocUri =
                 DocumentsContract.buildDocumentUriUsingTree(tree.uri, parent.docId)
             val name = segments.last()
@@ -423,7 +437,16 @@ object SafBridge {
                 parentDocUri,
                 DocumentsContract.Document.MIME_TYPE_DIR,
                 name,
-            ) ?: return Wire.ERROR_UNWRITABLE
+            ) ?: return errorResult(Wire.ERROR_UNWRITABLE)
+            val actualName = documentDisplayName(resolver, created)
+            if (actualName == null) {
+                deleteDocument(resolver, created)
+                return errorResult(Wire.ERROR_UNREADABLE)
+            }
+            if (actualName != name) {
+                deleteDocument(resolver, created)
+                return errorResult(Wire.ERROR_ALREADY_EXISTS)
+            }
             val docId = try {
                 DocumentsContract.getDocumentId(created)
             } catch (_: Exception) {
@@ -440,20 +463,18 @@ object SafBridge {
             reachability = Reachability(tree.uri.toString(), true)
             Wire.RESULT_OK
         } catch (_: SecurityException) {
-            invalidateAfterError()
-            Wire.ERROR_REVOKED
+            errorResult(Wire.ERROR_REVOKED)
         } catch (_: FileNotFoundException) {
-            invalidateAfterError()
-            Wire.ERROR_NOT_FOUND
+            errorResult(Wire.ERROR_NOT_FOUND)
         } catch (_: Exception) {
-            invalidateAfterError()
-            Wire.ERROR_UNWRITABLE
+            errorResult(Wire.ERROR_UNWRITABLE)
         }
     }
 
     /**
      * Renames a document or directory within the same tree parent without overwriting an
-     * existing destination. Returns "ok" or an error code.
+     * existing destination. Only same-parent renames are supported (the app never moves items);
+     * a cross-parent request returns `invalid_name`. Returns "ok" or an error code.
      */
     @JvmStatic
     fun rename(from: String, to: String): String {
@@ -462,23 +483,44 @@ object SafBridge {
         if (fromSegments == null || fromSegments.isEmpty() ||
             toSegments == null || toSegments.isEmpty()
         ) {
-            return Wire.ERROR_INVALID_NAME
+            return errorResult(Wire.ERROR_INVALID_NAME)
         }
-        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        val tree = currentTree() ?: return errorResult(Wire.ERROR_REVOKED)
         val resolver = tree.ctx.contentResolver
+        // Fresh cache so prechecks reflect live provider children, never stale resolved paths.
+        invalidateCache()
         return try {
-            val source = resolve(tree, fromSegments) ?: return Wire.ERROR_NOT_FOUND
+            val source = resolve(tree, fromSegments) ?: return errorResult(Wire.ERROR_NOT_FOUND)
             if (from == to) return Wire.RESULT_OK
-            if (resolve(tree, toSegments) != null) return Wire.ERROR_ALREADY_EXISTS
-            val sourceParent = resolve(tree, fromSegments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
-            val destParent = resolve(tree, toSegments.dropLast(1)) ?: return Wire.ERROR_NOT_FOUND
-            if (!sourceParent.isDir || !destParent.isDir) return Wire.ERROR_NOT_FOUND
-            if (sourceParent.docId != destParent.docId) return Wire.ERROR_UNWRITABLE
+            if (resolve(tree, toSegments) != null) {
+                return errorResult(Wire.ERROR_ALREADY_EXISTS)
+            }
+            val sourceParent = resolve(tree, fromSegments.dropLast(1))
+                ?: return errorResult(Wire.ERROR_NOT_FOUND)
+            val destParent = resolve(tree, toSegments.dropLast(1))
+                ?: return errorResult(Wire.ERROR_NOT_FOUND)
+            if (!sourceParent.isDir || !destParent.isDir) {
+                return errorResult(Wire.ERROR_NOT_FOUND)
+            }
+            if (sourceParent.docId != destParent.docId) {
+                return errorResult(Wire.ERROR_INVALID_NAME)
+            }
             val sourceUri =
                 DocumentsContract.buildDocumentUriUsingTree(tree.uri, source.docId)
             val newName = toSegments.last()
             val renamed = DocumentsContract.renameDocument(resolver, sourceUri, newName)
-                ?: return Wire.ERROR_UNWRITABLE
+                ?: return errorResult(Wire.ERROR_UNWRITABLE)
+            val actualName = documentDisplayName(resolver, renamed)
+            if (actualName != newName) {
+                // The provider auto-renamed (for example to "name (1)"): try to restore the old
+                // display name and report a conflict instead of claiming success.
+                try {
+                    DocumentsContract.renameDocument(resolver, renamed, fromSegments.last())
+                } catch (_: Exception) {
+                    // Best effort; cache invalidation below forces re-resolution.
+                }
+                return errorResult(Wire.ERROR_ALREADY_EXISTS)
+            }
             val newDocId = try {
                 DocumentsContract.getDocumentId(renamed)
             } catch (_: Exception) {
@@ -495,46 +537,43 @@ object SafBridge {
             reachability = Reachability(tree.uri.toString(), true)
             Wire.RESULT_OK
         } catch (_: SecurityException) {
-            invalidateAfterError()
-            Wire.ERROR_REVOKED
+            errorResult(Wire.ERROR_REVOKED)
         } catch (_: FileNotFoundException) {
-            invalidateAfterError()
-            Wire.ERROR_NOT_FOUND
+            errorResult(Wire.ERROR_NOT_FOUND)
         } catch (_: Exception) {
-            invalidateAfterError()
-            Wire.ERROR_UNWRITABLE
+            errorResult(Wire.ERROR_UNWRITABLE)
         }
     }
 
     /**
      * Deletes a document, or a directory after recursively deleting its children. Returns "ok"
-     * or an error code.
+     * or an error code; a failure while deleting any child stops and is reported honestly rather
+     * than claiming partial success. Deletion is not transactional, so children deleted before a
+     * later failure stay deleted.
      */
     @JvmStatic
     fun delete(path: String): String {
         val segments = parseSegments(path)
-        if (segments == null || segments.isEmpty()) return Wire.ERROR_INVALID_NAME
-        val tree = currentTree() ?: return Wire.ERROR_REVOKED
+        if (segments == null || segments.isEmpty()) return errorResult(Wire.ERROR_INVALID_NAME)
+        val tree = currentTree() ?: return errorResult(Wire.ERROR_REVOKED)
         val resolver = tree.ctx.contentResolver
+        // Fresh cache so prechecks reflect live provider children, never stale resolved paths.
+        invalidateCache()
         return try {
-            val target = resolve(tree, segments) ?: return Wire.ERROR_NOT_FOUND
+            val target = resolve(tree, segments) ?: return errorResult(Wire.ERROR_NOT_FOUND)
             val failure = deleteRecursive(tree, resolver, target)
             if (failure != null) {
-                invalidateCache()
-                return failure
+                return errorResult(failure)
             }
             invalidateCache()
             reachability = Reachability(tree.uri.toString(), true)
             Wire.RESULT_OK
         } catch (_: SecurityException) {
-            invalidateAfterError()
-            Wire.ERROR_REVOKED
+            errorResult(Wire.ERROR_REVOKED)
         } catch (_: FileNotFoundException) {
-            invalidateAfterError()
-            Wire.ERROR_NOT_FOUND
+            errorResult(Wire.ERROR_NOT_FOUND)
         } catch (_: Exception) {
-            invalidateAfterError()
-            Wire.ERROR_UNWRITABLE
+            errorResult(Wire.ERROR_UNWRITABLE)
         }
     }
 
@@ -735,6 +774,46 @@ object SafBridge {
         reachability = null
     }
 
+    private fun errorResult(code: String): String {
+        invalidateAfterError()
+        return code
+    }
+
+    private fun errorJsonResult(code: String): ByteArray {
+        invalidateAfterError()
+        return errorJson(code)
+    }
+
+    private fun errorJsonAfterError(code: String): ByteArray {
+        invalidateAfterError()
+        return errorJson(code)
+    }
+
+    private fun failRead(code: String): ByteArray? {
+        invalidateAfterError()
+        lastErrorCode = code
+        return null
+    }
+
+    /** Queries a document's actual display name, or null when the provider cannot report it. */
+    private fun documentDisplayName(resolver: ContentResolver, uri: Uri): String? {
+        return try {
+            resolver.query(
+                uri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val col = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (col < 0 || cursor.isNull(col)) null else cursor.getString(col)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun readBounded(stream: InputStream): StreamRead {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
@@ -778,11 +857,24 @@ object SafBridge {
         }
     }
 
-    private fun deleteDocument(resolver: ContentResolver, uri: Uri) {
-        try {
+    /** Best-effort cleanup delete; returns whether the provider actually deleted the document. */
+    private fun deleteDocument(resolver: ContentResolver, uri: Uri): Boolean {
+        return try {
             DocumentsContract.deleteDocument(resolver, uri)
         } catch (_: Exception) {
-            // Best-effort cleanup of temp/backup documents.
+            false
+        }
+    }
+
+    private fun deleteRecursiveDocument(resolver: ContentResolver, uri: Uri): String? {
+        return try {
+            if (DocumentsContract.deleteDocument(resolver, uri)) null else Wire.ERROR_UNWRITABLE
+        } catch (error: SecurityException) {
+            throw error
+        } catch (error: FileNotFoundException) {
+            throw error
+        } catch (_: Exception) {
+            Wire.ERROR_UNWRITABLE
         }
     }
 
@@ -799,8 +891,7 @@ object SafBridge {
             }
         }
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree.uri, target.docId)
-        val deleted = DocumentsContract.deleteDocument(resolver, uri)
-        return if (deleted) null else Wire.ERROR_UNWRITABLE
+        return deleteRecursiveDocument(resolver, uri)
     }
 
     private fun errorJson(code: String): ByteArray =
