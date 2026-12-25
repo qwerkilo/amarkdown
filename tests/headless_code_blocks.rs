@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use amarkdown::{State, theme};
+use amarkdown::{State, strings, theme};
 use rune::{ElementInfo, Runtime};
 use rune_json::Value as Json;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
@@ -47,6 +47,125 @@ fn code_card<'a>(elements: &'a [ElementInfo], contains_text: &str) -> &'a Elemen
                 && rect_contains(element.rect, text.rect)
         })
         .unwrap_or_else(|| panic!("no dark code card containing {contains_text:?}"))
+}
+
+#[test]
+fn max_lines_clips_code_with_expand_collapse_toggle_and_none_stays_full() {
+    let root = TempRoot::new("max-lines");
+    let source = "# 长代码\n\n\
+```rust title=\"long.rs\" {1-2} max-lines=2\n\
+fn one() {}\n\
+fn two() {}\n\
+fn three() {}\n\
+fn four() {}\n\
+```\n\n\
+```rust max-lines=none\n\
+fn alpha() {}\n\
+fn beta() {}\n\
+fn gamma() {}\n\
+```\n";
+    root.file("long.md", source);
+    let mut rt = open_in(root.path(), "long.md");
+    assert_eq!(rt.state.session.source(), source);
+
+    let elements = rt.elements();
+    let card = code_card(&elements, "long.rs");
+    assert!(has_text(&elements, "fn one() {}"));
+    assert!(has_text(&elements, "fn two() {}"));
+    assert!(!has_text(&elements, "fn three() {}"));
+    assert!(!has_text(&elements, "fn four() {}"));
+    for line in ["fn one() {}", "fn two() {}"] {
+        let text = text_exact(&elements, line);
+        assert!(rect_contains(card.rect, text.rect));
+        let row_key = format!("code-line-0-{}", if line.contains("one") { 1 } else { 2 });
+        assert_eq!(by_key(&elements, &row_key).fill, color("#1c3d30"));
+    }
+    let toggle = by_key(&elements, "code-toggle-0");
+    assert_eq!(toggle.role, "button");
+    assert_eq!(toggle.label.as_deref(), Some(strings::CODE_EXPAND));
+    assert_eq!(toggle.expanded, Some(false));
+    assert!(toggle.focusable);
+    assert!(rect_contains(card.rect, toggle.rect));
+    assert!(!rt.state.blocks.code_expanded(0));
+    assert!(
+        rt.find_by_role("button", strings::CODE_EXPAND).is_ok(),
+        "expand toggle is exposed as a named button"
+    );
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains(strings::CODE_EXPAND)
+    );
+
+    // max-lines=none is an enhanced card with all lines visible and no toggle.
+    assert!(has_text(&elements, "fn alpha() {}"));
+    assert!(has_text(&elements, "fn beta() {}"));
+    assert!(has_text(&elements, "fn gamma() {}"));
+    assert!(
+        elements
+            .iter()
+            .all(|element| element.key.as_deref() != Some("code-toggle-1")),
+        "max-lines=none never clips or shows a toggle"
+    );
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+            .count(),
+        2,
+        "both metadata fences render as enhanced cards"
+    );
+
+    // Expanding shows every line; the toggle flips its accessible name and expanded state.
+    rt.click("code-toggle-0");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(rt.state.blocks.code_expanded(0));
+    assert!(has_text(&elements, "fn three() {}"));
+    assert!(has_text(&elements, "fn four() {}"));
+    let toggle = by_key(&elements, "code-toggle-0");
+    assert_eq!(toggle.label.as_deref(), Some(strings::CODE_COLLAPSE));
+    assert_eq!(toggle.expanded, Some(true));
+    assert!(rt.find_by_role("button", strings::CODE_COLLAPSE).is_ok());
+    assert_eq!(rt.state.session.source(), source);
+
+    // Collapsing again hides the remainder once more.
+    rt.click("code-toggle-0");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(!rt.state.blocks.code_expanded(0));
+    assert!(!has_text(&elements, "fn three() {}"));
+    assert_eq!(
+        by_key(&elements, "code-toggle-0").label.as_deref(),
+        Some(strings::CODE_EXPAND)
+    );
+    assert_eq!(rt.state.session.source(), source);
+}
+
+#[test]
+fn code_expand_state_clears_when_custom_block_shape_changes() {
+    let root = TempRoot::new("max-lines-reset");
+    let source =
+        "```rust title=\"long.rs\" max-lines=2\nfn one() {}\nfn two() {}\nfn three() {}\n```";
+    root.file("long.md", source);
+    let mut rt = open_in(root.path(), "long.md");
+    rt.click("code-toggle-0");
+    pump(&mut rt);
+    assert!(rt.state.blocks.code_expanded(0));
+
+    rt.click("edit-fab");
+    pump(&mut rt);
+    ensure_editor_focused(&mut rt);
+    for _ in 0..source.chars().count() {
+        press_key(&mut rt, rune::Key::Backspace);
+    }
+    rt.click("preview-fab");
+    pump(&mut rt);
+    assert_eq!(rt.state.session.source(), "");
+    assert!(
+        !rt.state.blocks.code_expanded(0),
+        "removing the enhanced block clears its expand state"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -125,6 +244,9 @@ fn titled_code_block_renders_filename_language_tag_and_highlighted_line() {
         "fn check(seatbelt: bool) {",
         "    let ready = seatbelt && true;",
         "    println!(\"ready = {ready}\");",
+        "    verify(ready);",
+        "    log(ready);",
+        "    finish();",
         "}",
     ] {
         assert!(
@@ -137,7 +259,7 @@ fn titled_code_block_renders_filename_language_tag_and_highlighted_line() {
         "header sits above the code body"
     );
 
-    // Full-row highlight on line 2 only: row fill #1c3d30 spans the card width.
+    // Full-row highlight on lines 2–4 and 6 from `{2-4,6}`: row fill #1c3d30 spans the card.
     let highlight_rows: Vec<&ElementInfo> = elements
         .iter()
         .filter(|element| {
@@ -146,13 +268,36 @@ fn titled_code_block_renders_filename_language_tag_and_highlighted_line() {
         .collect();
     assert_eq!(
         highlight_rows.len(),
-        1,
-        "exactly one highlighted row in the card: {highlight_rows:?}"
+        4,
+        "lines 2, 3, 4 and 6 highlight in the card: {highlight_rows:?}"
     );
+    for highlighted in [
+        "    let ready = seatbelt && true;",
+        "    println!(\"ready = {ready}\");",
+        "    verify(ready);",
+        "    finish();",
+    ] {
+        let line = text_exact(&elements, highlighted);
+        assert!(
+            highlight_rows
+                .iter()
+                .any(|row| rect_contains(row.rect, line.rect)),
+            "highlighted row contains {highlighted:?}"
+        );
+    }
+    for plain in ["fn check(seatbelt: bool) {", "    log(ready);", "}"] {
+        let line = text_exact(&elements, plain);
+        assert!(
+            highlight_rows
+                .iter()
+                .all(|row| !rect_contains(row.rect, line.rect)),
+            "unselected line {plain:?} has no highlight row"
+        );
+    }
     let row = highlight_rows[0];
     assert!(
         rect_contains(row.rect, code_line.rect),
-        "highlighted row contains line 2"
+        "first highlighted row contains line 2"
     );
     assert!(
         near(row.rect[2], card.rect[2]) || row.rect[2] >= card.rect[2] - 2.5,
@@ -160,17 +305,6 @@ fn titled_code_block_renders_filename_language_tag_and_highlighted_line() {
         row.rect,
         card.rect
     );
-    for other in [
-        "fn check(seatbelt: bool) {",
-        "    println!(\"ready = {ready}\");",
-        "}",
-    ] {
-        let other_text = text_exact(&elements, other);
-        assert!(
-            !rect_contains(row.rect, other_text.rect),
-            "highlighted row must not contain {other:?}"
-        );
-    }
 
     assert_eq!(
         rt.state.session.source(),
@@ -349,6 +483,8 @@ fn malformed_code_fences_fall_back_to_ordinary_fenced_code_blocks() {
         "fn word() {}",
         "fn open() {}",
         "fn unquoted() {}",
+        "fn reversed() {}",
+        "fn max_zero() {}",
     ];
     for body in bodies {
         let code = text_containing(&elements, body);
@@ -377,8 +513,8 @@ fn malformed_code_fences_fall_back_to_ordinary_fenced_code_blocks() {
         .collect();
     assert_eq!(
         panels.len(),
-        6,
-        "six malformed fences become ordinary code blocks"
+        8,
+        "eight malformed fences become ordinary code blocks"
     );
     for panel in &panels {
         assert!(
@@ -826,14 +962,29 @@ fn headless_cli_renders_titled_fixture_png_tree_syntax_colors_and_a11y() {
     assert!(j_rect_contains(j_rect(header), j_rect(tag)));
     assert!(j_rect(title)[0] < j_rect(tag)[0]);
 
-    let line1 = j_by_key(elements, "code-line-0-1");
+    let mut previous_y = 0.0;
+    for (n, highlighted) in [
+        (1, false),
+        (2, true),
+        (3, true),
+        (4, true),
+        (5, false),
+        (6, true),
+    ] {
+        let line = j_by_key(elements, &format!("code-line-0-{n}"));
+        let expected = if highlighted {
+            "#1c3d30ff"
+        } else {
+            "#00000000"
+        };
+        assert_eq!(j_str(line, "fill"), Some(expected), "safety.rs line {n}");
+        assert!(j_rect_contains(j_rect(card), j_rect(line)));
+        if n > 1 {
+            assert!(previous_y < j_rect(line)[1]);
+        }
+        previous_y = j_rect(line)[1];
+    }
     let line2 = j_by_key(elements, "code-line-0-2");
-    let line3 = j_by_key(elements, "code-line-0-3");
-    let line4 = j_by_key(elements, "code-line-0-4");
-    assert_eq!(j_str(line1, "fill"), Some("#00000000"));
-    assert_eq!(j_str(line2, "fill"), Some("#1c3d30ff"));
-    assert_eq!(j_str(line3, "fill"), Some("#00000000"));
-    assert_eq!(j_str(line4, "fill"), Some("#00000000"));
     let line2_text = j_by_key(elements, "code-text-0-2");
     assert_eq!(
         j_str(line2_text, "text"),
@@ -841,8 +992,6 @@ fn headless_cli_renders_titled_fixture_png_tree_syntax_colors_and_a11y() {
     );
     assert!(j_rect_contains(j_rect(line2), j_rect(line2_text)));
     assert!((j_rect(line2)[2] - j_rect(card)[2]).abs() <= 3.0);
-    assert!(j_rect(line1)[1] < j_rect(line2)[1]);
-    assert!(j_rect(line2)[1] < j_rect(line3)[1]);
 
     let route_card = j_by_key(elements, "code-block-1");
     assert_eq!(
@@ -1017,8 +1166,8 @@ fn headless_cli_renders_malformed_fixture_png_and_tree() {
         .collect();
     assert_eq!(
         panels.len(),
-        6,
-        "six malformed fences fall back to built-in code blocks"
+        8,
+        "eight malformed fences fall back to built-in code blocks"
     );
     for panel in &panels {
         assert_eq!(panel.get("radius").and_then(Json::as_f64), Some(14.0));
@@ -1048,6 +1197,8 @@ fn headless_cli_renders_malformed_fixture_png_and_tree() {
         "fn word() {}",
         "fn open() {}",
         "fn unquoted() {}",
+        "fn reversed() {}",
+        "fn max_zero() {}",
     ] {
         assert!(
             all_text.contains(expected),
@@ -1145,4 +1296,113 @@ fn headless_cli_unknown_language_paints_plain_ink_without_syntax_colors() {
             "unknown language must not paint {kind:?} syntax colour {target:?}"
         );
     }
+}
+
+#[test]
+fn range_and_max_lines_metadata_edge_cases_and_huge_ranges_stay_bounded() {
+    let root = TempRoot::new("code-grammar");
+    let source = r#"# 元数据
+
+```rust title="huge.rs" {1-1000000000,2}
+fn a() {}
+fn b() {}
+fn c() {}
+```
+
+```rust { 1-2 , 4 }
+one
+two
+three
+four
+```
+
+```rust max-lines=2 max-lines=3
+fn dup_max() {}
+```
+
+```rust max-lines=-1
+fn neg_max() {}
+```
+
+```rust max-lines=2x
+fn bad_max() {}
+```
+
+```rust title="x.rs" {1} junk
+fn junk() {}
+```
+"#;
+    root.file("grammar.md", source);
+    let rt = open_in(root.path(), "grammar.md");
+    assert_eq!(rt.state.session.source(), source);
+    let elements = rt.elements();
+
+    // A huge inclusive range stays compact and clamps to the three code lines.
+    let huge = code_card(&elements, "huge.rs");
+    assert!(huge.radius >= 16.0 - 0.05);
+    for n in 1..=3 {
+        assert_eq!(
+            by_key(&elements, &format!("code-line-0-{n}")).fill,
+            color("#1c3d30"),
+            "huge range highlights line {n}"
+        );
+    }
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| element.key.as_deref() == Some("code-line-0-4"))
+            .count(),
+        0,
+        "only the three real code lines are rendered"
+    );
+
+    // Mixed single/range selection with spaces around comma items.
+    let second = code_card(&elements, "four");
+    assert!(second.radius >= 16.0 - 0.05);
+    for (n, highlighted) in [(1, true), (2, true), (3, false), (4, true)] {
+        let expected = if highlighted {
+            color("#1c3d30")
+        } else {
+            color("#00000000")
+        };
+        assert_eq!(
+            by_key(&elements, &format!("code-line-1-{n}")).fill,
+            expected,
+            "mixed range line {n}"
+        );
+    }
+
+    // Duplicate/invalid max-lines and unknown trailing tokens fall back to built-in blocks.
+    for body in [
+        "fn dup_max() {}",
+        "fn neg_max() {}",
+        "fn bad_max() {}",
+        "fn junk() {}",
+    ] {
+        let code = text_containing(&elements, body);
+        assert_eq!(
+            code.text_color,
+            Some(color("#e6f1ea")),
+            "malformed fence {body:?} falls back to built-in code ink"
+        );
+    }
+    let all_code: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+        .collect();
+    assert_eq!(all_code.len(), 6, "2 enhanced cards + 4 built-in fallbacks");
+    assert_eq!(
+        all_code
+            .iter()
+            .filter(|panel| near(panel.radius, 14.0))
+            .count(),
+        4
+    );
+    assert!(
+        elements.iter().all(|element| !element
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("x.rs"))),
+        "junk trailing token rejects the title too"
+    );
 }

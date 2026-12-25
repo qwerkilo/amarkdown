@@ -1,5 +1,9 @@
 # AMarkdown 边界、无障碍、文案与离线审计（TICKET 11）
 
+> 注：P0 上游语法对齐（见 `docs/amarkdown-upstream-alignment.md`）后，内容标签/折叠块改用独占行
+> HTML 注释定界、增强代码块扩展行号区间与 `max-lines`、并启用 Rune 原生 math；本文件第 1/6 节
+> 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
+
 本文件记录最终收尾审计的自动检查方式与结果；所有检查都可通过 `cargo test --offline` 重复执行。
 除 `fixtures/` 的只读语料外，测试生成的文档都写在系统临时目录并通过 `TempRoot` 清理，不改动仓库文件。
 

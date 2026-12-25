@@ -11,12 +11,18 @@ Tickets 01–11 are merged on the integration branch:
   virtualized list for large folders, current-file accent border + check dot, scroll restoration,
   empty/unreadable states, non-blocking banners, and autosave status beside the path pill.
 - **Rune preview**: CommonMark + GFM tables, syntax-highlighted code, built-in diff/Mermaid
-  fences, selectable text, full-width 20pt-radius images with a themed hairline border, and
-  missing/corrupt image fallbacks.
-- **Extension fences**: `tabs` (pill strip + sectioned Markdown), `fold` (collapsed summary /
-  expanded Markdown), enhanced code blocks (filename header, language tag, highlighted lines).
-  Nested standard code fences inside `tabs`/`fold` (including same-length fences) stay inside the
-  block; strict `tabs`/`fold` info strings and malformed/unclosed fences degrade to ordinary code.
+  fences, native Rune math (`math` feature: inline `$…$`/`\(…\)`, display `$$…$$`/`\[…\]`
+  and `math`/`latex` fences, rendered off-thread with source fallback), selectable text,
+  full-width 20pt-radius images with a themed hairline border, and missing/corrupt image
+  fallbacks.
+- **Upstream AutumnMark extension syntax**: content tabs delimited by `<!-- tabs -->` /
+  `<!-- /tabs -->` with any-level ATX `| label` headings (escaped `\|` allowed), preamble
+  Markdown, fenced-code/quote/list-safe heading scanning and nested-group degradation to
+  Markdown; fold blocks `<!-- fold -->` (collapsed) / `<!-- fold open -->` (expanded) /
+  `<!-- /fold -->` with ATX or standalone bold summaries and per-block state; enhanced code
+  fences with `title="…"`, `{N-M,...}` line ranges (clamped/merged) and `max-lines=N|none`
+  (clipped preview with 展开/收起 toggle). Old `tabs`/`fold` fences, unrecognised/malformed
+  metadata and unclosed groups degrade to ordinary fenced code or Markdown.
 - **Editor & autosave**: preview ↔ edit FABs, monospace `TextArea` (Enter inserts newline),
   ~600 ms debounced writes, background/focus/close flush, serialized latest-wins writes,
   non-truncating temp+fsync+rename local writer, 「保存失败」 + retry, and failed saves block
@@ -42,14 +48,14 @@ Tickets 01–11 are merged on the integration branch:
 | --- | --- |
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
-| `src/app.rs` | `State` (screen routing, slash palette, image-session effects, library-session outcome application), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
+| `src/app.rs` | `State` (screen routing, slash palette, image-session effects, library-session outcome application, Rune math client), launchers, navigation, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. |
 | `src/library_session.rs` | `LibrarySession`: notes-root authorization, loaded listing/rows, scroll and error state, pick/sync/reload/reconcile commands returning `LibraryOutcome`, and `FileProvider` forwarding to the root. |
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only. |
 | `src/image_session.rs` | `ImageSession`: image picker seam, background encode job with latest-wins replacement, pending state, zh-CN error copy and `ImageEffect` for app wiring. |
 | `src/library.rs` | Grouped library model (`Library`, `Folder`, `Note`, `LibraryRow`), shared header/state panels, virtualized card list, folder gate. |
-| `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size + autosave status), paper card, tabs/fold/code blocks, image frame hook. |
+| `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size + autosave status), paper card, tabs/fold/code blocks (preamble, max-lines toggle), image frame hook. |
 | `src/editor.rs` | Edit screen: top bar, source card/`TextArea`, slash popover, image error banner. |
-| `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold view state, source-shape sync); nested-fence-aware scanner, strict `tabs`/`fold` parsers, enhanced-code parser. |
+| `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata. |
 | `src/palette.rs` | Four slash commands with one metadata table per command + bubble view. |
 | `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
 | `src/files.rs` | `FileProvider` seam + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
@@ -61,7 +67,7 @@ Tickets 01–11 are merged on the integration branch:
 | `src/wire.rs` | Shared Rust wire status/error constants mirrored by Kotlin `Wire.kt`. |
 | `src/strings.rs` | Central zh-CN copy, shared error→reason mapping and metadata formatters. |
 | `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `Wire.kt`. |
-| `fixtures/` | Document-type corpus: preview, tabs, fold, enhanced code, malformed fences, empty, multiple blocks, embedded/missing images. |
+| `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
 | `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks). |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport. |

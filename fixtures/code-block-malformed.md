@@ -23,3 +23,11 @@ fn open() {}
 ```rust title=plain.rs {1}
 fn unquoted() {}
 ```
+
+```rust {3-1}
+fn reversed() {}
+```
+
+```rust max-lines=0
+fn max_zero() {}
+```

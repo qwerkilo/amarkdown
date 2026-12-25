@@ -529,19 +529,20 @@ const BLOCKS_DOC: &str = r#"# 书房区块
 
 行内 `code`、[链接](https://example.com) 与**粗体**。
 
-```tabs
-## 装备
+<!-- tabs -->
+# | 装备
 - 帐篷
 - 头灯
 
-## 食物
+# | 食物
 - 面包
-```
+<!-- /tabs -->
 
-```fold
-营地夜里只有 8℃，多带一件抓绒；营地 17:30 后停止入场。
+<!-- fold -->
+## 营地夜里只有 8℃，多带一件抓绒；营地 17:30 后停止入场。
+
 - 头灯备用电池
-```
+<!-- /fold -->
 
 ```rust title="safety.rs" {2}
 fn check(seatbelt: bool) {

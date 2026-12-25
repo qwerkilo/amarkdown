@@ -45,299 +45,32 @@ fn open_in(root: &Path, name: &str) -> Runtime<State> {
     rt
 }
 
-// ---------------------------------------------------------------------------------------------
-// Nested code fences of the same length as the outer fence stay inside the tabs body, and
-// later sections/blocks still parse in source order.
-// ---------------------------------------------------------------------------------------------
-
 #[test]
-fn nested_equal_length_code_fence_inside_tabs_keeps_sections_and_later_blocks() {
-    let root = TempRoot::new("nested-equal");
-    let source = "# 嵌套\n\n```tabs\n## 甲\n前文\n\n```rust\nlet a = 1;\n```\n\n## 乙\n- 乙正文\n```\n\n```fold\n后面的折叠块\n正文\n```\n\n结尾段落。\n";
-    root.file("nested.md", source);
-    let mut rt = open_in(root.path(), "nested.md");
-    assert_eq!(rt.state.session.source(), source);
-
-    let elements = rt.elements();
-    let labels: Vec<&str> = tabs(&elements)
-        .iter()
-        .filter_map(|pill| pill.label.as_deref())
-        .collect();
-    assert_eq!(
-        labels,
-        ["甲", "乙"],
-        "a normal ```rust fence inside ```tabs must not close the outer block"
-    );
-    assert!(has_text(&elements, "前文"));
-    let nested = text_containing(&elements, "let a = 1;");
-    assert_eq!(
-        nested.text_color,
-        Some(color("#e6f1ea")),
-        "nested code inside the first tab body renders as code"
-    );
-    assert!(
-        by_key(&elements, "fold-toggle-1")
-            .label
-            .as_deref()
-            .is_some_and(|label| label == "后面的折叠块"),
-        "the trailing fold block after the tabs block still parses"
-    );
-    assert!(has_text(&elements, "结尾段落。"));
-
-    rt.click_by_role("tab", "乙");
-    pump(&mut rt);
-    let elements = rt.elements();
-    assert!(has_text(&elements, "乙正文"));
-    assert!(!has_text(&elements, "前文"));
-    assert_eq!(rt.state.session.source(), source);
-}
-
-#[test]
-fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
-    // Inserting a new tabs block before existing blocks shifts every custom-block ordinal; old
-    // tab/fold state must not migrate onto the new block at ordinal 0.
-    let root = TempRoot::new("state-insert");
-    let source =
-        "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```\n\n```fold\n折叠摘要\n折叠正文\n```\n";
-    root.file("state.md", source);
-    let mut rt = open_in(root.path(), "state.md");
-    rt.click_by_role("tab", "乙");
-    pump(&mut rt);
-    rt.click_by_role("button", "折叠摘要");
-    pump(&mut rt);
-    assert_eq!(rt.state.blocks.active_tab(0), 1);
-    assert!(rt.state.blocks.fold_expanded(1));
-
-    rt.click("edit-fab");
-    pump(&mut rt);
-    ensure_editor_focused(&mut rt);
-    for _ in 0..source.chars().count() {
-        press_key(&mut rt, rune::Key::Left);
-    }
-    type_text(&mut rt, "/");
-    pump(&mut rt);
-    rt.click_by_role("button", "内容标签");
-    pump(&mut rt);
-    assert!(
-        rt.state
-            .session
-            .source()
-            .starts_with("\n\n```tabs\n## 标签一"),
-        "new tabs snippet inserted before the old blocks: {:?}",
-        &rt.state.session.source()[..rt.state.session.source().len().min(40)]
-    );
-
-    rt.click("preview-fab");
-    pump(&mut rt);
-    assert_eq!(
-        rt.state.blocks.active_tab(0),
-        0,
-        "new tabs block defaults to first tab"
-    );
-    assert!(
-        !rt.state.blocks.fold_expanded(2),
-        "old fold state was cleared"
-    );
-    let elements = rt.elements();
-    assert!(by_key(&elements, "tabs-tab-0-0").item_selected);
-    assert!(!by_key(&elements, "tabs-tab-0-1").item_selected);
-
-    // Removing a trailing fold block changes the shape from tabs+fold to tabs only; the old
-    // selected tab (ordinal 0, index 1) must not linger when the fold disappears.
-    let root = TempRoot::new("state-remove");
-    let source =
-        "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```\n\n```fold\n折叠摘要\n折叠正文\n```\n";
-    root.file("state.md", source);
-    let mut rt = open_in(root.path(), "state.md");
-    rt.click_by_role("tab", "乙");
-    pump(&mut rt);
-    rt.click_by_role("button", "折叠摘要");
-    pump(&mut rt);
-    assert_eq!(rt.state.blocks.active_tab(0), 1);
-    rt.click("edit-fab");
-    pump(&mut rt);
-    ensure_editor_focused(&mut rt);
-    let fold_block_len = "\n\n```fold\n折叠摘要\n折叠正文\n```\n".chars().count();
-    for _ in 0..fold_block_len {
-        press_key(&mut rt, rune::Key::Backspace);
-    }
-    rt.click("preview-fab");
-    pump(&mut rt);
-    assert_eq!(
-        rt.state.session.source(),
-        "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```"
-    );
-    assert_eq!(
-        rt.state.blocks.active_tab(0),
-        0,
-        "tabs selection resets after a block is removed"
-    );
-    let elements = rt.elements();
-    assert!(by_key(&elements, "tabs-tab-0-0").item_selected);
-    assert!(!by_key(&elements, "tabs-tab-0-1").item_selected);
-}
-
-#[test]
-fn syncing_unchanged_source_preserves_per_block_ui_state() {
-    let root = TempRoot::new("state-same-source");
-    let source =
-        "```tabs\n## 甲\n- 内容甲\n\n## 乙\n- 内容乙\n```\n\n```fold\n折叠摘要\n折叠正文\n```\n";
-    root.file("state.md", source);
-    let mut rt = open_in(root.path(), "state.md");
-    rt.click_by_role("tab", "乙");
-    pump(&mut rt);
-    rt.click_by_role("button", "折叠摘要");
-    pump(&mut rt);
-    assert_eq!(rt.state.blocks.active_tab(0), 1);
-    assert!(rt.state.blocks.fold_expanded(1));
-
-    // Reopening the same unchanged document syncs an identical source; it is a no-op, so the
-    // selected tab and expanded fold survive instead of being cleared.
-    rt.click_by_role("button", strings::BACK);
-    pump(&mut rt);
-    rt.click_by_role("button", "state.md");
-    pump(&mut rt);
-    assert_eq!(rt.state.blocks.active_tab(0), 1, "active tab preserved");
-    assert!(rt.state.blocks.fold_expanded(1), "expanded fold preserved");
-    let elements = rt.elements();
-    assert!(by_key(&elements, "tabs-tab-0-1").item_selected);
-    assert!(by_key(&elements, "fold-toggle-1").expanded.unwrap_or(false));
-    assert!(rt.find("fold-body-1").is_some());
-}
-
-#[test]
-fn tabs_info_string_is_strict_case_insensitive_and_rejects_trailing_tokens() {
-    let root = TempRoot::new("strict-info");
-    let source = "# 严格\n\n```TABS   \n## 甲\n- 合法\n```\n\n```tabs 备注=甲\n## 乙\n- 回退\n```\n\n```tabs\nextra\n## 丙\n- 回退\n```\n";
-    root.file("strict.md", source);
-    let rt = open_in(root.path(), "strict.md");
-    assert_eq!(rt.state.session.source(), source);
-
-    let elements = rt.elements();
-    let labels: Vec<&str> = tabs(&elements)
-        .iter()
-        .filter_map(|pill| pill.label.as_deref())
-        .collect();
-    assert_eq!(
-        labels,
-        ["甲"],
-        "only an exact `tabs` info string (ASCII case-insensitive, whitespace allowed) is a block"
-    );
-    assert!(rt.find_by_role("tab", "乙").is_err());
-    assert!(rt.find_by_role("tab", "丙").is_err());
-    for fallback in ["乙", "丙"] {
-        assert_eq!(
-            text_containing(&elements, fallback).text_color,
-            Some(color("#e6f1ea")),
-            "malformed tabs fence {fallback:?} falls back to a code block"
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Malformed / unknown / unclosed fences degrade to ordinary fenced code blocks.
-// ---------------------------------------------------------------------------------------------
-
-#[test]
-fn malformed_unknown_and_unclosed_fences_fall_back_to_code_blocks() {
-    let rt = open_fixture("malformed.md");
-    let on_disk = fixture_text("malformed.md");
-    assert_eq!(
-        rt.state.session.source(),
-        on_disk,
-        "source is never rewritten"
-    );
-
-    let elements = rt.elements();
-    let h1 = text_exact(&elements, "围栏回退");
-    assert_eq!(h1.role, "heading");
-    assert_eq!(h1.level, Some(1));
-
-    // Only the well-formed tabs fence became a tabs block.
-    let pills = tabs(&elements);
-    assert_eq!(pills.len(), 1, "malformed fences must not produce tabs");
-    assert_eq!(pills[0].label.as_deref(), Some("有效"));
-    assert!(pills[0].item_selected);
-    assert!(has_text(&elements, "正常内容"));
-    assert_eq!(
-        elements
-            .iter()
-            .filter(|element| element.role == "tablist")
-            .count(),
-        1
-    );
-    for bad_label in ["太晚了", "未闭合", "没有分节标题"] {
-        assert!(
-            rt.find_by_role("tab", bad_label).is_err(),
-            "{bad_label:?} is not a tab"
-        );
-    }
-
-    // Each malformed / unknown fence rendered as code text in the built-in dark code style.
-    for (needle, also_expected) in [
-        ("没有分节标题", &["只是普通文本"][..]),
-        ("未知语言的代码", &[][..]),
-        ("开头有正文", &["## 太晚了", "- 不应成为标签"][..]),
-        ("## 未闭合", &["- 这行应留在代码块里"][..]),
-    ] {
-        let code = text_containing(&elements, needle);
-        let text = code.text.as_deref().unwrap();
-        for expected in also_expected {
-            assert!(
-                text.contains(expected),
-                "fallback code text {text:?} should contain {expected:?}"
-            );
-        }
-        assert_eq!(
-            code.text_color,
-            Some(color("#e6f1ea")),
-            "fallback fence {needle:?} uses code-block ink"
-        );
-    }
-    let code_panels = elements
-        .iter()
-        .filter(|element| element.role == "code" && element.fill == color("#10231c"))
-        .count();
-    assert_eq!(
-        code_panels, 4,
-        "four fallback fences become dark code panels"
-    );
-    for not_heading in ["太晚了", "未闭合"] {
-        assert!(
-            rt.find_by_role("heading", not_heading).is_err(),
-            "inside a fallback code block {not_heading:?} is not a heading"
-        );
-    }
-
-    // A malformed doc with no valid tabs block stays just standard Markdown: still no crash.
-    let root = TempRoot::new("malformed-only");
-    let source = "# 纯回退\n\n```tabs\n## \n空标题\n```\n\n```tabs\n正文在分节前\n## 分节\n```\n";
-    root.file("bad.md", source);
-    let rt = open_in(root.path(), "bad.md");
-    assert_eq!(rt.state.session.source(), source);
-    let elements = rt.elements();
-    assert!(tabs(&elements).is_empty());
-    assert_eq!(text_exact(&elements, "纯回退").role, "heading");
-    assert_eq!(
-        text_containing(&elements, "空标题").text_color,
-        Some(color("#e6f1ea"))
-    );
-    assert_eq!(
-        text_containing(&elements, "正文在分节前").text_color,
-        Some(color("#e6f1ea"))
-    );
-}
-
-// ---------------------------------------------------------------------------------------------
-// Tabs body rules: heading levels, nested fences, standard Markdown body.
-// ---------------------------------------------------------------------------------------------
-
-#[test]
-fn tabs_sections_split_only_on_top_level_h2_and_render_bodies_as_markdown() {
-    let root = TempRoot::new("rules");
-    let source = "# 规则\n\n````tabs\n## 甲\n正文甲\n\n### 子标题\n更多甲\n\n## 乙\n```rust\n## 不是标签\nlet x = 1;\n```\n正文乙\n````\n\n结尾段落。\n";
-    root.file("rules.md", source);
-    let mut rt = open_in(root.path(), "rules.md");
+fn tabs_comment_syntax_renders_preamble_pipe_headings_and_skips_nested_contexts() {
+    let root = TempRoot::new("tabs-upstream");
+    let source = "# 上游标签\n\n\
+<!-- tabs -->\n\
+前言说明。\n\n\
+#### | 甲\n\
+正文甲\n\n\
+### 不在标签内的标题\n\
+更多甲\n\n\
+```text\n\
+## | 代码里的标题\n\
+<!-- /tabs -->\n\
+```\n\
+\n\
+> # | 引用里的标题\n\
+\n\
+- # | 列表里的标题\n\
+\n\
+## |\t乙\n\
+- 乙正文\n\
+<!-- /tabs -->\n\
+\n\
+结尾。\n";
+    root.file("upstream.md", source);
+    let mut rt = open_in(root.path(), "upstream.md");
     assert_eq!(rt.state.session.source(), source);
 
     let elements = rt.elements();
@@ -345,339 +78,30 @@ fn tabs_sections_split_only_on_top_level_h2_and_render_bodies_as_markdown() {
         .iter()
         .map(|pill| pill.label.as_deref().unwrap())
         .collect();
-    assert_eq!(
-        labels,
-        ["甲", "乙"],
-        "only top-level `## ` lines open sections"
+    assert_eq!(labels, ["甲", "乙"], "pipe-prefixed ATX headings open tabs");
+    let preamble = text_exact(&elements, "前言说明。");
+    let strip = by_key(&elements, "tabs-tablist-0");
+    assert!(
+        preamble.rect[1] + preamble.rect[3] <= strip.rect[1] + 0.5,
+        "preamble renders above the tab pills"
     );
-
-    // 甲 default: body Markdown incl. a level-3 heading, not the h2 section title.
     assert!(has_text(&elements, "正文甲"));
     assert!(has_text(&elements, "更多甲"));
-    let sub = rt
-        .find_by_role("heading", "子标题")
-        .expect("### inside a section body stays a Markdown h3");
-    assert_eq!(sub.level, Some(3));
-    assert!(rt.find_by_role("heading", "甲").is_err());
-    assert!(!has_text(&elements, "正文乙"));
-    assert!(has_text(&elements, "结尾段落。"));
+    assert_eq!(
+        rt.find_by_role("heading", "不在标签内的标题")
+            .expect("plain heading stays in tab body")
+            .level,
+        Some(3)
+    );
+    assert!(!has_text(&elements, "## | 代码里的标题"));
+    assert!(!has_text(&elements, "乙正文"));
 
-    // 乙: a nested code fence containing `## 不是标签` stays inside the body, not a third tab.
     rt.click_by_role("tab", "乙");
     pump(&mut rt);
     let elements = rt.elements();
-    assert_eq!(
-        tabs(&elements).len(),
-        2,
-        "the nested `## ` line is code, not a tab"
-    );
-    assert!(has_text(&elements, "正文乙"));
+    assert!(has_text(&elements, "乙正文"));
     assert!(!has_text(&elements, "正文甲"));
-    let nested = text_containing(&elements, "## 不是标签");
-    assert!(nested.text.as_deref().unwrap().contains("let x = 1;"));
-    assert_eq!(nested.text_color, Some(color("#e6f1ea")));
     assert_eq!(rt.state.session.source(), source);
-}
-
-#[test]
-fn tabs_render_first_section_by_default_in_study_pills() {
-    let rt = open_fixture("tabs.md");
-    let on_disk = fixture_text("tabs.md");
-    assert_eq!(
-        rt.state.session.doc().map(|doc| doc.name.as_str()),
-        Some("tabs.md")
-    );
-    assert_eq!(
-        rt.state.session.source(),
-        on_disk,
-        "source is read verbatim, never rewritten"
-    );
-
-    let elements = rt.elements();
-
-    // Standard Markdown around and between the tabs blocks renders as before.
-    let h1 = text_exact(&elements, "周末露营清单");
-    assert_eq!(h1.role, "heading");
-    assert_eq!(h1.level, Some(1));
-    let intro = text_containing(&elements, "周四晚出发");
-    assert!(intro.text.as_deref().unwrap().contains("提前标好路线"));
-    assert!(!intro.text.as_deref().unwrap().contains("**"));
-    for outside in [
-        "中间说明：以上清单按类别收拢。",
-        "行程结束，记得把垃圾带走。",
-    ] {
-        assert!(
-            has_text(&elements, outside),
-            "Markdown outside tabs fences stays visible: {outside:?}"
-        );
-    }
-
-    // Two tabs blocks → two tablists; five pills in source order.
-    let tablists: Vec<&ElementInfo> = elements
-        .iter()
-        .filter(|element| element.role == "tablist")
-        .collect();
-    assert_eq!(tablists.len(), 2, "one tablist per tabs block");
-    for tablist in &tablists {
-        assert_eq!(tablist.label.as_deref(), Some(strings::TABLIST));
-        assert!(tablist.rect[2] > 200.0, "tab strip spans the card width");
-    }
-    let pills = tabs(&elements);
-    let labels: Vec<&str> = pills.iter().filter_map(|e| e.label.as_deref()).collect();
-    assert_eq!(labels, ["装备", "食物", "应急", "出发前", "到达后"]);
-    for pill in &pills {
-        assert!(pill.focusable, "tab {:?} is keyboard focusable", pill.label);
-        assert!(pill.rect[3] >= 28.0, "pill {:?} tall enough", pill.label);
-        assert!(
-            pill.radius >= pill.rect[3] / 2.0 - 0.5,
-            "pill is fully rounded"
-        );
-    }
-
-    // Default: first section of each block is selected.
-    assert!(tab(&elements, "装备").item_selected);
-    assert!(!tab(&elements, "食物").item_selected);
-    assert!(!tab(&elements, "应急").item_selected);
-    assert!(tab(&elements, "出发前").item_selected);
-    assert!(!tab(&elements, "到达后").item_selected);
-
-    // 书房 C pills: selected = accent fill #0e6b4f + on-accent text #ffffff;
-    // unselected = accent-surface fill #e1eee7 + accent text #0e6b4f.
-    assert_eq!(tab(&elements, "装备").fill, color("#0e6b4f"));
-    assert_eq!(
-        text_exact(&elements, "装备").text_color,
-        Some(color("#ffffff"))
-    );
-    assert_eq!(tab(&elements, "食物").fill, color("#e1eee7"));
-    assert_eq!(
-        text_exact(&elements, "食物").text_color,
-        Some(color("#0e6b4f"))
-    );
-    assert_eq!(tab(&elements, "出发前").fill, color("#0e6b4f"));
-    assert_eq!(tab(&elements, "到达后").fill, color("#e1eee7"));
-
-    // Strip is horizontal: pills share a baseline and advance left to right.
-    let y = tab(&elements, "装备").rect[1];
-    assert!(near(tab(&elements, "食物").rect[1], y));
-    assert!(near(tab(&elements, "应急").rect[1], y));
-    assert!(
-        tab(&elements, "装备").rect[0] < tab(&elements, "食物").rect[0]
-            && tab(&elements, "食物").rect[0] < tab(&elements, "应急").rect[0]
-    );
-
-    // Panels: white paper cards with hairline border, below their pill strips.
-    let panels: Vec<&ElementInfo> = elements
-        .iter()
-        .filter(|element| element.role == "tabpanel")
-        .collect();
-    assert_eq!(panels.len(), 2);
-    for panel in &panels {
-        assert_eq!(panel.label.as_deref(), Some(strings::TAB_PANEL));
-        assert_eq!(panel.fill, color("#fbfcf9"));
-        assert_eq!(panel.border_color, Some(color("#dde4dc")));
-        assert!(panel.radius >= 14.0, "panel radius {}", panel.radius);
-    }
-    assert!(
-        tablists[0].rect[1] + tablists[0].rect[3] <= panels[0].rect[1] + 0.5,
-        "first panel sits below the first strip"
-    );
-
-    // Body of the selected sections renders as standard Markdown (bullet/ordered lists);
-    // unselected sections are not in the tree.
-    let listitems = elements
-        .iter()
-        .filter(|element| element.role == "listitem")
-        .count();
-    assert_eq!(listitems, 5, "3 items in 装备 + 2 items in 出发前");
-    for shown in ["帐篷 ×1", "睡袋 ×4", "头灯 ×2", "检查门窗", "给相机充电"] {
-        assert!(
-            has_text(&elements, shown),
-            "selected section body shows {shown:?}"
-        );
-    }
-    for hidden in [
-        "面包、鸡蛋",
-        "水 2L ×3",
-        "气罐 ×1",
-        "急救包",
-        "哨子",
-        "保温毯",
-        "先搭帐篷",
-        "再烧水",
-    ] {
-        assert!(
-            !has_text(&elements, hidden),
-            "unselected section content is not rendered: {hidden:?}"
-        );
-    }
-
-    // Section titles are tab labels only, never duplicated as Markdown headings in the body.
-    for title in ["装备", "食物", "应急", "出发前", "到达后"] {
-        assert!(
-            rt.find_by_role("heading", title).is_err(),
-            "section title {title:?} must not render as heading"
-        );
-    }
-    assert_eq!(
-        elements
-            .iter()
-            .filter(|element| element.text.as_deref() == Some("装备"))
-            .count(),
-        1,
-        "装备 appears once, as its pill label"
-    );
-
-    // Accessibility roles are exposed with zh-CN names; both blocks are present in the a11y tree.
-    assert!(rt.find_by_role("tab", "装备").is_ok());
-    assert_eq!(rt.find_all_by_role("tablist", strings::TABLIST).len(), 2);
-    assert_eq!(rt.find_all_by_role("tabpanel", strings::TAB_PANEL).len(), 2);
-    let a11y = rt.accessibility_json().to_string();
-    assert!(a11y.contains(strings::TABLIST));
-    assert!(a11y.contains(strings::TAB_PANEL));
-    assert!(a11y.contains("\"selected\""));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Interaction: tapping a pill switches only that block's UI state; source is untouched.
-// ---------------------------------------------------------------------------------------------
-
-#[test]
-fn tapping_tabs_switches_body_and_keeps_source_untouched() {
-    let mut rt = open_fixture("tabs.md");
-    let before = rt.state.session.source().to_owned();
-    let on_disk = fixture_text("tabs.md");
-    assert_eq!(before, on_disk);
-
-    // Tap 食物 in the first block.
-    rt.click_by_role("tab", "食物");
-    pump(&mut rt);
-    let elements = rt.elements();
-
-    for shown in ["面包、鸡蛋", "水 2L ×3", "气罐 ×1"] {
-        assert!(
-            has_text(&elements, shown),
-            "switched section shows {shown:?}"
-        );
-    }
-    for hidden in ["帐篷 ×1", "睡袋 ×4", "头灯 ×2", "急救包", "哨子", "保温毯"] {
-        assert!(
-            !has_text(&elements, hidden),
-            "previous/other section content is gone: {hidden:?}"
-        );
-    }
-
-    // Pills keep stable keys and swap selected styling/state.
-    assert_eq!(
-        by_key(&elements, "tabs-tab-0-0").label.as_deref(),
-        Some("装备")
-    );
-    assert_eq!(
-        by_key(&elements, "tabs-tab-0-1").label.as_deref(),
-        Some("食物")
-    );
-    let food = tab(&elements, "食物");
-    let gear = tab(&elements, "装备");
-    assert!(food.item_selected);
-    assert!(!gear.item_selected);
-    assert_eq!(food.fill, color("#0e6b4f"));
-    assert_eq!(gear.fill, color("#e1eee7"));
-    assert_eq!(
-        text_exact(&elements, "食物").text_color,
-        Some(color("#ffffff"))
-    );
-    assert_eq!(
-        text_exact(&elements, "装备").text_color,
-        Some(color("#0e6b4f"))
-    );
-
-    // Second tabs block is independent and still on its first section.
-    assert!(tab(&elements, "出发前").item_selected);
-    assert!(!tab(&elements, "到达后").item_selected);
-    assert!(has_text(&elements, "检查门窗"));
-    assert!(!has_text(&elements, "先搭帐篷"));
-    assert_eq!(rt.state.blocks.active_tab(0), 1);
-    assert_eq!(rt.state.blocks.active_tab(1), 0);
-
-    // Tap 到达后 in the second block; the first block stays on 食物.
-    rt.click_by_role("tab", "到达后");
-    pump(&mut rt);
-    let elements = rt.elements();
-    assert!(has_text(&elements, "先搭帐篷"));
-    assert!(has_text(&elements, "再烧水"));
-    assert!(!has_text(&elements, "检查门窗"));
-    assert!(!has_text(&elements, "给相机充电"));
-    assert!(has_text(&elements, "面包、鸡蛋"));
-    assert!(!has_text(&elements, "帐篷 ×1"));
-    assert!(tab(&elements, "食物").item_selected);
-    assert!(tab(&elements, "到达后").item_selected);
-    assert_eq!(rt.state.blocks.active_tab(0), 1);
-    assert_eq!(rt.state.blocks.active_tab(1), 1);
-
-    // Switch the first block back to 装备; the second block keeps its own selection.
-    rt.click_by_role("tab", "装备");
-    pump(&mut rt);
-    let elements = rt.elements();
-    assert!(has_text(&elements, "帐篷 ×1"));
-    assert!(!has_text(&elements, "面包、鸡蛋"));
-    assert!(has_text(&elements, "先搭帐篷"));
-    assert!(tab(&elements, "装备").item_selected);
-    assert!(tab(&elements, "到达后").item_selected);
-    assert_eq!(rt.state.blocks.active_tab(0), 0);
-    assert_eq!(rt.state.blocks.active_tab(1), 1);
-
-    // Re-tapping the already active pill is safe and changes nothing.
-    rt.click_by_role("tab", "装备");
-    pump(&mut rt);
-    assert_eq!(rt.state.blocks.active_tab(0), 0);
-
-    // Pure UI state: in-memory source and the file on disk are byte-identical.
-    assert_eq!(
-        rt.state.session.source(),
-        before,
-        "tab switching never edits source"
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture_path("tabs.md")).unwrap(),
-        on_disk,
-        "tab switching never writes the file"
-    );
-}
-
-#[test]
-fn tab_content_and_standard_chunks_stay_selectable() {
-    let mut rt = open_fixture("tabs.md");
-    let elements = rt.elements();
-
-    // The active section body and surrounding Markdown text are selectable: Rune shows an
-    // I-beam cursor over them.
-    let body_item = text_exact(&elements, "帐篷 ×1").clone();
-    let outside = text_exact(&elements, "行程结束，记得把垃圾带走。").clone();
-    for (name, text) in [("tab body", &body_item), ("standard chunk", &outside)] {
-        let (x, y) = (
-            text.rect[0] + text.rect[2] * 0.5,
-            text.rect[1] + text.rect[3] * 0.5,
-        );
-        rt.pointer_move(x, y);
-        rt.frame(1.0 / 60.0);
-        assert_eq!(
-            rt.cursor(),
-            rune::Cursor::Text,
-            "I-beam cursor over selectable {name}"
-        );
-    }
-
-    // After switching tabs the newly shown section is selectable too.
-    rt.click_by_role("tab", "食物");
-    pump(&mut rt);
-    let elements = rt.elements();
-    let switched = text_exact(&elements, "面包、鸡蛋").clone();
-    let (x, y) = (
-        switched.rect[0] + switched.rect[2] * 0.5,
-        switched.rect[1] + switched.rect[3] * 0.5,
-    );
-    rt.pointer_move(x, y);
-    rt.frame(1.0 / 60.0);
-    assert_eq!(rt.cursor(), rune::Cursor::Text);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1085,18 +509,19 @@ fn headless_cli_renders_malformed_fixture_png_and_tree() {
         "正常内容",
         "没有分节标题",
         "只是普通文本",
+        "普通标题",
         "未知语言的代码",
-        "开头有正文",
-        "## 太晚了",
-        "## 未闭合",
-        "这行应留在代码块里",
+        "## 旧语法标签",
+        "旧折叠摘要",
+        "旧折叠正文",
+        "这行应留在普通 Markdown 里",
     ] {
         assert!(
             all_text.contains(expected),
             "malformed tree text missing {expected:?}"
         );
     }
-    for bad in ["太晚了", "未闭合"] {
+    for bad in ["普通标题", "未闭合"] {
         assert!(
             elements
                 .iter()
@@ -1109,14 +534,759 @@ fn headless_cli_renders_malformed_fixture_png_and_tree() {
         .filter(|e| j_str(e, "role") == Some("code") && j_str(e, "fill") == Some("#10231cff"))
         .count();
     assert_eq!(
-        code_panels, 4,
-        "four fallback fences render as dark code panels"
+        code_panels, 3,
+        "old tabs/fold fences plus unknown fence render as built-in code panels"
     );
     let a11y_active =
         a11y_node(tree_a11y(&run.tree), "tabs-tab-0-0").expect("valid tab in a11y tree");
     assert!(a11y_states(a11y_active).contains(&"selected"));
 
-    // PNG: the four fallback code blocks draw the dark ink-green code surface.
+    // PNG: the three built-in fallback code blocks draw the dark ink-green code surface.
     let code_bg_px = count_rgb(&rgba, rgb("#10231c"));
     assert!(code_bg_px > 8_000, "dark code panel pixels: {code_bg_px}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Upstream content-tabs grammar: headings, preamble, fallbacks, nested groups and old fences.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn tabs_sections_split_on_any_atx_level_and_render_preamble_and_bodies() {
+    let root = TempRoot::new("rules");
+    let source = r#"# 规则
+
+<!-- tabs -->
+前言说明。
+
+#### | 甲
+正文甲
+
+### 子标题
+更多甲
+
+> # | 引用标题
+
+- # | 列表标题
+
+```rust
+## | 不是标签
+let x = 1;
+```
+
+# \| 乙
+**乙正文**
+<!-- /tabs -->
+
+结尾段落。
+"#;
+    root.file("rules.md", source);
+    let mut rt = open_in(root.path(), "rules.md");
+    assert_eq!(rt.state.session.source(), source);
+
+    let elements = rt.elements();
+    let labels: Vec<&str> = tabs(&elements)
+        .iter()
+        .map(|pill| pill.label.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        ["甲", "乙"],
+        "any ATX level opens a tab (escaped pipe also strips to its label)"
+    );
+    let preamble = text_exact(&elements, "前言说明。");
+    let strip = by_key(&elements, "tabs-tablist-0");
+    assert!(
+        preamble.rect[1] + preamble.rect[3] <= strip.rect[1] + 0.5,
+        "preamble renders above the tab pills"
+    );
+
+    // 甲 default: body Markdown incl. a plain h3; plain headings stay in the body.
+    assert!(has_text(&elements, "正文甲"));
+    assert!(has_text(&elements, "更多甲"));
+    let sub = rt
+        .find_by_role("heading", "子标题")
+        .expect("### inside a body stays a Markdown h3");
+    assert_eq!(sub.level, Some(3));
+    assert!(rt.find_by_role("heading", "| 甲").is_err());
+    assert!(!has_text(&elements, "乙正文"));
+    assert!(has_text(&elements, "结尾段落。"));
+
+    // Headings in quotes, lists and fences do not split tabs; the fenced heading stays code.
+    assert_eq!(tabs(&elements).len(), 2);
+    let code = text_containing(&elements, "## | 不是标签");
+    assert!(code.text.as_deref().unwrap().contains("let x = 1;"));
+    assert_eq!(code.text_color, Some(color("#e6f1ea")));
+    for not_tab in ["不是标签", "引用标题", "列表标题"] {
+        assert!(
+            rt.find_by_role("tab", not_tab).is_err(),
+            "{not_tab:?} must not become a tab"
+        );
+    }
+    assert!(has_text_containing(&elements, "引用标题"));
+    assert!(has_text_containing(&elements, "列表标题"));
+
+    // 乙: escaped `\|` heading opens the second tab and renders its body as Markdown.
+    rt.click_by_role("tab", "乙");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert_eq!(tabs(&elements).len(), 2);
+    assert!(has_text(&elements, "乙正文"));
+    assert_eq!(
+        text_exact(&elements, "乙正文").text_color,
+        Some(color("#14201b"))
+    );
+    assert!(!has_text(&elements, "正文甲"));
+    assert!(
+        has_text(&elements, "前言说明。"),
+        "preamble stays above the pills"
+    );
+    assert_eq!(rt.state.session.source(), source);
+}
+
+#[test]
+fn nested_tabs_groups_stay_markdown_inside_the_outer_tab_body() {
+    let root = TempRoot::new("nested-tabs");
+    let source = "# 嵌套\n\n\
+<!-- tabs -->\n\
+# | 外层\n\
+外层正文\n\n\
+<!-- tabs -->\n\
+# | 内层\n\
+内层正文\n\
+<!-- /tabs -->\n\
+\n\
+外层尾部\n\
+# | 第二\n\
+第二正文\n\
+<!-- /tabs -->\n";
+    root.file("nested.md", source);
+    let mut rt = open_in(root.path(), "nested.md");
+    assert_eq!(rt.state.session.source(), source);
+
+    let elements = rt.elements();
+    let labels: Vec<&str> = tabs(&elements)
+        .iter()
+        .map(|pill| pill.label.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        ["外层", "第二"],
+        "nested tabs headings do not split the outer group"
+    );
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| !element.exiting && element.role == "tablist")
+            .count(),
+        1,
+        "nested groups are not recursively interactive"
+    );
+    assert!(has_text(&elements, "外层正文"));
+    assert!(has_text_containing(&elements, "内层"));
+    assert!(has_text(&elements, "内层正文"));
+    assert!(has_text(&elements, "外层尾部"));
+    assert!(
+        elements.iter().all(|element| {
+            !element
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("<!--"))
+        }),
+        "comment markers stay hidden by the built-in renderer"
+    );
+    assert!(!has_text(&elements, "第二正文"));
+
+    rt.click_by_role("tab", "第二");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, "第二正文"));
+    assert!(!has_text(&elements, "外层正文"));
+    assert!(!has_text(&elements, "内层正文"));
+    assert_eq!(rt.state.session.source(), source);
+}
+
+#[test]
+fn tabs_without_marked_headings_and_unclosed_groups_stay_ordinary_markdown() {
+    let root = TempRoot::new("tabs-fallback");
+    let source = "# 回退\n\n\
+<!-- tabs -->\n\
+## 普通标题\n\
+只有正文\n\
+<!-- /tabs -->\n\n\
+<!-- tabs -->\n\
+# | 未闭合\n\
+- 未闭合正文\n";
+    root.file("fallback.md", source);
+    let rt = open_in(root.path(), "fallback.md");
+    assert_eq!(rt.state.session.source(), source);
+
+    let elements = rt.elements();
+    assert!(tabs(&elements).is_empty(), "no marked heading → no tabs");
+    assert!(rt.find_by_role("tablist", strings::TABLIST).is_err());
+    assert_eq!(text_exact(&elements, "普通标题").role, "heading");
+    assert!(has_text(&elements, "只有正文"));
+    assert!(has_text_containing(&elements, "未闭合"));
+    assert!(has_text(&elements, "未闭合正文"));
+    assert!(
+        elements.iter().all(|element| {
+            !element
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("<!--"))
+        }),
+        "comment delimiters are hidden in ordinary Markdown"
+    );
+    assert!(rt.find("preview-markdown").is_some());
+}
+
+#[test]
+fn old_fenced_tabs_and_fold_render_as_ordinary_builtin_code_blocks() {
+    let root = TempRoot::new("old-fences");
+    let source = "# 旧语法\n\n```tabs\n## 旧标签\n- 旧内容\n```\n\n```fold\n旧摘要\n旧正文\n```\n";
+    root.file("old.md", source);
+    let rt = open_in(root.path(), "old.md");
+    assert_eq!(rt.state.session.source(), source);
+
+    let elements = rt.elements();
+    assert!(tabs(&elements).is_empty());
+    assert!(elements.iter().all(|element| {
+        !element
+            .key
+            .as_deref()
+            .is_some_and(|key| key.starts_with("fold-toggle-"))
+    }));
+    let panels: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+        .collect();
+    assert_eq!(panels.len(), 2, "old fences are built-in code blocks");
+    for panel in &panels {
+        assert!(
+            near(panel.radius, 14.0),
+            "built-in code radius 14, got {}",
+            panel.radius
+        );
+    }
+    let tabs_code = text_containing(&elements, "## 旧标签");
+    assert!(tabs_code.text.as_deref().unwrap().contains("- 旧内容"));
+    assert_eq!(tabs_code.text_color, Some(color("#e6f1ea")));
+    let fold_code = text_containing(&elements, "旧摘要");
+    assert!(fold_code.text.as_deref().unwrap().contains("旧正文"));
+    assert_eq!(fold_code.text_color, Some(color("#e6f1ea")));
+}
+
+#[test]
+fn syncing_unchanged_source_preserves_per_block_ui_state() {
+    let root = TempRoot::new("state-same-source");
+    let source = "<!-- tabs -->\n# | 甲\n- 内容甲\n\n# | 乙\n- 内容乙\n<!-- /tabs -->\n\n<!-- fold -->\n**折叠摘要**\n\n折叠正文\n<!-- /fold -->";
+    root.file("state.md", source);
+    let mut rt = open_in(root.path(), "state.md");
+    rt.click_by_role("tab", "乙");
+    pump(&mut rt);
+    rt.click_by_role("button", "折叠摘要");
+    pump(&mut rt);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    assert!(rt.state.blocks.fold_expanded(1));
+
+    // Reopening the same unchanged document syncs an identical source; it is a no-op, so the
+    // selected tab and expanded fold survive instead of being cleared.
+    rt.click_by_role("button", strings::BACK);
+    pump(&mut rt);
+    rt.click_by_role("button", "state.md");
+    pump(&mut rt);
+    assert_eq!(rt.state.blocks.active_tab(0), 1, "active tab preserved");
+    assert!(rt.state.blocks.fold_expanded(1), "expanded fold preserved");
+    let elements = rt.elements();
+    assert!(by_key(&elements, "tabs-tab-0-1").item_selected);
+    assert!(by_key(&elements, "fold-toggle-1").expanded.unwrap_or(false));
+    assert!(rt.find("fold-body-1").is_some());
+}
+
+#[test]
+fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
+    // Inserting a new tabs block before existing blocks shifts every custom-block ordinal; old
+    // tab/fold state must not migrate onto the new block at ordinal 0.
+    let root = TempRoot::new("state-insert");
+    let source = "<!-- tabs -->\n# | 甲\n- 内容甲\n\n# | 乙\n- 内容乙\n<!-- /tabs -->\n\n<!-- fold -->\n**折叠摘要**\n\n折叠正文\n<!-- /fold -->";
+    root.file("state.md", source);
+    let mut rt = open_in(root.path(), "state.md");
+    rt.click_by_role("tab", "乙");
+    pump(&mut rt);
+    rt.click_by_role("button", "折叠摘要");
+    pump(&mut rt);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    assert!(rt.state.blocks.fold_expanded(1));
+
+    rt.click("edit-fab");
+    pump(&mut rt);
+    ensure_editor_focused(&mut rt);
+    for _ in 0..source.chars().count() {
+        press_key(&mut rt, rune::Key::Left);
+    }
+    type_text(&mut rt, "/");
+    pump(&mut rt);
+    rt.click_by_role("button", "内容标签");
+    pump(&mut rt);
+    assert!(
+        rt.state
+            .session
+            .source()
+            .starts_with("\n\n<!-- tabs -->\n# | 标签一"),
+        "new tabs snippet inserted before the old blocks: {:?}",
+        &rt.state.session.source()[..rt.state.session.source().len().min(40)]
+    );
+
+    rt.click("preview-fab");
+    pump(&mut rt);
+    assert_eq!(
+        rt.state.blocks.active_tab(0),
+        0,
+        "new tabs block defaults to first tab"
+    );
+    assert!(
+        !rt.state.blocks.fold_expanded(2),
+        "old fold state was cleared"
+    );
+    let elements = rt.elements();
+    assert!(by_key(&elements, "tabs-tab-0-0").item_selected);
+    assert!(!by_key(&elements, "tabs-tab-0-1").item_selected);
+
+    // Removing a trailing fold block changes the shape from tabs+fold to tabs only; the old
+    // selected tab (ordinal 0, index 1) must not linger when the fold disappears.
+    let root = TempRoot::new("state-remove");
+    root.file("state.md", source);
+    let mut rt = open_in(root.path(), "state.md");
+    rt.click_by_role("tab", "乙");
+    pump(&mut rt);
+    rt.click_by_role("button", "折叠摘要");
+    pump(&mut rt);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    rt.click("edit-fab");
+    pump(&mut rt);
+    ensure_editor_focused(&mut rt);
+    let fold_block_len = "\n\n<!-- fold -->\n**折叠摘要**\n\n折叠正文\n<!-- /fold -->"
+        .chars()
+        .count();
+    for _ in 0..fold_block_len {
+        press_key(&mut rt, rune::Key::Backspace);
+    }
+    rt.click("preview-fab");
+    pump(&mut rt);
+    assert_eq!(
+        rt.state.session.source(),
+        "<!-- tabs -->\n# | 甲\n- 内容甲\n\n# | 乙\n- 内容乙\n<!-- /tabs -->"
+    );
+    assert_eq!(
+        rt.state.blocks.active_tab(0),
+        0,
+        "tabs selection resets after a block is removed"
+    );
+    let elements = rt.elements();
+    assert!(by_key(&elements, "tabs-tab-0-0").item_selected);
+    assert!(!by_key(&elements, "tabs-tab-0-1").item_selected);
+}
+
+#[test]
+fn malformed_unknown_and_broken_groups_degrade_without_crashing() {
+    let rt = open_fixture("malformed.md");
+    let on_disk = fixture_text("malformed.md");
+    assert_eq!(
+        rt.state.session.source(),
+        on_disk,
+        "source is never rewritten"
+    );
+
+    let elements = rt.elements();
+    let h1 = text_exact(&elements, "围栏回退");
+    assert_eq!(h1.role, "heading");
+    assert_eq!(h1.level, Some(1));
+
+    // Only the well-formed comment-delimited tabs group became a tabs block.
+    let pills = tabs(&elements);
+    assert_eq!(pills.len(), 1, "malformed groups must not produce tabs");
+    assert_eq!(pills[0].label.as_deref(), Some("有效"));
+    assert!(pills[0].item_selected);
+    assert!(has_text(&elements, "正常内容"));
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| element.role == "tablist")
+            .count(),
+        1
+    );
+    for bad_label in ["普通标题", "未闭合", "有效列表"] {
+        assert!(
+            rt.find_by_role("tab", bad_label).is_err(),
+            "{bad_label:?} is not a tab"
+        );
+    }
+
+    // Old fences and unknown fences stay built-in fenced code blocks with code ink.
+    for (needle, also_expected) in [
+        ("## 旧语法标签", &["旧围栏应显示为普通代码块"][..]),
+        ("旧折叠摘要", &["旧折叠正文"][..]),
+        ("未知语言的代码", &[][..]),
+    ] {
+        let code = text_containing(&elements, needle);
+        let text = code.text.as_deref().unwrap();
+        for expected in also_expected {
+            assert!(
+                text.contains(expected),
+                "fallback code text {text:?} should contain {expected:?}"
+            );
+        }
+        assert_eq!(
+            code.text_color,
+            Some(color("#e6f1ea")),
+            "built-in code ink for {needle:?}"
+        );
+    }
+    let panels: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "code" && element.fill == color("#10231c"))
+        .collect();
+    assert_eq!(panels.len(), 3, "three built-in code panels");
+    for panel in &panels {
+        assert!(near(panel.radius, 14.0), "built-in code panel radius");
+    }
+
+    // A closed group with no marked heading falls back to ordinary Markdown: comments hidden,
+    // headings and body readable; unclosed group at EOF falls back to ordinary Markdown too.
+    assert_eq!(
+        rt.find_by_role("heading", "普通标题")
+            .expect("formatting heading remains a heading")
+            .level,
+        Some(2)
+    );
+    assert!(has_text(&elements, "没有分节标题"));
+    assert!(has_text(&elements, "只是普通文本"));
+    assert!(has_text_containing(&elements, "未闭合"));
+    assert!(has_text(&elements, "这行应留在普通 Markdown 里"));
+    assert!(elements.iter().all(|element| {
+        !element
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("<!--"))
+    }));
+
+    // A document with only malformed/unclosed groups stays plain Markdown: no tab roles.
+    let root = TempRoot::new("malformed-only");
+    let source = "# 纯回退\n\n<!-- tabs -->\n## 分节\n正文在分节前\n<!-- /tabs -->\n\n<!-- tabs -->\n# | 未闭合\n正文\n";
+    root.file("bad.md", source);
+    let rt = open_in(root.path(), "bad.md");
+    assert_eq!(rt.state.session.source(), source);
+    let elements = rt.elements();
+    assert!(tabs(&elements).is_empty());
+    assert_eq!(text_exact(&elements, "纯回退").role, "heading");
+    assert_eq!(text_exact(&elements, "分节").role, "heading");
+    assert!(has_text(&elements, "正文在分节前"));
+    assert!(has_text(&elements, "正文"));
+    assert!(rt.find("preview-markdown").is_some());
+}
+
+#[test]
+fn tabs_render_first_section_by_default_in_study_pills() {
+    let rt = open_fixture("tabs.md");
+    let on_disk = fixture_text("tabs.md");
+    assert_eq!(
+        rt.state.session.doc().map(|doc| doc.name.as_str()),
+        Some("tabs.md")
+    );
+    assert_eq!(
+        rt.state.session.source(),
+        on_disk,
+        "source is read verbatim, never rewritten"
+    );
+
+    let elements = rt.elements();
+
+    // Standard Markdown around and between the tabs groups renders as before.
+    let h1 = text_exact(&elements, "周末露营清单");
+    assert_eq!(h1.role, "heading");
+    assert_eq!(h1.level, Some(1));
+    let intro = text_containing(&elements, "周四晚出发");
+    assert!(intro.text.as_deref().unwrap().contains("提前标好路线"));
+    assert!(!intro.text.as_deref().unwrap().contains("**"));
+    for outside in [
+        "中间说明：以上清单按类别收拢。",
+        "行程结束，记得把垃圾带走。",
+    ] {
+        assert!(
+            has_text(&elements, outside),
+            "Markdown outside tabs groups stays visible: {outside:?}"
+        );
+    }
+
+    // Two tabs blocks → two tablists; five pills in source order; preamble renders above pills.
+    let tablists: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "tablist")
+        .collect();
+    assert_eq!(tablists.len(), 2, "one tablist per tabs block");
+    for tablist in &tablists {
+        assert_eq!(tablist.label.as_deref(), Some(strings::TABLIST));
+        assert!(tablist.rect[2] > 200.0, "tab strip spans the card width");
+    }
+    let preamble = text_exact(&elements, "出发前先按露营区域收拾，下面分三类清单。");
+    assert!(
+        preamble.rect[1] + preamble.rect[3] <= tablists[0].rect[1] + 0.5,
+        "preamble renders above the first strip"
+    );
+    let pills = tabs(&elements);
+    let labels: Vec<&str> = pills.iter().filter_map(|e| e.label.as_deref()).collect();
+    assert_eq!(labels, ["装备", "食物", "应急", "出发前", "到达后"]);
+    for pill in &pills {
+        assert!(pill.focusable, "tab {:?} is keyboard focusable", pill.label);
+        assert!(pill.rect[3] >= 28.0, "pill {:?} tall enough", pill.label);
+        assert!(
+            pill.radius >= pill.rect[3] / 2.0 - 0.5,
+            "pill is fully rounded"
+        );
+    }
+
+    // Default: first section of each block is selected.
+    assert!(tab(&elements, "装备").item_selected);
+    assert!(!tab(&elements, "食物").item_selected);
+    assert!(!tab(&elements, "应急").item_selected);
+    assert!(tab(&elements, "出发前").item_selected);
+    assert!(!tab(&elements, "到达后").item_selected);
+
+    // 书房 C pills: selected = accent fill #0e6b4f + on-accent text #ffffff;
+    // unselected = accent-surface fill #e1eee7 + accent text #0e6b4f.
+    assert_eq!(tab(&elements, "装备").fill, color("#0e6b4f"));
+    assert_eq!(
+        text_exact(&elements, "装备").text_color,
+        Some(color("#ffffff"))
+    );
+    assert_eq!(tab(&elements, "食物").fill, color("#e1eee7"));
+    assert_eq!(
+        text_exact(&elements, "食物").text_color,
+        Some(color("#0e6b4f"))
+    );
+    assert_eq!(tab(&elements, "出发前").fill, color("#0e6b4f"));
+    assert_eq!(tab(&elements, "到达后").fill, color("#e1eee7"));
+
+    // Strip is horizontal: pills share a baseline and advance left to right.
+    let y = tab(&elements, "装备").rect[1];
+    assert!(near(tab(&elements, "食物").rect[1], y));
+    assert!(near(tab(&elements, "应急").rect[1], y));
+    assert!(
+        tab(&elements, "装备").rect[0] < tab(&elements, "食物").rect[0]
+            && tab(&elements, "食物").rect[0] < tab(&elements, "应急").rect[0]
+    );
+
+    // Panels: white paper cards with hairline border, below their pill strips.
+    let panels: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| element.role == "tabpanel")
+        .collect();
+    assert_eq!(panels.len(), 2);
+    for panel in &panels {
+        assert_eq!(panel.label.as_deref(), Some(strings::TAB_PANEL));
+        assert_eq!(panel.fill, color("#fbfcf9"));
+        assert_eq!(panel.border_color, Some(color("#dde4dc")));
+        assert!(panel.radius >= 14.0, "panel radius {}", panel.radius);
+    }
+    assert!(
+        tablists[0].rect[1] + tablists[0].rect[3] <= panels[0].rect[1] + 0.5,
+        "first panel sits below the first strip"
+    );
+
+    // Body of the selected sections renders as standard Markdown (bullet/ordered lists);
+    // unselected sections are not in the tree.
+    let listitems = elements
+        .iter()
+        .filter(|element| element.role == "listitem")
+        .count();
+    assert_eq!(listitems, 5, "3 items in 装备 + 2 items in 出发前");
+    for shown in ["帐篷 ×1", "睡袋 ×4", "头灯 ×2", "检查门窗", "给相机充电"] {
+        assert!(
+            has_text(&elements, shown),
+            "selected section body shows {shown:?}"
+        );
+    }
+    for hidden in [
+        "面包、鸡蛋",
+        "水 2L ×3",
+        "气罐 ×1",
+        "代码里的清单",
+        "急救包",
+        "哨子",
+        "保温毯",
+        "先搭帐篷",
+        "再烧水",
+    ] {
+        assert!(
+            !has_text_containing(&elements, hidden),
+            "unselected section content is not rendered: {hidden:?}"
+        );
+    }
+    assert!(
+        elements.iter().all(|element| !element
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("## | 不是标签"))),
+        "fenced heading inside unselected tab stays hidden with its tab"
+    );
+
+    // Section titles are tab labels only, never duplicated as Markdown headings in the body.
+    for title in ["装备", "食物", "应急", "出发前", "到达后"] {
+        assert!(
+            rt.find_by_role("heading", title).is_err(),
+            "section title {title:?} must not render as heading"
+        );
+    }
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| element.text.as_deref() == Some("装备"))
+            .count(),
+        1,
+        "装备 appears once, as its pill label"
+    );
+
+    // Accessibility roles are exposed with zh-CN names; both blocks are present in the a11y tree.
+    assert!(rt.find_by_role("tab", "装备").is_ok());
+    assert_eq!(rt.find_all_by_role("tablist", strings::TABLIST).len(), 2);
+    assert_eq!(rt.find_all_by_role("tabpanel", strings::TAB_PANEL).len(), 2);
+    let a11y = rt.accessibility_json().to_string();
+    assert!(a11y.contains(strings::TABLIST));
+    assert!(a11y.contains(strings::TAB_PANEL));
+    assert!(a11y.contains("\"selected\""));
+}
+
+#[test]
+fn tapping_tabs_switches_body_and_keeps_source_untouched() {
+    let mut rt = open_fixture("tabs.md");
+    let before = rt.state.session.source().to_owned();
+    let on_disk = fixture_text("tabs.md");
+    assert_eq!(before, on_disk);
+
+    // Tap 食物 in the first block.
+    rt.click_by_role("tab", "食物");
+    pump(&mut rt);
+    let elements = rt.elements();
+
+    for shown in ["面包、鸡蛋", "水 2L ×3", "气罐 ×1", "代码里的清单"] {
+        assert!(
+            has_text_containing(&elements, shown),
+            "switched section shows {shown:?}"
+        );
+    }
+    let code = text_containing(&elements, "代码里的清单");
+    assert!(
+        code.text.as_deref().unwrap().contains("## | 不是标签"),
+        "fenced heading inside the switched tab stays code, not a section"
+    );
+    assert_eq!(
+        tabs(&elements).len(),
+        5,
+        "content heading in the fenced block did not add a tab"
+    );
+    for hidden in ["帐篷 ×1", "睡袋 ×4", "头灯 ×2", "急救包", "哨子", "保温毯"] {
+        assert!(
+            !has_text(&elements, hidden),
+            "previous/other section content is gone: {hidden:?}"
+        );
+    }
+
+    // Pills keep stable keys and swap selected styling/state.
+    assert_eq!(
+        by_key(&elements, "tabs-tab-0-0").label.as_deref(),
+        Some("装备")
+    );
+    assert_eq!(
+        by_key(&elements, "tabs-tab-0-1").label.as_deref(),
+        Some("食物")
+    );
+    let food = tab(&elements, "食物");
+    let gear = tab(&elements, "装备");
+    assert!(food.item_selected);
+    assert!(!gear.item_selected);
+    assert_eq!(food.fill, color("#0e6b4f"));
+    assert_eq!(gear.fill, color("#e1eee7"));
+    assert_eq!(
+        text_exact(&elements, "食物").text_color,
+        Some(color("#ffffff"))
+    );
+    assert_eq!(
+        text_exact(&elements, "装备").text_color,
+        Some(color("#0e6b4f"))
+    );
+
+    // Second tabs block is independent and still on its first section.
+    assert!(tab(&elements, "出发前").item_selected);
+    assert!(!tab(&elements, "到达后").item_selected);
+    assert!(has_text(&elements, "检查门窗"));
+    assert!(!has_text(&elements, "先搭帐篷"));
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    assert_eq!(rt.state.blocks.active_tab(1), 0);
+
+    // Tap 到达后 in the second block; the first block stays on 食物.
+    rt.click_by_role("tab", "到达后");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, "先搭帐篷"));
+    assert!(has_text(&elements, "再烧水"));
+    assert!(!has_text(&elements, "检查门窗"));
+    assert!(!has_text(&elements, "给相机充电"));
+    assert!(has_text(&elements, "面包、鸡蛋"));
+    assert!(!has_text(&elements, "帐篷 ×1"));
+    assert!(tab(&elements, "食物").item_selected);
+    assert!(tab(&elements, "到达后").item_selected);
+    assert_eq!(rt.state.blocks.active_tab(0), 1);
+    assert_eq!(rt.state.blocks.active_tab(1), 1);
+
+    // Switch the first block back to 装备; the second block keeps its own selection.
+    rt.click_by_role("tab", "装备");
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, "帐篷 ×1"));
+    assert!(!has_text(&elements, "面包、鸡蛋"));
+    assert!(has_text(&elements, "先搭帐篷"));
+    assert!(tab(&elements, "装备").item_selected);
+    assert!(tab(&elements, "到达后").item_selected);
+    assert_eq!(rt.state.blocks.active_tab(0), 0);
+    assert_eq!(rt.state.blocks.active_tab(1), 1);
+
+    // Re-tapping the already active pill is safe and changes nothing.
+    rt.click_by_role("tab", "装备");
+    pump(&mut rt);
+    assert_eq!(rt.state.blocks.active_tab(0), 0);
+
+    // Pure UI state: in-memory source and the file on disk are byte-identical.
+    assert_eq!(
+        rt.state.session.source(),
+        before,
+        "tab switching never edits source"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture_path("tabs.md")).unwrap(),
+        on_disk,
+        "tab switching never writes the file"
+    );
+}
+
+#[test]
+fn block_markers_inside_plain_fenced_code_are_ignored() {
+    let root = TempRoot::new("markers-in-fence");
+    let source = "# 代码里的标记\n\n```md\n<!-- tabs -->\n# | 假标签\n<!-- /tabs -->\n<!-- fold -->\n**假摘要**\n<!-- /fold -->\n```\n\n结尾段落。\n";
+    root.file("fence.md", source);
+    let rt = open_in(root.path(), "fence.md");
+    assert_eq!(rt.state.session.source(), source);
+    let elements = rt.elements();
+    assert!(tabs(&elements).is_empty(), "fence markers do not open tabs");
+    assert!(
+        elements.iter().all(|element| !element
+            .key
+            .as_deref()
+            .is_some_and(|key| key.starts_with("fold-toggle-"))),
+        "fence markers do not open folds"
+    );
+    let code = text_containing(&elements, "<!-- tabs -->");
+    let text = code.text.as_deref().unwrap();
+    assert!(text.contains("<!-- /tabs -->"));
+    assert!(text.contains("**假摘要**"));
+    assert_eq!(code.text_color, Some(color("#e6f1ea")));
+    assert!(has_text(&elements, "结尾段落。"));
 }

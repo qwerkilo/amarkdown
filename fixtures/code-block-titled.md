@@ -1,9 +1,12 @@
 # 安全代码
 
-```rust title="safety.rs" {2}
+```rust title="safety.rs" {2-4,6}
 fn check(seatbelt: bool) {
     let ready = seatbelt && true;
     println!("ready = {ready}");
+    verify(ready);
+    log(ready);
+    finish();
 }
 ```
 

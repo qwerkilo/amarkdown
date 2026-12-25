@@ -1,55 +1,47 @@
 //! Block pipeline: splits a document's Markdown source into an ordered block sequence.
 //!
 //! Standard Markdown runs are passed verbatim (still slices of the original `source`) to Rune
-//! kit's built-in `Markdown` component. Recognised custom info-string fences are isolated as
-//! their own blocks and rendered by app-owned Rune elements so they can read and update UI state
-//! (for example the selected tab of a `tabs` block) without touching `source`.
+//! kit's built-in `Markdown` component. Recognised custom blocks are isolated as their own blocks
+//! and rendered by app-owned Rune elements so they can read and update UI state (for example the
+//! selected tab of a `tabs` block) without touching `source`.
 //!
-//! Parsing rules:
-//! - Only top-level fenced code blocks (up to 3 leading spaces, ``` or ~~~, at least 3 markers)
-//!   are considered. Fences inside blockquotes/lists stay part of the standard Markdown chunk.
-//! - A custom fence must be closed before EOF. Unclosed fences, unknown info strings, trailing
-//!   tokens after `tabs`/`fold`, and malformed `tabs`/`fold` bodies stay inside the surrounding
-//!   Markdown chunk, so the built-in renderer displays them as ordinary fenced code blocks
-//!   (graceful degradation).
-//! - Outside a custom fence, the closing fence is the first standard CommonMark closing fence.
-//!   Inside a `tabs` or `fold` fence, nested standard fenced code blocks (including fences with
-//!   the same marker and length as the outer fence) are skipped as body content, so a normal
-//!   ```rust block inside a ```tabs block does not prematurely close the outer custom block.
-//! - `tabs` is matched only when the whole trimmed info string is `tabs` (ASCII case-insensitive;
-//!   surrounding whitespace allowed, trailing tokens rejected). Its body is split on lines that
-//!   start exactly with `## ` at the first column of the fence body (outside nested fenced code
-//!   blocks). Each heading needs a non-blank title, at least one section is required, and any
-//!   non-blank content before the first `## ` heading makes the block malformed. The title becomes
-//!   the pill label; the remaining lines of the section are the body, rendered as standard
-//!   Markdown. `###` and deeper headings remain ordinary Markdown inside the body.
-//! - `fold` is matched only when the whole trimmed info string is `fold` (ASCII case-insensitive;
-//!   surrounding whitespace allowed, trailing tokens rejected) and requires a closed fence. Its
-//!   body must contain at least one non-blank line; leading and trailing blank lines are trimmed.
-//!   The first remaining line (trimmed) is the collapsed summary and the full trimmed body
-//!   (including that first line) is the expanded Markdown content. An empty or blank-only body is
-//!   malformed, and unclosed / malformed fences stay inside the surrounding Markdown chunk so the
-//!   built-in renderer shows them as ordinary fenced code blocks.
-//! - Enhanced code blocks are matched on an info string of the form
-//!   `<language> [title="<filename>"] [{N,M}]` (ASCII whitespace separated, `title=` and the
-//!   brace list each optional and allowed in either order, at most once each; at least one of
-//!   the two must be present). The language is the unquoted first word, `title="..."` carries
-//!   a non-empty quoted filename with no embedded quote (no escapes), and `{N,M}` is a
-//!   comma-separated list of positive decimal 1-based line numbers with optional whitespace
-//!   around the numbers. A plain fence with only a language (no title or braces) stays on the
-//!   standard Markdown path. An unterminated/empty/malformed title, an unterminated/empty/
-//!   non-positive/non-numeric/duplicate brace list, or any unknown trailing token makes the
-//!   whole fence fall back to an ordinary fenced code block in the Markdown stream. A valid
-//!   metadata fence whose language has no built-in syntax lexer still renders as an enhanced
-//!   block (title, language tag and highlighted rows) but without syntax colours. Out-of-range
-//!   line numbers are ignored at render time.
-//!
-//! Adding another custom kind only needs a new `BlockKind` variant and a branch in
-//! [`custom_block`]; the fence scanner, closed-fence check, source slicing and Markdown
-//! chunking stay unchanged. The surrounding Markdown remains one contiguous slice either side
-//! of a custom block, so custom blocks never alter source bytes.
+//! - Content tabs use standalone HTML comment delimiters `<!-- tabs -->` and `<!-- /tabs -->`
+//!   (trimmed compare; case-sensitive). Inside the group, top-level ATX headings (any level 1–6,
+//!   up to 3 leading spaces) whose text starts with `| `, `|\t`, `\| ` or `\|\t` open a tab; the
+//!   prefix is stripped for the pill label. Headings inside fenced code blocks, blockquotes and
+//!   lists never split tabs. Content before the first tab heading is a preamble rendered as
+//!   ordinary Markdown above the tabs. Complete nested `<!-- tabs -->`…`<!-- /tabs -->` groups
+//!   stay inside the current tab body at the Markdown level (not interactive). A group without
+//!   any marked heading, or an unclosed opener, stays on the built-in Markdown path.
+//! - Fold blocks start with `<!-- fold -->` (collapsed by default) or `<!-- fold open -->`
+//!   (expanded by default) and end with `<!-- /fold -->`. After optional blank lines, the first
+//!   non-blank body line must be an ATX heading or a standalone bold paragraph (`**…**` / `__…__`)
+//!   whose text becomes the summary; the remaining lines are the expanded Markdown body.
+//!   Unclosed or unrecognised groups stay on the built-in Markdown path.
+//! - Enhanced code blocks are top-level fenced code blocks whose info string is a language
+//!   followed by metadata attributes in any order, each at most once: `title="<filename>"`,
+//!   `{<line-selection>}` and `max-lines=<N>|none`; at least one attribute is required. Line
+//!   selections accept comma-separated single positive lines and inclusive `a-b` ranges (trimmed
+//!   around comma items, `a <= b`), stored as merged compact ranges clamped to the code line
+//!   count. `max-lines=N` clips the rendered card to the first `N` code lines with an
+//!   expand/collapse toggle when the code is longer; `max-lines=none` always shows full content.
+//!   Plain language-only fences and malformed metadata stay on the built-in Markdown path. Old
+//!   `tabs` / `fold` info-string fences are ordinary fenced code blocks now.
+//! - Markers inside fenced code blocks never trigger blocks. Unclosed fences keep the remainder
+//!   of the source in the surrounding Markdown chunk. Source bytes are never rewritten.
 
 use std::collections::HashMap;
+
+/// Content-tabs opener delimiter (trimmed line compare, case-sensitive).
+const TABS_OPEN: &str = "<!-- tabs -->";
+/// Content-tabs closer delimiter.
+const TABS_CLOSE: &str = "<!-- /tabs -->";
+/// Fold opener delimiter: collapsed by default.
+const FOLD_OPEN: &str = "<!-- fold -->";
+/// Fold opener delimiter: expanded by default.
+const FOLD_OPEN_EXPANDED: &str = "<!-- fold open -->";
+/// Fold closer delimiter.
+const FOLD_CLOSE: &str = "<!-- /fold -->";
 
 /// One item of the ordered render pipeline.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,26 +49,26 @@ pub struct Block {
     pub kind: BlockKind,
 }
 
-/// A rendered unit: either standard Markdown text or a recognised custom fence.
+/// A rendered unit: either standard Markdown text or a recognised custom block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     /// Verbatim slice of `source` rendered by Rune kit's built-in `Markdown` component.
     Markdown(String),
-    /// A `tabs` info-string fence.
+    /// A `<!-- tabs -->`…`<!-- /tabs -->` content-tabs group.
     Tabs {
         /// Ordinal among custom blocks in the document; keys per-block UI state.
         id: usize,
-        /// Parsed tab sections in source order.
+        /// Parsed preamble and tab sections in source order.
         tabs: TabsBlock,
     },
-    /// A `fold` info-string fence.
+    /// A `<!-- fold -->` / `<!-- fold open -->`…`<!-- /fold -->` fold group.
     Fold {
         /// Ordinal among custom blocks in the document; keys per-block UI state.
         id: usize,
-        /// Parsed summary and full body of the fold.
+        /// Parsed summary, body and default state of the fold.
         fold: FoldBlock,
     },
-    /// An enhanced code fence (`<lang> title="..." {N,M}`).
+    /// An enhanced code fence (`<lang> title="..." {N,M} max-lines=N|none`).
     Code {
         /// Ordinal among custom blocks in the document; keys per-block elements.
         id: usize,
@@ -85,14 +77,33 @@ pub enum BlockKind {
     },
 }
 
-/// Parsed body of a `fold` fence.
+/// Parsed body of a fold group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoldBlock {
-    /// Trimmed first line of the fence body, shown as the collapsed one-line summary.
+    /// Trimmed summary text (ATX heading marks or standalone bold wrappers stripped), shown as
+    /// the collapsed one-line summary.
     pub summary: String,
-    /// Full fence body (leading/trailing blank lines trimmed), rendered as standard Markdown
-    /// when expanded; includes the summary line.
+    /// Remaining lines after the summary (leading/trailing blank lines trimmed), rendered as
+    /// standard Markdown when expanded.
     pub body: String,
+    /// Default state from the opener: `true` for `<!-- fold open -->`, `false` for `<!-- fold -->`.
+    pub open: bool,
+}
+
+/// A compact inclusive 1-based line range from an enhanced code block's `{…}` selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LineRange {
+    /// First highlighted line (inclusive, 1-based).
+    pub start: usize,
+    /// Last highlighted line (inclusive, 1-based).
+    pub end: usize,
+}
+
+impl LineRange {
+    /// True when `line` (1-based) falls inside this range.
+    pub fn contains(&self, line: usize) -> bool {
+        self.start <= line && line <= self.end
+    }
 }
 
 /// Parsed body and metadata of an enhanced code fence.
@@ -102,29 +113,43 @@ pub struct CodeBlock {
     pub language: String,
     /// Filename from `title="..."`, when present.
     pub title: Option<String>,
-    /// Sorted, deduplicated 1-based line numbers from `{N,M}`; empty when omitted.
-    pub highlighted_lines: Vec<usize>,
+    /// Sorted, merged, deduplicated 1-based line ranges from `{…}`; empty when omitted.
+    pub highlighted_lines: Vec<LineRange>,
+    /// Maximum rendered code lines (`max-lines=N`), or `None` for `max-lines=none` / omitted.
+    pub max_lines: Option<usize>,
     /// Code body without the final trailing newline; lines joined with `\n`.
     pub code: String,
 }
 
-/// Parsed body of a `tabs` fence.
+impl CodeBlock {
+    /// True when 1-based `line` is covered by this block's `{…}` highlight selection.
+    pub fn is_highlighted(&self, line: usize) -> bool {
+        self.highlighted_lines
+            .iter()
+            .any(|range| range.contains(line))
+    }
+}
+
+/// Parsed body of a content-tabs group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabsBlock {
+    /// Content before the first marked heading (blank lines trimmed), rendered as Markdown above
+    /// the tab pills; empty when the group starts directly with a marked heading.
+    pub preamble: String,
     pub sections: Vec<TabsSection>,
 }
 
-/// One `## 标题` section of a `tabs` fence.
+/// One marked-heading section of a content-tabs group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabsSection {
-    /// Trimmed heading text, shown as the pill label.
+    /// Trimmed heading text with the leading `|` marker stripped, shown as the pill label.
     pub title: String,
     /// Remaining lines of the section, rendered as standard Markdown.
     pub body: String,
 }
 
 /// Block view: the ordered blocks recognised in an open document's source together with their
-/// per-block view state (selected tab, expanded fold).
+/// per-block view state (selected tab, expanded fold, expanded clipped code block).
 #[derive(Default)]
 pub struct BlockView {
     /// Last source synchronised into this view; `None` before the first sync.
@@ -133,6 +158,8 @@ pub struct BlockView {
     shape: Vec<CustomKind>,
     active_tabs: HashMap<usize, usize>,
     expanded_folds: HashMap<usize, bool>,
+    fold_defaults: HashMap<usize, bool>,
+    expanded_code: HashMap<usize, bool>,
 }
 
 impl BlockView {
@@ -148,8 +175,15 @@ impl BlockView {
         if shape != self.shape {
             self.active_tabs.clear();
             self.expanded_folds.clear();
+            self.expanded_code.clear();
         }
         self.shape = shape;
+        self.fold_defaults.clear();
+        for block in &blocks {
+            if let BlockKind::Fold { id, fold } = &block.kind {
+                self.fold_defaults.insert(*id, fold.open);
+            }
+        }
         self.blocks = blocks;
         self.synced_source = Some(source.to_owned());
     }
@@ -169,15 +203,32 @@ impl BlockView {
         self.active_tabs.insert(id, tab);
     }
 
-    /// Whether the `fold` block with custom-block id `id` is expanded; defaults to collapsed.
+    /// Whether the `fold` block with custom-block id `id` is expanded: the user's toggle
+    /// override when present, else the block's parsed default (`<!-- fold open -->` or collapsed).
     pub fn fold_expanded(&self, id: usize) -> bool {
-        self.expanded_folds.get(&id).copied().unwrap_or(false)
+        self.expanded_folds
+            .get(&id)
+            .copied()
+            .or_else(|| self.fold_defaults.get(&id).copied())
+            .unwrap_or(false)
     }
 
     /// Toggles the expanded/collapsed UI state of a `fold` block (never edits `source`).
     pub fn toggle_fold(&mut self, id: usize) {
         let expanded = !self.fold_expanded(id);
         self.expanded_folds.insert(id, expanded);
+    }
+
+    /// Whether the enhanced code block with id `id` has been expanded past its `max-lines`
+    /// clip. Defaults to clipped/collapsed.
+    pub fn code_expanded(&self, id: usize) -> bool {
+        self.expanded_code.get(&id).copied().unwrap_or(false)
+    }
+
+    /// Toggles the expanded/collapsed UI state of a clipped enhanced code block.
+    pub fn toggle_code(&mut self, id: usize) {
+        let expanded = !self.code_expanded(id);
+        self.expanded_code.insert(id, expanded);
     }
 }
 
@@ -203,7 +254,7 @@ fn custom_shape(blocks: &[Block]) -> Vec<CustomKind> {
         .collect()
 }
 
-/// Splits `source` into ordered blocks. When no custom fence is recognised the whole source is
+/// Splits `source` into ordered blocks. When no custom block is recognised the whole source is
 /// returned as one `Markdown` block, so plain documents render exactly as before.
 fn parse(source: &str) -> Vec<Block> {
     let lines = source_lines(source);
@@ -213,28 +264,63 @@ fn parse(source: &str) -> Vec<Block> {
     let mut i = 0usize;
 
     while i < lines.len() {
-        let Some(open) = opening_fence(lines[i].text) else {
-            i += 1;
-            continue;
-        };
-        let Some(close) = find_closing_fence(&lines, i, &open) else {
-            // Unclosed fence: everything from here on stays in the standard Markdown chunk and
-            // the built-in renderer shows it as an ordinary fenced code block to EOF.
-            break;
-        };
-        let inner = &source[lines[i].end..lines[close].start];
-        if let Some(kind) = custom_block(open.info, inner, custom_id) {
-            let before = &source[markdown_start..lines[i].start];
-            if !before.trim().is_empty() {
-                blocks.push(Block {
-                    kind: BlockKind::Markdown(before.to_owned()),
-                });
+        if let Some(open) = opening_fence(lines[i].text) {
+            let Some(close) = find_closing_fence(&lines, i, &open) else {
+                // Unclosed fence: everything from here on stays in the standard Markdown chunk.
+                break;
+            };
+            let inner = &source[lines[i].end..lines[close].start];
+            if let Some(kind) = custom_block(open.info, inner, custom_id) {
+                push_markdown_chunk(&source[markdown_start..lines[i].start], &mut blocks);
+                blocks.push(Block { kind });
+                custom_id += 1;
+                markdown_start = lines[close].end;
             }
-            blocks.push(Block { kind });
-            custom_id += 1;
-            markdown_start = lines[close].end;
+            i = close + 1;
+            continue;
         }
-        i = close + 1;
+
+        let trimmed = lines[i].text.trim();
+        if trimmed == TABS_OPEN {
+            let Some(close) = find_tabs_closer(&lines, i) else {
+                // Unclosed group: the remainder stays ordinary Markdown (comments are hidden by
+                // the built-in renderer; headings and body stay readable).
+                break;
+            };
+            if let Some(tabs) = parse_tabs(&lines[i + 1..close]) {
+                push_markdown_chunk(&source[markdown_start..lines[i].start], &mut blocks);
+                blocks.push(Block {
+                    kind: BlockKind::Tabs {
+                        id: custom_id,
+                        tabs,
+                    },
+                });
+                custom_id += 1;
+                markdown_start = lines[close].end;
+            }
+            i = close + 1;
+            continue;
+        }
+        if trimmed == FOLD_OPEN || trimmed == FOLD_OPEN_EXPANDED {
+            let Some(close) = find_fold_closer(&lines, i) else {
+                break;
+            };
+            let open = trimmed == FOLD_OPEN_EXPANDED;
+            if let Some(fold) = parse_fold(&lines[i + 1..close], open) {
+                push_markdown_chunk(&source[markdown_start..lines[i].start], &mut blocks);
+                blocks.push(Block {
+                    kind: BlockKind::Fold {
+                        id: custom_id,
+                        fold,
+                    },
+                });
+                custom_id += 1;
+                markdown_start = lines[close].end;
+            }
+            i = close + 1;
+            continue;
+        }
+        i += 1;
     }
 
     if custom_id == 0 {
@@ -251,50 +337,85 @@ fn parse(source: &str) -> Vec<Block> {
     blocks
 }
 
-/// Dispatches a closed top-level fence by its info string. `tabs` and `fold` require the whole
-/// trimmed info string to be exactly that word (ASCII case-insensitive; trailing tokens are
-/// rejected). Returning `None` keeps the fence inside the surrounding Markdown chunk (unknown or
-/// malformed → code-block fallback).
+fn push_markdown_chunk(text: &str, blocks: &mut Vec<Block>) {
+    if !text.trim().is_empty() {
+        blocks.push(Block {
+            kind: BlockKind::Markdown(text.to_owned()),
+        });
+    }
+}
+
+/// Dispatches a closed top-level fence by its info string. Only enhanced code blocks are
+/// recognised; every other fence (including old `tabs` / `fold` fences) stays in the surrounding
+/// Markdown chunk as an ordinary fenced code block.
 fn custom_block(info: &str, inner: &str, id: usize) -> Option<BlockKind> {
-    let info = info.trim();
-    if info.eq_ignore_ascii_case("tabs") {
-        return parse_tabs(inner).map(|tabs| BlockKind::Tabs { id, tabs });
-    }
-    if info.eq_ignore_ascii_case("fold") {
-        return parse_fold(inner).map(|fold| BlockKind::Fold { id, fold });
-    }
     parse_code(info, inner).map(|code| BlockKind::Code { id, code })
 }
 
-/// True for the two custom block info strings whose bodies may contain standard fenced code
-/// blocks (including same-length fences) that must not close the outer custom fence.
-fn is_tabs_or_fold(info: &str) -> bool {
-    let info = info.trim();
-    info.eq_ignore_ascii_case("tabs") || info.eq_ignore_ascii_case("fold")
-}
-
-/// Finds the closing line of the fence opened at `open_line`. For `tabs`/`fold` fences, nested
-/// opening fences inside the body are tracked so their closing fence closes the nested block, not
-/// the outer custom block. Other fences use plain CommonMark closing-fence scanning.
+/// Finds the CommonMark closing fence for the fence opened at `open_line`.
 fn find_closing_fence(
     lines: &[SourceLine<'_>],
     open_line: usize,
     open: &OpeningFence<'_>,
 ) -> Option<usize> {
-    let track_nested = is_tabs_or_fold(open.info);
-    let mut nested: Option<(u8, usize)> = None;
     for (offset, line) in lines.iter().enumerate().skip(open_line + 1) {
-        if let Some((marker, len)) = nested {
-            if is_closing_fence(line.text, marker, len) {
-                nested = None;
-            }
-            continue;
-        }
         if is_closing_fence(line.text, open.marker, open.len) {
             return Some(offset);
         }
-        if track_nested && let Some(inner) = opening_fence(line.text) {
-            nested = Some((inner.marker, inner.len));
+    }
+    None
+}
+
+/// Finds the matching `<!-- /tabs -->` closer for the opener at `open_line`, skipping fenced code
+/// blocks and complete nested `<!-- tabs -->` groups. A nested opener without a closer makes the
+/// outer scan run past its own closer (returning `None`), which degrades the outer group to
+/// ordinary Markdown.
+fn find_tabs_closer(lines: &[SourceLine<'_>], open_line: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut fence: Option<(u8, usize)> = None;
+    for (offset, line) in lines.iter().enumerate().skip(open_line + 1) {
+        let text = line.text;
+        if let Some((marker, len)) = fence {
+            if is_closing_fence(text, marker, len) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = opening_fence(text) {
+            fence = Some((open.marker, open.len));
+            continue;
+        }
+        let trimmed = text.trim();
+        if trimmed == TABS_OPEN {
+            depth += 1;
+        } else if trimmed == TABS_CLOSE {
+            if depth == 0 {
+                return Some(offset);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+/// Finds the first `<!-- /fold -->` closer for the opener at `open_line`, skipping fenced code
+/// blocks.
+fn find_fold_closer(lines: &[SourceLine<'_>], open_line: usize) -> Option<usize> {
+    let mut fence: Option<(u8, usize)> = None;
+    for (offset, line) in lines.iter().enumerate().skip(open_line + 1) {
+        let text = line.text;
+        if let Some((marker, len)) = fence {
+            if is_closing_fence(text, marker, len) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = opening_fence(text) {
+            fence = Some((open.marker, open.len));
+            continue;
+        }
+        if text.trim() == FOLD_CLOSE {
+            return Some(offset);
         }
     }
     None
@@ -319,7 +440,8 @@ fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
     }
 
     let mut title: Option<String> = None;
-    let mut highlighted_lines: Option<Vec<usize>> = None;
+    let mut selected: Option<Vec<(usize, usize)>> = None;
+    let mut max_lines: Option<Option<usize>> = None;
     while !rest.is_empty() {
         if let Some(after) = rest.strip_prefix("title=") {
             if title.is_some() {
@@ -333,21 +455,33 @@ fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
             }
             title = Some(value.to_owned());
             rest = &after[end + 1..];
-        } else {
-            let after = rest.strip_prefix('{')?;
-            if highlighted_lines.is_some() {
+        } else if let Some(after) = rest.strip_prefix('{') {
+            if selected.is_some() {
                 return None;
             }
             let end = after.find('}')?;
-            highlighted_lines = Some(parse_line_list(&after[..end])?);
+            selected = Some(parse_line_selection(&after[..end])?);
             rest = &after[end + 1..];
+        } else {
+            let after = rest.strip_prefix("max-lines=")?;
+            if max_lines.is_some() {
+                return None;
+            }
+            let end = after.find(char::is_whitespace).unwrap_or(after.len());
+            let value = &after[..end];
+            max_lines = Some(if value == "none" {
+                None
+            } else {
+                Some(parse_positive_usize(value)?)
+            });
+            rest = &after[end..];
         }
         if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
             return None;
         }
         rest = rest.trim_start();
     }
-    if title.is_none() && highlighted_lines.is_none() {
+    if title.is_none() && selected.is_none() && max_lines.is_none() {
         return None;
     }
 
@@ -357,92 +491,194 @@ fn parse_code(info: &str, inner: &str) -> Option<CodeBlock> {
         .map(|line| line.text)
         .collect::<Vec<_>>()
         .join("\n");
+    let line_count = if code.is_empty() { 0 } else { lines.len() };
+    let highlighted_lines = selected
+        .map(|ranges| clamp_ranges(ranges, line_count))
+        .unwrap_or_default();
     Some(CodeBlock {
         language: language.to_owned(),
         title,
-        highlighted_lines: highlighted_lines.unwrap_or_default(),
+        highlighted_lines,
+        max_lines: max_lines.flatten(),
         code,
     })
 }
 
-/// Parses `{N,M}` contents into sorted, deduplicated positive line numbers.
-fn parse_line_list(body: &str) -> Option<Vec<usize>> {
-    if body.trim().is_empty() {
+/// Parses one positive decimal token (`max-lines=<N>`).
+fn parse_positive_usize(value: &str) -> Option<usize> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let mut lines = Vec::new();
-    for item in body.split(',') {
-        let item = item.trim();
-        if item.is_empty() || !item.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        if item.bytes().all(|b| b == b'0') {
-            return None;
-        }
-        // A positive integer too large for usize can never match a code line: ignore it like any
-        // other out-of-range line number instead of rejecting the fence.
-        if let Ok(line) = item.parse::<usize>() {
-            lines.push(line);
-        }
-    }
-    lines.sort_unstable();
-    lines.dedup();
-    (!lines.is_empty()).then_some(lines)
+    let n: usize = value.parse().ok()?;
+    (n > 0).then_some(n)
 }
 
-/// Parses a closed `fold` fence body. Empty or blank-only bodies are malformed (`None`) and stay
-/// in the Markdown stream as ordinary fenced code blocks.
-fn parse_fold(inner: &str) -> Option<FoldBlock> {
-    let lines: Vec<&str> = source_lines(inner)
-        .into_iter()
-        .map(|line| line.text)
-        .collect();
-    let body = trim_body(&lines);
-    let summary = body.lines().next()?.trim();
-    if summary.is_empty() {
+/// A syntactically valid positive decimal line selector value; values beyond `usize` stay valid
+/// selectors (they simply never match a code line).
+#[derive(Clone, Copy)]
+enum Decimal {
+    Finite(usize),
+    Overflow,
+}
+
+fn parse_positive_decimal(s: &str) -> Option<Decimal> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some(FoldBlock {
-        summary: summary.to_owned(),
-        body,
+    if s.bytes().all(|b| b == b'0') {
+        return None;
+    }
+    Some(match s.trim_start_matches('0').parse::<usize>() {
+        Ok(n) => Decimal::Finite(n),
+        Err(_) => Decimal::Overflow,
     })
 }
 
-fn parse_tabs(inner: &str) -> Option<TabsBlock> {
+/// Numeric comparison of two validated positive decimal digit strings.
+fn decimal_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let a = a.trim_start_matches('0');
+    let b = b.trim_start_matches('0');
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// Parses `{...}` line-selection contents into raw inclusive ranges (not yet clamped/merged).
+fn parse_line_selection(body: &str) -> Option<Vec<(usize, usize)>> {
+    if body.trim().is_empty() {
+        return None;
+    }
+    let mut ranges = Vec::new();
+    for item in body.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            return None;
+        }
+        if let Some((start, end)) = item.split_once('-') {
+            let start_val = parse_positive_decimal(start)?;
+            let end_val = parse_positive_decimal(end)?;
+            if decimal_cmp(start, end) == std::cmp::Ordering::Greater {
+                return None;
+            }
+            let range = match (start_val, end_val) {
+                (Decimal::Finite(a), Decimal::Finite(b)) => (a, b),
+                (Decimal::Finite(a), Decimal::Overflow) => (a, usize::MAX),
+                (Decimal::Overflow, Decimal::Finite(_)) => return None,
+                (Decimal::Overflow, Decimal::Overflow) => (usize::MAX, usize::MAX),
+            };
+            ranges.push(range);
+        } else {
+            let range = match parse_positive_decimal(item)? {
+                Decimal::Finite(n) => (n, n),
+                Decimal::Overflow => (usize::MAX, usize::MAX),
+            };
+            ranges.push(range);
+        }
+    }
+    (!ranges.is_empty()).then_some(ranges)
+}
+
+/// Clamps selected ranges to `line_count`, merges overlapping/adjacent ranges and sorts them.
+fn clamp_ranges(mut ranges: Vec<(usize, usize)>, line_count: usize) -> Vec<LineRange> {
+    ranges.retain(|&(start, _)| start <= line_count);
+    ranges.sort_unstable();
+    let mut merged: Vec<LineRange> = Vec::new();
+    for (start, end) in ranges {
+        let end = end.min(line_count);
+        if let Some(last) = merged.last_mut()
+            && start <= last.end.saturating_add(1)
+        {
+            last.end = last.end.max(end);
+            continue;
+        }
+        merged.push(LineRange { start, end });
+    }
+    merged
+}
+
+/// Parses a closed `fold` group body. After optional blank lines, the first non-blank line must
+/// be an ATX heading or standalone bold paragraph; it becomes the summary (markers stripped) and
+/// the remaining lines become the expanded Markdown body.
+fn parse_fold(lines: &[SourceLine<'_>], open: bool) -> Option<FoldBlock> {
+    let raw: Vec<&str> = lines.iter().map(|line| line.text).collect();
+    let first = raw.iter().position(|line| !line.trim().is_empty())?;
+    let summary = parse_fold_summary(raw[first])?;
+    let body = trim_body(&raw[first + 1..]);
+    Some(FoldBlock {
+        summary,
+        body,
+        open,
+    })
+}
+
+fn parse_fold_summary(line: &str) -> Option<String> {
+    if let Some(content) = atx_heading_content(line) {
+        let summary = content.trim();
+        return (!summary.is_empty()).then(|| summary.to_owned());
+    }
+    let trimmed = line.trim();
+    let inner = trimmed
+        .strip_prefix("**")
+        .and_then(|rest| rest.strip_suffix("**"))
+        .or_else(|| {
+            trimmed
+                .strip_prefix("__")
+                .and_then(|rest| rest.strip_suffix("__"))
+        })?;
+    let summary = inner.trim();
+    (!summary.is_empty()).then(|| summary.to_owned())
+}
+
+/// Parses a `<!-- tabs -->`…`<!-- /tabs -->` body into preamble and sections. Returns `None` when
+/// no marked heading opens a tab (the group falls back to ordinary Markdown).
+fn parse_tabs(lines: &[SourceLine<'_>]) -> Option<TabsBlock> {
     let mut sections: Vec<TabsSection> = Vec::new();
+    let mut preamble = String::new();
     let mut title: Option<String> = None;
     let mut body: Vec<&str> = Vec::new();
-    let mut nested_fence: Option<(u8, usize)> = None;
+    let mut fence: Option<(u8, usize)> = None;
+    let mut index = 0usize;
 
-    for SourceLine { text: line, .. } in source_lines(inner) {
-        if let Some((marker, len)) = nested_fence {
+    while index < lines.len() {
+        let line = lines[index].text;
+        if let Some((marker, len)) = fence {
+            body.push(line);
             if is_closing_fence(line, marker, len) {
-                nested_fence = None;
+                fence = None;
             }
-            push_body_line(&mut title, &mut body, line)?;
+            index += 1;
             continue;
         }
         if let Some(open) = opening_fence(line) {
-            title.as_ref()?;
-            nested_fence = Some((open.marker, open.len));
             body.push(line);
+            fence = Some((open.marker, open.len));
+            index += 1;
             continue;
         }
-        if let Some(rest) = line.strip_prefix("## ") {
-            let heading = rest.trim();
-            if !heading.is_empty() {
-                if let Some(previous) = title.take() {
-                    sections.push(TabsSection {
-                        title: previous,
-                        body: trim_body(&body),
-                    });
-                    body.clear();
-                }
-                title = Some(heading.to_owned());
-                continue;
+        if line.trim() == TABS_OPEN
+            && let Some(close) = find_tabs_closer(lines, index)
+        {
+            // Nested complete tabs groups stay as Markdown inside the current preamble/section.
+            for nested in &lines[index..=close] {
+                body.push(nested.text);
             }
+            index = close + 1;
+            continue;
         }
-        push_body_line(&mut title, &mut body, line)?;
+        if let Some(label) = parse_tab_heading(line) {
+            if let Some(previous) = title.take() {
+                sections.push(TabsSection {
+                    title: previous,
+                    body: trim_body(&body),
+                });
+            } else {
+                preamble = trim_body(&body);
+            }
+            body.clear();
+            title = Some(label);
+            index += 1;
+            continue;
+        }
+        body.push(line);
+        index += 1;
     }
 
     let title = title?;
@@ -450,20 +686,39 @@ fn parse_tabs(inner: &str) -> Option<TabsBlock> {
         title,
         body: trim_body(&body),
     });
-    Some(TabsBlock { sections })
+    Some(TabsBlock { preamble, sections })
 }
 
-fn push_body_line<'a>(
-    title: &mut Option<String>,
-    body: &mut Vec<&'a str>,
-    line: &'a str,
-) -> Option<()> {
-    if title.is_none() {
-        // Blank lines may precede the first `## ` heading; anything else is not a tabs block.
-        return line.trim().is_empty().then_some(());
+/// Returns the trimmed content of an ATX heading line (1–6 `#`, up to 3 leading spaces, required
+/// space/tab after the `#` run); `None` for non-heading lines.
+fn atx_heading_content(line: &str) -> Option<&str> {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    if indent > 3 {
+        return None;
     }
-    body.push(line);
-    Some(())
+    let rest = &line[indent..];
+    let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let after = &rest[hashes..];
+    let first = *after.as_bytes().first()?;
+    if first != b' ' && first != b'\t' {
+        return None;
+    }
+    Some(after.trim())
+}
+
+/// Parses a tab-opening heading: the heading content must start with `| `, `|\t`, `\| ` or
+/// `\|\t`; the marker and one following space/tab are stripped and the label is trimmed.
+fn parse_tab_heading(line: &str) -> Option<String> {
+    let content = atx_heading_content(line)?;
+    let label = content
+        .strip_prefix("| ")
+        .or_else(|| content.strip_prefix("|\t"))
+        .or_else(|| content.strip_prefix("\\| "))
+        .or_else(|| content.strip_prefix("\\|\t"))?;
+    Some(label.trim().to_owned())
 }
 
 fn trim_body(lines: &[&str]) -> String {

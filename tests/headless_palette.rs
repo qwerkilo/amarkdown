@@ -15,8 +15,10 @@ use rune::{Key, KeyEvent, Mods, TextEdit};
 use rune_json::Value as Json;
 
 /// Standard snippets expected from each command (spec + tickets 05/06/07 grammars).
-const TABS_SNIPPET: &str = "\n\n```tabs\n## 标签一\n- 内容一\n\n## 标签二\n- 内容二\n```\n";
-const FOLD_SNIPPET: &str = "\n\n```fold\n补充备注…\n```\n";
+const TABS_SNIPPET: &str =
+    "\n\n<!-- tabs -->\n# | 标签一\n- 内容一\n\n# | 标签二\n- 内容二\n<!-- /tabs -->\n";
+const FOLD_SNIPPET: &str =
+    "\n\n<!-- fold -->\n**补充备注…**\n\n展开查看补充说明。\n<!-- /fold -->\n";
 const CODE_SNIPPET: &str =
     "\n\n```rust title=\"demo.rs\" {1}\nfn main() {\n    println!(\"hi\");\n}\n```\n";
 
