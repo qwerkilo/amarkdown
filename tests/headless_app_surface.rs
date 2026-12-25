@@ -7,7 +7,6 @@ mod common;
 use common::*;
 
 use amarkdown::State;
-use amarkdown::app::Screen;
 use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::strings;
 use rune::Runtime;
@@ -44,14 +43,20 @@ fn palette_closes_on_preview_library_open_note_and_enter_edit_transitions() {
     // Edit -> Preview -> Edit: the palette must not leak into preview or come back on return.
     rt.update(|s, _| s.show_preview());
     pump(&mut rt);
-    assert_eq!(rt.state.surface.screen(), Screen::Preview);
+    assert!(
+        rt.find_by_role("button", strings::EDIT).is_ok(),
+        "preview chrome is showing"
+    );
     assert!(
         rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err(),
         "preview transition closes the palette"
     );
     rt.update(|s, _| s.enter_edit());
     pump(&mut rt);
-    assert_eq!(rt.state.surface.screen(), Screen::Edit);
+    assert!(
+        rt.find_by_role("button", strings::PALETTE_OPEN).is_ok(),
+        "edit chrome is showing"
+    );
     assert!(
         rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err(),
         "returning to edit does not resurrect the palette"
@@ -272,10 +277,7 @@ fn revoked_authorization_gate_clears_reading_overlays_and_notice() {
     revoke_and_sync(&mut rt, &control);
     assert!(has_text(&rt.elements(), strings::REVOKED_TITLE));
     assert!(rt.find_by_role("button", strings::READING_EXIT).is_err());
-    assert!(
-        !rt.state.surface.is_reading(),
-        "revoked gate clears reading mode"
-    );
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
     grant_and_sync(&mut rt, &control);
     assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_ok());
     assert!(rt.find_by_role("button", strings::READING_EXIT).is_err());
@@ -285,7 +287,7 @@ fn revoked_authorization_gate_clears_reading_overlays_and_notice() {
     assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
     revoke_and_sync(&mut rt, &control);
     assert!(has_text(&rt.elements(), strings::REVOKED_TITLE));
-    assert!(!rt.state.surface.settings_open());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
     grant_and_sync(&mut rt, &control);
     assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_ok());
     assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
@@ -303,23 +305,30 @@ fn revoked_authorization_gate_clears_reading_overlays_and_notice() {
     );
     revoke_and_sync(&mut rt, &control);
     assert!(has_text(&rt.elements(), strings::REVOKED_TITLE));
-    assert!(!rt.state.surface.share_sheet_open());
-    assert!(rt.state.surface.notice().is_none());
+    assert!(
+        rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_err()
+    );
     grant_and_sync(&mut rt, &control);
     assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_ok());
     assert!(
         rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
             .is_err()
     );
+    assert!(rt.find_by_role("status", strings::COPIED_MARKDOWN).is_err());
 
     // Palette open in edit is cleared by revocation and does not leak back into edit.
     open_card(&mut rt, "note.md");
+    assert!(
+        rt.find_by_role("status", strings::COPIED_MARKDOWN).is_err(),
+        "revoked gate cleared the copy notice before reopening the document"
+    );
     tap_button(&mut rt, strings::EDIT);
     tap_button(&mut rt, strings::PALETTE_OPEN);
     assert!(rt.find_by_role("dialog", strings::PALETTE_TITLE).is_ok());
     revoke_and_sync(&mut rt, &control);
     assert!(has_text(&rt.elements(), strings::REVOKED_TITLE));
-    assert!(!rt.state.surface.palette_open());
+    assert!(rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err());
     grant_and_sync(&mut rt, &control);
     assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_ok());
     open_card(&mut rt, "note.md");
