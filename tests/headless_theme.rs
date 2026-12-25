@@ -338,7 +338,10 @@ fn dark_folder_gate_and_library_extra_states_follow_dark_palette() {
     assert_eq!(retry_text.text_color, Some(color("#06150f")));
 
     // Current-file marker + open-error banner on the dark library.
-    let mut rt = launch_theme(&fixtures_dir(), true);
+    let root = TempRoot::new("dark-library-banner");
+    root.copy_fixture("preview.md");
+    root.file("missing.md", "# 即将消失\n\n正文。\n");
+    let mut rt = launch_theme(root.path(), true);
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
     rt.click("nav-back");
@@ -368,12 +371,9 @@ fn dark_folder_gate_and_library_extra_states_follow_dark_palette() {
         .expect("check icon");
     assert_eq!(check_icon.text_color, Some(color("#06150f")));
 
-    rt.update(|s, _| {
-        s.open_error = Some(amarkdown::app::OpenError {
-            name: "missing.md".into(),
-            error: FileError::NotFound,
-        });
-    });
+    // Trigger the banner through a real open failure: the listed note vanishes before the tap.
+    std::fs::remove_file(root.path().join("missing.md")).expect("remove listed note");
+    rt.click_by_role("button", "missing.md");
     pump(&mut rt);
     let elements = rt.elements();
     let banner = by_key(&elements, "library-error");

@@ -63,7 +63,7 @@ pub static ICON_EYE: Icon = Icon {
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let theme = StudyTheme::for_theme(cx.system_dark());
-    if s.folder_state() != FolderState::Ready {
+    if s.library.folder_state() != FolderState::Ready {
         return library::folder_gate(s, cx, &theme);
     }
     match (s.screen, s.session.doc()) {
@@ -93,7 +93,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
             round_button(theme, "nav-back", strings::BACK, &ICON_BACK, 20.0).on_press(
                 |s: &mut State, tx: &mut Tx| {
                     s.back_to_library();
-                    tx.scroll_to_instant_f64("library-scroll", 0.0, s.library_scroll as f64);
+                    tx.scroll_to_instant_f64("library-scroll", 0.0, s.library.scroll() as f64);
                 },
             ),
         )

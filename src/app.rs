@@ -5,16 +5,17 @@ use std::path::{Path, PathBuf};
 use rune::{AppSpec, Key, KeyEvent, Tx};
 
 use crate::blocks::BlockView;
-use crate::files::{FileError, LocalDir};
+use crate::files::LocalDir;
 use crate::image_picker::ImagePicker;
 use crate::image_session::{ImageEffect, ImageSession};
 use crate::images::ImageStore;
-use crate::library::{self, Library, LibraryRow};
+use crate::library_session::{LibraryOutcome, LibrarySession};
 use crate::palette::SlashCommand;
-use crate::root::{FolderError, FolderState, NotesRoot};
+use crate::root::NotesRoot;
 use crate::strings;
 use crate::view;
 
+pub use crate::library_session::OpenError;
 pub use crate::session::{
     AUTOSAVE_DEBOUNCE, Document, EditOutcome, EditingSession, OpenFailure, PollOutcome, SaveStatus,
 };
@@ -36,20 +37,11 @@ pub enum Screen {
     Edit,
 }
 
-/// A file that could not be opened from its library card.
-#[derive(Clone, Debug)]
-pub struct OpenError {
-    /// Display file name shown in the banner.
-    pub name: String,
-    pub error: FileError,
-}
-
-/// Everything the current screen derives from: the notes root, the loaded library listing, the
-/// open document and the app's UI-local caches.
+/// Everything the current screen derives from: the library session (notes root, loaded listing
+/// and its view state), the open document and the app's UI-local caches.
 pub struct State {
-    /// The notes root provider (local directory on the host, SAF tree on Android) and its
-    /// folder-authorization state.
-    pub root: NotesRoot,
+    /// The library session: notes-root authorization, loaded listing, scroll and error state.
+    pub library: LibrarySession,
     /// Current surface; the app starts on the library.
     pub screen: Screen,
     /// The open document, its source buffer and autosave state, kept while browsing the library
@@ -58,20 +50,10 @@ pub struct State {
     /// Block view: ordered blocks recognised in the open document's source plus per-block tab
     /// and fold view state.
     pub blocks: BlockView,
-    /// Grouped listing of the notes root.
-    pub library: Library,
-    /// Flattened rows of [`State::library`] for the virtualized list.
-    pub rows: Vec<LibraryRow>,
-    /// Last scroll offset of the library list, restored when returning from the preview.
-    pub library_scroll: f32,
-    /// Non-blocking banner when opening a file card failed.
-    pub open_error: Option<OpenError>,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
     /// In-progress image choice/preparation/embedding operation and its pending state/error.
     pub image_session: ImageSession,
-    /// Non-blocking error shown on the folder gate when picking/persisting the folder failed.
-    pub folder_error: Option<FolderError>,
     /// Whether the slash command palette is showing over the edit screen.
     pub palette_open: bool,
 }
@@ -83,27 +65,19 @@ impl State {
         Self::with_root(NotesRoot::local(LocalDir::new(root)))
     }
 
-    /// Builds state around a platform notes root. The library loads only when the root is already
-    /// authorized; otherwise the first view shows onboarding or the revoked prompt.
+    /// Builds state around a platform notes root. The library session loads the listing only when
+    /// the root is already authorized; otherwise the first view shows onboarding or the revoked
+    /// prompt.
     pub fn with_root(root: NotesRoot) -> Self {
-        let mut state = Self {
-            root,
+        Self {
+            library: LibrarySession::new(root),
             screen: Screen::Library,
             session: EditingSession::default(),
             blocks: BlockView::default(),
-            library: Library::default(),
-            rows: Vec::new(),
-            library_scroll: 0.0,
-            open_error: None,
             images: ImageStore::default(),
             image_session: ImageSession::new(default_image_picker()),
-            folder_error: None,
             palette_open: false,
-        };
-        if state.folder_state() == FolderState::Ready {
-            state.reload_library();
         }
-        state
     }
 
     /// Replaces the default platform image picker seam (constructor injection for tests).
@@ -112,78 +86,25 @@ impl State {
         self
     }
 
-    /// Authorization state of the 「我的笔记」 folder.
-    pub fn folder_state(&self) -> FolderState {
-        self.root.state()
-    }
-
     /// Asks the platform to open its folder picker (SAF folder picker on Android), surfacing a
     /// launch failure non-blockingly on the gate. On host/fake providers an immediate grant is
     /// picked up right away; on Android the real picker result arrives on lifecycle resume/focus.
-    pub fn pick_folder(&mut self) -> bool {
-        self.folder_error = None;
-        let launched = self.root.pick_folder();
-        if !launched {
-            self.folder_error = Some(FolderError::PickerFailed);
-        }
-        let _ = self.sync_folder();
-        launched
+    pub fn pick_folder(&mut self) {
+        let outcome = self.library.pick_folder();
+        self.apply_library_outcome(outcome);
     }
 
     /// Re-checks folder authorization (explicit lifecycle/error sync, never a timer poll). When
     /// it changes, enters the library on a fresh grant or stops showing a stale listing when
-    /// access was revoked. Also picks up one-shot platform picker failures. Returns true when a
-    /// redraw is due.
-    pub fn sync_folder(&mut self) -> bool {
-        let changed = self.root.sync();
-        let error = self.root.take_folder_error();
-        if let Some(error) = error {
-            self.folder_error = Some(error);
-        }
-        if changed {
-            match self.folder_state() {
-                FolderState::Ready => {
-                    self.folder_error = None;
-                    self.screen = Screen::Library;
-                    self.reload_library();
-                }
-                FolderState::Unselected | FolderState::Revoked => {
-                    self.open_error = None;
-                    self.library = Library::default();
-                    self.rows.clear();
-                }
-            }
-        }
-        changed || error.is_some()
+    /// access was revoked. Also picks up one-shot platform picker failures.
+    pub fn sync_folder(&mut self) {
+        let outcome = self.library.sync_folder();
+        self.apply_library_outcome(outcome);
     }
 
-    /// Updates cached authorization after a list/read/write error without re-entering the library
-    /// (used by operations that already know they failed, e.g. a revoked SAF permission).
-    fn sync_folder_after_error(&mut self) {
-        let changed = self.root.sync();
-        if let Some(error) = self.root.take_folder_error() {
-            self.folder_error = Some(error);
-        }
-        if changed && self.folder_state() != FolderState::Ready {
-            self.open_error = None;
-            self.library = Library::default();
-            self.rows.clear();
-        }
-    }
-
-    /// Re-reads the notes root listing (used at launch and by the error state's retry button).
-    pub fn reload_library(&mut self) {
-        self.library = Library::load(&self.root);
-        self.rows = self.library.rows();
-        self.open_error = None;
-        if self.library.error.is_some()
-            || self
-                .library
-                .folders
-                .iter()
-                .any(|folder| folder.error.is_some())
-        {
-            self.sync_folder_after_error();
+    fn apply_library_outcome(&mut self, outcome: LibraryOutcome) {
+        if outcome.entered_library {
+            self.screen = Screen::Library;
         }
     }
 
@@ -192,26 +113,20 @@ impl State {
     pub fn open_note(&mut self, rel_path: &str) -> bool {
         // Flush any pending edits to the currently open document before switching files. A failed
         // write must block navigation so in-memory edits are never silently discarded.
-        match self.session.open(&self.root, rel_path) {
+        match self.session.open(&self.library, rel_path) {
             Ok(()) => {
                 self.blocks.sync(self.session.source());
                 self.image_session.reset();
                 self.screen = Screen::Preview;
-                self.open_error = None;
+                self.library.dismiss_open_error();
                 true
             }
             Err(OpenFailure::Flush(_)) => {
-                self.sync_folder_after_error();
+                self.library.notice_failure();
                 false
             }
             Err(OpenFailure::Read(error)) => {
-                self.sync_folder_after_error();
-                if self.folder_state() == FolderState::Ready {
-                    self.open_error = Some(OpenError {
-                        name: library::file_name(rel_path).to_owned(),
-                        error,
-                    });
-                }
+                self.library.open_failed(rel_path, error);
                 false
             }
         }
@@ -221,13 +136,13 @@ impl State {
     /// are flushed first; if that write fails the screen stays put with 「保存失败」 and the
     /// retry affordance, so leaving the document can never discard in-memory edits.
     pub fn back_to_library(&mut self) {
-        if self.session.flush(&self.root).is_err() {
-            self.sync_folder_after_error();
+        if self.session.flush(&self.library).is_err() {
+            self.library.notice_failure();
             return;
         }
         self.image_session.reset();
         self.screen = Screen::Library;
-        self.open_error = None;
+        self.library.dismiss_open_error();
     }
 
     /// Switches the open document from preview to the source editor.
@@ -394,11 +309,11 @@ impl Default for State {
 /// is never timer-polled; it is synced on lifecycle transitions and after permission/list/read/
 /// write errors instead.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
-    let outcome = s.session.poll(t, &s.root);
-    if outcome.error.is_some() {
-        s.sync_folder_after_error();
-    }
+    let outcome = s.session.poll(t, &s.library);
     let mut changed = outcome.changed;
+    if outcome.error.is_some() {
+        changed |= s.library.notice_failure().changed;
+    }
     let effect = s.image_session.poll();
     changed |= s.apply_image_effect(effect, tx);
     if let Some(interval) = s.image_session.poll_interval() {
@@ -420,9 +335,9 @@ pub fn app() -> rune::App<State> {
     app_with_state(State::default())
 }
 
-/// [`app`] seeded with an explicit state (headless tests point [`State::root`] at a temp dir).
-/// Going to the background, losing focus, or closing flushes pending edits immediately instead
-/// of waiting for the debounce timer.
+/// [`app`] seeded with an explicit state (headless tests point the library session at a temp
+/// dir). Going to the background, losing focus, or closing flushes pending edits immediately
+/// instead of waiting for the debounce timer.
 pub fn app_with_state(state: State) -> rune::App<State> {
     rune::App::new(app_spec())
         .with_state(state)
@@ -431,20 +346,20 @@ pub fn app_with_state(state: State) -> rune::App<State> {
                 // Returning from the system folder picker / another app is the only time folder
                 // authorization is re-checked on Android (no high-frequency SAF polling).
                 s.sync_folder();
-            } else if s.session.flush(&s.root).is_err() {
-                s.sync_folder_after_error();
+            } else if s.session.flush(&s.library).is_err() {
+                s.library.notice_failure();
             }
         })
         .on_visibility(|s: &mut State, visible, _tx| {
             if visible {
                 s.sync_folder();
-            } else if s.session.flush(&s.root).is_err() {
-                s.sync_folder_after_error();
+            } else if s.session.flush(&s.library).is_err() {
+                s.library.notice_failure();
             }
         })
         .on_close(|s: &mut State, _tx| {
-            if s.session.flush(&s.root).is_err() {
-                s.sync_folder_after_error();
+            if s.session.flush(&s.library).is_err() {
+                s.library.notice_failure();
             }
         })
 }

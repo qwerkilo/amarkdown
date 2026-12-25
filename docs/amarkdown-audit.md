@@ -133,8 +133,12 @@ cargo test --offline --test offline_audit
 - **F15 图片输入上限**：Android 相册选择器读取保留 32 MiB 输入上限（`ImageBridge.MAX_PICK_BYTES`
   / `wire::MAX_ANDROID_INPUT_BYTES`），超限有独立 `too_large` 状态与文案；重编码输出上限仍为
   2,000,000 字节 JPEG。该上限在 README、wire 协议与手动清单中记录。
-- **标准 #14 Divergent Change**：`State` 仍是应用协调器（屏幕路由、生命周期、库、文件夹授权、
-  斜杠面板与图片效果应用）；已抽取编辑/自动保存切片为 `src/session.rs` 的 `EditingSession`
+- **标准 #14 Divergent Change**：`State` 仍是应用协调器（屏幕路由、生命周期、斜杠面板与图片
+  效果应用）；已抽取库切片为 `src/library_session.rs` 的 `LibrarySession`（拥有 `NotesRoot`、
+  已加载 listing 与扁平 rows、滚动偏移、打开失败横幅与文件夹 gate 错误；`pick_folder` /
+  `sync_folder` / `reload` / `notice_failure` / `open_failed` 返回 `LibraryOutcome { changed,
+  entered_library }` 供 `State` 应用屏幕切换，并经 `FileProvider` 转发读写，`EditingSession`
+  直接接收 `&s.library`）；编辑/自动保存切片为 `src/session.rs` 的 `EditingSession`
   （拥有打开文档、源码缓冲与自动保存状态，经 `FileProvider` 读写，不接触 `Tx`/唤醒/焦点），
   块解析/块视图状态切片为 `src/blocks.rs` 的 `BlockView`（拥有解析块、每块选中 tab/折叠
   展开状态、最近同步源码与块种类序列；`sync` 对相同源码幂等，种类序列变化时清空每块视图
@@ -144,8 +148,9 @@ cargo test --offline --test offline_audit
   主题令牌切片为 `src/theme.rs` 的 `StudyTheme`（按系统明暗一次解析 palette、surface/editor
   `Kit`、`MarkdownStyle` 与暗色语法主题；预览、编辑器、库页与斜杠面板共享同一实例，不再各自
   重建 Kit 或逐代码块重建语法主题）。`State` 只保留应用级编排与副作用。更早还抽取了 `wire`
-  模块、库头部/状态面板、palette 元数据表；未做完整控制器拆分（`State` 路由/生命周期控制的
-  完整拆分仍推迟）以避免在 v1 收尾引入大范围重构；后续若继续增长可按文件夹控制器拆分。
+  模块、库头部/状态面板、palette 元数据表；仍推迟的架构项为库页虚拟化列表改用字面
+  `Tree`/`FileTree`（见上方 F12）与 `State` 路由/生命周期控制的完整控制器拆分，以避免在 v1
+  收尾引入大范围重构。
 
 ## 8. 评审修复后的复验（本环境）
 

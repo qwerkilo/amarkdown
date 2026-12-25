@@ -274,6 +274,81 @@ fn revocation_while_browsing_switches_to_prompt_and_reselect_recovers() {
 }
 
 #[test]
+fn sync_while_folder_ready_keeps_preview_and_edit_screens() {
+    let files = notes_fixture();
+    let control = FakeControl::new(FolderState::Ready, false);
+    let mut rt = launch_saf(files.path(), &control);
+
+    rt.click_by_role("button", "欢迎.md");
+    pump(&mut rt);
+    assert_eq!(text_exact(&rt.elements(), "欢迎").role, "heading");
+
+    // Focus return re-checks a folder that is still authorized: the preview stays put.
+    rt.window_focus(false);
+    rt.frame(0.0);
+    rt.window_focus(true);
+    pump(&mut rt);
+    assert_eq!(rt.state.screen, amarkdown::app::Screen::Preview);
+    let elements = rt.elements();
+    assert_eq!(text_exact(&elements, "欢迎").role, "heading");
+    assert!(!has_text(&elements, strings::LIB_TITLE));
+
+    // Same on the edit screen: a ready sync never forces navigation back to the library.
+    rt.click("edit-fab");
+    pump(&mut rt);
+    assert!(rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok());
+    rt.window_focus(false);
+    rt.frame(0.0);
+    rt.window_focus(true);
+    pump(&mut rt);
+    assert_eq!(rt.state.screen, amarkdown::app::Screen::Edit);
+    assert!(rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok());
+    assert!(!has_text(&rt.elements(), strings::LIB_TITLE));
+}
+
+#[test]
+fn open_failure_while_folder_not_ready_keeps_gate_without_library_banner() {
+    let files = notes_fixture();
+    for folder_state in [FolderState::Unselected, FolderState::Revoked] {
+        let control = FakeControl::new(folder_state, false);
+        let mut rt = launch_saf(files.path(), &control);
+        assert!(
+            rt.find("library-error").is_none(),
+            "{folder_state:?}: no banner on the gate"
+        );
+
+        rt.update(|s, _| {
+            assert!(
+                !s.open_note("欢迎.md"),
+                "unauthorized read fails without entering preview"
+            );
+        });
+        pump(&mut rt);
+        let elements = rt.elements();
+        assert_eq!(rt.state.screen, amarkdown::app::Screen::Library);
+        assert!(rt.state.session.doc().is_none());
+        assert!(
+            rt.find("library-error").is_none(),
+            "{folder_state:?}: open failure must not surface a library banner while gated"
+        );
+        let gate = if folder_state == FolderState::Revoked {
+            "folder-revoked"
+        } else {
+            "folder-onboarding"
+        };
+        let gate_el = by_key(&elements, gate);
+        assert_eq!(
+            gate_el.role,
+            if folder_state == FolderState::Revoked {
+                "alert"
+            } else {
+                "status"
+            }
+        );
+    }
+}
+
+#[test]
 fn folder_picker_launch_and_permission_failures_surface_gate_errors() {
     let files = notes_fixture();
 

@@ -368,7 +368,7 @@ fn state_panel(
 pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let p = theme.palette;
     let [top, right, bottom, left] = cx.safe_area();
-    let revoked = s.folder_state() == FolderState::Revoked;
+    let revoked = s.library.folder_state() == FolderState::Revoked;
     let (key, role, glyph, title, body, action) = if revoked {
         (
             "folder-revoked",
@@ -411,7 +411,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
         });
 
     let mut extras = Vec::new();
-    if let Some(error) = s.folder_error {
+    if let Some(error) = s.library.folder_error() {
         let message = strings::folder_pick_error(error);
         extras.push(
             row()
@@ -482,13 +482,13 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .pt(4.0)
         .pb(30.0)
         .on_scroll_offset_state(|s: &mut State, pos: ScrollPos, tx: &mut Tx| {
-            s.library_scroll = pos.offset[1];
+            s.library.set_scroll(pos.offset[1]);
             tx.live_only();
         });
 
-    if let Some(error) = s.library.error {
+    if let Some(error) = s.library.listing().error {
         scroller = scroller.child(error_state(theme, error));
-    } else if s.library.is_empty() {
+    } else if s.library.listing().is_empty() {
         scroller = scroller.child(empty_state(theme));
     } else {
         let row_theme = theme.clone();
@@ -499,9 +499,9 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .growth(GrowthSpec::default())
                 .virtual_overscan(0.75, 0.5)
                 .virtual_rows(
-                    s.rows.len(),
+                    s.library.rows().len(),
                     62.0,
-                    |s: &State, i| s.rows[i].row_key().into(),
+                    |s: &State, i| s.library.rows()[i].row_key().into(),
                     move |s: &State, i| row_view(s, i, &row_theme),
                 ),
         );
@@ -519,7 +519,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .pl(left)
         .child(header);
     // The open-error banner sits above the scroll viewport so it stays visible at any depth.
-    if s.open_error.is_some() {
+    if s.library.open_error().is_some() {
         body = body.child(error_banner(s, theme));
     }
     let body = body.child(scroller);
@@ -539,10 +539,15 @@ impl LibraryRow {
 }
 
 fn row_view(s: &State, index: usize, theme: &StudyTheme) -> El {
-    match s.rows[index] {
-        LibraryRow::Folder(folder) => folder_header_row(&s.library.folders[folder], theme),
+    let row = s.library.rows()[index];
+    match row {
+        LibraryRow::Folder(folder) => {
+            folder_header_row(&s.library.listing().folders[folder], theme)
+        }
         LibraryRow::Note { folder, file } => file_row(s, folder, file, theme),
-        LibraryRow::FolderEmpty(folder) => folder_empty_row(&s.library.folders[folder], theme),
+        LibraryRow::FolderEmpty(folder) => {
+            folder_empty_row(&s.library.listing().folders[folder], theme)
+        }
     }
 }
 
@@ -577,7 +582,7 @@ fn folder_header_row(folder: &Folder, theme: &StudyTheme) -> El {
 
 fn file_row(s: &State, folder_index: usize, file_index: usize, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let note = &s.library.folders[folder_index].files[file_index];
+    let note = &s.library.listing().folders[folder_index].files[file_index];
     let current = s
         .session
         .doc()
@@ -712,7 +717,9 @@ fn error_state(theme: &StudyTheme, error: FileError) -> El {
                 .font(TextStyle::new(13.0, 700.0).lh(18.0))
                 .color(p.on_accent),
         )
-        .on_press(|s: &mut State| s.reload_library());
+        .on_press(|s: &mut State| {
+            s.library.reload();
+        });
     state_panel(
         theme,
         "library-error-state",
@@ -729,7 +736,7 @@ fn error_state(theme: &StudyTheme, error: FileError) -> El {
 
 fn error_banner(s: &State, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let Some(open_error) = &s.open_error else {
+    let Some(open_error) = s.library.open_error() else {
         return col().key("library-error-slot");
     };
     let message = strings::open_error(&open_error.name, open_error.error);
@@ -785,7 +792,7 @@ fn error_banner(s: &State, theme: &StudyTheme) -> El {
                                 .font(TextStyle::new(11.5, 600.0).lh(16.0))
                                 .color(p.accent),
                         )
-                        .on_press(|s: &mut State| s.open_error = None),
+                        .on_press(|s: &mut State| s.library.dismiss_open_error()),
                 ),
         )
 }
