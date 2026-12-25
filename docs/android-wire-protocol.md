@@ -1,17 +1,20 @@
 # Android wire protocol (Rust ↔ Kotlin)
 
-The Rust core talks to the thin Kotlin shell only through two JNI bridge objects:
+The Rust core talks to the thin Kotlin shell only through four JNI bridge objects:
 
 - `dev.amarkdown.SafBridge` — persisted SAF folder status, listing, read, write and file-management operations (create file/folder, rename, delete).
 - `dev.amarkdown.ImageBridge` — system image picker launch and one-shot picked bytes.
+- `dev.amarkdown.SettingsBridge` — private SharedPreferences settings persistence (appearance mode, document font size, code-block wrapping).
+- `dev.amarkdown.ShareBridge` — system text share chooser launch.
 
 All literals live in one place on each side:
 
-- Rust: `src/wire.rs` (`wire::saf`, `wire::image`, `MAX_ANDROID_INPUT_BYTES`)
+- Rust: `src/wire.rs` (`wire::saf`, `wire::image`, `wire::settings`, `wire::share`, `MAX_ANDROID_INPUT_BYTES`)
 - Kotlin: `android/src/dev/amarkdown/Wire.kt`
 
 Change both sides and this document together. Unknown status/error strings fall back to safe
-errors (`Revoked` / `Unreadable` / picker failure), never silently succeed.
+errors (`Revoked` / `Unreadable` / picker failure / settings or share failure), never silently
+succeed (settings writes report `failed`, share reports `failed`).
 
 ## SafBridge
 
@@ -63,3 +66,29 @@ thread and is polled from the app poll hook.
 
 The real JNI transport, ContentResolver provider quirks and these flows on a device remain
 manually verified only; see `docs/android-saf-manual-verification.md`.
+
+## SettingsBridge
+
+| JNI static method | Returns | Meaning |
+| --- | --- | --- |
+| `getSetting(key: String): String?` | stored value or `null` | Reads one setting from the private `amarkdown_settings` SharedPreferences file; `null` when absent or unavailable. Missing/malformed individual values fall back to defaults on the Rust side. |
+| `setSetting(key: String, value: String): String` | `"ok"`, `"unavailable"`, `"failed"` | Persists one value with `SharedPreferences.Editor.commit()` (durable success); `unavailable` when the Activity is not bound, `failed` when commit fails or throws. Never crashes the app. |
+
+`MainActivity.onCreate` binds and `onDestroy` unbinds alongside `SafBridge`/`ImageBridge`/
+`ShareBridge`. Settings keys/values are owned by `src/settings.rs`
+(`appearance=system|light|dark`, `font_size=standard|large|extra_large`,
+`wrap_code=true|false`); Rust maps `"ok"` to success and unknown/`"failed"`/`"unavailable"` to
+`SettingsError::{Failed,Unavailable}`. A write failure leaves the in-memory choice active and is
+non-blocking. No network, files, or permissions are involved. Real-device SharedPreferences
+persistence remains manually verified only; see `docs/android-saf-manual-verification.md`.
+
+## ShareBridge
+
+| JNI static method | Returns | Meaning |
+| --- | --- | --- |
+| `shareText(subject: String, text: String): String` | `"ok"`, `"unavailable"`, `"failed"` | Launches `Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text)` through `Intent.createChooser(...)`; `unavailable` when the Activity is not bound, `failed` when start throws. |
+
+Rust maps `"ok"` to success and `"unavailable"` / `"failed"` / unknown to
+`ShareError::{Unavailable,Failed}`; both failure kinds show the non-blocking 「无法打开系统分享」
+notice. No permissions, files, or network access are involved; the chooser hand-off itself
+remains UNVERIFIED on device (see `docs/android-saf-manual-verification.md`).

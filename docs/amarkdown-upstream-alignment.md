@@ -14,7 +14,7 @@
 - **P1 阅读与导航（已实现）**：文档大纲/TOC、查找替换、文档统计（字数/字符）。
 - **P2 写作工具（已实现）**：选择格式工具栏、扩展 slash/快捷插入、阅读/专注模式（可控时）。
 - **P3 文件管理（已实现）**：新建/重命名/删除笔记与文件夹（含递归删除）、嵌套文件夹树、库内搜索。
-- **P4 设置与分享**：外观模式（跟随系统/浅/深）、字体/换行设置、复制/分享 Markdown；导出延后。
+- **P4 设置与分享（已实现）**：外观模式（跟随系统/浅/深）、字体/换行设置、复制/分享 Markdown；导出延后。
 
 ## P0 规范（已确认）
 
@@ -127,3 +127,38 @@
 - 补充协议/provider/单元测试（审计文档列出）：`tests/saf_protocol.rs` 覆盖 `create_file`/`create_dir`/`rename`/`delete` 调用、错误映射与路径校验；`tests/files_provider.rs` 覆盖 `LocalDir` 语义错误、共享路径/名称校验（含控制字符拒绝与 `Fold` 同名）与并发重命名不覆盖；`src/files.rs` 单元测试用确定性钩子验证外部创建/删除/替换竞态下不覆盖、不复活；`tests/session_protocol.rs` 覆盖 `EditingSession::close` 清理。
 - 主题基线：P3 有意仅重新生成 `light/dark-library.png`（主色「新建」按钮、搜索栏、默认展开的 `旅行/` 嵌套夹具中的文件夹行控件、行尾操作钮），其余 6 张逐字节不变；P3 评审修复未改变任何视觉，8 张基线保持逐字节一致并审计 **234 文字 / 110 边框区域**；全量 **255** 项测试通过。
 - 同步更新 `docs/amarkdown-design.md`、`.scratch/amarkdown/spec.md`、`README.md`、`GLOSSARY.md`（**Library folder tree** / **Library search** / **Library session**）、`docs/amarkdown-audit.md`、wire 协议、手动清单与快照 README；不写 ADR、不改历史 ticket。
+
+## P4 规范（已确认并实现）
+
+### 设置存储与外观模式
+
+- `src/settings.rs`：`AppearanceMode { System, Light, Dark }`（默认 System）、`FontSize { Standard, Large, ExtraLarge }`（默认 Standard；缩放 1.0 / 1.15 / 1.30）、`AppSettings { appearance, font_size, wrap_code }`（默认 System / Standard / true）。字符串键 `appearance` / `font_size` / `wrap_code`，值 `system|light|dark`、`standard|large|extra_large`、`true|false`；解析按字段独立回退默认值，缺失/未知/非法值不拖累其它字段。
+- `SettingsStore` 窄接缝：`get(&self, key) -> Option<String>` 与 `set(&self, key, value) -> Result<(), SettingsError>`（`Unavailable`/`Failed`）；宿主默认及测试共享 `MemorySettings`（`Arc<Mutex<HashMap>>`，克隆共享）；Android `AndroidSettings` 经 JNI 调 Kotlin `SettingsBridge`。`State::with_settings(root, store)` 在首帧前加载；外观/字体/换行变更立即更新内存并持久化，写失败保持当前有效选择不崩溃、不阻断 UI。
+- `AppearanceMode::effective_dark(system_dark)`：System 跟随 `cx.system_dark()` 实时变化、Light 恒 false、Dark 恒 true；`view::view` 以有效外观 + `settings.font_size` 构建主题，所有表面（库/预览/编辑/大纲/斜杠面板/设置/分享/对话框/提示）同帧切换。
+- Kotlin `SettingsBridge.kt`：`bind/unbind(activity)`、`@JvmStatic getSetting(key): String?`、`setSetting(key, value): String`（返回 `"ok"` / `"unavailable"` / `"failed"`）；私有 SharedPreferences `amarkdown_settings`，`commit()` 落盘；无网络/权限/文件 API；`MainActivity` 在 `onCreate`/`onDestroy` 与 SafBridge/ImageBridge 一同绑定/解绑。`src/wire.rs`/`Wire.kt` 同步字面量。
+
+### 设置面板（库页齿轮）
+
+- 文件库标题行右侧动作顺序：圆形纸面「设置」齿轮（在「新建」左侧）→ 主色「新建」；齿轮经与搜索框相同的共享 `base_layers` 常驻跨屏挂载、仅在授权库页可见/可交互（隐藏时不可聚焦、不接收点击/不进入无障碍树），避免跨屏卸载触发 Rune 拓扑断言；视觉位置与标题行对齐，390×844 与 360×640 不拥挤不重叠。
+- 点击齿轮打开书房纸面 `Dialog`「设置」（`role=dialog`、标题 heading level 2、右上圆形关闭按钮「关闭」），内容纵向可滚动（390×844 与 360×640 含软键盘 inset 时全部控件可达）：分区 heading level 3「外观」「文档字体」「换行」；外观三行 `role=radio`「跟随系统」「浅色」「深色」+ checked 状态；字体三行 `role=radio`「标准」「大」「特大」+ checked 状态；换行 `role=switch`「代码块自动换行」+ checked 状态。点选或聚焦 Return 立即应用/持久化/重绘面板与全应用，无保存/应用按钮；关闭按钮/Esc/遮罩关闭并归焦齿轮。
+
+### 文档字体大小与代码块换行
+
+- `StudyTheme::for_theme_with_font_size(dark, font_size)` 生成缩放后的预览 `MarkdownStyle` 与 app 自有块字体：Markdown 正文/标题/列表/引用/表格/内置代码块、增强代码块标题/语言标签/代码行、tabs 胶囊与正文、fold 摘要与正文、`[TOC]` 行、行内/块级 math 布局全部按 1.0/1.15/1.30 缩放；UI chrome（库卡/顶栏/按钮/FAB/设置与文件对话框/大纲浮层/查找与斜杠面板/状态与提示）保持固定字号。`StudyTheme::for_theme(dark)` 等价标准字号。
+- 源码编辑器 `TextArea` 基础 13.5pt / 行高 24pt 按同比例缩放；`StudyTheme` 暴露缩放后的编辑器行高，`src/editor.rs` 由可用视口高度、键盘 inset、格式工具栏与查找面板预算推导源码最大高度与自动增高最小行数，三档字号在 390×844 / 360×640 长文档 + find 面板打开下不裁切不重叠。
+- `wrap_code` 默认 true：内置 Markdown 使用 `Markdown::wrap_code(true).scroll_wide(false)`，增强代码块文本 `.w_full().wrap().wrap_greedy()`；关闭时内置 `wrap_code(false).scroll_wide(true)`、增强代码块在卡片内横向 `scroll_x` 容器中单行显示，两者卡片都不撑宽/不越界；切换立即重渲染并持久化；源码编辑器始终换行（Rune `TextArea` 无法关闭，已记录）。
+
+### 复制与分享 Markdown
+
+- 预览顶栏右侧动作顺序 `返回 / 阅读 / 大纲 / 分享`，编辑顶栏 `返回 / 查找 / 大纲 / 分享`；「分享」为圆形纸面按钮（`strings::SHARE`，帮助文案），仅在打开文档的预览/编辑表面出现（阅读模式与其他页无）。
+- `Dialog`「分享文档」：heading level 2 标题、截断的当前文件名、「复制 Markdown」（主色）「分享 Markdown」「取消」按钮；遮罩/Esc/取消关闭并尽量归焦触发钮；390×844/360×640 不溢出。
+- 复制：取 `session.source()` 最新内存源码（含未保存编辑），用 Rune `Tx::copy` 写入真实剪贴板；不修改源码/磁盘/滚动/自动保存状态；成功关闭面板并显示底部非阻断 `role=status`「已复制 Markdown」，失败显示 `role=alert`「无法复制 Markdown」；提示 2.0 秒自动消失，重复触发重置计时，切屏或返回清除。
+- 分享：`src/share.rs` 定义 `Sharer` trait（`share(subject, markdown) -> Result<(), ShareError>`，`ShareError::{Unavailable, Failed}`），宿主默认 `UnavailableSharer`；`State::with_sharer` 可注入测试 fake 记录调用/返回错误。分享成功关闭面板（无额外成功提示）；`Unavailable`/`Failed` 关闭并显示 `role=alert`「无法打开系统分享」2 秒；无打开文档时复制/分享 no-op。
+- Android `ShareBridge.kt`：`bind/unbind(activity)`、`@JvmStatic shareText(subject, text): String` 返回 `"ok"` / `"unavailable"` / `"failed"`；以 `Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(EXTRA_SUBJECT, subject).putExtra(EXTRA_TEXT, text)` + `activity.startActivity(Intent.createChooser(...))` 打开系统选择器，异常返回 `failed`；无权限/网络/文件；`MainActivity` 生命周期绑定；`src/android.rs` `AndroidSharer` JNI 适配。
+
+### 验证与文档
+
+- 验收：`tests/headless_settings.rs`（9）、`tests/headless_document_actions.rs`（8）经单一 headless seam 覆盖齿轮/面板/外观/字体/换行/持久化/回退/写失败/全表面强制外观/数学缩放/几何/分享面板/真实剪贴板/提示计时/fake sharer/错误/无文档 no-op；扩展 `tests/headless_a11y.rs`（P4 设置与分享两主题审计）、`tests/headless_library.rs`（齿轮与新建 390/360 几何）、`tests/headless_theme.rs`（设置/分享/提示 token 与对比度）。测试只断言可观察 role/名称/可见文本/几何/焦点/真实键盘/剪贴板内容/磁盘字节/PNG；颜色派生自 `StudyPalette`/`StudyTheme`，无硬编码 hex、无内部 key、无私有状态读取或直接编辑器改写。
+- 补充协议测试（审计文档列出）：`tests/settings_protocol.rs`（5）覆盖设置字符串默认值/解析/序列化、逐字段回退、`MemorySettings` 共享、设置/分享 wire 结果映射（含未知值安全失败、宿主默认 `UnavailableSharer`）。
+- 主题基线：8 张基线均有意重新生成——library 两张新增设置齿轮，preview/blocks/edit-palette 六张新增分享按钮，默认换行开启不改变既有短行代码块外观但纳入重新生成校验；审计 **234 文字 / 118 边框区域**（每主题 +4 边框区域）。全量 **280** 项测试通过。
+- 同步更新 `docs/amarkdown-design.md`、`.scratch/amarkdown/spec.md`、`README.md`、`GLOSSARY.md`（Appearance mode / Document font size / Code block wrapping / Settings store / Share sheet）、`docs/amarkdown-audit.md`、`docs/android-wire-protocol.md`、`docs/android-saf-manual-verification.md`、`tests/snapshots/theme/README.md`；不写 ADR、不改历史 ticket。

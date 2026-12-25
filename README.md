@@ -5,7 +5,7 @@ plain `.md` files in a folder you own; images are embedded as data URLs so one f
 
 ## Status
 
-Tickets 01–11 plus the P1/P2/P3 navigation, writing and file-management milestones are implemented:
+Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones are implemented:
 
 - **Library & navigation**: full-screen 「我的笔记」 library grouped by folder into 书房 cards,
   virtualized list for large folders, current-file accent border + check dot, scroll restoration,
@@ -82,6 +82,23 @@ Tickets 01–11 plus the P1/P2/P3 navigation, writing and file-management milest
   dev/ino verification, never resurrecting a deleted target or clobbering an externally replaced
   one). Device SAF create/rename/delete flows are **unverified** (see
   `docs/android-saf-manual-verification.md`).
+- **Settings & share (P4)**: a round 「设置」 gear in the library header opens a scrollable 书房
+  `Dialog` (persistent base layer across screens like the search field) with appearance radios
+  (`跟随系统` / `浅色` / `深色`, default follow system, forced modes override live system changes on
+  every surface including the dialog and notices), document font radios (`标准` / `大` / `特大` at
+  1.0 / 1.15 / 1.30 applying to preview content and source editor text while UI chrome stays
+  fixed; Markdown body/headings/tables/quotes/code, enhanced code blocks, tabs, folds, `[TOC]` and
+  inline/display math scale) and a `code_block wrap` switch (`代码块自动换行`, default on; wraps
+  built-in Markdown fences and enhanced code blocks, off scrolls them horizontally inside their
+  cards, editor source always wraps). Settings live behind a `SettingsStore` seam with per-field
+  fallback on malformed/missing values and non-blocking write failures; host default is
+  `MemorySettings`, Android persists to private `amarkdown_settings` SharedPreferences via
+  `SettingsBridge`. Preview (`阅读 / 大纲 / 分享`) and edit (`查找 / 大纲 / 分享`) top bars open a
+  `分享文档` sheet naming the file with `复制 Markdown` (real clipboard via Rune `Tx::copy`,
+  latest in-memory source including unsaved edits, 2s `已复制 Markdown` / `无法复制 Markdown`
+  notices) and `分享 Markdown` through a `Sharer` seam (host unavailable default, Android
+  `ACTION_SEND` chooser via `ShareBridge`, 2s `无法打开系统分享` alert on failure); copy/share
+  never mutate source, disk, scroll or autosave state.
 - **Slash palette**: typing `/` or tapping the round `/` button opens the scrollable 12-command
   书房 bubble in 「上游块」/「标准 Markdown」 groups; inserts standard templates at the caret,
   closes and refocuses the editor, while 「嵌入图片」 still starts the image picker.
@@ -95,9 +112,10 @@ Tickets 01–11 plus the P1/P2/P3 navigation, writing and file-management milest
   (cache/reachability refreshed on changes and errors), folder errors surfaced on the gate,
   lifecycle-driven authorization sync (no timer poll), background picker byte read. **Real-device
   flows remain unverified in this environment** — see `docs/android-saf-manual-verification.md`.
-- **Theme, language, offline**: auto system light/dark 书房 palettes (no manual toggle), zh-CN
-  copy centralized in `src/strings.rs`, accessibility labels/roles audited, no network
-  permissions/dependencies/calls, empty/long/multi-block/malformed fixtures covered.
+- **Theme, language, offline**: appearance defaults to the system light/dark 书房 palette and can
+  be forced light or dark in Settings (P4), zh-CN copy centralized in `src/strings.rs`,
+  accessibility labels/roles audited, no network permissions/dependencies/calls,
+  empty/long/multi-block/malformed fixtures covered.
 
 ## Layout
 
@@ -119,22 +137,25 @@ Tickets 01–11 plus the P1/P2/P3 navigation, writing and file-management milest
 | `src/editor.rs` | Edit screen: top bar (back/查找/大纲), horizontally scrollable 11-action format toolbar, inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, scrollable slash popover, image error banner. |
 | `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`. |
 | `src/palette.rs` | Twelve slash commands in two groups (上游块 four + 标准 Markdown eight) with one metadata table per command, icons and vertically scrollable bubble view. |
+| `src/settings.rs` | P4 settings model (`AppSettings`, `AppearanceMode`, `FontSize`, code wrapping), per-field parse/serialize fallback, `SettingsStore` seam with `MemorySettings`, and wire result mapping. |
+| `src/share.rs` | P4 document actions model (`DocumentNotice` / notice kinds, 2s deadline), `Sharer` seam with host `UnavailableSharer`, and wire result mapping. |
 | `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
 | `src/files.rs` | `FileProvider` seam (list/read/replace-only write, exclusive `create_file`/`create_dir`, non-overwriting `rename`, recursive `delete`) + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
 | `src/root.rs` | `NotesRoot`, folder authorization state and platform backend seam (`RootBackend`). |
 | `src/saf.rs` | `SafBridge` protocol provider (`SafProvider`/`SafTransport`) with wire status/error mapping including `AlreadyExists` and create/rename/delete operations. |
-| `src/android.rs` | Android-only JNI transport for `SafBridge`/`ImageBridge` (compiled only on Android). |
+| `src/android.rs` | Android-only JNI transport for `SafBridge`/`ImageBridge`/`SettingsBridge`/`ShareBridge` (compiled only on Android). |
 | `src/image_picker.rs` | Image picker seam, `PickOutcome`/`ImagePickError`, host `FileImagePicker`. |
 | `src/images.rs` | Data-URL decoding cache and the re-encode-to-2 MB JPEG pipeline. |
 | `src/wire.rs` | Shared Rust wire status/error constants mirrored by Kotlin `Wire.kt`. |
 | `src/strings.rs` | Central zh-CN copy, shared error→reason mapping and metadata formatters. |
-| `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `Wire.kt`. |
+| `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt`, `ShareBridge.kt`, `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
-| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`) and P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`. |
+| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs` and P4 `headless_settings.rs`, `headless_document_actions.rs`. |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers, scriptable `TestBackend` wrapper). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport (including P3 create/rename/delete protocol and error mapping; listed in `docs/amarkdown-audit.md`). |
 | `tests/files_provider.rs` | Supplementary `LocalDir`/shared path/name/provider tests (edge errors, Unicode fold names, concurrent rename no-overwrite; listed in `docs/amarkdown-audit.md`). |
 | `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation, format-edit range validation and `close` cleanup (listed in `docs/amarkdown-audit.md`). |
+| `tests/settings_protocol.rs` | Supplementary P4 protocol tests for settings parse/serialize/defaults/fallback, shared `MemorySettings`, and settings/share wire-result mappings matching the Kotlin bridge literals (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
 | `tests/snapshots/theme/` | 8 light/dark PNG regression baselines + snapshot README. |
 | `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, terms. |
@@ -203,7 +224,9 @@ The integration suite launches the real app through the headless Rune seam:
   and `tests/zh_cn_strings_audit.rs` scan sources, manifest, direct dependencies (`libc` is already
   locked as a transitive Rune dependency and used only for the `renameat2` syscall wrapper) and
   lockfile. These are documented supplementary checks alongside the single headless feature seam
-  (see `docs/amarkdown-audit.md`).
+  (see `docs/amarkdown-audit.md`); `tests/settings_protocol.rs` mirrors the Android
+  SettingsBridge/ShareBridge literals (device SharedPreferences persistence and the system share
+  chooser remain unverified).
 
 Manual headless run:
 

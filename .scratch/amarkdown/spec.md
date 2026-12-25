@@ -100,6 +100,14 @@ Status: ready-for-agent
 76. 作为用户，我想要删除笔记或文件夹前看到指名目标的确认框并警告文件夹内全部内容会被递归删除，取消/Esc/遮罩不删除，以便避免误删。
 77. 作为用户，我想要重命名当前打开笔记或其祖先文件夹后当前路径/标记同步更新，删除当前笔记/祖先文件夹后当前文档状态被清除，而无关改动不影响当前文档，以便状态始终一致。
 78. 作为用户，我想要菜单、对话框、树行与搜索在键盘/读屏与 390×844、360×640 含软键盘下都可操作且不溢出，以便小屏与无障碍使用，并且完全离线、不新增权限。
+79. 作为用户，我想要在文件库点「设置」齿轮打开设置面板，选择外观跟随系统、浅色或深色，立即在所有页面生效并记住选择，以便按环境偏好阅读。
+80. 作为读者/作者，我想要在设置面板选择标准、大或特大的文档字体大小，预览正文与源码编辑器文字一起缩放而按钮/顶栏等界面不膨胀，以便按视力舒适阅读。
+81. 作为读者，我想要在设置面板开关预览代码块自动换行；开启时长行在卡片内折行，关闭时在卡片内横向滚动且不撑宽，以便按代码类型选择阅读方式。
+82. 作为用户，我想要设置在重新打开应用后保留，损坏或缺失的单个设置值回退默认而不影响其它设置；保存设置失败也不崩溃且当前选择仍生效，以便始终可预期。
+83. 作为读者/作者，我想要在预览或编辑页点「分享」打开分享面板，看到当前文件名并可「复制 Markdown」，把最新内存内容（含未保存编辑）复制到系统剪贴板并看到非阻断成功或失败提示，以便拿到当前源码。
+84. 作为用户，我想要在分享面板点「分享 Markdown」把文件名与最新 Markdown 交给系统分享选择器；系统不可用或失败时看到非阻断提示且文档与磁盘不变，以便分享到其它应用。
+85. 作为用户，我想要复制/分享提示约 2 秒自动消失、重复操作重置计时、切换页面清除提示，且取消/Esc/遮罩关闭分享面板并归还焦点，以便不遮挡内容。
+86. 作为用户，我想要设置面板与分享面板在 390×844、360×640（含软键盘 inset）下滚动可达全部控件且可键盘/读屏操作，以便小屏与无障碍使用。
 
 ## Implementation Decisions
 
@@ -119,7 +127,7 @@ Status: ready-for-agent
 - **文件提供者接口**：暴露当前根目录、按文件夹列目录项（名称、是否目录、大小、修改时间等）、读取文件字节、写入文件字节（**仅替换已有文件**，不创建/复活）、独占新建文件（`create_file`）、独占新建文件夹（`create_dir`）、不覆盖重命名（`rename`，文件/文件夹）与删除（`delete`，文件或递归目录）、持久化根授权。Android 实现走 SAF 桥（树 URI 归 Kotlin 持有）；测试实现指向临时目录。错误以可展示的结果返回（权限丢失、不可读、不可写、不存在、已存在 `AlreadyExists`、名称无效、过大）。
 - **文件库**：递归文件夹树的卡片列表（顶级默认展开、深层懒加载、直接计数、空/错误行、16pt 缩进、根目录组最后）+ 库内实时搜索 + 新建/重命名/删除菜单和表单/确认对话框；当前文件高亮主色边框 + 勾选圆点；大目录/大嵌套树保持虚拟化滚动。授权持久化；权限失效时给出重新选择入口。
 - **自动保存**：无保存按钮；编辑后约 600 ms 防抖写回整份文档，进入后台 / 暂停时立即 flush；写入单写者串行化、最新内容取胜；写入采用临时文件再替换等不截断旧文件的策略（在 SAF 能力内实现）；保存状态三态：`已自动保存`、`保存中…`、`保存失败`（失败保留内存内容并可重试）。每次写入写回整份 `source`。
-- **主题、语言与可访问性**：只跟随系统明暗（无手动切换）；中文为默认 UI 语言，文案集中在字符串目录，不散落硬编码；图标按钮与文件行带无障碍标签 / role。
+- **主题、语言与可访问性**：外观默认跟随系统明暗，可在设置面板强制浅色/深色（Q18/P4）；文档字体大小（标准/大/特大）与代码块换行可配置并持久化；中文为默认 UI 语言，文案集中在字符串目录，不散落硬编码；图标按钮与文件行带无障碍标签 / role。
 - **错误与边界**：读取 / 写入 / 权限 / 图片错误都给非阻断提示并保持当前 `source`；空文件、没有扩展块的普通文档、畸形围栏、损坏图片、超长文档都不能崩溃。
 - **写作工具（P2，已确认并实现）**：
   - 选择格式工具栏：编辑页顶栏下常驻横向滚动 `role=toolbar`（`strings::FORMAT_BAR`），11 个 ≥36pt 图标按钮（加粗、斜体、删除线、行内代码、行内公式、链接、标题、引用块、项目符号、编号列表、待办列表）拥有 `strings.rs` 名称/帮助，可点击与键盘激活；`src/format.rs` 纯变换不改源码、UTF-8 边界安全，行内标记 `**`/`*`/`~~`/`` ` ``/`$` 包裹/选区自身或两侧成对标记移除一层/空选区插入成对标记置中光标；相邻 `*` 标记按 CommonMark 层语义配对（`*` 仅在奇数长度 run 含斜体层、`**` 至少两个星号，避免把 `**粗体**` 误当斜体或删掉邻近强调的标记）；链接生成 `[选中](url)` 或 `[链接](url)` 并选中 `url` 占位符；块操作覆盖非空选区相交行（结束于下一行行首时排除尾随空行，混合选区跳过空行）或当前行，标题 `## `、引用 `> `、项目符号 `- `、待办 `- [ ] `、有序列表 `1. `、`2. `… 均在行首空白缩进之后插入前缀（保留缩进），并在检测现有前缀/编号（`^([ \t]*)(## |> |- |- \[ \] |\d+\. )`）时跳过缩进逐行去一层；有选区覆盖变换后目标行，空光标按前缀/标记长度映射位置；保留 CRLF 行尾。动作经 `EditingSession` 更新编辑器缓冲/撤销历史与现有防抖自动保存，失败保留草稿/重试，完成回焦编辑器；布局预算扣除工具栏高度，390×844 与 360×640 同时打开查找面板仍不裁剪/重叠。
@@ -132,6 +140,13 @@ Status: ready-for-agent
     - 操作/对话框/当前文档：顶栏主色「新建」与行尾 `操作：{name}` 圆钮打开 `Dialog` 菜单（根/文件夹/笔记不同项 +「取消」，遮罩/Esc 关闭并还焦）；根目录组仅在此新建，真实文件夹 `根目录` 使用 `操作：根目录（文件夹）`；表单标题「新建笔记」/「新建文件夹」/「重命名笔记」/「重命名文件夹」，自动聚焦单行 `TextInput`，默认唯一名 `未命名笔记`/`未命名笔记 2`… 与 `新建文件夹`/`新建文件夹 2`…，重命名预填完整名，笔记自动补 `.md`（大小写不敏感），按钮「取消」+「创建」/「保存」；trim 校验「名称不能为空」/「名称无效」（`/`、`\`、`.`、`..`、前导 `.`、控制字符），内存预检（`Fold` 同名如 `Straße`/`STRASSE`）+ 权威 provider `AlreadyExists`（外部新建目标）行内 `role=alert`「同名文件已存在」/「同名文件夹已存在」，失败保持对话框且不写入；新建笔记创建 0 字节 `.md` 后进入编辑聚焦 `source-editor`，新建文件夹留在库并展开父级，重命名/删除刷新树与搜索；删除确认标题「删除笔记」/「删除文件夹」、正文指名目标并警告不可撤销/递归删除，按钮「取消」/「删除」，聚焦按钮 Return 同样确认；失败按 `FileError` 映射行内提示，权限失败同步 gate，关闭归还焦点，对话框按安全区与键盘 inset 留白，390×844 与 360×640 含键盘不溢出；重命名当前笔记/祖先文件夹更新路径与显示名，删除当前笔记/祖先文件夹清除当前会话与派生状态（含旧折叠/标签/查找/大纲/统计/图片错误/阅读）且无当前标记，无关目标不动当前会话，失败不变。
     - 文件提供者与 SAF：`FileProvider` 新增 `create_file`/`create_dir`/`rename`/`delete` 与 `FileError::AlreadyExists`；共享 `files::valid_relative_path` 路径规则与 `library::{join_rel, parent_dir, child_under, is_same_or_within}` 路径边界；`LocalDir` 独占新建（`create_new` + `write_all` + `sync_all` + 失败清理）、非递归新建目录、`rename` 用 Linux/Android `renameat2(RENAME_NOREPLACE)` 原子不覆盖（`libc` syscall 封装；`libc` 为已锁定直接依赖）、`write` 用临时文件 + `sync_all` + `renameat2(RENAME_EXCHANGE)` 并校验旧目标 dev/ino（删除返回 `NotFound` 不复活；外部替换回滚恢复返回 `Unwritable`；不支持平台安全失败）、文件/递归目录删除与语义错误映射；`SafTransport`/`SafProvider`/`android.rs`/Kotlin `SafBridge` 新增 `createFile`/`createDir`/`rename`/`delete` 及 `already_exists` wire 字面量，Kotlin 预检目标不存在、`.md` mime `text/markdown`、目录 `MIME_TYPE_DIR`、写入失败清理半成品、校验实际 display name（自动改名清理/恢复旧名并返回 `already_exists`）、仅同父目录 `renameDocument`（跨父目录 `invalid_name`）、递归子项后 `deleteDocument` 遇子项失败如实返回（非事务性）、前台/列目录/变更/所有早退与错误路径失效或更新 `childCache` 与可达性、异常一致映射、清理删除尽力而为；`src/android.rs` 共享 JNI 辅助并修复本地引用泄漏；无新权限/类型，真机行为 UNVERIFIED。
     - 验证与快照：新增 `tests/headless_library_tree.rs`（6）、`tests/headless_library_search.rs`（9）、`tests/headless_library_actions.rs`（20）、`tests/files_provider.rs`（8，补充 provider/路径/名称规则）、`src/files.rs` 单元测试（5，确定性原子写/rename 竞态钩子），扩展 `tests/session_protocol.rs`、`headless_library.rs`、`headless_a11y.rs`、`headless_theme.rs` 与 `tests/saf_protocol.rs`（补充协议测试，审计文档列出）；P3 新增测试不使用内部 key/私有状态/直接编辑器变更/硬编码主题 hex；仅重新生成 `light/dark-library` 两张基线（当前 234 文字 / 110 边框区域），P3 评审修复未改变视觉，8 张基线逐字节不变；全量 255 项测试通过。
+  - 设置与分享（P4，已确认并实现）：
+    - 设置模型与存储：`src/settings.rs` 定义 `AppearanceMode { System, Light, Dark }`（默认 System）、`FontSize { Standard, Large, ExtraLarge }`（默认 Standard，缩放 1.0/1.15/1.30）与 `AppSettings { appearance, font_size, wrap_code }`（默认 wrap true）；按字段解析/序列化（键 `appearance`/`font_size`/`wrap_code`，未知/缺失/非法单字段回退默认，合法兄弟字段保留）；`SettingsStore`（`get`/`set`）接缝，`MemorySettings` 克隆共享用于宿主/测试，Android `AndroidSettings` 经 JNI `SettingsBridge` 调用 SharedPreferences（`amarkdown_settings`，`commit` 持久化），写失败不阻止内存生效；`State::with_settings` 在首帧前加载；外观/字体/换行命令立即更新并持久化；`State::with_sharer` 注入分享接缝。
+    - 外观与设置面板：库页「设置」齿轮（`strings::SETTINGS`，在 `新建` 左侧）作为与搜索框相同的跨屏常驻 base layer（仅授权库页可见/可交互，隐藏时不接收焦点/点击、不进入无障碍树），点开书房纸面 `Dialog`「设置」（可滚动，关闭钮/Esc/遮罩关闭并归焦齿轮）；外观与字体各三行可聚焦 `role=radio`（checked/unchecked，点击或聚焦 Return 立即选择），换行 `role=switch`「代码块自动换行」；面板分区 heading level 3；`effective_dark(system_dark)` 决定有效外观（System 跟随 `cx.system_dark()` 实时变化，Light/Dark 覆盖），`view::view` 用 `StudyTheme::for_theme_with_font_size(effective_dark, font_size)` 构建主题，面板/对话框/提示等所有表面同帧重绘。
+    - 字体缩放与代码块换行：`StudyTheme::for_theme_with_font_size` 在标准主题基础上缩放预览 `MarkdownStyle` 与 app 自有块字体（增强代码块标题/语言标签/代码行、tabs 胶囊/正文、fold 摘要/正文、`[TOC]` 行、行内/块级 math 布局），`StudyTheme::for_theme` 保持标准字号；`StudyTheme` 暴露缩放后的源码编辑器字体/行高，`src/editor.rs` 的布局预算、自动增高最小行与最大高度由缩放行高和可用高度推导（390×844 与 360×640 含键盘 inset/find 面板/长文档不裁切不重叠）；UI chrome 固定字号。`wrap_code` 控制 `Markdown::wrap_code` 与 `scroll_wide(!wrap)` 及增强代码块换行/横向滚动；关闭时内置与增强代码块均在各自卡片内水平滚动且卡片不撑宽；源码编辑器始终换行。
+    - 复制/分享与提示：预览顶栏按钮顺序 `返回 / 阅读 / 大纲 / 分享`，编辑顶栏 `返回 / 查找 / 大纲 / 分享`（`strings::SHARE`，帮助文案）；`Dialog`「分享文档」含 heading、截断文件名、「复制 Markdown」「分享 Markdown」「取消」，Esc/遮罩/取消关闭并归焦触发钮。复制取 `session.source()` 最新内存（含未保存编辑）经 Rune `Tx::copy` 写入真实剪贴板，不改源码/磁盘/滚动/自动保存；成功关闭面板并显示 `role=status`「已复制 Markdown」，失败显示 `role=alert`「无法复制 Markdown」；`src/share.rs` 定义 `Sharer`（`Unavailable`/`Failed`）、`UnavailableSharer` 宿主默认、`DocumentNotice`（2.0 秒 `until` 截止，app poll 到期清除并唤醒；重复触发重置，切屏/返回清除）；分享成功关闭面板并把 `(文件名, 最新 Markdown)` 交给 `Sharer`，`Unavailable`/`Failed` 关闭并显示 `role=alert`「无法打开系统分享」2 秒；无打开文档时复制/分享 no-op。
+    - Android 桥与 wire：新增 `SettingsBridge.kt`（`bind/unbind`、`@JvmStatic getSetting(key): String?`、`setSetting(key, value): String` 返回 `ok`/`unavailable`/`failed`）与 `ShareBridge.kt`（`bind/unbind`、`@JvmStatic shareText(subject, text): String` 以 `ACTION_SEND`/`text/plain`/`EXTRA_SUBJECT`/`EXTRA_TEXT` + `Intent.createChooser` 返回 `ok`/`unavailable`/`failed`），`MainActivity` 生命周期绑定/解绑；`src/android.rs` 新增 `AndroidSettings`/`AndroidSharer` JNI 适配；`src/wire.rs`/`Wire.kt` 同步 settings/share 结果字面量；真机 SharedPreferences 持久化/分享选择器/剪贴板全部未验证（手动清单第 10 节）。
+    - 验证与快照：新增 `tests/headless_settings.rs`（9）、`tests/headless_document_actions.rs`（8），扩展 `tests/headless_a11y.rs`（+1）、`tests/headless_library.rs`（+1）、`tests/headless_theme.rs`（+1）、`tests/common/mod.rs`（共享注入 fake sharer、真实 MemoryClipboard 启动器、无障碍状态查询、textbox wrapper 几何辅助）；`tests/settings_protocol.rs`（5）为补充协议测试；单一 headless seam 只断言可观察 role/名称/可见文本/几何/焦点/真实键盘与剪贴板/文件字节/PNG，颜色从 `StudyPalette`/`StudyTheme` 派生，无内部 key/私有状态/直接编辑器改写。8 张主题基线均因新齿轮/分享按钮与默认换行有意重新生成，审计 234 文字 / 118 边框区域；全量 280 项测试通过。
 - **完全离线**：无网络请求、无账号、无遥测。
 - **阅读与导航（P1，已确认）**：
   - 文档大纲：`Outline::from_source` 只扫描顶层普通 Markdown 片段（跳过围栏/缩进代码、HTML 注释、引用、列表及 tabs/fold/增强代码块内部），支持 ATX 与 Setext 标题（链接引用定义段落即使后跟 `---` 也不当作 Setext 标题），剥离 ATX 尾 `#` 与合法成对强调/加粗定界（保留字面 `_`/`*`，如 `foo_bar_baz`、`2 * 3`）、行内代码反引号，链接/图片/引用链接/自动链接取可见文本，处理反斜杠转义，记录标题首行源码字节偏移；`State.outline` 在打开文档和每次源码变化时重算。预览顶层 Markdown 块用 `Markdown::block_keys` 绑定由清理后标题文本哈希与同哈希出现序号派生的稳定大纲标题键（插入无关标题不改变已有键，重复标题相异），点条目 `scroll_into_view`；编辑页把 `TextEdit` 光标折叠到标题偏移并聚焦源码编辑器。
@@ -156,8 +171,9 @@ Status: ready-for-agent
   - P2 写作工具：工具栏 11 项空选区插入与光标（键入验证）、包裹选区/自身或外包围标记 toggle（Bold/Italic/Strikethrough/InlineCode/InlineMath）、链接占位符选区（键入替换）、块操作单行局部选区/多行/有序编号/缩进保留/尾随空行/混合选区空行/空行光标、CRLF 与 UTF-8 边界、相邻/错配 `*` 标记配对、自动保存文件字节、失败保留草稿与重试、撤销、键盘激活、焦点回编辑器、显式元素角色/名称/帮助、390×844 与 360×640 含查找面板开合几何与横向滚动可达末尾动作；斜杠面板 12 项两组标题（heading role）/分隔线（separator role）/顺序/图标/名称/帮助/真实 Markdown 语法提示/无障碍、360×640 与 300pt 键盘下滚动到达每个新命令并逐项验证插入模板文本/编辑器内容/防抖文件字节/焦点、键盘 Return 激活、原有 4 项与图片行为不回归、CLI 元素树/PNG 确认 12 项分组；阅读模式「阅读」与「退出阅读」按钮/角色/名称/几何、进入隐藏顶栏/元信息/编辑 FAB 且内容上移、链接/任务复选框/图片仍可点击、按钮点击与聚焦 Return 及 Esc 退出恢复、`open_note`/`back_to_library`/`enter_edit` 重置（阅读态隐藏控件，故最小直接公开 State 转换测试带注释说明）、进入时关闭大纲浮层、不改源码与磁盘、明暗两套 `assert_a11y_clean` 与 token 对比度；
   - P3 文件管理：树默认顶级展开/深层懒加载/展开收起/直接计数/空与子文件夹非空/错误重试/隐藏与非 `.md` 跳过/16pt 缩进/当前标记/大嵌套虚拟化/真实文件夹 `根目录` 与虚拟根组防冲突；搜索在路径行下方、实时文件名与 `/` 路径匹配（含 `旅行/日本`）、`Fold` Unicode 大小写折叠（`STRASSE`→`Straße`、`cafe`→`CAFÉ`）与中文精确、trim/空白/清除恢复、未加载目录递归、单目录错误不阻断与重试恢复、1500 匹配虚拟化有界树、结果按相对路径排序与相对文件夹元信息、`N 个匹配`/「没有匹配的笔记」、打开返回保留、授权变更/撤销清空、当前标记、隐藏搜索层在预览/编辑/gate 不可见不可输入、390×844 与 360×640 含键盘 inset 不裁剪；操作：顶栏/文件夹/笔记/根目录菜单项、创建笔记/文件夹默认唯一名与 `.md` 规则、创建后进入编辑聚焦/展开父级、空与非法名（含控制字符规则）校验、`Straße`/`STRASSE` 内存折叠冲突与 provider 外部同名冲突（笔记/文件夹重命名）、只读/权限失败保留对话框树与磁盘、重命名笔记/文件夹、删除确认/取消/Esc/遮罩/聚焦按钮 Return/递归删除、当前笔记/祖先重命名同步与删除清除派生块/标签/折叠/查找/大纲状态、无关目标不动、搜索中重命名/删除刷新、焦点归还、对话框及按钮在 390×844 与 360×640 含键盘 inset 均在视口内；a11y 与主题 token 明暗审计、library 快照回归；`saf_protocol` 与 `files_provider` 补充协议/provider 测试覆盖新增操作、错误映射、路径/名称规则与并发不覆盖，`src/files.rs` 单元测试覆盖确定性外部竞态，`session_protocol` 覆盖 `close` 清理；
   - 图片：经宿主图片提供者输入固定图片后得到重编码且不超过大小上限的 data URL 图片、取消不改文档。
+  - 设置与分享（P4）：齿轮/面板打开与关闭/场景、radio checked 切换与 Return 激活、switch 切换、外观强制浅/深覆盖系统明暗并即时切换面板与全表面（预览/编辑/大纲/斜杠面板/提示）、持久化跨 State 重开、缺失/非法字段逐字段回退、写失败非阻断；字体三档缩放预览正文/标题/列表/引用/表格/内置代码/增强代码块/tabs/fold/TOC/行内与块级数学与源码编辑器，UI chrome 固定；换行开关/关闭时内置与增强代码块卡片内横向滚动且不撑宽；390×844 与 360×640 及键盘 inset/find/长文档几何；分享面板预览/编辑顶栏顺序与关闭/Esc/遮罩/取消/焦点归还/键盘，真实剪贴板复制最新未保存源码、2 秒状态提示自动消失/重复重置/切屏清除、剪贴板写失败 alert、fake sharer 记录文件名+最新源码、Unavailable/Failed alert、无文档 no-op、源码/磁盘/自动保存不变；无障碍与主题 token 审计。
 - **测试资产**：一份按文档类型划分的 fixture 语料（纯 CommonMark/GFM、tabs、fold、增强代码块、内嵌图、缺失图、畸形围栏、长文档、空文档），以及每个场景对应的 PNG / 元素树 / 文件字节断言；CI 对每个文档类型跑 headless 渲染（对应 Q19）。
-- **不在自动测试范围（真机手动验收）**：Android 的 SAF 权限授予与持久化、JNI 桥字节传输、SAF `createDocument`/`renameDocument`/`deleteDocument`（新建/重命名/递归删除）的真实 Provider 行为、软键盘 / IME 行为、系统相册选择器、退后台 flush 时机。没有既有测试可参考（仓库目前无代码），本规格的 headless 接缝就是项目首个测试范式；可参考 Rune 自带 `examples` 的 headless 渲染 / 元素树 / 脚本化输入用法。
+- **不在自动测试范围（真机手动验收）**：Android 的 SAF 权限授予与持久化、JNI 桥字节传输、SAF `createDocument`/`renameDocument`/`deleteDocument`（新建/重命名/递归删除）的真实 Provider 行为、软键盘 / IME 行为、系统相册选择器、系统分享选择器、Android SharedPreferences 设置持久化、退后台 flush 时机。没有既有测试可参考（仓库目前无代码），本规格的 headless 接缝就是项目首个测试范式；可参考 Rune 自带 `examples` 的 headless 渲染 / 元素树 / 脚本化输入用法。
 
 ## Out of Scope
 
@@ -165,11 +181,10 @@ Status: ready-for-agent
 - Excalidraw 式手绘 / 嵌入式绘图。
 - 相机拍照插入图片。
 - iOS / Web / 桌面端目标。
-- 系统分享入口、从其它应用导入、导出为其它格式。
+- 从其它应用导入/分享进入 AMarkdown、导出为其它格式（P4 只做向系统分享出站与复制 Markdown）。
 - 移动 / 复制 / 拖拽 / 导入 / 导出笔记，以及多选批量文件管理操作。
 - 多标签页、分屏预览。
 - 云同步、账号、协作、遥测。
-- 应用内手动切换主题、用户可配置项 / 设置页。
 - 用户自定义扩展插件的 API。
 
 ## Further Notes
