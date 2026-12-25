@@ -8,16 +8,20 @@ the on-device behavioural checklist in [`android-saf-manual-verification.md`](an
 What ran successfully here:
 
 - `cargo check --target aarch64-linux-android --offline` (Rust Android target type-check).
-- Kotlin shell type-check (`MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `Wire.kt`)
-  with Gradle's embedded `kotlin-compiler-embeddable-2.0.21.jar` against
-  `android-34/android.jar`.
+- Kotlin shell type-check with `bash scripts/kotlin-check.sh`: compiles `MainActivity.kt`,
+  `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt`, `ShareBridge.kt`, `Wire.kt` plus the
+  pinned Rune Android host Kotlin sources via Gradle's embedded
+  `kotlin-compiler-embeddable-2.0.21.jar` against `android-34/android.jar` (prefers `kotlinc`
+  when installed; skips loudly when prerequisites are absent unless `KOTLIN_CHECK_STRICT=1`).
 
 What did **not** run here (so APK build/install and every on-device flow remain UNVERIFIED):
 
 - No `adb` device or emulator attached.
 - `rune` CLI not installed; an offline build of `rune-cli` from the source snapshot failed on
   an uncached workspace dependency (`psychoscript`) and a missing wasm target.
-- `kotlinc` not installed (`KOTLIN_HOME` unset).
+- Standalone `kotlinc` / `KOTLIN_HOME` not installed, so `scripts/android-doctor.sh` reports the
+  Gradle embedded compiler path instead; `rune android build` still expects a Kotlin compiler on
+  its own PATH.
 - Installed build-tools `34.0.0` `zipalign` lacks `-P 16` (Rune requires build-tools 35.0.0+).
 - NDK 27 prebuilt is `linux-x86_64` on an `aarch64` host and its clang cannot execute under
   box64 here; Rust Android linking therefore failed even though `cargo check` passed.
@@ -36,10 +40,30 @@ It is read-only and installs nothing.
    needs platform 35), plus **build-tools ≥ 35.0.0** (for `zipalign -P 16`; 34.0.0 fails).
 4. **Android NDK** whose clang can execute on this host (native `linux-aarch64` prebuilt, or
    usable foreign emulation), and **JDK 17+**.
-5. **Kotlin CLI compiler** 2.0.21 via `KOTLIN_HOME` (e.g. `kotlin-compiler-2.0.21.zip`).
+5. **Kotlin compiler** 2.0.21: `kotlinc` via `KOTLIN_HOME` (e.g. `kotlin-compiler-2.0.21.zip`)
+   for `rune android build`, or Gradle's embedded
+   `kotlin-compiler-embeddable-2.0.21.jar` for the local `scripts/kotlin-check.sh` type-check
+   (it needs the Android platform `android.jar` and the pinned Rune Android host Kotlin sources
+   under the cargo git checkout; override with `RUNE_ANDROID_JAVA` if needed).
 6. **A connected device** (`adb devices` lists it) for install and the manual checklist.
 7. **NP Manager** running on the device for signing — its MCP endpoint
    `http://127.0.0.1:8787/mcp` must answer (see below).
+
+## Local verification
+
+```sh
+bash scripts/check.sh              # fmt + clippy + offline tests + Kotlin shell type-check
+bash scripts/kotlin-check.sh       # Kotlin shell only (kotlinc or Gradle embedded compiler)
+bash scripts/clean-targets.sh      # inspect stale /tmp/opencode/amarkdown-target-* dirs
+bash scripts/clean-targets.sh --yes # remove non-active targets and prune vanished worktrees
+```
+
+`check.sh` calls `kotlin-check.sh` at the end unless `SKIP_KOTLIN_CHECK=1`; a missing Kotlin/Android
+toolchain prints an explicit `[skip]` line (set `KOTLIN_CHECK_STRICT=1` to fail instead). Stale
+per-worktree cargo targets can grow to tens of GB: `clean-targets.sh` reports them read-only by
+default, honors `CARGO_TARGET_DIR` as the active target to keep with `--yes`, and `--all` removes
+every `amarkdown-target-*` directory including the active one. Restore any registered worktree
+still on disk with `git worktree remove <path>`.
 
 ## Build (outline)
 

@@ -36,3 +36,14 @@ diff.
   platform-agnostic; anything requiring Android types/JNI is gated (`cfg(target_os = "android")`
   or the `RootBackend`/`SafTransport`/`ImagePicker` seams). Document what is device-unverified
   in `docs/android-saf-manual-verification.md` instead of claiming local verification.
+- **Docs claims are executable.** Every audit/README sentence claiming a behaviour is "tested",
+  "covered", or "unchanged" must name a concrete test in the same diff whose assertions actually
+  prove it (or be labelled device/manual UNVERIFIED). Do not write coverage claims from intended
+  behaviour alone; reviewers check the named test and assertion.
+- **Snapshot rationale is exhaustive.** For every regenerated golden PNG, the snapshot README must
+  explain all intentional pixel deltas — including secondary layout/reflow changes such as wrapped
+  code indentation — not just the most obvious new button, and confirm unrelated baselines stayed
+  byte-identical.
+- **Keep cross-surface docs in sync.** Changing a top bar, dialog, wire bridge, font/wrap/theme
+  semantic, or test/audit count requires checking README, design/spec, upstream alignment, audit,
+  wire protocol, manual verification and snapshot README in the same change.

@@ -9,7 +9,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
-  name="$(basename "$PWD" | tr -c 'A-Za-z0-9_.-' '_')"
+  name="$(basename "$PWD")"
+  name="${name//[^A-Za-z0-9_.-]/_}"
   export CARGO_TARGET_DIR="/tmp/opencode/amarkdown-target-${name:-check}"
 fi
 mkdir -p "$CARGO_TARGET_DIR"
@@ -25,4 +26,8 @@ if [[ "${CHECK_ONLINE:-0}" == "1" ]]; then
 else
   cargo clippy --offline --all-targets -- -D warnings
   cargo test --offline
+fi
+
+if [[ "${SKIP_KOTLIN_CHECK:-0}" != "1" ]]; then
+  bash scripts/kotlin-check.sh
 fi

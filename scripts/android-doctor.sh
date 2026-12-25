@@ -98,12 +98,27 @@ else
 fi
 
 section "Kotlin / Rune CLI"
+kotlin_found=0
 if command -v kotlinc >/dev/null 2>&1; then
-  pass "kotlinc on PATH"
+  pass "kotlinc on PATH ($(command -v kotlinc))"
+  kotlin_found=1
 elif [[ -n "${KOTLIN_HOME:-}" && -x "${KOTLIN_HOME}/bin/kotlinc" ]]; then
   pass "kotlinc at $KOTLIN_HOME/bin/kotlinc"
+  kotlin_found=1
 else
-  failp "kotlinc not found (KOTLIN_HOME unset; install Kotlin 2.0.21 compiler)"
+  for candidate in "${GRADLE_HOME:-}/lib" /opt/gradle-*/lib; do
+    [[ -d "$candidate" ]] || continue
+    if compgen -G "$candidate/kotlin-compiler-embeddable-*.jar" >/dev/null; then
+      pass "Kotlin compiler via Gradle embedded jar in $candidate (used by scripts/kotlin-check.sh)"
+      kotlin_found=1
+      break
+    fi
+  done
+fi
+if [[ "$kotlin_found" -eq 0 ]]; then
+  failp "no Kotlin compiler: install Kotlin 2.0.21 (KOTLIN_HOME) or provide GRADLE_HOME/lib/kotlin-compiler-embeddable-*.jar"
+else
+  pass "run 'bash scripts/kotlin-check.sh' to type-check the thin Kotlin shell against Rune host sources"
 fi
 if command -v rune >/dev/null 2>&1; then
   pass "rune CLI on PATH ($(command -v rune))"

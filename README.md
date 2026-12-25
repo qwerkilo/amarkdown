@@ -174,7 +174,9 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `docs/android-build.md` | Android APK prerequisites, build outline and **NP Manager signing** (`np_sign_apk`). |
 | `docs/research/` | Verified Rune framework notes (headless setup, kit/Markdown/TextArea/Android APIs) + probe examples. |
 | `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, draft-safe errors, non-truncating writes, wire sync). |
-| `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests, per-worktree target dir. |
+| `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests + Kotlin shell type-check (`SKIP_KOTLIN_CHECK=1` skips it), per-worktree target dir. |
+| `scripts/kotlin-check.sh` | Kotlin shell type-check against Rune Android host sources via `kotlinc` or Gradle's embedded compiler (skips loudly if prerequisites are missing). |
+| `scripts/clean-targets.sh` | Read-only target/worktree report by default; `--yes`/`--all` remove stale `/tmp/opencode/amarkdown-target-*` directories and prune worktrees. |
 | `scripts/android-doctor.sh` | Read-only Android build/device/NP-signing readiness report. |
 | `.github/workflows/ci.yml` | CI: fmt, clippy, `cargo test --locked` on pinned Rust 1.99.1 (workflow unrun locally). |
 
@@ -207,7 +209,8 @@ bash scripts/check.sh
 ```
 
 It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber
-each other), then runs the commands below:
+each other), runs the commands below, and finally calls `bash scripts/kotlin-check.sh` unless
+`SKIP_KOTLIN_CHECK=1`:
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target
@@ -215,7 +218,16 @@ CARGO_BUILD_JOBS=5 cargo test --offline
 cargo fmt --check
 cargo clippy --offline --all-targets -- -D warnings
 cargo check --target aarch64-linux-android --offline
+bash scripts/kotlin-check.sh   # Kotlin shell vs Rune host sources; skips loudly if toolchain missing
 ```
+
+`scripts/kotlin-check.sh` prefers `kotlinc` and otherwise uses Gradle's embedded
+`kotlin-compiler-embeddable-2.0.21.jar` with the Android platform jar and the pinned Rune Android
+host Kotlin sources. Missing prerequisites print `[skip] kotlin-check: …` (exit 0); set
+`KOTLIN_CHECK_STRICT=1` to fail instead. Stale per-worktree target directories (these can grow to
+tens of GB) are reported by `bash scripts/clean-targets.sh`; `--yes` removes all but the active
+target (`CARGO_TARGET_DIR`) and prunes vanished worktrees, while `--all` removes every
+`/tmp/opencode/amarkdown-target-*` directory including the current one.
 
 The integration suite launches the real app through the headless Rune seam:
 
