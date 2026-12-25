@@ -899,6 +899,28 @@ fn outline_sheet_and_toc_pass_accessibility_audit_in_both_themes() {
             .find_by_role("button", strings::CLOSE)
             .expect("named close button");
         assert!(close.focusable);
+        let elements = rt.elements();
+        for (key, label) in [
+            ("words", strings::STATS_WORDS),
+            ("chars", strings::STATS_CHARS),
+            ("chars-no-spaces", strings::STATS_CHARS_NO_SPACES),
+            ("paragraphs", strings::STATS_PARAGRAPHS),
+        ] {
+            let stat = by_key(&elements, &format!("outline-stat-{key}"));
+            assert!(
+                stat.accessible_name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with(&format!("{label}："))),
+                "{theme}: stat {key} named with label and value: {:?}",
+                stat.accessible_name
+            );
+            assert!(
+                a11y_has(&rt, label),
+                "{theme}: a11y tree includes stat label {label:?}"
+            );
+            let value = by_key(&elements, &format!("outline-stat-{key}-value"));
+            assert!(value.text.as_deref().is_some_and(|text| !text.is_empty()));
+        }
         for (index, heading) in ["山间小记", "行前准备"].iter().enumerate() {
             let elements = rt.elements();
             let entry = by_key(&elements, &format!("outline-entry-{index}"));
@@ -998,7 +1020,10 @@ fn find_panel_passes_accessibility_audit_in_both_themes() {
         }
         let case_switch = by_key(&rt.elements(), "find-case").clone();
         assert_eq!(case_switch.role, "switch");
-        assert_eq!(case_switch.accessible_name.as_deref(), Some(strings::FIND_CASE));
+        assert_eq!(
+            case_switch.accessible_name.as_deref(),
+            Some(strings::FIND_CASE)
+        );
         assert!(case_switch.focusable);
         assert!(a11y_has(&rt, strings::FIND_CASE_GLYPH));
 

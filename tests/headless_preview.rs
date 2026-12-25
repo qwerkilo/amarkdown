@@ -416,10 +416,19 @@ fn preview_meta_row_shows_category_subinfo_and_autosave_status() {
     );
     assert_eq!(category.text_color, Some(color("#0e6b4f")));
     let sub = by_key(&elements, "preview-meta-info");
-    assert_eq!(
-        sub.text.as_deref(),
-        Some(format!("preview.md · {}", strings::size_label(source_len as u64)).as_str()),
-        "sub-info shows the real path/name and document size"
+    let sub_text = sub.text.as_deref().expect("preview meta sub-info text");
+    let prefix = format!("preview.md · {}", strings::size_label(source_len as u64));
+    assert!(
+        sub_text.starts_with(&format!("{prefix} · ")),
+        "sub-info shows the real path/name and document size: {sub_text:?}"
+    );
+    let words = sub_text
+        .strip_prefix(&format!("{prefix} · "))
+        .and_then(|rest| rest.strip_suffix(" 字"))
+        .expect("meta appends the 字 word count");
+    assert!(
+        !words.is_empty() && words.chars().all(|ch| ch.is_ascii_digit()),
+        "compact word count is numeric: {words:?}"
     );
     assert_eq!(sub.text_color, Some(color("#69766f")));
 
@@ -825,12 +834,9 @@ fn headless_cli_renders_element_tree_and_png_covering_every_fixture_block() {
             .any(|e| j_role(e) == "button"
                 && e.get("key").and_then(Json::as_str) == Some("nav-back"))
     );
-    assert!(
-        elements
-            .iter()
-            .any(|e| j_role(e) == "button"
-                && e.get("key").and_then(Json::as_str) == Some("nav-outline"))
-    );
+    assert!(elements.iter().any(
+        |e| j_role(e) == "button" && e.get("key").and_then(Json::as_str) == Some("nav-outline")
+    ));
     let h1 = elements
         .iter()
         .find(|e| j_text(e) == Some("山间小记"))

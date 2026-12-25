@@ -24,6 +24,7 @@ pub struct FindEffect {
 
 /// Find & replace session over the edit screen. Owns pure search state and the query/replacement
 /// text buffers; never touches Rune views or `Tx`.
+#[derive(Default)]
 pub struct FindSession {
     query: TextEdit,
     replacement: TextEdit,
@@ -31,19 +32,6 @@ pub struct FindSession {
     matches: Vec<Range<usize>>,
     current: usize,
     open: bool,
-}
-
-impl Default for FindSession {
-    fn default() -> Self {
-        Self {
-            query: TextEdit::default(),
-            replacement: TextEdit::default(),
-            case_sensitive: false,
-            matches: Vec::new(),
-            current: 0,
-            open: false,
-        }
-    }
 }
 
 impl FindSession {
@@ -108,10 +96,7 @@ impl FindSession {
         let mut changed = !self.open;
         self.open = true;
         if let Some(selection) = selection.filter(|selection| {
-            !selection.is_empty()
-                && !selection
-                    .chars()
-                    .any(|ch| ch == '\n' || ch == '\r')
+            !selection.is_empty() && !selection.chars().any(|ch| ch == '\n' || ch == '\r')
         }) && self.query.text != selection
         {
             self.query.replace_text(selection.to_owned());
@@ -157,7 +142,7 @@ impl FindSession {
     }
 
     /// Advances to the next match, wrapping around.
-    pub fn next(&mut self) -> FindEffect {
+    pub fn next_match(&mut self) -> FindEffect {
         if self.matches.is_empty() {
             return FindEffect::default();
         }
@@ -169,7 +154,7 @@ impl FindSession {
     }
 
     /// Steps to the previous match, wrapping around.
-    pub fn prev(&mut self) -> FindEffect {
+    pub fn prev_match(&mut self) -> FindEffect {
         if self.matches.is_empty() {
             return FindEffect::default();
         }

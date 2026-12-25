@@ -127,14 +127,8 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
             ),
         )
         .child(
-            round_button(
-                theme,
-                "nav-outline",
-                strings::OUTLINE,
-                &ICON_OUTLINE,
-                18.0,
-            )
-            .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+            round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
+                .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
         );
 
     let card = col()
@@ -149,7 +143,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let (category, sub_info) = match s.session.doc() {
         Some(doc) => (
             library::folder_group(&doc.rel_path),
-            strings::preview_meta(&doc.rel_path, doc.source.len()),
+            strings::preview_meta(&doc.rel_path, doc.source.len(), s.stats.words),
         ),
         None => (strings::ROOT_GROUP.to_owned(), String::new()),
     };
@@ -361,10 +355,7 @@ fn render_blocks(s: &State, theme: &StudyTheme) -> El {
             BlockKind::Code { id, code } => code_block(s, theme, *id, code),
         });
     }
-    col()
-        .key("preview-document")
-        .w_full()
-        .children(children)
+    col().key("preview-document").w_full().children(children)
 }
 
 /// A standalone `[TOC]` paragraph rendered in 书房 style as a nested, clickable outline list.
@@ -561,6 +552,7 @@ pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) 
         .grow(1.0)
         .min_h(0.0)
         .gap(12.0)
+        .child(stats_summary(s, theme))
         .child(list);
     let mut kit = theme.kit.clone();
     kit.c.scrim = p.ink.alpha(0.35);
@@ -575,6 +567,71 @@ pub(crate) fn outline_sheet(s: &State, theme: &StudyTheme, layer: &mut Vec<El>) 
         .on_close(|s: &mut State| s.close_outline())
         .child(body)
         .build(&kit, layer);
+}
+
+/// Four-cell document statistics summary shown at the top of the outline sheet: 字数 /
+/// 字符数（含空白）/ 字符数（不含空白）/ 段落数, each with a visible label and value and a combined
+/// accessible name.
+fn stats_summary(s: &State, theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    let stats = s.stats;
+    let cell = |key: &'static str, label: &'static str, value: usize| {
+        let value_text = value.to_string();
+        col()
+            .key(format!("outline-stat-{key}"))
+            .role("group")
+            .label(strings::stat_entry(label, &value_text))
+            .grow(1.0)
+            .min_w(0.0)
+            .fill(p.accent_surface)
+            .radius(12.0)
+            .px(10.0)
+            .py(8.0)
+            .gap(2.0)
+            .child(
+                text(label)
+                    .key(format!("outline-stat-{key}-label"))
+                    .font(TextStyle::new(10.5, 500.0).lh(14.0))
+                    .color(p.muted)
+                    .wrap(),
+            )
+            .child(
+                text(value_text)
+                    .key(format!("outline-stat-{key}-value"))
+                    .font(TextStyle::new(16.0, 700.0).lh(22.0))
+                    .color(p.ink),
+            )
+    };
+    col()
+        .key("outline-stats")
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .key("outline-stats-row-0")
+                .w_full()
+                .gap(8.0)
+                .items_stretch()
+                .child(cell("words", strings::STATS_WORDS, stats.words))
+                .child(cell("chars", strings::STATS_CHARS, stats.chars_with_spaces)),
+        )
+        .child(
+            row()
+                .key("outline-stats-row-1")
+                .w_full()
+                .gap(8.0)
+                .items_stretch()
+                .child(cell(
+                    "chars-no-spaces",
+                    strings::STATS_CHARS_NO_SPACES,
+                    stats.chars_no_spaces,
+                ))
+                .child(cell(
+                    "paragraphs",
+                    strings::STATS_PARAGRAPHS,
+                    stats.paragraphs,
+                )),
+        )
 }
 
 /// An enhanced code block in 书房 style: a deep ink-green rounded card with a header band

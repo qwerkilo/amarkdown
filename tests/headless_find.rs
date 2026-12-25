@@ -78,10 +78,7 @@ fn find_panel_opens_focused_handles_empty_query_and_keyboard_navigation_wraps() 
             && (element.key.as_deref() == Some("find-query")
                 || element.path.starts_with(&format!("{}/", query.path)))
     });
-    assert!(
-        focused,
-        "query field autofocuses when the panel opens"
-    );
+    assert!(focused, "query field autofocuses when the panel opens");
     // The panel sits below the top bar and above the source card.
     let panel_rect = panel.rect;
     let card = by_key(&elements, "editor-card");
@@ -103,10 +100,7 @@ fn find_panel_opens_focused_handles_empty_query_and_keyboard_navigation_wraps() 
     }
     let case = by_key(&elements, "find-case");
     assert_eq!(case.role, "switch");
-    assert_eq!(
-        case.accessible_name.as_deref(),
-        Some(strings::FIND_CASE)
-    );
+    assert_eq!(case.accessible_name.as_deref(), Some(strings::FIND_CASE));
     assert!(case.focusable);
     assert!(has_text(&elements, strings::FIND_CASE_GLYPH));
 
@@ -148,11 +142,19 @@ fn find_panel_opens_focused_handles_empty_query_and_keyboard_navigation_wraps() 
         mods: Mods::SHIFT,
     });
     rt.frame(0.0);
-    assert_eq!(find_status(&rt).as_deref(), Some("4/4"), "previous wraps to last");
+    assert_eq!(
+        find_status(&rt).as_deref(),
+        Some("4/4"),
+        "previous wraps to last"
+    );
     assert_eq!(rt.state.session.editor().range(), ranges[3]);
     press_key(&mut rt, Key::Enter);
     advance(&mut rt, 0.05);
-    assert_eq!(find_status(&rt).as_deref(), Some("1/4"), "next wraps to first");
+    assert_eq!(
+        find_status(&rt).as_deref(),
+        Some("1/4"),
+        "next wraps to first"
+    );
     assert_eq!(rt.state.session.editor().range(), ranges[0]);
 
     // Button stepping matches the same wrap-around.
@@ -216,7 +218,10 @@ fn find_selection_prefill_multi_line_retention_close_and_zero_match() {
 
     // A non-empty single-line editor selection prefills the query.
     let start = source.find("beta").unwrap();
-    rt.state.session.editor_mut().set_selection(start, start + 4);
+    rt.state
+        .session
+        .editor_mut()
+        .set_selection(start, start + 4);
     rt.frame(0.0);
     tap_key(&mut rt, "edit-find");
     assert_eq!(input_text(&rt, strings::FIND_QUERY_LABEL), "beta");
@@ -233,10 +238,7 @@ fn find_selection_prefill_multi_line_retention_close_and_zero_match() {
     );
 
     // A multi-line selection leaves the retained query alone.
-    rt.state
-        .session
-        .editor_mut()
-        .set_selection(0, source.len());
+    rt.state.session.editor_mut().set_selection(0, source.len());
     rt.frame(0.0);
     press_key(&mut rt, Key::Escape);
     advance(&mut rt, 0.2);
@@ -262,7 +264,10 @@ fn find_selection_prefill_multi_line_retention_close_and_zero_match() {
     assert_eq!(find_status(&rt).as_deref(), Some(strings::FIND_NO_MATCHES));
     for key in ["find-prev", "find-next", "find-replace", "find-replace-all"] {
         let elements = rt.elements();
-        assert!(by_key(&elements, key).disabled, "{key} disabled with 0 matches");
+        assert!(
+            by_key(&elements, key).disabled,
+            "{key} disabled with 0 matches"
+        );
     }
     tap_key(&mut rt, "find-close");
     assert!(rt.find("find-panel").is_none(), "close button closes panel");
@@ -272,7 +277,11 @@ fn find_selection_prefill_multi_line_retention_close_and_zero_match() {
             .focused,
         "close button returns focus to the editor"
     );
-    assert_eq!(rt.state.session.source(), source, "no-match find never edits source");
+    assert_eq!(
+        rt.state.session.source(),
+        source,
+        "no-match find never edits source"
+    );
     // Collapse the editor selection left from the earlier prefill before testing retention.
     press_key(&mut rt, Key::Right);
     advance(&mut rt, 0.05);
@@ -303,10 +312,7 @@ fn find_selection_prefill_multi_line_retention_close_and_zero_match() {
         "",
         "returning to the library resets the query"
     );
-    assert!(
-        find_status(&rt).is_none(),
-        "empty reset query hides status"
-    );
+    assert!(find_status(&rt).is_none(), "empty reset query hides status");
     assert!(by_key(&rt.elements(), "find-case").fill == color("#fbfcf9"));
 }
 
@@ -343,10 +349,16 @@ fn find_replaces_literally_and_current_replacement_moves_caret_and_autosaves() {
         "caret lands at the end of the replacement"
     );
     assert_eq!(find_status(&rt).as_deref(), Some("1/1"));
-    assert_eq!(rt.state.session.status(), amarkdown::session::SaveStatus::Saving);
+    assert_eq!(
+        rt.state.session.status(),
+        amarkdown::session::SaveStatus::Saving
+    );
     advance(&mut rt, 0.8);
     assert_eq!(root.read_text("note.md"), "first X then a.*a\n");
-    assert_eq!(rt.state.session.status(), amarkdown::session::SaveStatus::Saved);
+    assert_eq!(
+        rt.state.session.status(),
+        amarkdown::session::SaveStatus::Saved
+    );
 
     // Replace the remaining match: matches become empty and status shows 无匹配.
     tap_key(&mut rt, "find-replace");
@@ -398,7 +410,11 @@ fn find_replace_all_replaces_every_match_preserves_draft_on_failure_and_noops_at
         rt.state.session.status(),
         amarkdown::session::SaveStatus::Failed
     );
-    assert_eq!(root.read_text("note.md"), source, "failed write keeps old file");
+    assert_eq!(
+        root.read_text("note.md"),
+        source,
+        "failed write keeps old file"
+    );
     assert_eq!(
         rt.state.session.source(),
         "omega beta omega omega\n",

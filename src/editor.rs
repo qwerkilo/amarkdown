@@ -77,14 +77,8 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .on_press(|s: &mut State, tx: &mut Tx| s.open_find(tx)),
         )
         .child(
-            round_button(
-                theme,
-                "edit-outline",
-                strings::OUTLINE,
-                &ICON_OUTLINE,
-                18.0,
-            )
-            .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
+            round_button(theme, "edit-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
+                .on_press(|s: &mut State, _tx: &mut Tx| s.open_outline()),
         );
 
     let hint = row()

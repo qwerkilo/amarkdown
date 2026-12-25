@@ -338,7 +338,12 @@ impl EditingSession {
 
     /// Replaces `range` through the editor buffer and autosave path, collapsing the caret at the
     /// end of `replacement`. Invalid ranges are a no-op.
-    pub fn replace_range(&mut self, range: Range<usize>, replacement: &str, now: f64) -> EditOutcome {
+    pub fn replace_range(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+        now: f64,
+    ) -> EditOutcome {
         let unchanged = EditOutcome {
             source_changed: false,
             due: None,
@@ -372,11 +377,7 @@ impl EditingSession {
 
     /// Replaces sorted non-overlapping `edits` in one pass through the editor buffer, placing the
     /// caret at the end of the last replacement. Empty or invalid edits are a no-op.
-    pub fn replace_ranges(
-        &mut self,
-        edits: &[(Range<usize>, String)],
-        now: f64,
-    ) -> EditOutcome {
+    pub fn replace_ranges(&mut self, edits: &[(Range<usize>, String)], now: f64) -> EditOutcome {
         let unchanged = EditOutcome {
             source_changed: false,
             due: None,

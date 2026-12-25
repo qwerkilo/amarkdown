@@ -111,7 +111,10 @@ fn outline_sheet_lists_cleaned_top_level_headings_and_closes() {
     ];
     let entries = outline_buttons(&rt);
     assert_eq!(
-        entries.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+        entries
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
         expected.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
         "outline keeps top-level ATX + Setext headings in order with plain display text"
     );
@@ -128,13 +131,24 @@ fn outline_sheet_lists_cleaned_top_level_headings_and_closes() {
     let indent_x = |index: usize| {
         rt.elements()
             .into_iter()
-            .find(|element| element.key.as_deref() == Some(format!("outline-text-{index}").as_str()))
+            .find(|element| {
+                element.key.as_deref() == Some(format!("outline-text-{index}").as_str())
+            })
             .unwrap_or_else(|| panic!("outline text {index}"))
             .rect[0]
     };
-    assert!(indent_x(1) > indent_x(0), "level 2 indented more than level 1");
-    assert!(indent_x(2) > indent_x(1), "level 3 indented more than level 2");
-    assert!(indent_x(3) > indent_x(2), "level 4 indented more than level 3");
+    assert!(
+        indent_x(1) > indent_x(0),
+        "level 2 indented more than level 1"
+    );
+    assert!(
+        indent_x(2) > indent_x(1),
+        "level 3 indented more than level 2"
+    );
+    assert!(
+        indent_x(3) > indent_x(2),
+        "level 4 indented more than level 3"
+    );
     assert!(indent_x(4) < indent_x(1), "back to a level 1 heading");
     assert!(indent_x(5) > indent_x(4), "level 2 indented under level 1");
 
@@ -196,9 +210,7 @@ fn outline_sheet_lists_cleaned_top_level_headings_and_closes() {
 fn outline_sheet_empty_state_and_edit_jump_sets_caret_and_focus() {
     let root = TempRoot::new("outline-jump");
     let filler = "这是一段用于让文档足够长的正文，方便验证滚动跳转。\n\n".repeat(40);
-    let source = format!(
-        "# 开头\n\n{filler}## 目标小节\n\n正文收尾。\n"
-    );
+    let source = format!("# 开头\n\n{filler}## 目标小节\n\n正文收尾。\n");
     root.file("long.md", &source);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "long.md");
@@ -340,7 +352,10 @@ fn toc_renders_clickable_nested_lists_and_source_marker_stays_literal_in_edit() 
     };
     assert!(toc_x(1) > toc_x(0), "level 2 TOC entry indented");
     assert!(toc_x(2) > toc_x(1), "level 3 TOC entry indented");
-    assert!(toc_x(3) > toc_x(0) && toc_x(3) < toc_x(2), "level 2 after level 3");
+    assert!(
+        toc_x(3) > toc_x(0) && toc_x(3) < toc_x(2),
+        "level 2 after level 3"
+    );
 
     // Clicking the last entry scrolls the preview to that heading.
     let before = rt
@@ -353,7 +368,10 @@ fn toc_renders_clickable_nested_lists_and_source_marker_stays_literal_in_edit() 
         .scroll_offset_f64("preview-scroll")
         .map(|(_, y)| y)
         .unwrap_or(0.0);
-    assert!(after > before + 200.0, "TOC jump scrolled preview: {before} -> {after}");
+    assert!(
+        after > before + 200.0,
+        "TOC jump scrolled preview: {before} -> {after}"
+    );
 
     // Edit mode keeps the literal [TOC] markers in the source buffer.
     tap(&mut rt, "edit-fab");
@@ -435,4 +453,101 @@ fn toc_ignores_inline_misplaced_and_custom_block_markers_and_handles_no_headings
     let entries = outline_buttons(&rt);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].0, "[TOC]");
+}
+
+#[test]
+fn outline_sheet_list_scrolls_for_long_outlines_and_jumps_to_setext_headings() {
+    let root = TempRoot::new("outline-scroll");
+    let mut source = String::new();
+    for index in 0..36 {
+        source.push_str(&format!("## 小节 {index:02}\n\n正文 {index:02}。\n\n"));
+    }
+    source.push_str("Setext 尾部\n===========\n\n结尾正文。\n");
+    root.file("long-outline.md", &source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "long-outline.md");
+
+    tap_key(&mut rt, "nav-outline");
+    assert_eq!(outline_buttons(&rt).len(), 37);
+    let list = by_key(&rt.elements(), "outline-list").clone();
+    assert!(
+        list.rect[3] < 360.0,
+        "the outline sheet list is bounded inside the card: {:?}",
+        list.rect
+    );
+    let max_y = rt
+        .scroll_max_f64("outline-list")
+        .map(|(_, y)| y)
+        .unwrap_or(0.0);
+    assert!(
+        max_y > 100.0,
+        "long outline list has a real scroll range: {max_y}"
+    );
+    rt.set_wheel_glide(false);
+    let cx = list.rect[0] + list.rect[2] / 2.0;
+    let cy = list.rect[1] + list.rect[3] / 2.0;
+    rt.wheel(cx, cy, -240.0);
+    rt.frame(1.0 / 60.0);
+    advance(&mut rt, 0.05);
+    let offset = rt
+        .scroll_offset_f64("outline-list")
+        .map(|(_, y)| y)
+        .unwrap_or(0.0);
+    assert!(
+        offset > 0.0,
+        "wheel scrolls the outline heading list: {offset}"
+    );
+
+    // Scroll to the trailing entry then jump to the Setext heading: preview scrolls, editor
+    // caret lands at the Setext heading's first line offset.
+    for _ in 0..30 {
+        let elements = rt.elements();
+        let entry = by_key(&elements, "outline-entry-36").clone();
+        if entry.rect[1] + entry.rect[3] <= list.rect[1] + list.rect[3] + 1.0 {
+            break;
+        }
+        rt.wheel(cx, cy, -240.0);
+        rt.frame(1.0 / 60.0);
+        advance(&mut rt, 0.02);
+    }
+    rt.click_by_role("button", "Setext 尾部");
+    advance(&mut rt, 1.0);
+    assert!(rt.find_by_role("dialog", strings::OUTLINE).is_err());
+    let preview_scroll = rt
+        .scroll_offset_f64("preview-scroll")
+        .map(|(_, y)| y)
+        .unwrap_or(0.0);
+    assert!(
+        preview_scroll > 200.0,
+        "Setext heading jump scrolled the preview: {preview_scroll}"
+    );
+
+    tap(&mut rt, "edit-fab");
+    tap_key(&mut rt, "edit-outline");
+    let list = by_key(&rt.elements(), "outline-list").clone();
+    let cx = list.rect[0] + list.rect[2] / 2.0;
+    let cy = list.rect[1] + list.rect[3] / 2.0;
+    for _ in 0..30 {
+        let elements = rt.elements();
+        let entry = by_key(&elements, "outline-entry-36").clone();
+        if entry.rect[1] + entry.rect[3] <= list.rect[1] + list.rect[3] + 1.0 {
+            break;
+        }
+        rt.wheel(cx, cy, -240.0);
+        rt.frame(1.0 / 60.0);
+        advance(&mut rt, 0.02);
+    }
+    rt.click_by_role("button", "Setext 尾部");
+    advance(&mut rt, 0.4);
+    let expected = source.find("Setext 尾部").expect("Setext heading offset");
+    assert_eq!(
+        rt.state.session.editor().range(),
+        (expected, expected),
+        "editor caret at the Setext heading's source offset"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL)
+            .expect("source editor")
+            .focused
+    );
 }

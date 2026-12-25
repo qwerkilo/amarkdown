@@ -13,6 +13,7 @@ use crate::images::ImageStore;
 use crate::library_session::{LibraryOutcome, LibrarySession};
 use crate::palette::SlashCommand;
 use crate::root::NotesRoot;
+use crate::stats::DocumentStats;
 use crate::strings;
 use crate::view;
 
@@ -57,6 +58,8 @@ pub struct State {
     pub outline_open: bool,
     /// Edit-screen find & replace session: query/replacement buffers, matches and panel state.
     pub find: FindSession,
+    /// Word/character/paragraph statistics of the open document, recomputed on source changes.
+    pub stats: DocumentStats,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
     /// Rune kit math renderer client: owns this window's wake callback for background LaTeX
@@ -87,6 +90,7 @@ impl State {
             outline: crate::outline::Outline::default(),
             outline_open: false,
             find: FindSession::default(),
+            stats: DocumentStats::default(),
             images: ImageStore::default(),
             math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
@@ -131,6 +135,7 @@ impl State {
             Ok(()) => {
                 self.blocks.sync(self.session.source());
                 self.outline = crate::outline::Outline::from_source(self.session.source());
+                self.stats = DocumentStats::from_source(self.session.source());
                 self.outline_open = false;
                 self.find.reset();
                 self.image_session.reset();
@@ -252,7 +257,7 @@ impl State {
 
     /// Advances to the next match (wrapping) and selects it in the editor.
     pub fn find_next(&mut self) {
-        let effect = self.find.next();
+        let effect = self.find.next_match();
         if effect.changed {
             self.select_find_match();
         }
@@ -260,7 +265,7 @@ impl State {
 
     /// Steps to the previous match (wrapping) and selects it in the editor.
     pub fn find_prev(&mut self) {
-        let effect = self.find.prev();
+        let effect = self.find.prev_match();
         if effect.changed {
             self.select_find_match();
         }
@@ -284,12 +289,7 @@ impl State {
             self.close_find(tx);
             return true;
         }
-        if ev.key == Key::Enter
-            && !ev.mods.cmd
-            && !ev.mods.ctrl
-            && !ev.mods.alt
-            && !ev.mods.logo
-        {
+        if ev.key == Key::Enter && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.logo {
             if ev.mods.shift {
                 self.find_prev();
             } else {
@@ -344,6 +344,7 @@ impl State {
         if effect.source_changed {
             self.blocks.sync(self.session.source());
             self.outline = crate::outline::Outline::from_source(self.session.source());
+            self.stats = DocumentStats::from_source(self.session.source());
         }
         if let Some(due) = effect.due {
             tx.wake_at(due);
@@ -446,6 +447,7 @@ impl State {
         if outcome.source_changed {
             self.blocks.sync(self.session.source());
             self.outline = crate::outline::Outline::from_source(self.session.source());
+            self.stats = DocumentStats::from_source(self.session.source());
             let _ = self.find.source_changed(self.session.source());
         }
         if let Some(due) = outcome.due {

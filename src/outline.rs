@@ -99,14 +99,15 @@ fn plain_heading_text(raw: &str) -> String {
                 continue;
             }
         }
-        if ch == '!' && raw[index + 1..].starts_with('[') {
-            if let Some((label, consumed)) = parse_link_like(&raw[index + 1..]) {
-                for label_char in plain_heading_text(&label).chars() {
-                    push_text(&mut out, label_char);
-                }
-                index += 1 + consumed;
-                continue;
+        if ch == '!'
+            && raw[index + 1..].starts_with('[')
+            && let Some((label, consumed)) = parse_link_like(&raw[index + 1..])
+        {
+            for label_char in plain_heading_text(&label).chars() {
+                push_text(&mut out, label_char);
             }
+            index += 1 + consumed;
+            continue;
         }
         if ch == '['
             && let Some((label, consumed)) = parse_link_like(&raw[index..])

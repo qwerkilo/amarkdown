@@ -47,6 +47,14 @@ pub const FIND_REPLACE: &str = "替换";
 pub const FIND_REPLACE_ALL: &str = "全部替换";
 /// Match status copy when a non-empty query has no matches.
 pub const FIND_NO_MATCHES: &str = "无匹配";
+/// Outline sheet statistics summary label: word count.
+pub const STATS_WORDS: &str = "字数";
+/// Outline sheet statistics summary label: character count including whitespace.
+pub const STATS_CHARS: &str = "字符数（含空白）";
+/// Outline sheet statistics summary label: character count excluding whitespace.
+pub const STATS_CHARS_NO_SPACES: &str = "字符数（不含空白）";
+/// Outline sheet statistics summary label: paragraph count.
+pub const STATS_PARAGRAPHS: &str = "段落数";
 
 /// Accessible name of the back button in the document top bar.
 pub const BACK: &str = "返回";
@@ -202,9 +210,23 @@ pub fn current_file_meta(size: u64, date: Option<&str>, status: &str) -> String 
     format!("{} · {status}", file_meta(size, date))
 }
 
-/// Sub-info in the preview meta row: root-relative path plus real document size.
-pub fn preview_meta(rel_path: &str, bytes: usize) -> String {
-    format!("{rel_path} · {}", size_label(bytes as u64))
+/// Sub-info in the preview meta row: root-relative path, real document size and word count.
+pub fn preview_meta(rel_path: &str, bytes: usize, words: usize) -> String {
+    format!(
+        "{rel_path} · {} · {}",
+        size_label(bytes as u64),
+        word_count(words)
+    )
+}
+
+/// Compact word count shown in preview metadata and summary copy, e.g. `12 字`.
+pub fn word_count(words: usize) -> String {
+    format!("{words} 字")
+}
+
+/// Accessible/readable label+value text for one statistics summary entry.
+pub fn stat_entry(label: &str, value: &str) -> String {
+    format!("{label}：{value}")
 }
 
 /// Find panel match status, e.g. `2/5` for the second of five matches (1-based).

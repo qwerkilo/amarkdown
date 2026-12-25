@@ -494,10 +494,7 @@ struct ParagraphState {
     lines: Vec<String>,
 }
 
-fn finish_paragraph(
-    paragraph: &mut Option<ParagraphState>,
-    items: &mut Vec<TopLevelMarkdownItem>,
-) {
+fn finish_paragraph(paragraph: &mut Option<ParagraphState>, items: &mut Vec<TopLevelMarkdownItem>) {
     if let Some(paragraph) = paragraph.take()
         && paragraph.lines.len() == 1
         && paragraph.lines[0].trim() == TOC_MARKER
@@ -512,10 +509,7 @@ fn finish_paragraph(
 /// Scans one top-level Markdown chunk for headings and standalone `[TOC]` paragraphs. Fenced
 /// code, indented code, HTML comments, blockquotes, lists, and custom-block interiors (not part
 /// of the supplied chunk) are excluded.
-pub(crate) fn scan_top_level_markdown(
-    markdown: &str,
-    base: usize,
-) -> Vec<TopLevelMarkdownItem> {
+pub(crate) fn scan_top_level_markdown(markdown: &str, base: usize) -> Vec<TopLevelMarkdownItem> {
     let lines = source_lines(markdown);
     let mut items = Vec::new();
     let mut fence = FenceState::default();

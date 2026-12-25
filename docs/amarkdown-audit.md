@@ -28,7 +28,8 @@ heading 必须有名称与 level；navigation/main/region/dialog/tablist/tabpane
 - 文件库：常规分组、当前文件勾选、打开失败横幅、空状态、大目录虚拟化滚动（240 文件，树 < 700 元素）、根目录读取失败、子目录不可读；
 - 首次引导与授权失效两个 gate；
 - 预览：默认 fixture（标题/列表/引用/表格/链接/代码/图表/内嵌图/缺失图/损坏图）、内容标签切换、折叠块展开、增强代码块、`code-block-max-lines.md` 的 `max-lines` 裁剪与「展开/收起」切换按钮（role/label、可聚焦、expanded 状态、两种状态均通过 `assert_a11y_clean`，浅/深色各一轮）、外链/损坏/嵌入图；
-- 编辑页：源码 `TextArea`、提示行、状态行（已自动保存 / 保存中… / 保存失败 + 重试）、「预览」FAB、`/` 圆钮、斜杠面板打开/关闭（Escape）、面板四项与说明、损坏图片的 `alert` 错误横幅。
+- 编辑页：源码 `TextArea`、提示行、状态行（已自动保存 / 保存中… / 保存失败 + 重试）、「预览」FAB、`/` 圆钮、斜杠面板打开/关闭（Escape）、面板四项与说明、损坏图片的 `alert` 错误横幅；
+- P1 阅读与导航：预览/编辑顶栏「大纲」按钮与浮层（标题列表、空态「没有标题」、关闭按钮/Esc/遮罩关闭与焦点归还）、`[TOC]` 列表与条目、编辑页「查找」面板（空查询/有匹配/无匹配状态、`Aa` 开关、禁用按钮、输入与按钮命名）、浮层顶部四项统计摘要，均在浅/深色各一轮通过 `assert_a11y_clean`。审计规则对 `inert`（模态浮层背景）与 `disabled` 控件跳过可聚焦要求，其余交互控件仍要求非空名称与键盘可达。
 
 审计后修复的缺口：
 
@@ -56,6 +57,10 @@ heading 必须有名称与 level；navigation/main/region/dialog/tablist/tabpane
 - 编辑页 `/` 圆钮的文字改用既有的 `strings::EDIT_HINT_SLASH`；
 - 评审后新增的文件夹选择失败 / 权限拒绝文案（`FOLDER_PICK_ERROR`、`FOLDER_PERMISSION_ERROR`）、
   图片读取失败文案（`IMAGE_ERROR_READ`）与共享 `FileError` 原因映射集中在 `src/strings.rs`；
+- P1 新增文案集中在 `src/strings.rs`：大纲/查找/关闭/没有标题/标题列表/目录/跳转帮助、查找查询与替换
+  输入标签/占位、上一个/下一个/区分大小写（`Aa`）/替换/全部替换/无匹配、四项统计标签，以及
+  `preview_meta` 追加 ` · N 字`、`word_count`、`stat_entry`、`find_match_status` 辅助；
+  `text(...)`/`label(...)`/`placeholder(...)` 等均只传动态表达式或 `strings::*`；
 - 其余源码中出现的汉字均只在注释/文档注释里（词法扫描已排除）；测试代码、fixture 语料与代码示例不在界面文案范围内。
 
 ## 4. 离线 / 无遥测审计（`tests/offline_audit.rs`）
@@ -180,3 +185,34 @@ cargo test --offline --test offline_audit
   （`np_sign_apk`，MCP 端点 `http://127.0.0.1:8787/mcp`）的记录见 `docs/android-build.md`。
 - 评审判断类标准见 `CODING_STANDARDS.md`；本地 tracker 的 ticket 关闭与 code-review 基点约定见
   `docs/agents/issue-tracker.md`。
+
+## 10. P1 阅读与导航收尾审计（大纲/TOC、查找替换、文档统计）
+
+- **全量测试**：`cargo test --offline` 共 **163 个测试**全部通过（P0 基线 148 + P1 新增 15：
+  `headless_outline.rs` 5、`headless_find.rs` 6、`headless_stats.rs` 2、`headless_a11y.rs` 新增 2）。
+- **大纲与 `[TOC]`（`tests/headless_outline.rs`）**：ATX + Setext 顶层提取与行内清理
+  （尾 `#`、强调、行内代码、链接）、单行源码偏移；围栏代码、HTML 注释、引用、列表、
+  tabs/fold/增强代码块（含标签标题/折叠摘要）排除；大纲浮层打开/关闭（Esc、关闭按钮、遮罩）、
+  焦点归还、无标题空态与统计摘要、长列表滚动、预览 `scroll_into_view` 与编辑 `TextEdit`
+  光标定位 + 源码编辑器聚焦（ATX 与 Setext）；`[TOC]` 嵌套可点击列表、多个块、无标题零高度空块、
+  编辑源码字面保留、行内/引用/列表/代码/tabs/fold 内保持字面、Setext `[TOC]` 视为标题。
+- **查找替换（`tests/headless_find.rs`）**：空查询隐藏状态并禁用操作；自动聚焦、`role=search`、
+  状态 `当前/总数` 与「无匹配」；Enter/Shift+Enter 与按钮循环上一个/下一个并选中编辑器匹配；
+  `Aa` 切换大小写重算；单行选区预填、多行选区保留旧查询；字面量元字符、中文精确、无全词限制、
+  非重叠；替换当前光标落替换末尾并自动保存；全部替换含大小写变体、防抖落盘；只读目标写失败
+  保留草稿/「保存失败」/重试恢复；零匹配无操作且不启动自动保存；切预览保留状态、返回库/换笔记
+  `reset`；预览无查找入口。
+- **文档统计（`tests/headless_stats.rs`）**：混合中英文/数字/标点/下划线分词（CJK 逐字、
+  ASCII 连串计 1、符号与标记计 0）、含/不含空白字符数、空文档全 0、仅空白行分段、相邻非空行合段；
+  预览元信息 ` · N 字`；大纲浮层四项标签/数值/可读无障碍组合名；输入与全部替换后实时重算，
+  替换结果自动保存后回预览元信息同步。
+- **文案与无障碍**：所有 P1 界面文案仅位于 `src/strings.rs`（`tests/zh_cn_strings_audit.rs`
+  通过）；`tests/headless_a11y.rs` 在明/暗两套主题覆盖大纲浮层、`[TOC]`、统计摘要、查找面板
+  （空查询/匹配/切换大小写/无匹配/关闭）均通过 `assert_a11y_clean`。模态浮层背景元素为 `inert`、
+  禁用按钮不为键盘焦点，审计据此跳过其焦点要求但保留名称检查。
+- **离线**：未新增依赖、权限或网络调用；`tests/offline_audit.rs` 保持通过。
+- **主题快照**：有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
+  `light/dark-blocks`）：预览/块场景元信息追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
+  编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线逐字节不变。
+  重新生成后 8 张基线仍审计 198 个文字区域 / 64 个边框区域并通过对比度审计
+  （详见 `tests/snapshots/theme/README.md`）。
