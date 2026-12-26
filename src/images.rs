@@ -89,7 +89,7 @@ impl ImageStore {
 }
 
 /// Decodes `data:image/<subtype>[;params];base64,<payload>` into raw bytes. Returns `None` for
-/// any other scheme, non-image media type or malformed base64.
+/// any other scheme, non-image media type, empty/oversized payload or malformed base64.
 pub fn decode_base64_data_url(src: &str) -> Option<Vec<u8>> {
     let rest = src.strip_prefix("data:")?;
     let (meta, payload) = rest.split_once(',')?;
@@ -97,10 +97,17 @@ pub fn decode_base64_data_url(src: &str) -> Option<Vec<u8>> {
     if !mime.starts_with("image/") {
         return None;
     }
-    let clean: Vec<u8> = payload
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let max_encoded = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+    let mut clean: Vec<u8> = Vec::with_capacity(payload.len().min(max_encoded));
+    for byte in payload.bytes().filter(|byte| !byte.is_ascii_whitespace()) {
+        if clean.len() == max_encoded {
+            return None;
+        }
+        clean.push(byte);
+    }
+    if clean.is_empty() {
+        return None;
+    }
     decode_base64(&clean)
 }
 
@@ -287,4 +294,120 @@ pub fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::strings;
+
+    #[test]
+    fn base64_roundtrips_known_vectors() {
+        for (bytes, encoded) in [
+            (b"".as_slice(), ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foobar", "Zm9vYmFy"),
+            (b"\x00\xff\x10", "AP8Q"),
+        ] {
+            assert_eq!(encode_base64(bytes), encoded);
+            assert_eq!(decode_base64(encoded.as_bytes()).as_deref(), Some(bytes));
+        }
+    }
+
+    #[test]
+    fn base64_rejects_malformed_lengths_padding_and_characters() {
+        for (input, what) in [
+            (b"A".as_slice(), "non-multiple-of-4 length"),
+            (b"TQ=", "missing padding char"),
+            (b"TQ===", "too much padding"),
+            (b"T=Q=", "padding in data position"),
+            (b"TQ==TQ==", "padding before final chunk"),
+            (b"TQ==!", "stray character"),
+            (b"%%%%", "all invalid base64 characters"),
+            (b"TQ  ", "spaces are not accepted by raw base64"),
+        ] {
+            assert_eq!(decode_base64(input), None, "{what}: {input:?}");
+        }
+        assert_eq!(decode_base64(b"TQ==1"), None);
+        assert_eq!(decode_base64(b"TQ"), None);
+        assert_eq!(decode_base64(b"TWFu"), Some(b"Man".to_vec()));
+    }
+
+    #[test]
+    fn data_url_parser_accepts_embedded_images_and_rejects_malformed_headers_and_payloads() {
+        assert_eq!(
+            decode_base64_data_url("data:image/png;base64,TWFu"),
+            Some(b"Man".to_vec())
+        );
+        assert_eq!(
+            decode_base64_data_url("data:image/jpeg;base64, YWJj\nZA=="),
+            Some(b"abcd".to_vec())
+        );
+        assert_eq!(
+            decode_base64_data_url("data:image/png;charset=utf-8;base64,TWFu"),
+            Some(b"Man".to_vec())
+        );
+        for rejected in [
+            "https://example.invalid/a.png",
+            "data:image/png,TWFu",
+            "data:text/plain;base64,TWFu",
+            "data:image/png;BASE64,TWFu",
+            "data:image/png;base64",
+            "data:image/png;base64,",
+            "data:image/png;base64,%%%",
+            "data:image/png;base64,TWFu=",
+            "data:image/png;base64,AAAA===",
+        ] {
+            assert_eq!(
+                decode_base64_data_url(rejected),
+                None,
+                "must reject {rejected:?}"
+            );
+        }
+        let max_encoded = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+        let oversized = format!("data:image/png;base64,{}", "A".repeat(max_encoded + 4));
+        assert_eq!(decode_base64_data_url(&oversized), None);
+    }
+
+    #[test]
+    fn sanitize_alt_cleans_brackets_controls_whitespace_and_path_separators() {
+        assert_eq!(
+            sanitize_alt(None),
+            strings::IMAGE_ALT_DEFAULT,
+            "missing file name falls back to default alt"
+        );
+        assert_eq!(sanitize_alt(Some("")), strings::IMAGE_ALT_DEFAULT);
+        assert_eq!(sanitize_alt(Some("   \t\n")), strings::IMAGE_ALT_DEFAULT);
+        assert_eq!(sanitize_alt(Some("camp.png")), "camp.png");
+        assert_eq!(
+            sanitize_alt(Some("dir/sub/[evil]\tname.png")),
+            "evil name.png"
+        );
+        assert_eq!(
+            sanitize_alt(Some("C:\\Users\\me\\plant[1]\n.png")),
+            "plant 1 .png"
+        );
+        assert_eq!(sanitize_alt(Some("a\r\n\t b")), "a b");
+        assert_eq!(sanitize_alt(Some("a\u{7}b[2].png")), "a b 2 .png");
+        assert_eq!(sanitize_alt(Some("planet.png")), "planet.png");
+    }
+
+    #[test]
+    fn image_pipeline_rejects_empty_and_corrupt_bytes_without_panicking() {
+        assert_eq!(encode_image_for_embed(&[]), Err(EmbedError::InvalidImage));
+        assert_eq!(
+            encode_image_for_embed(b"not an image"),
+            Err(EmbedError::InvalidImage)
+        );
+        assert_eq!(
+            EmbedError::InvalidImage.message(),
+            strings::IMAGE_ERROR_INVALID
+        );
+        assert_eq!(
+            EmbedError::TooLarge.message(),
+            strings::IMAGE_ERROR_TOO_LARGE
+        );
+    }
 }
