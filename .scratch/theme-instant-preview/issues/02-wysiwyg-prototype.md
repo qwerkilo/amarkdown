@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 原型验证渲染文本隐藏行内标记、活动元素标记显示、点击/块内/跨块光标定位
 - [ ] 原型验证选区、删除、复制/粘贴、IME 组合输入、撤销/重做及自动保存联动
@@ -12,3 +12,8 @@
 - [ ] 原型验证可访问性焦点/名称、长文档性能与可变主题令牌外观
 - [ ] 输出清晰通过/失败结论：通过则支撑正式即时预览实现；失败则按块级即时编辑退路重新确认并记录
 - [ ] 原型保持可丢弃，不建立永久测试接缝或生产依赖
+
+## Comments
+
+- Gate completed 2026-12-26 at `72bfa99` on `ticket/02-wysiwyg-prototype`; merged into `main` as `95bdd62`.
+- Result: **FAIL** for full inline WYSIWYG product-equivalence. Prototype `prototypes/wysiwyg/` 8/8 tests passed; report `docs/research/wysiwyg-prototype.md` documents Rune API limits and the passing block-level fallback prototype. User confirmed the fallback; spec/design/GLOSSARY and tickets 10–14 were updated at `157f201`.

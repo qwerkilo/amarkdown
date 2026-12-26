@@ -2,7 +2,7 @@
 
 ## Summary
 
-本设计补全两块此前延后的上游能力：**完整主题选择体系**（35 套上游静态主题 + 书房明/暗，离线内置、浅/深主题槽、令牌级自定义主题编辑器与本地 JSON 导入导出、可原型验证的 17 套 featured 主题动效）与**即时预览编辑**（把预览页变成默认可直接编辑的渲染编辑面，保留顶部「源码」编辑页与只读阅读模式；完整行内 WYSIWYG 原型 gate 已 FAIL，按锁定退路改为经用户重新确认的**块级即时编辑**：点击任意渲染块打开该块内联源码编辑器并实时重渲染，其他块保持渲染，tabs/fold/增强代码块通过整块源码入口编辑）。两条纵向切片共用一份设计、按主题优先独立交付；没有生成视觉原型（本轮未触发 Visualize）。
+本设计补全两块此前延后的上游能力：**完整主题选择体系**（35 套上游静态主题 + 书房明/暗，离线内置、浅/深主题槽、令牌级自定义主题编辑器与本地 JSON 导入导出、17 套 featured 主题经原型条件通过并确认的原生轻量范围动效）与**即时预览编辑**（把预览页变成默认可直接编辑的渲染编辑面，保留顶部「源码」编辑页与只读阅读模式；完整行内 WYSIWYG 原型 gate 已 FAIL，按锁定退路改为经用户重新确认的**块级即时编辑**：点击任意渲染块打开该块内联源码编辑器并实时重渲染，其他块保持渲染，tabs/fold/增强代码块通过整块源码入口编辑）。两条纵向切片共用一份设计、按主题优先独立交付；没有生成视觉原型（本轮未触发 Visualize）。
 
 ## Terms
 
@@ -24,7 +24,7 @@
 1. **主题选择**：当前只有书房明/暗两套固定配色（P4 外观模式只能选跟随系统/浅色/深色），无法像上游一样在 Preferences → Theme 中选择多种主题。
 2. **即时预览下直接编辑**：当前流程是「只读预览 ↔ 整页 Markdown 源码编辑」，用户希望像上游默认的实时预览编辑器那样，在渲染出的即时预览界面里直接修改内容，而不是每次跳去编辑 Markdown 源码。
 
-用户明确选择了上游完整方向：全部 35 套内置主题、完整主题体系（在线/自定义工坊/动效拆项确认后选择全离线 + 本地 JSON + 令牌编辑器 + 17 套 featured 完整动效）、即时预览编辑（先原型验证完整行内 WYSIWYG；gate FAIL 后按锁定退路改用块级即时编辑并获用户重新确认）、全量主题 golden 基线。
+用户明确选择了上游完整方向：全部 35 套内置主题、完整主题体系（在线/自定义工坊/动效拆项确认后选择全离线 + 本地 JSON + 令牌编辑器 + 17 套 featured 主题），即时预览编辑（先原型验证完整行内 WYSIWYG；gate FAIL 后按锁定退路改用块级即时编辑并获用户重新确认），全量主题 golden 基线。主题动效原型 gate 为条件通过，用户已确认采用**原生轻量范围**（17 套 featured 主题的原生 Gentle 标题装饰 + 有界 Full 边缘粒子；不承诺上游 CSS mask/canvas 像素级还原）。
 
 ## Locked decisions
 
@@ -37,7 +37,7 @@
 - **主题选择与编辑 UI（Q5 A / Q23 A / Q24 A）**：设置面板新增「主题」入口，打开独立 `StudySheet` 主题选择浮层，按浅色/深色分组显示卡片（名称、色板缩略预览、当前勾选）；点选即写入对应类别槽，若该槽对应当前生效外观立即重绘，否则保存供切换外观/系统明暗时生效，并关闭返回设置。主题编辑器带固定小型真实示例卡（标题、正文、次级文字、强调按钮、链接、列表、代码块、边框），随编辑即时刷新。严格整份 JSON 校验（schema/名称/类别/颜色/语法色），任何错误整体拒绝并显示可读原因；同名导入自动生成带「副本」后缀的新名称，不覆盖现有主题。
 - **主题 JSON 导入导出（Q19 A）**：系统文件选择器（SAF `ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`）导入/导出 `.json` 主题文件；扩展 Kotlin/SAF 桥且不新增存储权限；headless 用可注入文件缝模拟。设备选择器行为保持 UNVERIFIED。
 - **全量主题快照（Q17 B → Q21 A）**：37 个主题 × 现有 4 屏（library / preview / edit-palette / blocks）= **148 张 golden PNG**（书房浅/深对应现有 8 张，新增 35×4=140 张）；所有主题另做程序化令牌/对比度/几何/无障碍检查。拒绝：每主题 8 屏 296 张（无对应第 5–8 屏）、只做 74 张（漏 edit-palette/blocks 像素回归）。
-- **主题动效（Q10 C / Q20 A / Q29 A）**：对齐上游 **17 套 featured 主题**的标题装饰与背景/粒子动效，完整控制面：Gentle（默认）/ Full / Off 三档 + 四项默认开启保护开关（尊重系统减弱动态效果、输入时暂停、后台暂停、大文件禁用：≥64 KiB 或 ≥30,000 字符）。先做独立 Rune 动效原型验证帧调度/素材/性能/reduced-motion；不达标退回静态色板或仅轻量标题装饰并重新确认。动效只在渲染文档表面显示，源码编辑器/主题缩略图/静态导出保持静态；自定义主题只做静态色板。
+- **主题动效（Q10 C / Q20 A / Q29 A，原型条件通过后已确认原生轻量范围）**：面向上游 **17 套 featured 主题**实现 Rune 渲染器驱动（原生循环）的 **Gentle 标题装饰 + 有界 Full 边缘粒子**，保留完整控制面：Gentle（默认）/ Full / Off 三档 + 四项默认开启保护开关（尊重系统减弱动态效果、输入暂停后 1.5 秒恢复、后台暂停、大文件禁用：≥64 KiB UTF-8 源字节或 ≥30,000 字符；计数按原型定义缓存）。原型验证帧调度（30fps、next wake≈33.3ms）、`El::time_scale` 冻结/恢复、四保护、字体/主题/素材解码与体积；上游 CSS mask/clip-path/offset-path/SVG dash/canvas 效果不承诺像素级还原（视为近似或范围外），其余 23 套插画/动漫封面主题不纳入。动效只在渲染文档表面（预览/即时预览/阅读）显示，源码编辑器/设置/主题缩略图/静态导出保持静态；自定义主题只做静态色板。原型报告 `docs/research/theme-motion-prototype.md`；Android 真机性能/视觉仍 UNVERIFIED。
 - **即时预览编辑模型（块级退路已确认，替代 Q14 B / Q15 A 的行内模型）**：预览页本身成为默认即时预览编辑面；每个顶层渲染块保持渲染，点击任意标准 Markdown 块（段落、标题、列表/待办、引用、代码块、表格、数学、图片占位、TOC）打开该块内联源码编辑器并实时重渲染，非活动块保持渲染、不跳整页源码；活动块显示该块 Markdown 源，离开后回到渲染外观。Enter/Backspace/Markdown 快捷前缀、格式工具栏、斜杠（含图片嵌入）、查找替换（在文档源定位、滚动/高亮匹配块并写回源码）、大纲/TOC、统计、分享/设置、阅读模式全部可用。tabs/fold/增强代码块保持渲染，显示可聚焦「源码」按钮，点击进入现有整页源码编辑页并定位到该块源码范围，返回即时预览；自定义块内层内联编辑延后。顶部保留「源码」按钮进入 Source editor；阅读模式保持只读并隐藏编辑入口。
 - **完整行内 WYSIWYG 原型 gate（已 FAIL，块级退路已获重新确认）**：独立原型 `prototypes/wysiwyg/` 于 2026-12-26 实测失败（报告 `docs/research/wysiwyg-prototype.md`，提交 `72bfa99`）：Rune kit `Markdown` 仅渲染、无编辑/源↔渲染偏移映射；`TextArea` + concealing 仅支持纯文本子集且缺少表格/任务复选框/块图片/数学/TOC/自定义块；动态揭示活动标记破坏隐藏标记光标与复制语义。退路原型验证点击块→块内联源码编辑器→实时重渲染→自动保存/失败保留草稿可行。用户已确认采用**块级即时编辑**并据此更新规格与工单，不再实现完整行内 WYSIWYG。
 
@@ -45,7 +45,7 @@
 
 其余已答问题（均记录决定，不再重开）：
 
-- **Q3 / Q10 / Q20 的拆分结果**：Q3 选择完整上游主题体系的意向，经 q8–q10、q20 落地为离线内置 35 套 + 本地 JSON 自定义 + 17 套动效原型 gate；在线目录、CSS/AI 工坊、DevTools 不进入本次交付。
+- **Q3 / Q10 / Q20 的拆分结果**：Q3 选择完整上游主题体系的意向，经 q8–q10、q20 落地为离线内置 35 套 + 本地 JSON 自定义 + 17 套 featured 原生轻量动效（原型条件通过并确认范围）；在线目录、CSS/AI 工坊、DevTools、其余 23 套插画主题及完整上游 CSS/canvas 动效不进入本次交付。
 - **Q7 / Q13 / Q16 的模式关系**：即时预览为默认编辑面；Source editor 保留但不再是默认；自定义块通过「源码」按钮定位进入 Source editor 后返回。
 - **Q15 行内标记（已被原型 gate FAIL 取代）**：不实现渲染文本内的隐藏行内标记编辑；块级即时编辑中活动块显示该块 Markdown 源、非活动块保持渲染外观。
 - **Q25 结构编辑**：块级语义——活动块内联源码编辑器中的 Enter/Backspace 与 Markdown 快捷前缀（`# `、`- `、`> `、``` 等）经实时重解析/重渲染生效，格式工具栏与斜杠操作活动块源码选区/插入点，撤销/重做覆盖全部变更。
@@ -60,13 +60,13 @@
   - 深色（24）：暮紫日记、Ayu Dark、Ayu Mirage、Cadmium Dark、Catppuccin Mocha、cyberdream、Dracula、Everforest Dark、Gruvbox Dark、Horizon Dark、Kanagawa、Material Dark、Monokai Pro、Nightfox、Nord、One Dark、Oxocarbon Dark、Palenight、Rosé Pine、Rosé Pine Moon、Solarized Dark、Synthwave '84、Tokyo Night、Tokyo Night Storm。
 - 当前 `StudyPalette` 有 **13 个语义色**（canvas、paper、ink、muted、border、accent、accent_surface、on_accent、code_bg、code_ink、code_muted、code_highlight、diff_removed）；`StudyTheme::for_theme` 目前只接受 `dark: bool`；`SettingsStore` 是键值字符串接口；主题 golden 为 4 屏 ×明/暗 = 8 张。
 - 当前应用 Manifest 无 `INTERNET`/存储 `<uses-permission>`，`tests/offline_audit.rs` 禁止网络客户端依赖及网络权限；当前没有 WebView/CSS 主题引擎依赖。
-- 当前 Rune 栈（rev `fe9b5cf`）提供只读 Markdown 渲染、`TextArea`/`TextEdit` 纯文本编辑、自定义 fence 与 `BlockView`；没有现成富文本 WYSIWYG 编辑器或 CSS/WebView 主题层；主题动效所需帧调度/素材性能尚未验证，需按 Q20 原型 gate。
+- 当前 Rune 栈（rev `fe9b5cf`）提供只读 Markdown 渲染、`TextArea`/`TextEdit` 纯文本编辑、自定义 fence 与 `BlockView`；没有现成富文本 WYSIWYG 编辑器或 CSS/WebView 主题层。主题动效原型（`prototypes/theme-motion/`）条件通过：原生循环可驱动标题装饰/有界边缘粒子、30fps 调度与四保护均实测通过，但 Rune 循环只覆盖 opacity/scale/translate/rotate/easing 子集，无法直接执行上游 CSS mask/clip-path/offset-path/SVG dash/canvas；Android 真机仍 UNVERIFIED。
 - 当前单 headless app seam（`tests/common` + `app_spec`/`app_with_state`）与 148 张主题 golden 的测试方案可行但显著增加基线体积/CI 时长；既有主题对比度审计为 234 文字 / 118 边框区域。
 
 ## Risks
 
 1. **完整行内 WYSIWYG gate 已失败（已缓解）**：Q14 B 完整产品等价原型实测 FAIL；按 Q12 A 锁定退路改为**块级即时编辑**并已获用户重新确认。剩余风险转为块级实现的顶层块扫描/偏移映射、非活动块 memoization 与长文档性能，需按正式工单验收。
-2. **17 套主题动效/素材**：需要提取上游 featured 主题装饰与背景素材，处理许可证/署名、包体增长、帧率、低端机内存、输入/后台暂停与 reduced-motion；原型不达标必须降级并重确认（Q20 A）。
+2. **17 套 featured 主题动效范围（已缓解为轻量原生范围）**：按确认范围只做渲染器驱动的 Gentle 标题装饰 + 有界 Full 边缘粒子；上游 CSS mask/clip-path/SVG dash/canvas 效果仅近似或不做，需逐主题视觉评审并记录近似/归属；资产须控制体积、内存与解码耗时，只使用自绘/小型 SVG 或经许可素材；Android 真机 FPS/内存/生命周期/电池仍 UNVERIFIED，需设备烟测。
 3. **35 套主题色板提取与对比度修正**：上游 CSS/桌面语义到 StudyPalette/语法色的映射可能存在无法直接映射的 token（阴影、渐变、装饰）；q11 最小修正会引入与上游的可见差异，需记录偏差表并提供验收预览。
 4. **148 张 golden PNG**：约 140 张新增基线会显著增加仓库体积与主题回归测试时间，且每个主题需在明/暗类别只渲染一次；需明确命名/压缩/CI 分层，避免评审噪声。
 5. **自定义主题安全与一致性**：本地 JSON 需严格 schema/大小/字段/颜色校验，防止坏数据/超大文件阻塞 UI；SAF 文件选择器与自定义主题存储/迁移在真机仍为 UNVERIFIED；自定义主题对比度只警告不阻断可能产生低可访问性主题。
@@ -79,9 +79,9 @@
 - 在线主题目录/下载/更新（需要网络权限、HTTP 客户端、证书/缓存/回退、offline audit 改造；重开条件：用户明确接受新网络权限与安全设计）。
 - 完整上游自定义 CSS 编辑器 + Chromium DevTools + AI assistant 主题工坊（需要 WebView/CSS 引擎、外部 API key/网络；重开条件：单独可行性原型与安全/隐私评估通过）。
 - 自定义块（tabs/fold/增强代码块）的嵌套行内即时编辑（Q13 A 首版只做整块源码入口；重开条件：核心即时预览稳定后再深化）。
-- 在线/自定义主题的动效（Q10/Q20 先做内置 featured 主题；自定义主题静态；重开条件：动效原型通过且性能预算允许）。
+- 在线/自定义主题的动效与上游 CSS mask/clip-path/offset-path/SVG dash/canvas 的完整还原（自定义主题静态；17 套 featured 动效采用经确认的原生轻量范围；重开条件：新增原型与性能/设备验证并通过范围确认）。
 
 ## Open threads
 
-- 技术可行性 gate：Q14 B 完整行内 WYSIWYG 原型已运行并 **FAIL**（2026-12-26，`docs/research/wysiwyg-prototype.md`）；用户已确认采用锁定退路**块级即时编辑**并更新规格/工单。Q20 A 主题动效原型仍待运行；若不达标按锁定退路静态色板/轻量标题装饰并重新确认。
-- 本 grill 的决策全部记录在本文与 `GLOSSARY.md`，含上述 gate 结果与重新确认；无未答复问题、无未写入的 ADR。
+- 技术可行性 gate 均已完成：Q14 B 完整行内 WYSIWYG 原型 **FAIL**（2026-12-26，`docs/research/wysiwyg-prototype.md`），用户已确认采用锁定退路**块级即时编辑**并更新规格/工单；Q20 A 主题动效原型**条件通过**（`docs/research/theme-motion-prototype.md`，提交 `8a5c90c`），用户已确认采用**原生轻量范围**（17 套 featured 主题 Gentle 标题装饰 + 有界 Full 边缘粒子，四保护与三档强度；不承诺上游 CSS/canvas 像素级完整还原）；Android 真机性能/视觉仍 UNVERIFIED。
+- 本 grill 的决策全部记录在本文与 `GLOSSARY.md`，含两项 gate 结果与重新确认；无未答复问题、无未写入的 ADR。
