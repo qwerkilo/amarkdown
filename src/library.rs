@@ -9,7 +9,7 @@ use rune_kit::TextInput;
 use rune_kit::search::Fold;
 
 use crate::app::State;
-use crate::files::{Entry, FileError, FileProvider};
+use crate::files::{Entry, FileError, FileProvider, valid_entry_name};
 use crate::frame::{
     LIB_HEADER_GAP, LIB_HEADER_PT, LIB_HEADER_PX, LIB_PATH_ROW_HEIGHT, LIB_SEARCH_ROW_HEIGHT,
     LIB_TITLE_ROW_HEIGHT, ROUND_BUTTON_SIZE, ScreenFrame,
@@ -485,13 +485,7 @@ pub fn validate_name(raw: &str) -> Result<String, NameError> {
     if trimmed.is_empty() {
         return Err(NameError::Empty);
     }
-    if trimmed == "."
-        || trimmed == ".."
-        || trimmed.starts_with('.')
-        || trimmed
-            .chars()
-            .any(|ch| ch == '/' || ch == '\\' || ch.is_control())
-    {
+    if trimmed.starts_with('.') || !valid_entry_name(trimmed) {
         return Err(NameError::Invalid);
     }
     Ok(trimmed.to_owned())

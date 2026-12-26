@@ -9,33 +9,34 @@
 
 | 类别 | 定义 | 本项目覆盖与代表测试 | 已知边界/未验证 |
 | --- | --- | --- | --- |
-| 正常（Normal） | 用户主流程与核心合同按预期完成的端到端路径 | 全部 `tests/headless_*.rs` 经单一 headless 应用接缝（`tests/common` + `app_spec`/`app_with_state`）验证库、预览、编辑、自动保存、查找/大纲/统计、格式工具栏、斜杠面板、阅读模式、文件管理、设置/分享；`tests/snapshots/theme/` 8 张明暗主题 PNG；`scripts/check.sh` 全量 321 项通过 | 真机 Android 键盘/IME/SAF 交互未验证 |
+| 正常（Normal） | 用户主流程与核心合同按预期完成的端到端路径 | 全部 `tests/headless_*.rs` 经单一 headless 应用接缝（`tests/common` + `app_spec`/`app_with_state`）验证库、预览、编辑、自动保存、查找/大纲/统计、格式工具栏、斜杠面板、阅读模式、文件管理、设置/分享；`tests/snapshots/theme/` 8 张明暗主题 PNG；`scripts/check.sh` 全量 324 项通过 | 真机 Android 键盘/IME/SAF 交互未验证 |
 | 边界（Boundary） | 输入/状态的极端但合法取值：空值、超长、BOM/混合换行、权限临界、大小上限、深嵌套 | `tests/headless_editor.rs::autosave_preserves_utf8_bom_and_mixed_line_endings_byte_for_byte`、`tests/headless_editor.rs::permission_revoked_during_pending_autosave_preserves_draft_and_recovers`、`tests/headless_library_actions.rs::too_large_read_shows_readable_banner_and_library_stays_usable`、`tests/saf_protocol.rs::filters_invalid_saf_listing_entry_names`、`tests/files_provider.rs::local_dir_symlinks_stay_within_the_canonical_root`；纯逻辑单元矩阵 `src/{find,stats,settings,saf,images,blocks}.rs`；既有长文档/3000 文件虚拟化/空文档/键盘 inset 几何测试 | `src/wire.rs` 只有常量，行覆盖率为 `N/A`（无可执行行） |
 | 异常（Error/Exception） | 非法输入、损坏数据、平台错误与保存失败 | 失败保存保留草稿+重试+阻止导航（`tests/headless_editor.rs::failed_save_*`）、`TooLarge` 横幅保持库可用、畸形围栏/增强代码元数据回退（`tests/headless_tabs.rs`/`headless_fold.rs`/`headless_code_blocks.rs`）、损坏图片/非 image data URL、无效 UTF-8、SAF 非法列表名/畸形 JSON/错误码、`src/images.rs` base64/data-URL/`sanitize_alt` 单元矩阵 | 真实 OEM SAF 异常响应未在本机设备验证 |
 | 权限/授权（Permission/Authorization） | 文件夹授权 gate、撤销/恢复、越界路径与桥接权限边界 | `tests/headless_android_shell.rs`（未选/已授权/撤销、选文件夹失败一次性错误、生命周期同步）、`permission_revoked_during_pending_autosave_preserves_draft_and_recovers`（防抖前撤销、恢复后重试落盘）、`tests/saf_protocol.rs` 路径拒绝与 `revoked` 映射、`LocalDir` 越界 symlink 拒绝；`RootBackend`/`TestBackend` 脚本化授权 | Android `takePersistableUriPermission`、真实 SAF 权限与 SharedPreferences 持久化 **UNVERIFIED** |
 | 数据完整性（Data integrity） | 磁盘字节、源码不可变、原子写入、跨语言协议一致、离线/文案审计 | `LocalDir` 非截断原子写入/重命名/删除与 symlink containment（`tests/files_provider.rs`）、SAF 非截断写入协议与列表过滤（`tests/saf_protocol.rs`）、BOM/CRLF/LF/孤立 CR 保真、`tests/wire_protocol.rs::wire_constants_match_kotlin_sources_and_input_cap`、`tests/offline_audit.rs`、`tests/zh_cn_strings_audit.rs`、图片 `MAX_IMAGE_BYTES`/32 MiB 上限 | 真机 SAF 写入交换与系统剪贴板/分享选择器未验证 |
-| 回归（Regression） | 既有行为的可重复防退化门禁 | 全量 `cargo test --offline`（当前 321 项）、8 张 golden PNG 逐字节基线、234 文字 / 118 边框对比度审计、`quality/crap-baseline.json` CRAP 回归门禁、`scripts/coverage.sh` 11 模块行覆盖门禁、`scripts/mutants.sh` 手动变异报告（非阻塞） | GitHub Actions 工作流本机未实际执行；变异测试真实分数未运行；真实 Android 设备项全为 **UNVERIFIED** |
+| 回归（Regression） | 既有行为的可重复防退化门禁 | 全量 `cargo test --offline`（当前 324 项）、8 张 golden PNG 逐字节基线、234 文字 / 118 边框对比度审计、`quality/crap-baseline.json` CRAP 回归门禁、`scripts/coverage.sh` 10 个可执行模块行覆盖门禁（`wire.rs` N/A）、`scripts/mutants.sh` 手动变异报告（非阻塞） | GitHub Actions 工作流本机未实际执行；变异测试真实分数未运行；真实 Android 设备项全为 **UNVERIFIED** |
 
 ## 2. 分层门禁
 
 | 层 | 位置 | 内容 | 缺失工具行为 |
 | --- | --- | --- | --- |
-| 本地快速校验 | `scripts/check.sh` | `cargo fmt --check` → `cargo clippy --offline --all-targets -- -D warnings` → `cargo test --offline`（321 项）→ `cargo check --target aarch64-linux-android --offline` → `bash scripts/kotlin-check.sh`（6 应用 + 19 Rune 宿主 Kotlin 源 → 109 classes）；按 worktree 派生 `/tmp/opencode` target dir | Android target 缺失：打印 `[skip] android-check`，`STRICT=1`/`ANDROID_CHECK_STRICT=1` 失败（`SKIP_ANDROID_CHECK=1` 显式跳过）；Kotlin 缺失：打印 `[skip] kotlin-check`，`KOTLIN_CHECK_STRICT=1` 失败（`SKIP_KOTLIN_CHECK=1` 显式跳过） |
+| 本地快速校验 | `scripts/check.sh` | `cargo fmt --check` → `cargo clippy --offline --all-targets -- -D warnings` → `cargo test --offline`（324 项）→ `cargo check --target aarch64-linux-android --offline` → `bash scripts/kotlin-check.sh`（6 应用 + 19 Rune 宿主 Kotlin 源 → 109 classes）；按 worktree 派生 `/tmp/opencode` target dir | Android target 缺失：打印 `[skip] android-check`，`STRICT=1`/`ANDROID_CHECK_STRICT=1` 失败（`SKIP_ANDROID_CHECK=1` 显式跳过，严格模式下也不失败）；Kotlin 缺失：打印 `[skip] kotlin-check`，`KOTLIN_CHECK_STRICT=1` 失败（`SKIP_KOTLIN_CHECK=1` 显式跳过） |
 | CI test | `.github/workflows/ci.yml` `test` 任务 | Rust 1.99.1（rustfmt/clippy + `aarch64-linux-android` target）、JDK 17、Kotlin 2.0.21、Android platform `android-34`；fmt、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`KOTLIN_CHECK_STRICT=1 bash scripts/kotlin-check.sh`、`cargo check --target aarch64-linux-android --locked` | 本机只验证了 YAML 语法与命令审阅，GitHub Actions **UNVERIFIED** |
-| CI quality（阻塞） | `.github/workflows/ci.yml` `quality` 任务 | 安装 Rust 1.99.1 + `llvm-tools-preview`、`cargo-llvm-cov 0.9.4`、`cargo-crap 0.13.0`；`STRICT=1 CI=1 bash scripts/coverage.sh`（11 个核心模块行覆盖 ≥80%）；`STRICT=1 CI=1 bash scripts/crap-gate.sh --lcov ... --base origin/main`（改动函数 CRAP ≤10 + 基线无回归）；始终上传 `coverage-out/lcov.info` 与 CRAP Markdown/JSON 报告（`actions/upload-artifact@v4`） | 本机未执行 workflow；脚本本机实际运行通过 |
-| 手动/定时 mutation | `.github/workflows/mutation.yml` + `scripts/mutants.sh` | `workflow_dispatch` 或每周日 03:00 UTC；`cargo-mutants 27.1.0` 覆盖 `src/{outline,find,format,stats,settings}.rs`；≥80% killed 仅报告，不阻塞 PR | 缺失 `cargo-mutants`：打印 `[skip] mutants`，`STRICT=1`/`CI=1` 失败；本机无 aarch64 预编译二进制，真实变异分数 **UNVERIFIED** |
+| CI quality（阻塞） | `.github/workflows/ci.yml` `quality` 任务 | 安装 Rust 1.99.1 + `llvm-tools-preview` 与固定版本预编译二进制 `cargo-llvm-cov 0.9.4`、`cargo-crap 0.13.0`（cargo-crap 用 `SHA256SUMS` 校验）；`STRICT=1 CI=1 bash scripts/coverage.sh`（10 个可执行核心模块行覆盖 ≥80%，`wire.rs` 显式 N/A；CI 模式联网获取依赖）；`STRICT=1 CI=1 bash scripts/crap-gate.sh --lcov ... --base "$CRAP_BASE"`（改动函数 CRAP ≤10 + 基线无回归；base 取 PR base SHA / push 前提交 / `origin/main`）；始终上传 `coverage-out/lcov.info`、`coverage-out/coverage-report.md` 与 CRAP Markdown/JSON 报告（`actions/upload-artifact@v4`） | 本机未执行 workflow；脚本本机实际运行通过 |
+| 手动/定时 mutation | `.github/workflows/mutation.yml` + `scripts/mutants.sh` | `workflow_dispatch` 或每周日 03:00 UTC；安装固定版本预编译 `cargo-mutants 27.1.0`，覆盖 `src/{outline,find,format,stats,settings}.rs`；JSON 报告记录运行 commit、killed/total 与 survived 列表；≥80% killed 仅报告，不阻塞 PR | 缺失 `cargo-mutants`：打印 `[skip] mutants`，`STRICT=1`/`CI=1` 失败；本机无 aarch64 预编译二进制，真实变异分数 **UNVERIFIED** |
 | 设备手动清单 | `docs/android-saf-manual-verification.md` | SAF 选目录/授权持久化、读写/创建/重命名/删除、权限撤销、系统相册/剪贴板、设置/分享、IME/软键盘等 | 全部真机项 **UNVERIFIED**（本环境无 adb 设备） |
 
 覆盖率、CRAP 与变异测试都不在 `scripts/check.sh` 默认快速路径中；本地/CI 可用显式命令运行：
 
 ```sh
-# 覆盖率（11 模块 >=80% 行覆盖；缺 cargo-llvm-cov 或 llvm-tools-preview 时 skip，STRICT=1/CI=1 失败）
+# 覆盖率（10 个可执行核心模块 >=80% 行覆盖，wire.rs 显式 N/A；缺 cargo-llvm-cov 或 llvm-tools-preview 时 skip，STRICT=1/CI=1 失败）
 bash scripts/coverage.sh
-# 仅生成 lcov，跳过阈值（供其他门禁复用）
+# 仅生成 lcov，跳过阈值与可读报告（供其他门禁复用）
 bash scripts/coverage.sh --lcov-only
 
-# CRAP 门禁（默认寻找 origin/main 或 main；缺失工具/基线时 skip，STRICT=1/CI=1 失败）
-bash scripts/crap-gate.sh --lcov /tmp/opencode/amarkdown-target-main/coverage/lcov.info --base main
+# CRAP 门禁（默认寻找 origin/main 或 main；本地在 main 上请给真实 merge-base，如 --base <commit>；
+# 缺失工具/基线时 skip，STRICT=1/CI=1 失败）
+bash scripts/crap-gate.sh --lcov /tmp/opencode/amarkdown-target-main/coverage/lcov.info --base 37379d0
 # 有意变更复杂度/覆盖率后刷新基线（必须审查 JSON diff）
 bash scripts/crap-gate.sh --update-baseline --lcov /tmp/opencode/amarkdown-target-main/coverage/lcov.info
 
@@ -45,29 +46,35 @@ bash scripts/mutants.sh --file src/find.rs --shard 1/2 \
 ```
 
 `coverage.sh` 通过 `LLVM_COV`/`LLVM_PROFDATA`（或 `LLVM_TOOLS_DIR`）支持指定与 1.99.1 匹配的
-LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`。`crap-gate.sh` 接收
-`--lcov FILE` 或复用 `COVERAGE_OUT`/目标目录默认 `coverage/lcov.info`（缺失时尝试调用
-`coverage.sh --lcov-only`）。`mutants.sh` 默认输出目录为 `$CARGO_TARGET_DIR/mutants`，
-写入 `mutants.out/outcomes.json` 与默认 `mutation-report.json`。
+LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 `lcov.info` 同时生成可读
+`coverage-report.md`；本地用 `--offline`，`CI=1` 或 `CHECK_ONLINE=1` 时联网。只有 `wire.rs`
+允许无 `DA` 记录（常量表）；其余 10 个模块若 LCOV 无记录按失败处理。`crap-gate.sh` 接收
+`--lcov FILE` 或复用 `COVERAGE_OUT`/目标目录默认 `coverage/lcov.info`（缺失时以该目录为
+`COVERAGE_OUT` 调用 `coverage.sh --lcov-only`）。`mutants.sh` 默认输出目录为
+`$CARGO_TARGET_DIR/mutants`，写入 `mutants.out/outcomes.json` 与包含运行 commit、killed/total、
+`survived` 列表的默认 `mutation-report.json`。
 
 ### 本地已执行的质量门禁结果
 
 - **覆盖率**（本机 `cargo-llvm-cov 0.9.4` + 1.99.1 对应 LLVM 23 工具，`STRICT` 未触发 skip）：
-  11 个指定模块全部通过 ≥80% 行覆盖门槛：`blocks 96.12% (1165/1212)`、`outline 88.69% (392/442)`、
-  `find 99.67% (303/304)`、`format 98.68% (447/453)`、`stats 93.10% (81/87)`、
-  `settings 100.00% (192/192)`、`images 92.02% (242/263)`、`saf 98.51% (199/202)`、
-  `files 91.71% (398/434)`、`session 92.93% (289/311)`；`wire.rs` 仅为常量表、无执行行，
-  lcov 无 `DA` 记录，脚本明确报告 `[N/A] no executable lines`。缺失工具时 `[skip]` 退出 0、
-  `STRICT=1` 退出 1 已验证。
+  `coverage.sh` 通过并生成 `coverage-report.md`；10 个可执行核心模块全部通过 ≥80% 行覆盖门槛：
+  `blocks 96.09% (1180/1228)`、`outline 88.69% (392/442)`、`find 95.97% (333/347)`、
+  `format 98.68% (447/453)`、`stats 93.10% (81/87)`、`settings 100.00% (209/209)`、
+  `images 92.28% (251/272)`、`saf 98.51% (199/202)`、`files 91.76% (412/449)`、
+  `session 92.93% (289/311)`；`wire.rs` 仅为常量表、无执行行，lcov 无 `DA` 记录，脚本明确报告
+  `[N/A] no executable lines`。缺失工具时 `[skip]` 退出 0、`STRICT=1` 退出 1 已验证；非 `wire`
+  模块缺记录会判失败（脚本仅 allowlist `wire`）。
 - **CRAP**：`quality/crap-baseline.json` 用 `--threshold 10 --format json --all-rows --sort file`
-  生成并稳定复跑（661 条函数记录，约 126 KiB，小于 `src/*.rs` 约 516 KiB）；本仓当前基线
-  有 **29 个 CC ≥10 的存量函数**记为重构债务（设计阶段估算为 27，落地后实测为 29），
-  另有 50 个函数 CRAP >10 作为既有存量、只在分数相对基线变差时由回归门禁拦截；本次
-  改动函数门禁与基线回归门禁均返回 0。缺失工具/基线时的 skip 与 `STRICT=1` 失败、
-  `--update-baseline` 稳定输出均已验证。
+  生成（**667 条函数记录，约 130 KiB，小于 `src/*.rs` 约 522 KiB**）；本仓当前基线有
+  **27 个 CC ≥10 的存量函数**记为重构债务（`LocalDir::contained_path` 经评审拆分降至 CC 9、
+  `list_dir` 降至 CC 8，均满足改动函数 ≤10），另有 48 个函数 CRAP >10 作为既有存量、只在
+  分数相对基线变差时由回归门禁拦截。改动函数门禁以真实 merge-base `37379d0` 实跑通过（0 个
+  改动函数超过阈值），基线回归门禁对当前基线 passed；缺失工具/基线时的 skip 与 `STRICT=1`
+  失败、`--update-baseline` 刷新均已验证。
 - **变异测试**：本机 `cargo-mutants` 二进制缺失（27.1.0 无 aarch64 Linux 预编译），
   `scripts/mutants.sh` 的 `[skip]`/`STRICT=1` 行为已验证；报告解析用临时模拟
-  `outcomes.json` 验证，真实五模块变异分数未运行（**UNVERIFIED**）。
+  `outcomes.json`（含 missed 项）验证 commit 与 `survived` 列表输出，真实五模块变异分数未运行
+  （**UNVERIFIED**）。
 
 ## 3. Given / When / Then 场景映射（按六类测试）
 
@@ -80,21 +87,23 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`。`cra
 | 异常 | 临时根目录有正常笔记与 `big.md`，`TestBackend` 让读取 `big.md` 返回 `FileError::TooLarge` | 点击库中 `big.md` | 仍停留文件库，`role=alert` 显示「文件过大，无法读取」理由并可关闭；`good.md` 仍可打开预览 | `tests/headless_library_actions.rs::too_large_read_shows_readable_banner_and_library_stays_usable` |
 | 权限/授权 | 授权状态 `Ready`，编辑页有尚未到防抖时间的脏草稿 | 在落盘前把授权切为 `Revoked` 并推进时钟；随后恢复 `Ready`，重试保存 | 失败写入不触碰旧磁盘字节、不丢内存草稿并切到撤销 gate；恢复后仍显示「保存失败」+「重试保存」，重试成功写入最新草稿 | `tests/headless_editor.rs::permission_revoked_during_pending_autosave_preserves_draft_and_recovers` |
 | 数据完整性 | 真实根目录含指向根外的文件/目录 symlink 与根内 symlink | 调用 `LocalDir` 的读/写/新建/改名/删除/列目录 | 越界 symlink 全部返回 `InvalidName` 且根外文件不变/不产生；根内 symlink 正常；列表跳过越界项 | `tests/files_provider.rs::local_dir_symlinks_stay_within_the_canonical_root`；SAF 列表对非法名称（`.`/`..`/`/`/`\`/控制字符/空）相同拒绝见 `tests/saf_protocol.rs::filters_invalid_saf_listing_entry_names` |
-| 回归 | 当前 `main` 代码与已提交基线和 golden PNG | 运行 `bash scripts/check.sh`、`bash scripts/coverage.sh`、`bash scripts/crap-gate.sh` | 321 项测试通过；11 模块覆盖达标（`wire.rs` 为 N/A）；改动函数 CRAP ≤10 且基线无回归；8 张主题 PNG 逐字节一致，审计 234 文字/118 边框区域不变 | `scripts/check.sh`（本机通过）、`scripts/coverage.sh`（本机通过）、`scripts/crap-gate.sh`（本机通过）、`tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` |
+| 回归 | 当前代码与已提交基线、真实 merge-base 与 golden PNG | 运行 `bash scripts/check.sh`、`bash scripts/coverage.sh`、`bash scripts/crap-gate.sh --base <merge-base>` | 324 项测试通过；10 个可执行模块覆盖达标（`wire.rs` 为 N/A）；改动函数 CRAP ≤10 且基线无回归；8 张主题 PNG 逐字节一致，审计 234 文字/118 边框区域不变 | `scripts/check.sh`（本机通过）、`scripts/coverage.sh`（本机通过）、`scripts/crap-gate.sh --base 37379d0`（本机通过）、`tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` |
 
 ## 4. 密钥扫描与安全边界
 
 按已确认决议（`docs/test-quality-design.md` Q2），本轮**不加入密钥扫描**（不引入
 gitleaks/secret-scan 脚本或 CI 步骤）。若后续出现凭据文件、第三方密钥需求或用户要求，
-再重新评估并在变更中单独落地；当前门禁仅依靠 `tests/offline_audit.rs`、`tests/zh_cn_strings_audit.rs`
-与代码评审规则。越权/注入类边界由 SAF 路径/名称过滤、LocalDir symlink containment、
-wire/Kotlin 字面量同步测试与 Android 真机手动清单覆盖。
+再重新评估并在变更中单独落地；当前门禁依靠 `tests/offline_audit.rs`（新增断言 scripts/workflows
+无密钥扫描并已接线 coverage/CRAP/mutants 门禁）、`tests/zh_cn_strings_audit.rs`（新增扫描
+scripts/workflows 无 CJK 文案）与代码评审规则。越权/注入类边界由 SAF 路径/名称过滤、
+LocalDir canonical-root symlink containment（含 dangling symlink 拒绝与 `contained_path`/`list_dir`
+拆分后改动函数 CRAP ≤10）、wire/Kotlin 字面量同步测试与 Android 真机手动清单覆盖。
 
 ## 5. 发布前检查清单
 
 - [ ] `bash scripts/check.sh` 通过（fmt、clippy `-D warnings`、全量离线测试、Android target 类型检查、Kotlin 类型检查）；严格模式或 CI 使用 `STRICT=1` / `KOTLIN_CHECK_STRICT=1`。
-- [ ] `bash scripts/coverage.sh` 通过（11 个核心模块 ≥80% 行覆盖；`LLVM_COV`/`LLVM_PROFDATA` 或 `llvm-tools-preview` 可用；`wire.rs` 无可执行行）。
-- [ ] `bash scripts/crap-gate.sh --lcov <lcov> --base main` 通过（改动函数 ≤10，`quality/crap-baseline.json` 无回归；如需刷新基线须单独审查 JSON diff）。
+- [ ] `bash scripts/coverage.sh` 通过（10 个可执行核心模块 ≥80% 行覆盖，`wire.rs` 为文档化的 N/A；`LLVM_COV`/`LLVM_PROFDATA`/`LLVM_TOOLS_DIR` 或 `llvm-tools-preview` 可用；同时生成 `coverage-report.md`）。
+- [ ] `bash scripts/crap-gate.sh --lcov <lcov> --base <merge-base>` 通过（改动函数 ≤10，`quality/crap-baseline.json` 无回归；本地在 `main` 上用真实分支 merge-base，CI 取 PR base SHA / push 前提交；如需刷新基线须单独审查 JSON diff）。
 - [ ] 如改动复杂逻辑，手动触发 `.github/workflows/mutation.yml` 或本地运行 `scripts/mutants.sh`；≥80% killed 仅作报告指标，不阻塞 PR。
 - [ ] 主题/布局改动：8 张 golden PNG 逐字节比对或说明有意更新理由，`tests/snapshots/theme/README.md` 计数与 `docs/amarkdown-audit.md` §17 同步。
 - [ ] 文档与注释同步：README、CODING_STANDARDS、docs/qa-process、audit、wire 协议/手动清单按 CODING_STANDARDS 的文档规则核对。

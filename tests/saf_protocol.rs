@@ -503,6 +503,8 @@ fn rejects_escaping_or_malformed_paths_before_reaching_the_bridge() {
 
 #[test]
 fn filters_invalid_saf_listing_entry_names() {
+    // Regression: before filtering, provider entries named `..`, `a/b.md`, or containing control
+    // characters were returned by SafProvider::list_dir; this test failed on that listing.
     let fake = std::sync::Arc::new(FakeTransport::new());
     fake.set_listing(
         "",

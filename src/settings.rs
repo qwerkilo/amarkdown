@@ -147,6 +147,27 @@ impl AppSettings {
     pub fn wrap_code_value(&self) -> &'static str {
         if self.wrap_code { "true" } else { "false" }
     }
+
+    /// Selects the appearance mode in memory and persists it; a store failure keeps the
+    /// in-memory choice and never blocks the UI.
+    pub fn set_appearance_mode(&mut self, mode: AppearanceMode, store: &dyn SettingsStore) {
+        self.appearance = mode;
+        let _ = store.set(KEY_APPEARANCE, mode.as_str());
+    }
+
+    /// Selects the document font size in memory and persists it; store failures keep the
+    /// in-memory choice.
+    pub fn set_font_size(&mut self, font_size: FontSize, store: &dyn SettingsStore) {
+        self.font_size = font_size;
+        let _ = store.set(KEY_FONT_SIZE, font_size.as_str());
+    }
+
+    /// Toggles preview code wrapping in memory and persists it; store failures keep the
+    /// in-memory choice.
+    pub fn set_wrap_code(&mut self, wrap_code: bool, store: &dyn SettingsStore) {
+        self.wrap_code = wrap_code;
+        let _ = store.set(KEY_WRAP_CODE, self.wrap_code_value());
+    }
 }
 
 fn parse_bool(value: &str) -> Option<bool> {
@@ -300,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_settings_share_values_and_failing_store_loads_defaults() {
+    fn memory_settings_share_values_and_failing_store_keeps_in_memory_changes() {
         let store = MemorySettings::new();
         store.set(KEY_APPEARANCE, "dark").unwrap();
         let clone = store.clone();
@@ -317,11 +338,16 @@ mod tests {
                 Err(SettingsError::Failed)
             }
         }
+        // Regression for ticket 04: production AppSettings setters must keep the selected
+        // in-memory values even when the settings store rejects persistence.
+        let mut settings = AppSettings::default();
+        settings.set_appearance_mode(AppearanceMode::Dark, &FailingStore);
+        settings.set_font_size(FontSize::ExtraLarge, &FailingStore);
+        settings.set_wrap_code(false, &FailingStore);
+        assert_eq!(settings.appearance, AppearanceMode::Dark);
+        assert_eq!(settings.font_size, FontSize::ExtraLarge);
+        assert!(!settings.wrap_code);
         assert_eq!(AppSettings::load(&FailingStore), AppSettings::default());
-        assert_eq!(
-            FailingStore.set(KEY_APPEARANCE, "dark"),
-            Err(SettingsError::Failed)
-        );
     }
 
     #[test]

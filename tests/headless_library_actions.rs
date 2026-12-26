@@ -304,14 +304,16 @@ fn too_large_read_shows_readable_banner_and_library_stays_usable() {
 
     tap_button(&mut rt, "big.md");
     let elements = rt.elements();
-    let expected = strings::open_error("big.md", FileError::TooLarge);
+    // Independent expected copy (not derived from strings::open_error) so breaking the helper or
+    // error mapping cannot make both sides change together.
+    let expected = "无法读取「big.md」：文件过大，无法读取。";
     assert!(has_text(&elements, strings::LIB_TITLE), "library remains");
     assert!(
-        has_text(&elements, &expected),
+        has_text(&elements, expected),
         "TooLarge banner shows readable reason {expected:?}"
     );
     assert!(
-        has_role_name(&rt, "alert", &expected),
+        has_role_name(&rt, "alert", expected),
         "TooLarge error is an accessible alert banner"
     );
     assert!(

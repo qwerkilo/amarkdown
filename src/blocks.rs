@@ -1558,6 +1558,25 @@ mod tests {
             "trailing Markdown stays a separate block: {:?}",
             view.blocks()
         );
+
+        // Equal-length nested fences stay opaque to tab-heading scanning too.
+        let equal = "<!-- tabs -->\n# | \u{7532}\n````\n# | \u{975e}\u{6807}\u{7b7e}\n````\n\u{6b63}\u{6587}\n<!-- /tabs -->";
+        let equal_view = synced(equal);
+        let equal_tabs = equal_view
+            .blocks()
+            .iter()
+            .find_map(|block| match &block.kind {
+                BlockKind::Tabs { tabs, .. } => Some(tabs),
+                _ => None,
+            })
+            .expect("equal-length fence tabs block");
+        assert_eq!(equal_tabs.sections.len(), 1);
+        assert_eq!(equal_tabs.sections[0].title, "\u{7532}");
+        assert!(
+            equal_tabs.sections[0]
+                .body
+                .contains("# | \u{975e}\u{6807}\u{7b7e}")
+        );
     }
 
     #[test]

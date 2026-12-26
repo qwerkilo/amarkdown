@@ -252,6 +252,32 @@ fn non_catalogue_rust_sources_have_no_hardcoded_chinese_copy() {
 }
 
 #[test]
+fn quality_scripts_and_workflows_contain_no_cjk_copy() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = files_with_ext(&root.join("scripts"), "sh");
+    files.extend(files_with_ext(
+        &root.join(".github").join("workflows"),
+        "yml",
+    ));
+    assert!(!files.is_empty());
+    let mut violations = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("read quality script/workflow");
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        for (index, line) in text.lines().enumerate() {
+            if line.chars().any(is_cjk) {
+                violations.push(format!("{}:{}: {}", rel.display(), index + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "quality scripts/workflows must not hardcode CJK UI copy:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
 fn ui_rendering_sources_do_not_pass_literal_text_to_widgets() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut violations = Vec::new();

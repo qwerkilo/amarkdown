@@ -192,6 +192,38 @@ fn rust_and_kotlin_sources_contain_no_network_or_telemetry_calls() {
 }
 
 #[test]
+fn quality_gates_stay_secret_scan_free_and_wired_to_quality_scripts() {
+    let root = manifest_dir();
+    let scripts = files_with_ext(&root.join("scripts"), "sh");
+    let workflows = files_with_ext(&root.join(".github").join("workflows"), "yml");
+    assert!(!scripts.is_empty());
+    assert!(
+        workflows.len() >= 2,
+        "expected CI and mutation workflows, found {workflows:?}"
+    );
+    // Settled decision: no secret-scanning service or tool is added to scripts/workflows.
+    let mut all = scripts;
+    all.extend(workflows);
+    for path in &all {
+        let text = std::fs::read_to_string(path).expect("read quality script/workflow");
+        let lower = text.to_ascii_lowercase();
+        for forbidden in ["gitleaks", "trufflehog", "detect-secrets", "git-secrets"] {
+            assert!(
+                !lower.contains(forbidden),
+                "{} must not add secret scanning ({forbidden})",
+                path.display()
+            );
+        }
+    }
+    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci.yml");
+    assert!(ci.contains("scripts/coverage.sh"));
+    assert!(ci.contains("scripts/crap-gate.sh"));
+    let mutation = std::fs::read_to_string(root.join(".github/workflows/mutation.yml"))
+        .expect("read mutation.yml");
+    assert!(mutation.contains("scripts/mutants.sh"));
+}
+
+#[test]
 fn markdown_links_have_no_app_fetch_handler_and_images_only_decode_data_urls() {
     // The preview passes only the local `ImageStore` hook into Rune's Markdown component; it
     // never installs an `on_link` / `on_image` handler that would fetch a URL itself.

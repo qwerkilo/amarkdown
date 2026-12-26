@@ -14,7 +14,7 @@ use crate::images::ImageStore;
 use crate::library_session::{LibraryEffect, LibraryOutcome, LibrarySession, MenuAction};
 use crate::palette::SlashCommand;
 use crate::root::{FolderState, NotesRoot};
-use crate::settings::{self, AppSettings, AppearanceMode, FontSize, SettingsStore};
+use crate::settings::{AppSettings, AppearanceMode, FontSize, SettingsStore};
 use crate::share::Sharer;
 use crate::stats::DocumentStats;
 use crate::strings;
@@ -128,26 +128,20 @@ impl State {
     /// Selects an appearance mode, applies it immediately and persists it (write failure keeps
     /// the in-memory choice and never blocks the UI).
     pub fn set_appearance_mode(&mut self, mode: AppearanceMode) {
-        self.settings.appearance = mode;
-        let _ = self
-            .settings_store
-            .set(settings::KEY_APPEARANCE, mode.as_str());
+        let store = self.settings_store.as_ref();
+        self.settings.set_appearance_mode(mode, store);
     }
 
     /// Selects the document font size, applies it immediately and persists it.
     pub fn set_font_size(&mut self, font_size: FontSize) {
-        self.settings.font_size = font_size;
-        let _ = self
-            .settings_store
-            .set(settings::KEY_FONT_SIZE, font_size.as_str());
+        let store = self.settings_store.as_ref();
+        self.settings.set_font_size(font_size, store);
     }
 
     /// Toggles preview code-block wrapping, applies it immediately and persists it.
     pub fn set_wrap_code(&mut self, wrap_code: bool) {
-        self.settings.wrap_code = wrap_code;
-        let _ = self
-            .settings_store
-            .set(settings::KEY_WRAP_CODE, self.settings.wrap_code_value());
+        let store = self.settings_store.as_ref();
+        self.settings.set_wrap_code(wrap_code, store);
     }
 
     /// Copies the current in-memory source (including unsaved edits) to the clipboard, closes

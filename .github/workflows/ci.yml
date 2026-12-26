@@ -54,11 +54,22 @@ jobs:
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component llvm-tools-preview
           rustup default 1.99.1
-      - name: Install cargo-llvm-cov 0.9.4 and cargo-crap 0.13.0
+      - name: Install pinned prebuilt cargo-llvm-cov 0.9.4 and cargo-crap 0.13.0
         run: |
-          cargo install cargo-llvm-cov --version 0.9.4 --locked
-          cargo install cargo-crap --version 0.13.0 --locked
-      - name: Coverage gate (11 core modules >= 80% lines)
+          mkdir -p "$HOME/.cargo/bin" "$RUNNER_TEMP/quality-tools"
+          cd "$RUNNER_TEMP/quality-tools"
+          curl --proto '=https' --tlsv1.2 -fsSL -o cargo-llvm-cov.tar.gz \
+            https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
+          tar xzf cargo-llvm-cov.tar.gz -C "$HOME/.cargo/bin"
+          curl --proto '=https' --tlsv1.2 -fsSL -O \
+            https://github.com/minikin/cargo-crap/releases/download/v0.13.0/cargo-crap-x86_64-unknown-linux-gnu.tar.gz
+          curl --proto '=https' --tlsv1.2 -fsSL -O \
+            https://github.com/minikin/cargo-crap/releases/download/v0.13.0/SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          tar xzf cargo-crap-x86_64-unknown-linux-gnu.tar.gz -C "$HOME/.cargo/bin"
+          cargo llvm-cov --version
+          cargo crap --version
+      - name: Coverage gate (10 executable core modules >= 80% lines; wire.rs N/A)
         env:
           STRICT: "1"
           CI: "1"
@@ -67,8 +78,8 @@ jobs:
         env:
           STRICT: "1"
           CI: "1"
-          CRAP_BASE: origin/main
-        run: bash scripts/crap-gate.sh --lcov "$COVERAGE_OUT/lcov.info" --base origin/main
+          CRAP_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
+        run: bash scripts/crap-gate.sh --lcov "$COVERAGE_OUT/lcov.info" --base "$CRAP_BASE"
       - name: Write CRAP report artifacts
         if: always()
         run: |
@@ -86,5 +97,6 @@ jobs:
           name: quality-reports
           path: |
             coverage-out/lcov.info
+            coverage-out/coverage-report.md
             reports/
           if-no-files-found: warn

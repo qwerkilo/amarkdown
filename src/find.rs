@@ -433,4 +433,67 @@ mod tests {
             FindEffect::default()
         );
     }
+
+    struct MemoryNote {
+        text: std::cell::RefCell<String>,
+    }
+
+    impl MemoryNote {
+        fn new(text: &str) -> Self {
+            Self {
+                text: std::cell::RefCell::new(text.to_owned()),
+            }
+        }
+    }
+
+    impl crate::files::FileProvider for MemoryNote {
+        fn list_dir(
+            &self,
+            _dir: &str,
+        ) -> Result<Vec<crate::files::Entry>, crate::files::FileError> {
+            Ok(Vec::new())
+        }
+
+        fn read(&self, _name: &str) -> Result<Vec<u8>, crate::files::FileError> {
+            Ok(self.text.borrow().as_bytes().to_vec())
+        }
+
+        fn write(&self, _name: &str, bytes: &[u8]) -> Result<(), crate::files::FileError> {
+            *self.text.borrow_mut() = String::from_utf8_lossy(bytes).into_owned();
+            Ok(())
+        }
+
+        fn read_text(&self, _name: &str) -> Result<String, crate::files::FileError> {
+            Ok(self.text.borrow().clone())
+        }
+    }
+
+    #[test]
+    fn find_replace_zero_matches_and_stale_invalid_ranges_leave_source_unchanged() {
+        let files = MemoryNote::new("abc abc");
+        let mut session = EditingSession::default();
+        session.open(&files, "note.md").expect("open memory note");
+
+        let mut no_match = FindSession::default();
+        no_match.open("abc abc", Some("zzz"));
+        assert!(no_match.matches().is_empty());
+        assert_eq!(
+            no_match.replace_all(&mut session, 1.0),
+            FindEffect::default()
+        );
+        assert_eq!(session.source(), "abc abc");
+
+        let mut stale = FindSession::default();
+        stale.open("abc abc", Some("abc"));
+        assert_eq!(stale.matches().len(), 2);
+        // Shrink the source behind the find session's back so its stored match ranges are now
+        // invalid; the whole replace_all batch must be rejected without changing source.
+        let _ = session.replace_range(0..7, "x", 0.5);
+        assert_eq!(session.source(), "x");
+        let outcome = stale.replace_all(&mut session, 1.0);
+        assert!(!outcome.source_changed);
+        assert_eq!(outcome.due, None);
+        assert_eq!(session.source(), "x");
+        assert!(stale.matches().is_empty());
+    }
 }

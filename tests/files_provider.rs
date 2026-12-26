@@ -47,6 +47,11 @@ fn local_dir_symlinks_stay_within_the_canonical_root() {
     )
     .unwrap();
     symlink(
+        outside.path().join("missing.md"),
+        root.path().join("dangling.md"),
+    )
+    .unwrap();
+    symlink(
         outside.path().join("workspace"),
         root.path().join("escape-dir"),
     )
@@ -56,8 +61,28 @@ fn local_dir_symlinks_stay_within_the_canonical_root() {
 
     let dir = LocalDir::new(root.path());
 
-    // Escaping symlinks are rejected by every operation and never touch outside files.
+    // Escaping symlinks (including dangling ones) are rejected by every operation and never touch
+    // outside files. Regression: before canonical containment these operations followed the
+    // symlink and returned Ok or wrote outside the notes root.
     assert_eq!(dir.read("escape.md").unwrap_err(), FileError::InvalidName);
+    assert_eq!(dir.read("dangling.md").unwrap_err(), FileError::InvalidName);
+    assert_eq!(
+        dir.write("dangling.md", b"x").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.create_file("dangling.md", b"x").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.create_dir("dangling.md").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.delete("dangling.md").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert!(!outside.path().join("missing.md").exists());
     assert_eq!(
         dir.write("escape.md", b"changed").unwrap_err(),
         FileError::InvalidName
@@ -112,6 +137,7 @@ fn local_dir_symlinks_stay_within_the_canonical_root() {
     assert!(listed.contains(&"folder-link".to_owned()), "{listed:?}");
     assert!(!listed.contains(&"escape.md".to_owned()), "{listed:?}");
     assert!(!listed.contains(&"escape-dir".to_owned()), "{listed:?}");
+    assert!(!listed.contains(&"dangling.md".to_owned()), "{listed:?}");
 
     // In-root symlinks keep working and mutations land inside the root.
     assert_eq!(dir.read("inside-link.md").unwrap(), b"inside");

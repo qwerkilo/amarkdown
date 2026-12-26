@@ -392,27 +392,47 @@ fn permission_revoked_during_pending_autosave_preserves_draft_and_recovers() {
 #[test]
 fn autosave_preserves_utf8_bom_and_mixed_line_endings_byte_for_byte() {
     let root = TempRoot::new("bom-line-endings");
-    let original = [
-        "\u{feff}# 标题\r\n\r\nCRLF 段\r\nLF 段\nCR 段\r\n\r\n末尾",
-        "",
-    ]
-    .concat();
-    root.write_bytes("mixed.md", original.as_bytes());
+    // BOM + CRLF, LF, and a real lone CR (0x0D) between 「第三段」 and 「第四段」.
+    let original = "\u{feff}# 标题\r\n\r\n第一段\r\n第二段\n第三段\r第四段\r\n\r\n目标段\n\n尾段";
+    let bytes = original.as_bytes();
+    assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+    assert!(bytes.windows(2).any(|pair| pair == b"\r\n"));
+    assert!(
+        bytes
+            .iter()
+            .enumerate()
+            .any(|(i, &byte)| byte == b'\r' && bytes.get(i + 1) != Some(&b'\n')),
+        "fixture contains a lone CR"
+    );
+    assert!(
+        bytes
+            .iter()
+            .enumerate()
+            .any(|(i, &byte)| byte == b'\n' && (i == 0 || bytes[i - 1] != b'\r')),
+        "fixture contains a lone LF"
+    );
+    root.write_bytes("mixed.md", bytes);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "mixed.md");
     tap_button(&mut rt, strings::EDIT);
     ensure_editor_focused(&mut rt);
 
-    // Move the caret from the end to just before the middle 「CR 段」 and edit there, then let
-    // the real debounced autosave write through LocalDir.
-    press_repeat(&mut rt, Key::Left, rune::Mods::default(), 8);
+    // Move the caret from the end back over the trailing suffix so the edit lands in the middle
+    // of the document, then let the real debounced autosave write through LocalDir.
+    let suffix = "\n\n尾段";
+    press_repeat(
+        &mut rt,
+        Key::Left,
+        rune::Mods::default(),
+        suffix.chars().count(),
+    );
     type_text(&mut rt, "新增");
     advance(&mut rt, 0.8);
-    let expected = original.replacen("CR 段", "新增CR 段", 1);
+    let expected = original.replacen("目标段", "目标段新增", 1);
     assert_eq!(
         root.bytes("mixed.md"),
         expected.as_bytes(),
-        "BOM and CRLF/LF/isolated-CR bytes stay intact outside the edit"
+        "BOM, CRLF, LF and lone CR bytes stay intact outside the edit"
     );
     let shown = textbox_text(&rt);
     assert_eq!(

@@ -108,7 +108,8 @@ pub fn decode_base64_data_url(src: &str) -> Option<Vec<u8>> {
     if clean.is_empty() {
         return None;
     }
-    decode_base64(&clean)
+    let decoded = decode_base64(&clean)?;
+    (decoded.len() <= MAX_IMAGE_BYTES).then_some(decoded)
 }
 
 /// Decodes PNG/JPEG/WebP (and other Rune-supported raster formats) into RGBA through Rune's
@@ -366,6 +367,21 @@ mod tests {
                 "must reject {rejected:?}"
             );
         }
+        // Regression: pre-fix accepted an empty payload and decoded one byte past the cap.
+        let exact_payload = vec![b'A'; MAX_IMAGE_BYTES];
+        let exact = format!("data:image/png;base64,{}", encode_base64(&exact_payload));
+        assert_eq!(
+            decode_base64_data_url(&exact).map(|bytes| bytes.len()),
+            Some(MAX_IMAGE_BYTES),
+            "exactly MAX_IMAGE_BYTES decoded bytes is accepted"
+        );
+        let one_over = vec![b'A'; MAX_IMAGE_BYTES + 1];
+        let over_payload = format!("data:image/png;base64,{}", encode_base64(&one_over));
+        assert_eq!(
+            decode_base64_data_url(&over_payload),
+            None,
+            "MAX_IMAGE_BYTES + 1 decoded bytes must be rejected"
+        );
         let max_encoded = MAX_IMAGE_BYTES.div_ceil(3) * 4;
         let oversized = format!("data:image/png;base64,{}", "A".repeat(max_encoded + 4));
         assert_eq!(decode_base64_data_url(&oversized), None);

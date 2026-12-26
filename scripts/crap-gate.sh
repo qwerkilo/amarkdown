@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --update-baseline) update_baseline=1; shift ;;
     -h|--help)
-      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -71,8 +71,13 @@ if [[ -z "$lcov" ]]; then
 fi
 
 if [[ ! -f "$lcov" ]]; then
+  requested_dir="$(dirname "$lcov")"
+  requested_name="$(basename "$lcov")"
   printf '[crap-gate] LCOV not found at %s; generating via scripts/coverage.sh --lcov-only\n' "$lcov"
-  bash scripts/coverage.sh --lcov-only
+  COVERAGE_OUT="$requested_dir" bash scripts/coverage.sh --lcov-only
+  if [[ "$requested_name" != "lcov.info" && -f "$requested_dir/lcov.info" ]]; then
+    mv "$requested_dir/lcov.info" "$lcov"
+  fi
 fi
 if [[ ! -f "$lcov" ]]; then
   skip_or_fail "LCOV file unavailable at $lcov (coverage toolchain missing?)"
@@ -90,7 +95,8 @@ if [[ "$update_baseline" == "1" ]]; then
   exit 0
 fi
 
-if [[ -z "$base" ]]; then
+if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+  base=""
   for candidate in origin/main main; do
     if git rev-parse --verify --quiet "${candidate}^{commit}" >/dev/null 2>&1; then
       base="$candidate"

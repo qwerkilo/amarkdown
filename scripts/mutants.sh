@@ -11,7 +11,8 @@
 # --file filters the mutated files (repeatable; replaces the default five-module list).
 # --shard runs one cargo-mutants shard (e.g. 1/4).
 # --output-dir receives cargo-mutants' mutants.out directory (default under CARGO_TARGET_DIR).
-# --report sets the JSON summary path (default <output-dir>/mutation-report.json).
+# --report sets the JSON summary path (default <output-dir>/mutation-report.json), including
+# run commit, counts, killed ratio and the survived (missed) mutant list.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -44,7 +45,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -129,11 +130,12 @@ if [[ ! -f "$outcomes_file" ]]; then
   exit 1
 fi
 
-python3 - "$outcomes_file" "$report" "$shard" "${files[@]}" "$cmd_rc" <<'PY'
+commit="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+python3 - "$outcomes_file" "$report" "$shard" "$commit" "${files[@]}" "$cmd_rc" <<'PY'
 import json
 import sys
 
-outcomes_path, report_path, shard, *rest = sys.argv[1:]
+outcomes_path, report_path, shard, commit, *rest = sys.argv[1:]
 cmd_rc = int(rest[-1])
 files = rest[:-1]
 with open(outcomes_path, encoding="utf-8") as handle:
@@ -146,9 +148,23 @@ unviable = int(data.get("unviable", 0))
 success = int(data.get("success", 0))
 percent = (caught / total * 100.0) if total else 0.0
 target = 80.0
+survived = []
+for outcome in data.get("outcomes", []):
+    if not isinstance(outcome, dict) or outcome.get("summary") != "MissedMutant":
+        continue
+    scenario = outcome.get("scenario", {})
+    name = None
+    if isinstance(scenario, dict):
+        mutant = scenario.get("Mutant")
+        if isinstance(mutant, dict):
+            name = mutant.get("name")
+        elif isinstance(mutant, str):
+            name = mutant
+    survived.append(name or json.dumps(scenario, sort_keys=True, ensure_ascii=False))
 report = {
     "tool": "cargo-mutants",
     "version": data.get("cargo_mutants_version"),
+    "commit": commit,
     "files": files,
     "shard": shard or None,
     "total_mutants": total,
@@ -160,6 +176,7 @@ report = {
     "killed_percent": round(percent, 2),
     "target_percent": target,
     "target_met": percent >= target,
+    "survived": survived,
     "cargo_exit_code": cmd_rc,
     "outcomes_path": outcomes_path,
 }
@@ -171,6 +188,7 @@ print(
     f"missed={missed} timeout={timeout} unviable={unviable} success={success}"
 )
 print(f"[mutants] killed target >= {target:.0f}% (report-only): {'MET' if percent >= target else 'BELOW TARGET'}")
+print(f"[mutants] commit={commit} survived={len(survived)}")
 print(f"[mutants] report: {report_path}")
 PY
 

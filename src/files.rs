@@ -248,33 +248,47 @@ impl LocalDir {
         std::fs::canonicalize(&self.root).map_err(map_io)
     }
 
-    /// Canonicalizes `candidate`'s nearest existing ancestor, requires the result to stay inside
-    /// `canonical_root`, and reattaches any not-yet-created trailing components.
-    fn contained_path(canonical_root: &Path, candidate: &Path) -> Result<PathBuf, FileError> {
-        let mut probe = candidate;
-        let mut missing: Vec<std::ffi::OsString> = Vec::new();
-        loop {
-            match std::fs::symlink_metadata(probe) {
-                Ok(_) => break,
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    let name = probe.file_name().ok_or(FileError::NotFound)?;
-                    missing.push(name.to_os_string());
-                    probe = probe.parent().ok_or(FileError::NotFound)?;
-                }
+    /// Walks `candidate` from itself toward the filesystem root and returns the first ancestor
+    /// that exists (a dangling symlink itself counts as existing here). Missing trailing
+    /// components are returned implicitly by `contained_path` via `strip_prefix`.
+    fn existing_ancestor(candidate: &Path) -> Result<&Path, FileError> {
+        for ancestor in candidate.ancestors() {
+            match std::fs::symlink_metadata(ancestor) {
+                Ok(_) => return Ok(ancestor),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                 Err(err) => return Err(map_io(err)),
             }
         }
-        let mut resolved = std::fs::canonicalize(probe).map_err(map_io)?;
+        Err(FileError::NotFound)
+    }
+
+    /// Canonicalizes `candidate`'s nearest existing ancestor, requires the result to stay inside
+    /// `canonical_root`, and reattaches any not-yet-created trailing components. A dangling
+    /// symlink resolves to no target and is rejected as an invalid name rather than an escape.
+    fn contained_path(canonical_root: &Path, candidate: &Path) -> Result<PathBuf, FileError> {
+        let ancestor = Self::existing_ancestor(candidate)?;
+        let resolved = match std::fs::canonicalize(ancestor) {
+            Ok(resolved) => resolved,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(FileError::InvalidName);
+            }
+            Err(err) => return Err(map_io(err)),
+        };
         if !resolved.starts_with(canonical_root) {
             return Err(FileError::InvalidName);
         }
-        for component in missing.iter().rev() {
-            resolved.push(component);
-        }
-        if !resolved.starts_with(canonical_root) {
+        let tail = candidate
+            .strip_prefix(ancestor)
+            .map_err(|_| FileError::InvalidName)?;
+        let full = if tail.as_os_str().is_empty() {
+            resolved
+        } else {
+            resolved.join(tail)
+        };
+        if !full.starts_with(canonical_root) {
             return Err(FileError::InvalidName);
         }
-        Ok(resolved)
+        Ok(full)
     }
 
     /// Resolves a relative document name under the canonical root, refusing anything that escapes
@@ -302,8 +316,8 @@ impl LocalDir {
     }
 
     /// Lists one directory under the root as sorted entries with size/modification metadata.
-    /// Directory symlinks/hard links that resolve outside the canonical root are skipped. Errors
-    /// are values, never panics.
+    /// Symlink entries that resolve outside the canonical root are skipped. Errors are values,
+    /// never panics.
     pub fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
         let canonical_root = self.canonical_root()?;
         let path = self.resolve_dir(dir)?;
@@ -311,43 +325,53 @@ impl LocalDir {
         let mut entries = Vec::new();
         for item in listing {
             let item = item.map_err(map_io)?;
-            if let Ok(file_type) = item.file_type()
-                && file_type.is_symlink()
-            {
-                match std::fs::canonicalize(item.path()) {
-                    Ok(target) if target.starts_with(&canonical_root) => {}
-                    _ => continue,
-                }
-            }
-            let Ok(name) = item.file_name().into_string() else {
+            if !Self::symlink_within_root(&item, &canonical_root) {
                 continue;
-            };
-            let file_type = item.file_type().ok();
-            let metadata = item.metadata().ok();
-            let is_dir = metadata
-                .as_ref()
-                .map(|meta| meta.is_dir())
-                .or_else(|| file_type.map(|kind| kind.is_dir()))
-                .unwrap_or(false);
-            let size = if is_dir {
-                0
-            } else {
-                metadata.as_ref().map(|meta| meta.len()).unwrap_or(0)
-            };
-            let modified = metadata
-                .as_ref()
-                .and_then(|meta| meta.modified().ok())
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|elapsed| elapsed.as_secs());
-            entries.push(Entry {
-                name,
-                is_dir,
-                size,
-                modified,
-            });
+            }
+            if let Some(entry) = Self::entry_from_dir_entry(item) {
+                entries.push(entry);
+            }
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
+    }
+
+    /// Whether `item` is safe to list: regular entries are kept; symlinks are kept only when
+    /// they resolve inside `canonical_root`.
+    fn symlink_within_root(item: &std::fs::DirEntry, canonical_root: &Path) -> bool {
+        let is_symlink = item.file_type().is_ok_and(|kind| kind.is_symlink());
+        if !is_symlink {
+            return true;
+        }
+        std::fs::canonicalize(item.path()).is_ok_and(|target| target.starts_with(canonical_root))
+    }
+
+    /// Converts one directory entry to the provider's [`Entry`], ignoring invalid Unicode names.
+    fn entry_from_dir_entry(item: std::fs::DirEntry) -> Option<Entry> {
+        let name = item.file_name().into_string().ok()?;
+        let file_type = item.file_type().ok();
+        let metadata = item.metadata().ok();
+        let is_dir = metadata
+            .as_ref()
+            .map(|meta| meta.is_dir())
+            .or_else(|| file_type.map(|kind| kind.is_dir()))
+            .unwrap_or(false);
+        let size = if is_dir {
+            0
+        } else {
+            metadata.as_ref().map(|meta| meta.len()).unwrap_or(0)
+        };
+        let modified = metadata
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|elapsed| elapsed.as_secs());
+        Some(Entry {
+            name,
+            is_dir,
+            size,
+            modified,
+        })
     }
 
     /// Reads a document's bytes. Errors are values, never panics.

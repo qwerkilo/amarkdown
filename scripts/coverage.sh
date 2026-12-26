@@ -2,7 +2,8 @@
 # Coverage gate for AMarkdown core logic modules.
 #
 # Generates an LCOV profile with cargo-llvm-cov (using the pinned Rust 1.99.1 toolchain and its
-# matching llvm-tools-preview LLVM 23 tools) and requires >=80% line coverage for 11 core modules:
+# matching llvm-tools-preview LLVM 23 tools) and requires >=80% line coverage for 11 core modules
+# (10 executable modules; wire.rs is explicitly N/A: constants only):
 #   blocks outline find format stats settings images wire saf files session
 #
 # Missing cargo-llvm-cov or llvm-tools-preview is reported as an explicit [skip] (exit 0) locally,
@@ -17,7 +18,7 @@ for arg in "$@"; do
   case "$arg" in
     --lcov-only) lcov_only=1 ;;
     -h|--help)
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -80,24 +81,30 @@ printf '[coverage] cargo-llvm-cov %s\n' "$(cargo llvm-cov --version)"
 printf '[coverage] llvm-cov=%s\n' "$LLVM_COV"
 printf '[coverage] target=%s\n' "$CARGO_TARGET_DIR"
 printf '[coverage] lcov=%s\n' "$lcov"
+report="$out/coverage-report.md"
 
-cargo llvm-cov --offline --lcov --output-path "$lcov"
+if [[ "${CHECK_ONLINE:-0}" == "1" || "${CI:-0}" == "1" ]]; then
+  cargo llvm-cov --lcov --output-path "$lcov"
+else
+  cargo llvm-cov --offline --lcov --output-path "$lcov"
+fi
 
 if [[ "$lcov_only" == "1" ]]; then
-  printf '[coverage] LCOV only (threshold check skipped): %s\n' "$lcov"
+  printf '[coverage] LCOV only (threshold check and report skipped): %s\n' "$lcov"
   exit 0
 fi
 
-python3 - "$lcov" <<'PY'
+python3 - "$lcov" "$report" <<'PY'
 import os
 import sys
 
-lcov_path = sys.argv[1]
+lcov_path, report_path = sys.argv[1], sys.argv[2]
 targets = [
     "blocks", "outline", "find", "format", "stats", "settings",
     "images", "wire", "saf", "files", "session",
 ]
 threshold = 80.0
+allowed_no_code = {"wire"}
 
 # Map target module -> {line: hit_count} across SF records.
 records = {}
@@ -143,26 +150,55 @@ def ranges(numbers):
     return ", ".join(out)
 
 failed = []
+report_lines = [
+    "# AMarkdown coverage summary",
+    "",
+    f"- lcov: `{lcov_path}`",
+    f"- threshold: {threshold:.1f}% line coverage",
+    "",
+    "| Module | Status | Line coverage | Covered/Total |",
+    "| --- | --- | ---: | ---: |",
+]
 print("==> Line coverage (threshold 80.0%)")
 for module in targets:
     lines = records.get(module, {})
     total = len(lines)
     covered = sum(1 for hits in lines.values() if hits > 0)
     percent = (covered / total * 100.0) if total else 0.0
-    if total == 0 and os.path.exists(f"src/{module}.rs"):
-        print(f"  [N/A] src/{module}.rs: no executable lines (no DA records)")
+    if total == 0 and module in allowed_no_code and os.path.exists(f"src/{module}.rs"):
+        print(f"  [N/A] src/{module}.rs: no executable lines (documented constants-only exception)")
+        report_lines.append(f"| `src/{module}.rs` | N/A (no executable lines) | — | 0/0 |")
         continue
     status = "OK" if total and percent >= threshold else "LOW"
     print(f"  [{status:3}] src/{module}.rs: {percent:6.2f}% ({covered}/{total} lines)")
+    report_lines.append(f"| `src/{module}.rs` | {status} | {percent:.2f}% | {covered}/{total} |")
     if status == "LOW":
         uncovered = [n for n, hits in lines.items() if hits == 0]
-        detail = f"uncovered lines: {ranges(uncovered)}" if uncovered else "no DA records for this module"
+        if total == 0:
+            detail = "no DA records for this module (missing/truncated LCOV or coverage misconfiguration)"
+        elif uncovered:
+            detail = f"uncovered lines: {ranges(uncovered)}"
+        else:
+            detail = "below threshold"
         failed.append(f"src/{module}.rs below {threshold:.1f}% ({percent:.2f}%, {covered}/{total}): {detail}")
+
+enforced = len(targets) - len(allowed_no_code)
+if failed:
+    report_lines.extend(["", "## Failures", ""])
+    report_lines.extend(f"- {item}" for item in failed)
+else:
+    report_lines.extend(
+        ["", f"Result: OK — {enforced} executable modules ≥ {threshold:.1f}% "
+             f"({', '.join(sorted(allowed_no_code))}.rs is N/A: no executable lines)."]
+    )
+with open(report_path, "w", encoding="utf-8") as handle:
+    handle.write("\n".join(report_lines) + "\n")
+print(f"[coverage] report: {report_path}")
 
 if failed:
     print("\n[coverage] FAILED:", file=sys.stderr)
     for item in failed:
         print(f"  - {item}", file=sys.stderr)
     sys.exit(1)
-print(f"\n[coverage] OK: all {len(targets)} core modules >= {threshold:.1f}% line coverage")
+print(f"\n[coverage] OK: {enforced} executable core modules >= {threshold:.1f}% line coverage (wire.rs N/A: no executable lines)")
 PY
