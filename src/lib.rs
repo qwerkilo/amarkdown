@@ -31,6 +31,7 @@ pub mod surface;
 pub mod theme;
 mod theme_builtin;
 mod theme_editor;
+pub mod theme_file;
 pub mod view;
 pub mod wire;
 

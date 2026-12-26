@@ -18,6 +18,10 @@ use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome, PickedImage}
 use crate::saf::{SafProvider, SafTransport};
 use crate::settings::{SettingsError, SettingsStore, settings_result_from_wire};
 use crate::share::{ShareError, Sharer, share_result_from_wire};
+use crate::theme_file::{
+    ThemeFileIo, ThemeFileIoError, ThemeFileOpenOutcome, ThemeFileSaveOutcome, ThemeOpenStatus,
+    ThemeSaveStatus, parse_theme_file_launch, parse_theme_open_status, parse_theme_save_status,
+};
 use crate::wire::{image as image_wire, saf as saf_wire};
 
 const BRIDGE_CLASS: &CStr = c"dev/amarkdown/SafBridge";
@@ -596,6 +600,76 @@ impl ImagePicker for AndroidImagePicker {
 /// The Android image picker seam used by `State::default`.
 pub fn image_picker() -> AndroidImagePicker {
     AndroidImagePicker
+}
+
+/// Android [`ThemeFileIo`]: launches Kotlin `SafBridge` SAF document pickers and polls their
+/// one-shot JNI status/bytes on the UI thread from the app poll hook.
+pub struct AndroidThemeFileIo;
+
+impl ThemeFileIo for AndroidThemeFileIo {
+    fn open(&mut self) -> ThemeFileOpenOutcome {
+        let Some(code) = call_string(c"openThemeFile", SIG_STRING) else {
+            return ThemeFileOpenOutcome::Failed(ThemeFileIoError::Failed);
+        };
+        match parse_theme_file_launch(&code) {
+            Ok(()) => ThemeFileOpenOutcome::Pending,
+            Err(error) => ThemeFileOpenOutcome::Failed(error),
+        }
+    }
+
+    fn save(&mut self, suggested_name: &str, bytes: &[u8]) -> ThemeFileSaveOutcome {
+        let Some(code) = call_string_with_bytes(c"saveThemeFile", SIG_WRITE, suggested_name, bytes)
+        else {
+            return ThemeFileSaveOutcome::Failed(ThemeFileIoError::Failed);
+        };
+        match parse_theme_file_launch(&code) {
+            Ok(()) => ThemeFileSaveOutcome::Pending,
+            Err(error) => ThemeFileSaveOutcome::Failed(error),
+        }
+    }
+
+    fn take_open_result(&mut self) -> Option<ThemeFileOpenOutcome> {
+        let Some(status) = call_string(c"takeThemeOpenStatus", SIG_STRING) else {
+            return Some(ThemeFileOpenOutcome::Failed(ThemeFileIoError::Failed));
+        };
+        match parse_theme_open_status(&status) {
+            ThemeOpenStatus::None | ThemeOpenStatus::Pending => None,
+            ThemeOpenStatus::Picked => Some(
+                match call_no_arg_bytes(BRIDGE_CLASS, c"takeThemeOpenBytes") {
+                    Some(bytes) => ThemeFileOpenOutcome::Opened(bytes),
+                    None => ThemeFileOpenOutcome::Failed(ThemeFileIoError::ReadFailed),
+                },
+            ),
+            ThemeOpenStatus::Cancelled => Some(ThemeFileOpenOutcome::Cancelled),
+            ThemeOpenStatus::ReadFailed => {
+                Some(ThemeFileOpenOutcome::Failed(ThemeFileIoError::ReadFailed))
+            }
+            ThemeOpenStatus::TooLarge => {
+                Some(ThemeFileOpenOutcome::Failed(ThemeFileIoError::TooLarge))
+            }
+            ThemeOpenStatus::Failed => Some(ThemeFileOpenOutcome::Failed(ThemeFileIoError::Failed)),
+        }
+    }
+
+    fn take_save_result(&mut self) -> Option<ThemeFileSaveOutcome> {
+        let Some(status) = call_string(c"takeThemeSaveStatus", SIG_STRING) else {
+            return Some(ThemeFileSaveOutcome::Failed(ThemeFileIoError::Failed));
+        };
+        match parse_theme_save_status(&status) {
+            ThemeSaveStatus::None | ThemeSaveStatus::Pending => None,
+            ThemeSaveStatus::Saved => Some(ThemeFileSaveOutcome::Saved),
+            ThemeSaveStatus::Cancelled => Some(ThemeFileSaveOutcome::Cancelled),
+            ThemeSaveStatus::WriteFailed => {
+                Some(ThemeFileSaveOutcome::Failed(ThemeFileIoError::WriteFailed))
+            }
+            ThemeSaveStatus::Failed => Some(ThemeFileSaveOutcome::Failed(ThemeFileIoError::Failed)),
+        }
+    }
+}
+
+/// The Android theme-file seam used by `State::default`.
+pub fn theme_file_io() -> AndroidThemeFileIo {
+    AndroidThemeFileIo
 }
 
 /// Android [`SettingsStore`]: reads/writes SharedPreferences through Kotlin's `SettingsBridge`.

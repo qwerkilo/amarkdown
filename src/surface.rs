@@ -45,6 +45,21 @@ pub struct DocumentNotice {
     pub until: f64,
 }
 
+/// A transient theme-selector/editor notice: success status or readable failure alert.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ThemeNotice {
+    pub(crate) kind: DocumentNoticeKind,
+    pub(crate) message: String,
+}
+
+/// In-flight asynchronous platform theme-file operation (Android SAF picker/save result polled
+/// from the app poll hook); closing the selector/settings clears it so stale results are ignored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ThemeFilePending {
+    Open,
+    Save { theme_name: String },
+}
+
 /// The active main screen plus the overlays, reading mode and document notice shown above it.
 #[derive(Debug, Default)]
 pub struct AppSurface {
@@ -57,7 +72,8 @@ pub struct AppSurface {
     share_sheet_open: bool,
     document_notice: Option<DocumentNotice>,
     theme_editor: ThemeEditorSession,
-    theme_notice: Option<&'static str>,
+    theme_notice: Option<ThemeNotice>,
+    theme_file_pending: Option<ThemeFilePending>,
 }
 
 impl AppSurface {
@@ -111,19 +127,42 @@ impl AppSurface {
         &mut self.theme_editor
     }
 
-    /// Non-blocking notice after a theme setting store write failed.
-    pub(crate) fn theme_notice(&self) -> Option<&'static str> {
-        self.theme_notice
+    /// Non-blocking theme-selector/editor notice (success status or write/import/export alert).
+    pub(crate) fn theme_notice(&self) -> Option<&ThemeNotice> {
+        self.theme_notice.as_ref()
     }
 
-    /// Sets or clears the theme write-failure notice.
-    pub(crate) fn set_theme_notice(&mut self, notice: Option<&'static str>) {
-        self.theme_notice = notice;
+    /// Sets a readable theme notice with status/alert semantics.
+    pub(crate) fn set_theme_notice(
+        &mut self,
+        kind: DocumentNoticeKind,
+        message: impl Into<String>,
+    ) {
+        self.theme_notice = Some(ThemeNotice {
+            kind,
+            message: message.into(),
+        });
+    }
+
+    /// Clears any theme-selector/editor notice.
+    pub(crate) fn clear_theme_notice(&mut self) {
+        self.theme_notice = None;
+    }
+
+    /// In-flight asynchronous theme-file operation, if any.
+    pub(crate) fn theme_file_pending(&self) -> Option<&ThemeFilePending> {
+        self.theme_file_pending.as_ref()
+    }
+
+    /// Records or clears the in-flight asynchronous theme-file operation.
+    pub(crate) fn set_theme_file_pending(&mut self, pending: Option<ThemeFilePending>) {
+        self.theme_file_pending = pending;
     }
 
     fn clear_theme_transients(&mut self) {
         self.theme_editor.clear();
         self.theme_notice = None;
+        self.theme_file_pending = None;
     }
 
     fn close_all_overlays(&mut self) {

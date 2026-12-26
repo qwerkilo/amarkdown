@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
 use amarkdown::root::{FolderState, NotesRoot, RootBackend};
 use amarkdown::share::{ShareError, Sharer};
+use amarkdown::theme_file::{ThemeFileIo, ThemeFileOpenOutcome, ThemeFileSaveOutcome};
 use amarkdown::{State, app_with_state, strings};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
 use rune_json::Value as Json;
@@ -832,6 +833,151 @@ impl Sharer for FakeSharer {
             .unwrap()
             .push((subject.to_owned(), markdown.to_owned()));
         *self.outcome.lock().unwrap()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Injectable theme-file fake (open/save cancellation, bytes, errors, pending results).
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone)]
+enum FakeOpenStep {
+    Immediate(ThemeFileOpenOutcome),
+    Pending(ThemeFileOpenOutcome),
+    Deferred,
+}
+
+#[derive(Clone)]
+enum FakeSaveStep {
+    Immediate(ThemeFileSaveOutcome),
+    Pending(ThemeFileSaveOutcome),
+    Deferred,
+}
+
+#[derive(Default)]
+struct FakeThemeFileState {
+    open_steps: VecDeque<FakeOpenStep>,
+    save_steps: VecDeque<FakeSaveStep>,
+    pending_open: Option<ThemeFileOpenOutcome>,
+    pending_save: Option<ThemeFileSaveOutcome>,
+    open_calls: usize,
+    save_calls: Vec<(String, Vec<u8>)>,
+}
+
+/// Test double for the platform [`ThemeFileIo`] seam: queues open/save outcomes (including
+/// Android-style pending results completed later) and records saved suggested names and bytes.
+#[derive(Clone, Default)]
+pub struct FakeThemeFileIo {
+    state: Arc<Mutex<FakeThemeFileState>>,
+}
+
+impl FakeThemeFileIo {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn queue_open(&self, outcome: ThemeFileOpenOutcome) {
+        self.state
+            .lock()
+            .unwrap()
+            .open_steps
+            .push_back(FakeOpenStep::Immediate(outcome));
+    }
+
+    pub fn queue_open_pending(&self, outcome: ThemeFileOpenOutcome) {
+        self.state
+            .lock()
+            .unwrap()
+            .open_steps
+            .push_back(FakeOpenStep::Pending(outcome));
+    }
+
+    pub fn queue_open_deferred(&self) {
+        self.state
+            .lock()
+            .unwrap()
+            .open_steps
+            .push_back(FakeOpenStep::Deferred);
+    }
+
+    pub fn complete_open(&self, outcome: ThemeFileOpenOutcome) {
+        self.state.lock().unwrap().pending_open = Some(outcome);
+    }
+
+    pub fn queue_save(&self, outcome: ThemeFileSaveOutcome) {
+        self.state
+            .lock()
+            .unwrap()
+            .save_steps
+            .push_back(FakeSaveStep::Immediate(outcome));
+    }
+
+    pub fn queue_save_pending(&self, outcome: ThemeFileSaveOutcome) {
+        self.state
+            .lock()
+            .unwrap()
+            .save_steps
+            .push_back(FakeSaveStep::Pending(outcome));
+    }
+
+    pub fn queue_save_deferred(&self) {
+        self.state
+            .lock()
+            .unwrap()
+            .save_steps
+            .push_back(FakeSaveStep::Deferred);
+    }
+
+    pub fn complete_save(&self, outcome: ThemeFileSaveOutcome) {
+        self.state.lock().unwrap().pending_save = Some(outcome);
+    }
+
+    pub fn open_calls(&self) -> usize {
+        self.state.lock().unwrap().open_calls
+    }
+
+    pub fn save_calls(&self) -> Vec<(String, Vec<u8>)> {
+        self.state.lock().unwrap().save_calls.clone()
+    }
+}
+
+impl ThemeFileIo for FakeThemeFileIo {
+    fn open(&mut self) -> ThemeFileOpenOutcome {
+        let mut state = self.state.lock().unwrap();
+        state.open_calls += 1;
+        match state.open_steps.pop_front() {
+            Some(FakeOpenStep::Immediate(outcome)) => outcome,
+            Some(FakeOpenStep::Pending(outcome)) => {
+                state.pending_open = Some(outcome);
+                ThemeFileOpenOutcome::Pending
+            }
+            Some(FakeOpenStep::Deferred) => ThemeFileOpenOutcome::Pending,
+            None => ThemeFileOpenOutcome::Cancelled,
+        }
+    }
+
+    fn save(&mut self, suggested_name: &str, bytes: &[u8]) -> ThemeFileSaveOutcome {
+        let mut state = self.state.lock().unwrap();
+        state
+            .save_calls
+            .push((suggested_name.to_owned(), bytes.to_vec()));
+        match state.save_steps.pop_front() {
+            Some(FakeSaveStep::Immediate(outcome)) => outcome,
+            Some(FakeSaveStep::Pending(outcome)) => {
+                state.pending_save = Some(outcome);
+                ThemeFileSaveOutcome::Pending
+            }
+            Some(FakeSaveStep::Deferred) => ThemeFileSaveOutcome::Pending,
+            None => ThemeFileSaveOutcome::Cancelled,
+        }
+    }
+
+    fn take_open_result(&mut self) -> Option<ThemeFileOpenOutcome> {
+        self.state.lock().unwrap().pending_open.take()
+    }
+
+    fn take_save_result(&mut self) -> Option<ThemeFileSaveOutcome> {
+        self.state.lock().unwrap().pending_save.take()
     }
 }
 

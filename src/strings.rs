@@ -410,6 +410,62 @@ pub fn theme_color_invalid(label: &str) -> String {
     format!("{label}颜色格式无效，请输入不透明 #rrggbb（例如 #1a2b3c）。")
 }
 
+/// Theme JSON file import/export actions, notices and strict validation errors.
+pub const THEME_IMPORT: &str = "导入主题";
+pub const THEME_IMPORT_HELP: &str = "从本地 JSON 文件导入自定义主题";
+pub const EXPORT: &str = "导出";
+pub fn theme_export_label(name: &str) -> String {
+    format!("导出主题：{name}")
+}
+pub fn theme_imported(name: &str) -> String {
+    format!("已导入主题「{name}」")
+}
+pub fn theme_exported(name: &str) -> String {
+    format!("已导出主题「{name}」")
+}
+pub const THEME_IMPORT_PICKER_UNAVAILABLE: &str = "无法打开系统文件选择器";
+pub const THEME_IMPORT_READ_FAILED: &str = "无法读取所选主题文件";
+pub const THEME_EXPORT_PICKER_UNAVAILABLE: &str = "无法打开系统文件保存窗口";
+pub const THEME_EXPORT_FAILED: &str = "无法保存主题文件";
+pub const THEME_EXPORT_WRITE_FAILED: &str = "无法写入主题文件";
+pub const THEME_FILE_TOO_LARGE: &str = "主题文件过大（上限 64 KiB）";
+pub const THEME_FILE_INVALID_UTF8: &str = "主题文件不是有效的 UTF-8 文本";
+pub fn theme_file_invalid_json(line: usize, col: usize) -> String {
+    format!("主题文件不是有效的 JSON（第 {line} 行，第 {col} 列）")
+}
+pub const THEME_FILE_NOT_OBJECT: &str = "主题文件顶层必须是 JSON 对象";
+pub fn theme_file_duplicate_field(field: &str) -> String {
+    format!("主题文件包含重复字段：{field}")
+}
+pub fn theme_file_missing_field(field: &str) -> String {
+    format!("主题文件缺少字段：{field}")
+}
+pub fn theme_file_unknown_field(field: &str) -> String {
+    format!("主题文件包含未知字段：{field}")
+}
+pub fn theme_file_wrong_type(field: &str) -> String {
+    format!("主题文件字段类型无效：{field}")
+}
+pub fn theme_file_unsupported_schema(value: &str) -> String {
+    format!("主题文件格式标识不受支持：{value}")
+}
+pub fn theme_file_unsupported_version(version: u64) -> String {
+    format!("不支持的主题文件版本：{version}（仅支持版本 1）")
+}
+pub fn theme_file_invalid_category(value: &str) -> String {
+    format!("主题文件类别无效：{value}（仅支持 light 或 dark）")
+}
+pub const THEME_FILE_ID_EMPTY: &str = "主题文件 ID 不能为空";
+pub const THEME_FILE_ID_TOO_LONG: &str = "主题文件 ID 不能超过 64 字节";
+pub const THEME_FILE_ID_SHAPE: &str = "主题文件 ID 不能包含空白或控制字符，且不能有首尾空白";
+pub const THEME_FILE_ID_RESERVED: &str = "主题文件 ID 不能使用内置主题 ID";
+pub fn theme_file_invalid_name(reason: &str) -> String {
+    format!("主题文件名称无效：{reason}")
+}
+pub fn theme_file_invalid_color(field: &str, label: &str) -> String {
+    format!("主题文件颜色无效：{field}（{label}），仅支持不透明 #rrggbb")
+}
+
 /// Live contrast warnings and healthy status in the theme editor.
 pub const THEME_CONTRAST_TEXT_WARNING: &str =
     "文字对比度偏低：部分文字与背景的可读性不足，仍可保存与应用。";

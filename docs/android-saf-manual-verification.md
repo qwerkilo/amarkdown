@@ -304,7 +304,7 @@ adb push fixtures /sdcard/Download/我的笔记
 > 本机无 Android 设备；宿主 headless 测试（`tests/headless_theme_editor.rs`、
 > `tests/headless_a11y.rs`、`tests/settings_protocol.rs`）只用 `MemorySettings`、真实设置字节与
 > headless 布局验证同一 Rust 侧逻辑。真机 SharedPreferences 持久化、软键盘/IME、TalkBack 与触摸滚动
-> 均未验证；工单 07 本地 JSON 导入导出/SAF 文件选择器与工单 08 动效控制不在本工单。
+> 均未验证；工单 07 本地 JSON 导入导出/SAF 文件选择器见 §14；工单 08 动效控制不在本工单。
 
 - [ ] 打开「设置」→「主题」，浮层顶部可聚焦「从当前主题复制」「新建空白」；自定义卡片追加
       「编辑主题：{名称}」「删除主题：{名称}」按钮，37 个内置主题卡片无编辑/删除入口（只能经复制创建）。
@@ -331,6 +331,42 @@ adb push fixtures /sdcard/Download/我的笔记
 - [ ] 无新增存储/网络权限或网络请求；复制/新建/编辑/删除/警告/校验流程在真机 TalkBack 下角色、名称、
       checked 状态与焦点归还正确；颜色输入 IME/粘贴/删除行为正常（宿主 TextInput 会过滤控制字符，共享
       校验规则另由 `tests/settings_protocol.rs` 覆盖）。
+
+### 14. 主题 JSON 导入导出与 SAF 文件缝（工单 07）（UNVERIFIED）
+
+> 本机无 Android 设备；宿主 headless 测试（`tests/headless_theme_files.rs`、`tests/headless_a11y.rs`、
+> `tests/theme_file_protocol.rs`、`tests/saf_protocol.rs`、`tests/wire_protocol.rs`）只用
+> `FakeThemeFileIo`、真实字节、`MemorySettings` 与 headless 布局验证 Rust 侧逻辑及 Kotlin 源字面量同步。
+> 真机系统文件选择器/新建文档、SAF URI 授权、实际写入、软键盘/IME、TalkBack 与 SharedPreferences
+> 持久化均未验证；工单 08 动效运行时与后续即时预览不在本工单。
+
+- [ ] 打开「设置」→「主题」：选择浮层顶部固定显示可聚焦「导入主题」按钮（帮助文案「从本地 JSON 文件导入自定义主题」），
+      自定义主题卡片动作行显示「编辑/导出/删除」，内置主题卡片不显示导出入口；390×844 与 360×640（含
+      300/240pt 软键盘 inset）动作与提示均在可见视口内，键盘 Return 可触发导入/导出、Esc 关闭并归焦「主题」入口。
+- [ ] 点「导入主题」弹出 Android 系统 `ACTION_OPEN_DOCUMENT` 文档选择器（`application/json`，仅单文档读授权，
+      无新增存储权限）；取消选择不显示错误/成功提示且不改变任何自定义主题、槽位或 `custom_themes` 存储。
+- [ ] 选择合法版本化 `.json` 主题文件（`schema` `"amarkdown-theme"`、`version` 1、id/name/category、13 语义色 +
+      17 语法色均为 `#rrggbb`）：主题加入对应浅/深类别分组并显示 `role=status`「已导入主题「{名称}」」提示，
+      当前浅/深槽选择不变，`custom_themes` 持久化后重启仍存在；导入后提示在关闭浮层/设置或切屏后清除，
+      重新打开不复现。
+- [ ] 同名导入（同类别内置或自定义名称，忽略大小写/Unicode Fold）自动生成「{名称} 副本」「{名称} 副本 2」等
+      递增名称且不覆盖原主题；ID 合法未冲突时保持原 ID，与现有自定义 ID 冲突时分配新的 `custom:N`；
+      与内置「书房浅色/深色」同名也生成副本。
+- [ ] 选择损坏/非 JSON/非 UTF-8/超过 64 KiB/缺字段/未知字段/重复字段/字段类型错误/颜色格式非法/类别非法/
+      schema 或 version 不支持/名称形状非法/ID 保留或形状非法的文件：整体拒绝，现有主题与存储不变，
+      显示具体可读 `role=alert` 错误（无半导入）；读取失败同样显示可读错误且不修改主题。
+- [ ] 自定义卡片点「导出主题：{名称}」弹出 Android `ACTION_CREATE_DOCUMENT` 新建文档界面（`application/json`，
+      `EXTRA_TITLE` 为清洗后的建议文件名，如非法字符替换、空名回退 `amarkdown-theme.json`、集合内同名加
+      `-2` 后缀）；取消不显示错误且不改变主题；写失败/只读 Provider 显示可读 `role=alert`「无法写入主题文件」
+      且不损坏现有主题，刚创建的新文档尽力清理。
+- [ ] 导出的 `.json` 用文本编辑器可读且字段完整（不透明 `#rrggbb`）；修改主题颜色保存后重新导出，文件颜色为
+      当前保存颜色；把导出文件用「导入主题」导回（新安装或另一目录）后 13 语义色 + 17 语法色、名称/类别
+      与 ID 完全还原（同名时按规则生成副本）。
+- [ ] 设置写入失败（只读存储/模拟失败）时导入的新主题仍在当前会话选择器中可用，显示非阻塞
+      「设置写入失败，主题已在当前会话中生效。」`role=alert`；重启后回退到已落盘旧集合。
+- [ ] 真机 TalkBack 读屏可读「导入主题」「导出主题：{名称}」、成功 `status` 与失败 `alert` 文本，焦点顺序
+      合理；无新增网络/存储权限，`MainActivity` 正确路由请求码 `0x5242`/`0x5243`（不影响 Rune
+      `0x5255..0x5267`）。
 
 ## 本机已完成的验证（2026-12-25 P4 评审修复后复验，非真机）
 

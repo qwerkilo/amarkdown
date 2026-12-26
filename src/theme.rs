@@ -443,7 +443,7 @@ pub fn resolve_preset(
     ThemePreset::study(category)
 }
 
-const PALETTE_FIELDS: [&str; 13] = [
+pub(crate) const PALETTE_FIELDS: [&str; 13] = [
     "canvas",
     "paper",
     "ink",
@@ -459,7 +459,7 @@ const PALETTE_FIELDS: [&str; 13] = [
     "diff_removed",
 ];
 
-const SYNTAX_FIELDS: [&str; 17] = [
+pub(crate) const SYNTAX_FIELDS: [&str; 17] = [
     "keyword",
     "string",
     "number",
@@ -556,7 +556,7 @@ pub enum ThemeNameError {
     Duplicate,
 }
 
-fn validate_custom_name_shape(name: &str) -> Result<(), ThemeNameError> {
+pub(crate) fn validate_custom_name_shape(name: &str) -> Result<(), ThemeNameError> {
     if name.trim().is_empty() {
         return Err(ThemeNameError::Empty);
     }

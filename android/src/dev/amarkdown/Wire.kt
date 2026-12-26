@@ -51,4 +51,17 @@ object Wire {
     const val SHARE_RESULT_OK = "ok"
     const val SHARE_RESULT_UNAVAILABLE = "unavailable"
     const val SHARE_RESULT_FAILED = "failed"
+
+    // SafBridge theme file open/save flow (ticket 07).
+    const val THEME_FILE_PICK_OK = "ok"
+    const val THEME_FILE_PICK_UNAVAILABLE = "unavailable"
+    const val THEME_FILE_PICK_FAILED = "failed"
+    const val THEME_FILE_STATUS_NONE = "none"
+    const val THEME_FILE_STATUS_PENDING = "pending"
+    const val THEME_FILE_STATUS_PICKED = "picked"
+    const val THEME_FILE_STATUS_CANCELLED = "cancelled"
+    const val THEME_FILE_STATUS_READ_ERROR = "read_error"
+    const val THEME_FILE_STATUS_TOO_LARGE = "too_large"
+    const val THEME_FILE_STATUS_SAVED = "saved"
+    const val THEME_FILE_STATUS_WRITE_ERROR = "write_error"
 }

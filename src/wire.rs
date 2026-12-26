@@ -85,5 +85,37 @@ pub mod share {
     pub const RESULT_FAILED: &str = "failed";
 }
 
+/// Theme file SAF bridge (`SafBridge` theme open/save methods) string protocol and request codes.
+pub mod theme_file {
+    /// Request code for `ACTION_OPEN_DOCUMENT` theme import (outside Rune's 0x5255..=0x5267).
+    pub const REQUEST_THEME_OPEN: u32 = 0x5242;
+    /// Request code for `ACTION_CREATE_DOCUMENT` theme export (outside Rune's 0x5255..=0x5267).
+    pub const REQUEST_THEME_SAVE: u32 = 0x5243;
+
+    /// `openThemeFile`/`saveThemeFile`: picker/document intent launched.
+    pub const PICK_OK: &str = "ok";
+    /// No bound Activity.
+    pub const PICK_UNAVAILABLE: &str = "unavailable";
+    /// Launching the system document intent threw.
+    pub const PICK_FAILED: &str = "failed";
+
+    /// `takeThemeOpenStatus`/`takeThemeSaveStatus`: no request pending.
+    pub const STATUS_NONE: &str = "none";
+    /// Request launched, result still pending.
+    pub const STATUS_PENDING: &str = "pending";
+    /// Open completed and bytes are waiting for `takeThemeOpenBytes`.
+    pub const STATUS_PICKED: &str = "picked";
+    /// User dismissed the picker/create-document screen.
+    pub const STATUS_CANCELLED: &str = "cancelled";
+    /// Chosen URI's bytes could not be read.
+    pub const STATUS_READ_ERROR: &str = "read_error";
+    /// Chosen theme file exceeds 64 KiB.
+    pub const STATUS_TOO_LARGE: &str = "too_large";
+    /// Save completed and bytes were written.
+    pub const STATUS_SAVED: &str = "saved";
+    /// Writing the chosen new document failed.
+    pub const STATUS_WRITE_ERROR: &str = "write_error";
+}
+
 /// Android picker input size cap shared by `ImageBridge` and `SafBridge.readFile` (32 MiB).
 pub const MAX_ANDROID_INPUT_BYTES: usize = 32 * 1024 * 1024;
