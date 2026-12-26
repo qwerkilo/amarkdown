@@ -245,10 +245,10 @@ mod tests {
         for unknown in ["", " ", "System", "dark ", "light\n"] {
             assert_eq!(AppearanceMode::parse(unknown), None, "{unknown:?}");
         }
-        assert_eq!(AppearanceMode::System.effective_dark(true), true);
-        assert_eq!(AppearanceMode::System.effective_dark(false), false);
-        assert_eq!(AppearanceMode::Light.effective_dark(true), false);
-        assert_eq!(AppearanceMode::Dark.effective_dark(false), true);
+        assert!(AppearanceMode::System.effective_dark(true));
+        assert!(!AppearanceMode::System.effective_dark(false));
+        assert!(!AppearanceMode::Light.effective_dark(true));
+        assert!(AppearanceMode::Dark.effective_dark(false));
 
         for (size, raw, scale) in [
             (FontSize::Standard, "standard", 1.0),

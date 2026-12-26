@@ -447,7 +447,17 @@ fn rejects_escaping_or_malformed_paths_before_reaching_the_bridge() {
             "list_dir({path:?})"
         );
     }
-    for path in ["", "/abs", "../escape", "a/../b", "a//b", ".", "..", "a\\b", "a\u{1}b"] {
+    for path in [
+        "",
+        "/abs",
+        "../escape",
+        "a/../b",
+        "a//b",
+        ".",
+        "..",
+        "a\\b",
+        "a\u{1}b",
+    ] {
         assert_eq!(
             provider.read(path).unwrap_err(),
             FileError::InvalidName,

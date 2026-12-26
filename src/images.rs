@@ -350,7 +350,7 @@ mod tests {
             Some(b"Man".to_vec())
         );
         for rejected in [
-            "https://example.invalid/a.png",
+            "file:///tmp/a.png",
             "data:image/png,TWFu",
             "data:text/plain;base64,TWFu",
             "data:image/png;BASE64,TWFu",

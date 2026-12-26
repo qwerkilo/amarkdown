@@ -41,8 +41,16 @@ fn local_dir_symlinks_stay_within_the_canonical_root() {
     outside.file("secret.md", "outside");
     outside.dir("workspace");
 
-    symlink(outside.path().join("secret.md"), root.path().join("escape.md")).unwrap();
-    symlink(outside.path().join("workspace"), root.path().join("escape-dir")).unwrap();
+    symlink(
+        outside.path().join("secret.md"),
+        root.path().join("escape.md"),
+    )
+    .unwrap();
+    symlink(
+        outside.path().join("workspace"),
+        root.path().join("escape-dir"),
+    )
+    .unwrap();
     symlink("real.md", root.path().join("inside-link.md")).unwrap();
     symlink("folder", root.path().join("folder-link")).unwrap();
 
@@ -122,7 +130,10 @@ fn local_dir_symlinks_stay_within_the_canonical_root() {
     symlink(root.path(), &link_root).unwrap();
     let linked = LocalDir::new(&link_root);
     assert_eq!(linked.read("real.md").unwrap(), b"updated");
-    assert_eq!(linked.read("escape.md").unwrap_err(), FileError::InvalidName);
+    assert_eq!(
+        linked.read("escape.md").unwrap_err(),
+        FileError::InvalidName
+    );
     linked.write("real.md", b"via-link").unwrap();
     assert_eq!(root.read_text("real.md"), "via-link");
 }

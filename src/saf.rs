@@ -302,7 +302,11 @@ mod tests {
                 "{invalid:?}"
             );
         }
-        for valid in ["note.md", "旅行/周末.md", ".hidden.md"] {
+        for valid in [
+            "note.md",
+            "\u{65c5}\u{884c}/\u{5468}\u{672b}.md",
+            ".hidden.md",
+        ] {
             assert_eq!(require_path(valid, true), Ok(()), "{valid:?}");
             assert_eq!(require_path(valid, false), Ok(()), "{valid:?}");
         }
