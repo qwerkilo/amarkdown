@@ -15,7 +15,7 @@
 - **P2 写作工具（已实现）**：选择格式工具栏、扩展 slash/快捷插入、阅读/专注模式（可控时）。
 - **P3 文件管理（已实现）**：新建/重命名/删除笔记与文件夹（含递归删除）、嵌套文件夹树、库内搜索。
 - **P4 设置与分享（已实现）**：外观模式（跟随系统/浅/深）、字体/换行设置、复制/分享 Markdown；导出延后。
-- **主题选择（工单 03/04/05 已实现）**：内置主题目录/浅深主题槽/主题选择 `StudySheet` 与设置键扩展；35 套上游主题（工单 04）与 148 张全主题 golden 基线（工单 05，见末节）；自定义主题编辑器/JSON 与原生轻量动效由后续工单 06–09 推进；即时预览采用已确认的块级即时编辑退路。
+- **主题选择（工单 03/04/05/06 已实现）**：内置主题目录/浅深主题槽/主题选择 `StudySheet` 与设置键扩展；35 套上游主题（工单 04）、148 张全主题 golden 基线（工单 05）与自定义主题编辑器（工单 06，见末节）；JSON 导入导出/SAF 与原生轻量动效由后续工单 07–09 推进；即时预览采用已确认的块级即时编辑退路。
 
 ## P0 规范（已确认）
 
@@ -141,7 +141,7 @@
 ### 设置面板（库页齿轮）
 
 - 文件库标题行右侧动作顺序：圆形纸面「设置」齿轮（在「新建」左侧）→ 主色「新建」；齿轮经与搜索框相同的共享 `sheet::app_root` 基础层常驻跨屏挂载、仅在授权库页可见/可交互（隐藏时不可聚焦、不接收点击/不进入无障碍树），避免跨屏卸载触发 Rune 拓扑断言；视觉位置与标题行对齐，390×844 与 360×640 不拥挤不重叠。
-- 点击齿轮打开书房纸面 `Dialog`「设置」（`role=dialog`、标题 heading level 2、右上圆形关闭按钮「关闭」），内容纵向可滚动（390×844 与 360×640 含软键盘 inset 时全部控件可达）：工单 03 在顶部新增可聚焦「主题」入口（打开独立分组主题选择 `StudySheet`，按浅/深槽卡片选择并即时或延迟重绘、关闭归焦入口）；分区 heading level 3「外观」「文档字体」「换行」；外观三行 `role=radio`「跟随系统」「浅色」「深色」+ checked 状态；字体三行 `role=radio`「标准」「大」「特大」+ checked 状态；换行 `role=switch`「代码块自动换行」+ checked 状态。点选或聚焦 Return 立即应用/持久化/重绘面板与全应用，无保存/应用按钮；关闭按钮/Esc/遮罩关闭并归焦齿轮。
+- 点击齿轮打开书房纸面 `Dialog`「设置」（`role=dialog`、标题 heading level 2、右上圆形关闭按钮「关闭」），内容纵向可滚动（390×844 与 360×640 含软键盘 inset 时全部控件可达）：工单 03 在顶部新增可聚焦「主题」入口（打开独立分组主题选择 `StudySheet`，按浅/深槽卡片选择并即时或延迟重绘、关闭归焦入口；工单 06 在选择浮层增加复制当前/新建空白/自定义编辑删除与主题编辑器/删除确认，见下节「主题选择（工单 06，已实现）」）；分区 heading level 3「外观」「文档字体」「换行」；外观三行 `role=radio`「跟随系统」「浅色」「深色」+ checked 状态；字体三行 `role=radio`「标准」「大」「特大」+ checked 状态；换行 `role=switch`「代码块自动换行」+ checked 状态。点选或聚焦 Return 立即应用/持久化/重绘面板与全应用，无保存/应用按钮；关闭按钮/Esc/遮罩关闭并归焦齿轮。
 
 ### 文档字体大小与代码块换行
 
@@ -175,9 +175,16 @@
 
 - **内置 37 套目录**：`src/theme_builtin.rs` 固定 35 套上游静态主题（浅色 11：`ayu-light`、`catppuccin-latte`、`everforest-light`、`light`(GitBook Teal)、`graphite`、`gruvbox-light`、`pine-ink`(松风明月)、`rose-pine-dawn`、`solarized-light`、`tokyo-night-light`、`ulysses`；深色 24：`violet-diary`(暮紫日记)、`ayu-dark`、`ayu-mirage`、`dark`(Cadmium Dark)、`catppuccin-mocha`、`cyberdream`、`dracula`、`everforest-dark`、`gruvbox-dark`、`horizon-dark`、`kanagawa`、`material-dark`、`monokai-pro`、`nightfox`、`nord`、`one-dark`、`oxocarbon-dark`、`palenight`、`rose-pine`、`rose-pine-moon`、`solarized-dark`、`synthwave-84`、`tokyo-night`、`tokyo-night-storm`），与书房浅/深组成 37 个类别作用域 `ThemePreset`（12 浅 + 25 深，含书房）。显示名称全部集中在 `src/strings.rs`；每类书房第一、其后上游主题按文档顺序、自定义主题在内置之后；35 个上游 ID 与 2 个书房 ID 均在 `custom_themes_from_json` 中保留拒绝覆盖。
 - **固定来源与最小修正**：色板/语法色取自 AutumnMark 提交 `ec9524d7129e63b2e72bd43de3f031aa2a4ce85e` 的固定快照（`<id>.theme.css`、`prismjs/<id>.theme.css` 与 `THEMES.md`/`theme.ts` 名称类别）；确定性变量映射、`light`/`pine-ink`/`violet-diary`/`material-dark` 无 prismjs 的 fallback、MIT 归属与 388 项逐主题最小对比度修正全部记录在 `docs/research/upstream-theme-palettes.md`。无主题专属布局/字体/背景/CSS/WebView/网络或新依赖权限；所有主题仍经单一每帧 `StudyTheme` 路径进入全部表面。
-- **验收与文档**：全 37 preset 的 13 语义色/17 语法色对比度审计、`StudyTheme::for_preset`/kit/syntax 纯令牌审计（`tests/headless_theme.rs::builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette`）、全 37 主题跨全部表面 + 数学/代码/自定义块 + 无障碍 `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`、更新后的 8 项 `tests/headless_theme_picker.rs`（含上游明暗立即/延迟选择、完整 37 卡片顺序/类别/名称/勾选与 390×844/360×640 含键盘 inset 滚动几何、自定义在内置之后与非法/未知/删除回退）与 `tests/settings_protocol.rs::builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids` 通过；全量 **341** 项测试、8 张书房 golden PNG 逐字节不变（234 文字 / 118 边框区域），`tests/headless_a11y.rs` 扩展至 37 卡片名称/可聚焦审计。工单 04 未改 `.scratch` 工单状态；148 张全主题 golden PNG 已由工单 05 提交（见下节）、自定义编辑器/JSON SAF（06/07）、主题动效运行时（08/09）仍待后续；真机 Android 视觉/键盘/触摸仍 **UNVERIFIED**。
+- **验收与文档**：全 37 preset 的 13 语义色/17 语法色对比度审计、`StudyTheme::for_preset`/kit/syntax 纯令牌审计（`tests/headless_theme.rs::builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette`）、全 37 主题跨全部表面 + 数学/代码/自定义块 + 无障碍 `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`、更新后的 8 项 `tests/headless_theme_picker.rs`（含上游明暗立即/延迟选择、完整 37 卡片顺序/类别/名称/勾选与 390×844/360×640 含键盘 inset 滚动几何、自定义在内置之后与非法/未知/删除回退）与 `tests/settings_protocol.rs::builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids` 通过；全量 **341** 项测试、8 张书房 golden PNG 逐字节不变（234 文字 / 118 边框区域），`tests/headless_a11y.rs` 扩展至 37 卡片名称/可聚焦审计。工单 04 未改 `.scratch` 工单状态；148 张全主题 golden PNG 已由工单 05 提交（见下节）、工单 06 自定义编辑器已实现（见下节）；JSON 导入导出/SAF（07）与主题动效运行时（08/09）仍待后续；真机 Android 视觉/键盘/触摸仍 **UNVERIFIED**。
 
 ## 主题快照（工单 05，已实现）
 
 - **全量 golden**：37 个内置 preset × 4 屏（library / preview / edit-palette / blocks）= **148 张 PNG** 提交于 `tests/snapshots/theme/`；8 张书房根文件保持原路径并逐字节不变，140 张上游新增按 `upstream/<category>/<preset-id>/<scene>.png` 组织（浅 11×4=44 + 深 24×4=96）。
 - **验收与文档**：`theme_snapshot_baselines_match_png_and_tree` 按各主题类别 `--theme light|dark` 渲染，宿主/headless 专用 `AMARKDOWN_THEME_PRESET` 经公开 `State::set_theme_slot` 选入对应槽位；逐字节比对 148 张、校验精确 PNG 目录树/148 张字节唯一/元素树与渲染像素来自当前 preset 色板，并联合审计 **4,329 文字 / 2,183 边框区域**（每主题 117/59；8 张书房子集仍 234/118）。未改生产 UI/主题默认值，不新增依赖/权限/CSS/WebView；同步 README、设计、QA、审计 §23 与快照 README；真机 Android 视觉仍 **UNVERIFIED**。
+
+## 主题选择（工单 06，已实现）
+
+- **自定义主题入口与管理**：设置「主题」浮层顶部新增可聚焦按钮「从当前主题复制」（帮助文案；复制当前生效主题的高亮槽 preset，继承浅/深类别、palette 与 syntax，默认名按类别唯一生成带「副本」后缀）与「新建空白」（默认当前生效类别，编辑器内用可聚焦 radio「类别：浅色/深色」选择并可切换，切换时重置为该类别书房 base）；自定义卡片追加「编辑主题：{name}」「删除主题：{name}」可聚焦按钮，内置卡片不渲染编辑/删除入口（只能复制）。编辑弹层 `主题编辑器` 为独立 `StudySheet`：名称输入、类别（空白可选/复制与编辑固定显示类别）、`恢复默认`、`取消`、`保存`、关闭按钮与完整滚动；所有 13 个 `StudyPalette` 语义色与 17 个语法高亮色均以带可读名称的 `TextInput` 编辑并以不透明 `#rrggbb` 校验。
+- **示例卡与对比度警告**：编辑器固定小型真实示例卡（`role=region` 名称「主题实时示例卡」，含画布/纸卡/边框/标题/正文/次级文字/强调按钮/强调表面/链接/列表/含 17 语法 token 与高亮行的代码块/删除背景示例）随输入即时更新（无效字段暂回退 base 颜色保持可预览）；文字对比度（正文/次级/强调/按钮/代码/语法色按既有审计阈值）与边框（border/paper ≥1.2）不达标时实时显示可读 `role=alert` 警告，保存仍被允许。
+- **校验、保存/重命名/删除与回退**：名称校验与库同名规则一致（非空、无首尾空白、无控制字符、≤64 字符，同类别的内置+自定义 preset 按对称 Unicode `Fold` 唯一，编辑排除自身）；颜色必填且严格 `#rrggbb`；任何字段错误均在字段下方行内 `role=alert` 展示并阻止整单保存（无半坏集合）。保存 upsert 版本化 `custom_themes` JSON（不自动改槽位；编辑已选 ID 即时生效；应用仍由点击卡片写槽）；重命名在编辑器名称字段保存并保持 ID；删除先确认（取消/Esc/遮罩归焦删除按钮；确认后焦点落到稳定的「从当前主题复制」按钮），删除已选浅/深槽主题时对应槽回退书房同类别并持久化。写失败保留全部内存集合/槽并显示非阻塞 `role=alert`「设置写入失败，主题已在当前会话中生效。」；原有 `SettingsStore` 键/JSON 不变，新增名称/ID/集合写入辅助供工单 07 复用。
+- **验收与未验证项**：`tests/headless_theme_editor.rs`（10 项，单一 headless 应用接缝）覆盖空白/复制、实时示例与恢复默认、全部颜色字段、行内校验与不保存半坏主题、Fold 同类唯一/跨类同名、文字/边框警告仍可保存、编辑/重命名/自名不冲突、删除确认/非选中不影响槽/已选浅深槽回退、跨重启持久化、写失败内存保留与提示、390×844/360×640 含 300/240pt 键盘 inset 滚动到末字段、键盘类别/保存与焦点归还；`tests/headless_a11y.rs::theme_editor_validation_warnings_and_delete_sheets_pass_accessibility_audit_in_both_themes` 明暗审计；`tests/settings_protocol.rs::theme_editor_validation_and_custom_collection_write_rules`（审计列出的补充协议测试）覆盖共享名称/颜色/副本名/集合写入回退。当前全量 **353** 项离线测试通过（原 341 + 工单 06 新增 12）；148 张主题 golden PNG 逐字节不变（8 张书房根文件 + 140 张上游；全量审计 4,329 文字 / 2,183 边框区域，书房子集仍 234/118；编辑器与选择器新控件不在 4 屏基线场景中）。未实现工单 07 本地 JSON 导入导出/SAF 文件桥与工单 08 动效运行时；真机 Android SharedPreferences 持久化、软键盘/IME、TalkBack 与触摸滚动/视觉仍 **UNVERIFIED**。

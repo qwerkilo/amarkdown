@@ -132,3 +132,15 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   **4,329 文字 / 2,183 边框区域**（每主题 117/59）。宿主/headless 启动新增
   `AMARKDOWN_THEME_PRESET`（Android 忽略，经公开 `State` API 写入对应主题槽）仅供快照 harness
   输入使用，不改变生产 UI 或主题默认值。详见 `docs/amarkdown-audit.md` §23。
+
+- 工单 06（自定义主题编辑器）未改变默认书房视觉：主题选择浮层新增「从当前主题复制」「新建空白」与
+  自定义卡片「编辑/删除」按钮、`主题编辑器`/删除确认 `StudySheet` 均不出现在 4 屏基线场景中；
+  `theme_snapshot_baselines_match_png_and_tree` 未设 `AMARKDOWN_REGEN_SNAPSHOTS` 仍逐字节通过，
+  全部 148 张主题 PNG 保持不变（8 张书房根文件 + 140 张上游），书房子集对比度审计仍为 **234 个文字区域 / 118 个边框区域**（全量 148 张为 4,329 / 2,183）。自定义主题
+  创建/复制/实时示例与恢复默认/行内校验与零半保存/文字边框警告仍可保存/编辑重命名/删除确认与已选槽
+  回退/跨重启持久化/写失败内存保留提示/390×844 与 360×640 含键盘 inset 滚动和焦点验收见
+  `tests/headless_theme_editor.rs`，明暗无障碍见
+  `tests/headless_a11y.rs::theme_editor_validation_warnings_and_delete_sheets_pass_accessibility_audit_in_both_themes`，
+  补充名称/颜色/集合写入协议规则见
+  `tests/settings_protocol.rs::theme_editor_validation_and_custom_collection_write_rules`
+  （`docs/amarkdown-audit.md` §24–§25）。

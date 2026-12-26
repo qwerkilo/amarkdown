@@ -3,7 +3,8 @@
 //! plus its empty, error and banner states.
 
 use rune::{
-    Cx, El, GrowthSpec, Icon, KeyEvent, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon, row, text,
+    Color, Cx, El, GrowthSpec, Icon, KeyEvent, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon,
+    row, text,
 };
 use rune_kit::TextInput;
 use rune_kit::search::Fold;
@@ -18,7 +19,9 @@ use crate::library_session::{self, LibraryDialog, MenuAction, MenuKind};
 use crate::root::FolderState;
 use crate::settings::{AppearanceMode, FontSize};
 use crate::strings;
-use crate::theme::{self, StudyTheme, ThemeCategory, ThemePreset};
+use crate::theme::{
+    self, StudyPalette, StudyTheme, ThemeCategory, ThemePreset, ThemeSyntaxPalette,
+};
 use crate::view as app_view;
 
 /// 1.8px line icon: folder.
@@ -996,6 +999,8 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         library_dialog(s, theme, cx, layer);
         settings_dialog(s, theme, cx, layer);
         theme_selector_dialog(s, theme, cx, layer);
+        theme_editor_dialog(s, theme, cx, layer);
+        theme_delete_dialog(s, theme, cx, layer);
     })
 }
 
@@ -1868,11 +1873,189 @@ fn theme_card(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key: Stri
     })
 }
 
+fn theme_action_button(
+    theme: &StudyTheme,
+    key: &'static str,
+    accessible_label: String,
+    visible: &'static str,
+    help: Option<&'static str>,
+    primary: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let p = theme.palette;
+    let (fill, ink) = if primary {
+        (p.accent, p.on_accent)
+    } else {
+        (p.paper, p.ink)
+    };
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(accessible_label)
+        .focusable(true)
+        .press_on_return()
+        .h(38.0)
+        .px(12.0)
+        .grow(1.0)
+        .items_center()
+        .justify_center()
+        .gap(6.0)
+        .radius(999.0)
+        .fill(fill)
+        .child(
+            text(visible)
+                .font(TextStyle::new(12.5, 600.0).lh(17.0))
+                .color(ink),
+        );
+    if !primary {
+        button = button.border(1.0, p.border);
+    }
+    if let Some(help) = help {
+        button = button.help(help);
+    }
+    button.on_press(move |s: &mut State| on_press(s))
+}
+
+fn theme_card_action_button(
+    theme: &StudyTheme,
+    key: String,
+    accessible_label: String,
+    visible: &'static str,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let p = theme.palette;
+    row()
+        .key(key)
+        .role("button")
+        .label(accessible_label)
+        .focusable(true)
+        .press_on_return()
+        .items_center()
+        .justify_center()
+        .px(10.0)
+        .py(5.0)
+        .radius(999.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(
+            text(visible)
+                .font(TextStyle::new(11.5, 600.0).lh(16.0))
+                .color(p.ink),
+        )
+        .on_press(move |s: &mut State| on_press(s))
+}
+
+fn theme_card_entry(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key: String) -> El {
+    let card = theme_card(theme, preset, checked, key);
+    if theme::builtin_preset(&preset.id).is_some() {
+        return card;
+    }
+    let edit_id = preset.id.clone();
+    let delete_id = preset.id.clone();
+    let edit_label = strings::theme_edit_label(&preset.name);
+    let delete_label = strings::theme_delete_label(&preset.name);
+    col().w_full().gap(4.0).child(card).child(
+        row()
+            .w_full()
+            .items_center()
+            .justify_end()
+            .gap(6.0)
+            .child(theme_card_action_button(
+                theme,
+                format!("theme-edit-{}", preset.id),
+                edit_label,
+                strings::EDIT,
+                move |s: &mut State| s.open_theme_editor_edit(&edit_id),
+            ))
+            .child(theme_card_action_button(
+                theme,
+                format!("theme-delete-{}", preset.id),
+                delete_label,
+                strings::DELETE,
+                move |s: &mut State| s.open_theme_delete_confirm(&delete_id),
+            )),
+    )
+}
+
+fn theme_notice_row(s: &State, theme: &StudyTheme) -> Option<El> {
+    let message = s.theme_notice_text()?;
+    let p = theme.palette;
+    Some(
+        row()
+            .key("theme-notice")
+            .role("alert")
+            .label(message)
+            .w_full()
+            .px(12.0)
+            .py(9.0)
+            .radius(12.0)
+            .fill(p.accent_surface)
+            .border(1.0, p.accent)
+            .child(
+                text(message)
+                    .font(TextStyle::new(12.0, 600.0).lh(17.0))
+                    .color(p.ink)
+                    .wrap(),
+            ),
+    )
+}
+
+fn theme_category_radio(
+    theme: &StudyTheme,
+    key: &'static str,
+    title: &'static str,
+    selected: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let p = theme.palette;
+    let accessible = strings::theme_category_label(title);
+    let mut indicator = row()
+        .size(18.0, 18.0)
+        .center()
+        .radius(999.0)
+        .border(1.5, if selected { p.accent } else { p.border });
+    if selected {
+        indicator = indicator.child(row().size(8.0, 8.0).radius(999.0).fill(p.accent));
+    }
+    row()
+        .key(key)
+        .role("radio")
+        .label(accessible)
+        .checked(selected)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .gap(10.0)
+        .px(12.0)
+        .py(9.0)
+        .radius(12.0)
+        .fill(if selected { p.accent_surface } else { p.paper })
+        .border(1.0, if selected { p.accent } else { p.border })
+        .child(indicator)
+        .child(
+            text(title)
+                .font(TextStyle::new(13.0, if selected { 600.0 } else { 500.0 }).lh(18.0))
+                .color(if selected { p.accent } else { p.ink }),
+        )
+        .on_press(move |s: &mut State| on_press(s))
+}
+
 fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
     if !s.surface.theme_selector_open() {
         return;
     }
     let p = theme.palette;
+    let current_category = if theme.kit.dark {
+        ThemeCategory::Dark
+    } else {
+        ThemeCategory::Light
+    };
+    let current_preset = theme::resolve_preset(
+        current_category,
+        s.settings.slot_id(current_category),
+        &s.settings.custom_themes,
+    );
     let header = row()
         .w_full()
         .items_center()
@@ -1895,6 +2078,29 @@ fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, laye
             )
             .on_press(|s: &mut State| s.surface.close_theme_selector()),
         );
+    let copy_source = current_preset.clone();
+    let actions = row()
+        .key("theme-selector-actions")
+        .w_full()
+        .gap(8.0)
+        .child(theme_action_button(
+            theme,
+            "theme-copy-current",
+            strings::THEME_COPY_CURRENT.to_owned(),
+            strings::THEME_COPY_CURRENT,
+            Some(strings::THEME_COPY_CURRENT_HELP),
+            true,
+            move |s: &mut State| s.open_theme_editor_copy(&copy_source),
+        ))
+        .child(theme_action_button(
+            theme,
+            "theme-new-blank",
+            strings::THEME_NEW_BLANK.to_owned(),
+            strings::THEME_NEW_BLANK,
+            Some(strings::THEME_NEW_BLANK_HELP),
+            false,
+            move |s: &mut State| s.open_theme_editor_blank(current_category),
+        ));
     let mut scroll = col()
         .key("theme-selector-scroll")
         .w_full()
@@ -1902,6 +2108,9 @@ fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, laye
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .gap(12.0);
+    if let Some(notice) = theme_notice_row(s, theme) {
+        scroll = scroll.child(notice);
+    }
     for category in [ThemeCategory::Light, ThemeCategory::Dark] {
         let title = match category {
             ThemeCategory::Light => strings::THEME_GROUP_LIGHT,
@@ -1919,7 +2128,7 @@ fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, laye
         {
             let checked = preset.id == selected.id;
             let key = format!("theme-card-{}-{index}", category.as_str());
-            group = group.child(theme_card(theme, &preset, checked, key));
+            group = group.child(theme_card_entry(theme, &preset, checked, key));
         }
         scroll = scroll
             .child(settings_section_heading(theme, title))
@@ -1932,12 +2141,555 @@ fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, laye
         .min_h(0.0)
         .gap(12.0)
         .child(header)
+        .child(actions)
         .child(scroll);
     crate::sheet::StudySheet::new("theme-selector", strings::THEME, "settings-theme")
         .height(crate::sheet::SheetHeight::Max(500.0))
         .body(body)
         .on_close(|s: &mut State| s.surface.close_theme_selector())
         .show(theme, cx, layer);
+}
+
+fn theme_inline_error(theme: &StudyTheme, message: &str) -> El {
+    let p = theme.palette;
+    row()
+        .role("alert")
+        .label(message.to_owned())
+        .w_full()
+        .px(10.0)
+        .py(7.0)
+        .radius(10.0)
+        .fill(p.accent_surface)
+        .border(1.0, p.accent)
+        .child(
+            text(message.to_owned())
+                .font(TextStyle::new(12.0, 600.0).lh(17.0))
+                .color(p.ink)
+                .wrap(),
+        )
+}
+
+fn theme_labeled_field(
+    theme: &StudyTheme,
+    label: &'static str,
+    label_width: f32,
+    input: El,
+    error: Option<String>,
+) -> El {
+    let p = theme.palette;
+    let invalid = error.is_some();
+    let frame = row()
+        .w_full()
+        .items_center()
+        .gap(10.0)
+        .child(
+            text(label)
+                .font(TextStyle::new(12.5, 600.0).lh(17.0))
+                .color(p.ink)
+                .w(label_width),
+        )
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .items_center()
+                .radius(10.0)
+                .fill(p.paper)
+                .border(
+                    if invalid { 1.5 } else { 1.0 },
+                    if invalid { p.accent } else { p.border },
+                )
+                .child(input),
+        );
+    let mut block = col().w_full().gap(3.0).child(frame);
+    if let Some(message) = error {
+        block = block.child(theme_inline_error(theme, &message));
+    }
+    block
+}
+
+fn sample_code_token(label: &'static str, color: Color) -> El {
+    text(label)
+        .font(TextStyle::new(10.5, 500.0).lh(15.0))
+        .color(color)
+}
+
+fn theme_sample_card(palette: StudyPalette, syntax: ThemeSyntaxPalette) -> El {
+    let code_line = |tokens: Vec<El>| {
+        let mut line = row().items_center().gap(4.0);
+        for token in tokens {
+            line = line.child(token);
+        }
+        line
+    };
+    let highlighted = row()
+        .items_center()
+        .gap(4.0)
+        .px(4.0)
+        .py(2.0)
+        .radius(4.0)
+        .fill(palette.code_highlight)
+        .child(sample_code_token(
+            strings::THEME_SAMPLE_CODE_KEYWORD,
+            syntax.keyword,
+        ))
+        .child(sample_code_token(
+            strings::THEME_SAMPLE_CODE_FUNCTION,
+            syntax.function,
+        ))
+        .child(sample_code_token(
+            strings::THEME_SAMPLE_CODE_PUNCTUATION,
+            syntax.punctuation,
+        ));
+    let code_block = col()
+        .w_full()
+        .gap(4.0)
+        .px(10.0)
+        .py(8.0)
+        .radius(10.0)
+        .fill(palette.code_bg)
+        .border(1.0, palette.code_highlight)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(8.0)
+                .child(
+                    text(strings::THEME_SAMPLE_CODE_HEADER)
+                        .font(TextStyle::new(11.0, 600.0).lh(15.0))
+                        .color(palette.code_ink),
+                )
+                .child(
+                    text(strings::THEME_SAMPLE_CODE_MUTED)
+                        .font(TextStyle::new(10.0, 400.0).lh(14.0))
+                        .color(palette.code_muted),
+                ),
+        )
+        .child(highlighted)
+        .child(code_line(vec![
+            sample_code_token(strings::THEME_SAMPLE_CODE_PARAMETER, syntax.parameter),
+            sample_code_token(strings::THEME_SAMPLE_CODE_TYPE, syntax.type_),
+            sample_code_token(strings::THEME_SAMPLE_CODE_VARIABLE, syntax.variable),
+            sample_code_token(strings::THEME_SAMPLE_CODE_OPERATOR, syntax.operator),
+        ]))
+        .child(code_line(vec![
+            sample_code_token(strings::THEME_SAMPLE_CODE_STRING, syntax.string),
+            sample_code_token(strings::THEME_SAMPLE_CODE_NUMBER, syntax.number),
+            sample_code_token(strings::THEME_SAMPLE_CODE_PROPERTY, syntax.property),
+            sample_code_token(strings::THEME_SAMPLE_CODE_ATTRIBUTE, syntax.attribute),
+            sample_code_token(strings::THEME_SAMPLE_CODE_REGEX, syntax.regex),
+        ]))
+        .child(code_line(vec![
+            sample_code_token(strings::THEME_SAMPLE_CODE_COMMENT, syntax.comment),
+            sample_code_token(strings::THEME_SAMPLE_CODE_HEADING, syntax.heading),
+            sample_code_token(strings::THEME_SAMPLE_CODE_LINK, syntax.link),
+            sample_code_token(strings::THEME_SAMPLE_CODE_INSERTED, syntax.inserted),
+            sample_code_token(strings::THEME_SAMPLE_CODE_DELETED, syntax.deleted),
+        ]))
+        .child(
+            row()
+                .w_full()
+                .px(4.0)
+                .py(2.0)
+                .radius(4.0)
+                .fill(palette.diff_removed)
+                .child(
+                    text(strings::THEME_SAMPLE_DIFF)
+                        .font(TextStyle::new(10.5, 500.0).lh(15.0))
+                        .color(palette.code_ink),
+                ),
+        );
+    let card = col()
+        .key("theme-preview-card")
+        .role("region")
+        .label(strings::THEME_EDITOR_PREVIEW_LABEL)
+        .w_full()
+        .gap(8.0)
+        .px(12.0)
+        .py(12.0)
+        .radius(14.0)
+        .fill(palette.paper)
+        .border(1.0, palette.border)
+        .child(
+            text(strings::THEME_SAMPLE_HEADING)
+                .font(TextStyle::new(17.0, 700.0).lh(23.0))
+                .color(palette.ink),
+        )
+        .child(
+            text(strings::THEME_SAMPLE_BODY)
+                .font(TextStyle::new(12.5, 400.0).lh(19.0))
+                .color(palette.ink)
+                .wrap(),
+        )
+        .child(
+            text(strings::THEME_SAMPLE_MUTED)
+                .font(TextStyle::new(11.5, 400.0).lh(17.0))
+                .color(palette.muted)
+                .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .child(
+                    row()
+                        .items_center()
+                        .justify_center()
+                        .px(12.0)
+                        .py(6.0)
+                        .radius(999.0)
+                        .fill(palette.accent)
+                        .child(
+                            text(strings::THEME_SAMPLE_ACCENT_BUTTON)
+                                .font(TextStyle::new(12.0, 700.0).lh(17.0))
+                                .color(palette.on_accent),
+                        ),
+                )
+                .child(
+                    row()
+                        .items_center()
+                        .justify_center()
+                        .px(8.0)
+                        .py(4.0)
+                        .radius(999.0)
+                        .fill(palette.accent_surface)
+                        .child(
+                            text(strings::THEME_SAMPLE_BADGE)
+                                .font(TextStyle::new(11.0, 600.0).lh(16.0))
+                                .color(palette.accent),
+                        ),
+                )
+                .child(
+                    text(strings::THEME_SAMPLE_LINK)
+                        .font(TextStyle::new(12.0, 600.0).lh(17.0))
+                        .color(palette.accent),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(2.0)
+                .child(
+                    text(strings::THEME_SAMPLE_LIST_1)
+                        .font(TextStyle::new(12.0, 400.0).lh(18.0))
+                        .color(palette.ink),
+                )
+                .child(
+                    text(strings::THEME_SAMPLE_LIST_2)
+                        .font(TextStyle::new(12.0, 400.0).lh(18.0))
+                        .color(palette.ink),
+                ),
+        )
+        .child(code_block);
+    col()
+        .key("theme-preview-canvas")
+        .w_full()
+        .px(10.0)
+        .py(10.0)
+        .radius(16.0)
+        .fill(palette.canvas)
+        .child(card)
+}
+
+fn theme_editor_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
+    if !s.surface.theme_selector_open() {
+        return;
+    }
+    let Some(draft) = s.theme_editor_draft() else {
+        return;
+    };
+    let p = theme.palette;
+    let errors = if draft.show_errors {
+        draft.validate(&s.settings.custom_themes)
+    } else {
+        crate::theme_editor::ThemeEditorErrors::default()
+    };
+    let effective_palette = draft.effective_palette();
+    let effective_syntax = draft.effective_syntax();
+    let warnings = draft.contrast_warnings();
+    let header = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(
+            text(strings::THEME_EDITOR_TITLE)
+                .key("theme-editor-title")
+                .role("heading")
+                .level(2)
+                .font(TextStyle::new(17.0, 700.0).lh(24.0))
+                .color(p.ink),
+        )
+        .child(
+            app_view::round_button(
+                theme,
+                "theme-editor-close",
+                strings::CLOSE,
+                &app_view::ICON_CLOSE,
+                16.0,
+            )
+            .on_press(|s: &mut State| s.close_theme_editor()),
+        );
+
+    let mut scroll = col()
+        .key("theme-editor-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .gap(12.0);
+    if let Some(notice) = theme_notice_row(s, theme) {
+        scroll = scroll.child(notice);
+    }
+
+    let name_error = errors.name.clone();
+    let name_input = TextInput::new(draft.name_edit())
+        .label(strings::NAME_LABEL)
+        .autofocus()
+        .plain()
+        .width(None)
+        .invalid(name_error.is_some())
+        .on_edit(|s: &mut State| s.theme_editor_name_mut())
+        .build(&theme.kit)
+        .key("theme-editor-name")
+        .grow(1.0)
+        .min_w(0.0);
+    scroll = scroll.child(theme_labeled_field(
+        theme,
+        strings::NAME_LABEL,
+        52.0,
+        name_input,
+        name_error,
+    ));
+
+    let mut category_block = col().w_full().gap(6.0).child(settings_section_heading(
+        theme,
+        strings::THEME_EDITOR_CATEGORY,
+    ));
+    if draft.is_blank() {
+        category_block = category_block
+            .child(theme_category_radio(
+                theme,
+                "theme-category-light",
+                strings::THEME_GROUP_LIGHT,
+                draft.category == ThemeCategory::Light,
+                |s: &mut State| {
+                    s.select_theme_editor_blank_category(ThemeCategory::Light);
+                },
+            ))
+            .child(theme_category_radio(
+                theme,
+                "theme-category-dark",
+                strings::THEME_GROUP_DARK,
+                draft.category == ThemeCategory::Dark,
+                |s: &mut State| {
+                    s.select_theme_editor_blank_category(ThemeCategory::Dark);
+                },
+            ));
+    } else {
+        let category = match draft.category {
+            ThemeCategory::Light => strings::THEME_GROUP_LIGHT,
+            ThemeCategory::Dark => strings::THEME_GROUP_DARK,
+        };
+        category_block = category_block.child(
+            text(strings::theme_category_label(category))
+                .font(TextStyle::new(13.0, 500.0).lh(19.0))
+                .color(p.ink),
+        );
+    }
+    scroll = scroll.child(category_block);
+
+    scroll = scroll
+        .child(settings_section_heading(
+            theme,
+            strings::THEME_EDITOR_PREVIEW,
+        ))
+        .child(theme_sample_card(effective_palette, effective_syntax));
+
+    let mut contrast_block = col().w_full().gap(6.0).child(settings_section_heading(
+        theme,
+        strings::THEME_EDITOR_CONTRAST,
+    ));
+    if warnings.text {
+        contrast_block = contrast_block.child(theme_inline_error(
+            theme,
+            strings::THEME_CONTRAST_TEXT_WARNING,
+        ));
+    }
+    if warnings.border {
+        contrast_block = contrast_block.child(theme_inline_error(
+            theme,
+            strings::THEME_CONTRAST_BORDER_WARNING,
+        ));
+    }
+    if !warnings.any() {
+        contrast_block = contrast_block.child(
+            row()
+                .role("status")
+                .label(strings::THEME_CONTRAST_OK)
+                .w_full()
+                .px(10.0)
+                .py(7.0)
+                .radius(10.0)
+                .fill(p.paper)
+                .border(1.0, p.border)
+                .child(
+                    text(strings::THEME_CONTRAST_OK)
+                        .font(TextStyle::new(12.0, 600.0).lh(17.0))
+                        .color(p.ink),
+                ),
+        );
+    }
+    scroll = scroll.child(contrast_block);
+
+    scroll = scroll.child(settings_section_heading(
+        theme,
+        strings::THEME_EDITOR_PALETTE,
+    ));
+    for (index, label) in strings::THEME_COLOR_LABELS.into_iter().enumerate() {
+        let error = errors.palette[index].clone();
+        let input = TextInput::new(draft.palette_edit(index))
+            .label(label)
+            .plain()
+            .width(None)
+            .invalid(error.is_some())
+            .reveal_caret_on_focus(true)
+            .on_edit(move |s: &mut State| s.theme_editor_palette_mut(index))
+            .build(&theme.kit)
+            .key(format!("theme-palette-{index}"))
+            .grow(1.0)
+            .min_w(0.0);
+        scroll = scroll.child(theme_labeled_field(theme, label, 76.0, input, error));
+    }
+
+    scroll = scroll.child(settings_section_heading(
+        theme,
+        strings::THEME_EDITOR_SYNTAX,
+    ));
+    for (index, label) in strings::THEME_SYNTAX_LABELS.into_iter().enumerate() {
+        let error = errors.syntax[index].clone();
+        let input = TextInput::new(draft.syntax_edit(index))
+            .label(label)
+            .plain()
+            .width(None)
+            .invalid(error.is_some())
+            .reveal_caret_on_focus(true)
+            .on_edit(move |s: &mut State| s.theme_editor_syntax_mut(index))
+            .build(&theme.kit)
+            .key(format!("theme-syntax-{index}"))
+            .grow(1.0)
+            .min_w(0.0);
+        scroll = scroll.child(theme_labeled_field(theme, label, 76.0, input, error));
+    }
+
+    let footer = row()
+        .key("theme-editor-actions")
+        .w_full()
+        .items_center()
+        .justify_end()
+        .gap(8.0)
+        .child(dialog_button(
+            theme,
+            "theme-editor-reset",
+            strings::THEME_EDITOR_RESET.to_owned(),
+            false,
+            |s, _tx| s.reset_theme_editor_colors(),
+        ))
+        .child(dialog_button(
+            theme,
+            "theme-editor-cancel",
+            strings::CANCEL.to_owned(),
+            false,
+            |s, _tx| s.close_theme_editor(),
+        ))
+        .child(dialog_button(
+            theme,
+            "theme-editor-save",
+            strings::SAVE.to_owned(),
+            true,
+            |s, _tx| s.save_theme_editor(),
+        ));
+    let body = col()
+        .key("theme-editor-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(12.0)
+        .child(header)
+        .child(scroll)
+        .child(footer);
+    crate::sheet::StudySheet::new(
+        "theme-editor",
+        strings::THEME_EDITOR_TITLE,
+        draft.trigger.clone(),
+    )
+    .height(crate::sheet::SheetHeight::Max(500.0))
+    .body(body)
+    .on_close(|s: &mut State| s.close_theme_editor())
+    .show(theme, cx, layer);
+}
+
+fn theme_delete_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
+    if !s.surface.theme_selector_open() {
+        return;
+    }
+    let Some(id) = s.theme_editor_delete_confirm() else {
+        return;
+    };
+    let Some(name) = s
+        .settings
+        .custom_themes
+        .iter()
+        .find(|theme| theme.id == id)
+        .map(|theme| theme.name.clone())
+    else {
+        return;
+    };
+    let p = theme.palette;
+    let body = col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            text(strings::theme_delete_body(&name))
+                .font(TextStyle::new(13.5, 400.0).lh(21.0))
+                .color(p.ink)
+                .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_end()
+                .gap(8.0)
+                .child(dialog_button(
+                    theme,
+                    "theme-delete-cancel",
+                    strings::CANCEL.to_owned(),
+                    false,
+                    |s, _tx| s.cancel_theme_delete(),
+                ))
+                .child(dialog_button(
+                    theme,
+                    "theme-delete-confirm",
+                    strings::THEME_DELETE_CONFIRM.to_owned(),
+                    true,
+                    |s, tx| {
+                        s.confirm_theme_delete();
+                        tx.focus_when_shown("theme-copy-current", false);
+                    },
+                )),
+        );
+    crate::sheet::StudySheet::new(
+        "theme-delete-dialog",
+        strings::THEME_DELETE_TITLE,
+        format!("theme-delete-{id}"),
+    )
+    .height(crate::sheet::SheetHeight::Fit)
+    .with_title()
+    .body(body)
+    .on_close(|s: &mut State| s.cancel_theme_delete())
+    .show(theme, cx, layer);
 }
 
 fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
@@ -2013,13 +2765,17 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
             |s| s.set_font_size(FontSize::ExtraLarge),
         ),
     ]);
-    let scroll = col()
+    let mut scroll = col()
         .key("settings-scroll")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .gap(12.0)
+        .gap(12.0);
+    if let Some(notice) = theme_notice_row(s, theme) {
+        scroll = scroll.child(notice);
+    }
+    let scroll = scroll
         .child(settings_theme_row(theme))
         .child(settings_section_heading(
             theme,

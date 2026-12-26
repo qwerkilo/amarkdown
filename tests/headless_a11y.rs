@@ -1256,3 +1256,134 @@ fn settings_share_sheets_and_notices_pass_accessibility_audit_in_both_themes() {
         assert_a11y_clean(&rt, &format!("library-after-actions-{theme}"));
     }
 }
+
+#[test]
+fn theme_editor_validation_warnings_and_delete_sheets_pass_accessibility_audit_in_both_themes() {
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let root = TempRoot::new("theme-editor-a11y");
+        root.file("山间小记.md", "# 山间小记\n\n正文。\n");
+        let mut rt = launch_state(State::new(root.path()), dark);
+        tap_button(&mut rt, strings::SETTINGS);
+        tap_button(&mut rt, strings::THEME);
+        let selector = rt
+            .find_by_role("dialog", strings::THEME)
+            .expect("theme selector");
+        for action in [strings::THEME_COPY_CURRENT, strings::THEME_NEW_BLANK] {
+            let button = rt
+                .find_by_role_in(&selector.path, "button", action)
+                .unwrap_or_else(|err| panic!("{theme}: selector action {action}: {err}"));
+            assert!(button.focusable);
+            assert_eq!(button.accessible_name.as_deref(), Some(action));
+        }
+        tap_button(&mut rt, strings::THEME_NEW_BLANK);
+        assert_a11y_clean(&rt, &format!("theme-editor-blank-{theme}"));
+        let editor = rt
+            .find_by_role("dialog", strings::THEME_EDITOR_TITLE)
+            .expect("theme editor dialog");
+        assert_eq!(
+            editor.accessible_name.as_deref(),
+            Some(strings::THEME_EDITOR_TITLE)
+        );
+        let heading = rt
+            .find_by_role_in(&editor.path, "heading", strings::THEME_EDITOR_TITLE)
+            .expect("theme editor heading");
+        assert_eq!(heading.level, Some(2));
+        for label in strings::THEME_COLOR_LABELS
+            .into_iter()
+            .chain(strings::THEME_SYNTAX_LABELS)
+        {
+            let field = rt
+                .find_by_role("textbox", label)
+                .unwrap_or_else(|err| panic!("{theme}: colour field {label}: {err}"));
+            assert!(field.focusable, "{theme}: colour field {label} focusable");
+            assert_eq!(field.accessible_name.as_deref(), Some(label));
+        }
+        let light_label = strings::theme_category_label(strings::THEME_GROUP_LIGHT);
+        let dark_label = strings::theme_category_label(strings::THEME_GROUP_DARK);
+        for label in [&light_label, &dark_label] {
+            let radio = rt
+                .find_by_role("radio", label)
+                .unwrap_or_else(|err| panic!("{theme}: category radio {label}: {err}"));
+            assert!(radio.focusable);
+        }
+        let sample = rt
+            .find_by_role("region", strings::THEME_EDITOR_PREVIEW_LABEL)
+            .expect("sample card region");
+        assert_eq!(
+            sample.accessible_name.as_deref(),
+            Some(strings::THEME_EDITOR_PREVIEW_LABEL)
+        );
+
+        // Validation errors are named alerts and keep the editor audited.
+        focus_textbox(&mut rt, strings::NAME_LABEL);
+        select_all(&mut rt);
+        press_key(&mut rt, Key::Backspace);
+        tap_button(&mut rt, strings::SAVE);
+        assert_a11y_clean(&rt, &format!("theme-editor-name-error-{theme}"));
+        assert!(
+            rt.find_by_role("alert", strings::THEME_NAME_EMPTY).is_ok(),
+            "{theme}: empty-name alert"
+        );
+
+        // Low-contrast warnings are named alerts too.
+        replace_text_input(&mut rt, strings::NAME_LABEL, "审计主题");
+        let paper = input_text(&rt, strings::THEME_COLOR_PAPER);
+        replace_text_input(&mut rt, strings::THEME_COLOR_INK, &paper);
+        replace_text_input(&mut rt, strings::THEME_COLOR_BORDER, &paper);
+        advance(&mut rt, 0.1);
+        assert_a11y_clean(&rt, &format!("theme-editor-warnings-{theme}"));
+        assert!(
+            rt.find_by_role("alert", strings::THEME_CONTRAST_TEXT_WARNING)
+                .is_ok()
+        );
+        assert!(
+            rt.find_by_role("alert", strings::THEME_CONTRAST_BORDER_WARNING)
+                .is_ok()
+        );
+        tap_button(&mut rt, strings::SAVE);
+        assert!(
+            rt.find_by_role("dialog", strings::THEME_EDITOR_TITLE)
+                .is_err()
+        );
+        assert_a11y_clean(&rt, &format!("theme-selector-custom-card-{theme}"));
+
+        let delete_label = strings::theme_delete_label("审计主题");
+        let delete = rt
+            .find_by_role("button", &delete_label)
+            .expect("custom theme delete affordance");
+        assert!(delete.focusable);
+        assert_eq!(
+            delete.accessible_name.as_deref(),
+            Some(delete_label.as_str())
+        );
+        rt.focus_by_role("button", &delete_label);
+        rt.frame(0.0);
+        press_key(&mut rt, Key::Enter);
+        pump(&mut rt);
+        assert!(
+            rt.find_by_role("dialog", strings::THEME_DELETE_TITLE)
+                .is_ok(),
+            "{theme}: delete confirmation opens via keyboard"
+        );
+        assert_a11y_clean(&rt, &format!("theme-delete-confirm-{theme}"));
+        let confirm = rt
+            .find_by_role("dialog", strings::THEME_DELETE_TITLE)
+            .expect("delete confirm dialog");
+        let cancel = rt
+            .find_by_role_in(&confirm.path, "button", strings::CANCEL)
+            .expect("delete cancel button");
+        assert!(cancel.focusable);
+        let confirm_button = rt
+            .find_by_role_in(&confirm.path, "button", strings::THEME_DELETE_CONFIRM)
+            .expect("delete confirm button");
+        assert!(confirm_button.focusable);
+        press_escape(&mut rt);
+        assert_a11y_clean(&rt, &format!("theme-delete-cancelled-{theme}"));
+        press_escape(&mut rt);
+        assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+        assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+        press_escape(&mut rt);
+        assert_a11y_clean(&rt, &format!("settings-closed-after-editor-{theme}"));
+    }
+}

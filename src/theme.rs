@@ -8,6 +8,7 @@
 use rune::color::hex;
 use rune::{Color, TextStyle};
 use rune_json::Value as Json;
+use rune_kit::search::Fold;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 use rune_kit::{Kit, MarkdownStyle, Radius, TextAreaMetrics};
 
@@ -242,7 +243,7 @@ impl ThemeSyntaxPalette {
         }
     }
 
-    fn colors(self) -> [Color; 17] {
+    pub(crate) fn colors(self) -> [Color; 17] {
         [
             self.keyword,
             self.string,
@@ -478,12 +479,17 @@ const SYNTAX_FIELDS: [&str; 17] = [
     "variable",
 ];
 
-fn opaque_hex(color: Color) -> String {
+pub(crate) fn opaque_hex(color: Color) -> String {
     // `Color::hex` renders `#rrggbbaa`; persisted theme colours are opaque `#rrggbb` only.
     color.hex()[..7].to_owned()
 }
 
-fn parse_opaque_hex(raw: &str) -> Option<Color> {
+/// Whether `raw` is an opaque `#rrggbb` colour accepted by the custom-theme model.
+pub fn is_opaque_hex_color(raw: &str) -> bool {
+    parse_opaque_hex(raw).is_some()
+}
+
+pub(crate) fn parse_opaque_hex(raw: &str) -> Option<Color> {
     let digits = raw.strip_prefix('#')?;
     if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -532,11 +538,125 @@ fn valid_custom_id(id: &str) -> bool {
 }
 
 fn valid_custom_name(name: &str) -> bool {
-    let trimmed = name.trim();
-    !trimmed.is_empty()
-        && trimmed == name
-        && name.chars().count() <= 64
-        && !name.chars().any(char::is_control)
+    validate_custom_name_shape(name).is_ok()
+}
+
+/// Why a custom-theme display name is rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeNameError {
+    /// Empty or whitespace-only.
+    Empty,
+    /// Leading or trailing whitespace (names are stored trimmed as typed).
+    Untrimmed,
+    /// Contains a control character.
+    Control,
+    /// More than 64 Unicode scalar values.
+    TooLong,
+    /// Another preset in the same category already uses this name (Unicode case-folded).
+    Duplicate,
+}
+
+fn validate_custom_name_shape(name: &str) -> Result<(), ThemeNameError> {
+    if name.trim().is_empty() {
+        return Err(ThemeNameError::Empty);
+    }
+    if name.trim() != name {
+        return Err(ThemeNameError::Untrimmed);
+    }
+    if name.chars().any(char::is_control) {
+        return Err(ThemeNameError::Control);
+    }
+    if name.chars().count() > 64 {
+        return Err(ThemeNameError::TooLong);
+    }
+    Ok(())
+}
+
+/// Case/width/accent-fold aware full-string comparison matching the library's shared rule
+/// (`library::same_name`): both directions must fold to the whole string.
+fn folded_names_equal(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    if left.is_empty() || right.is_empty() {
+        return false;
+    }
+    let fold = Fold::for_language(strings::LANG);
+    let full = |text: &str, query: &str| {
+        fold.find(text, query)
+            .iter()
+            .any(|range| range.start == 0 && range.end == text.len())
+    };
+    full(left, right) && full(right, left)
+}
+
+/// Validates a custom-theme display name: non-empty, already trimmed, no control characters,
+/// at most 64 characters, and unique by Unicode case folding among built-in and custom presets
+/// in the same category (excluding `exclude_id`, the theme being renamed).
+pub fn validate_custom_theme_name(
+    name: &str,
+    category: ThemeCategory,
+    custom_themes: &[CustomTheme],
+    exclude_id: Option<&str>,
+) -> Result<(), ThemeNameError> {
+    validate_custom_name_shape(name)?;
+    for preset in presets_for_category(category, custom_themes) {
+        if exclude_id == Some(preset.id.as_str()) {
+            continue;
+        }
+        if folded_names_equal(name, &preset.name) {
+            return Err(ThemeNameError::Duplicate);
+        }
+    }
+    Ok(())
+}
+
+fn theme_name_available(
+    name: &str,
+    category: ThemeCategory,
+    custom_themes: &[CustomTheme],
+) -> bool {
+    validate_custom_theme_name(name, category, custom_themes, None).is_ok()
+}
+
+/// A unique display name in `category`, keeping `base` when available and otherwise appending
+/// the `副本` suffix (numbered for further collisions) while respecting the 64-character limit.
+pub fn unique_theme_name(
+    base: &str,
+    category: ThemeCategory,
+    custom_themes: &[CustomTheme],
+) -> String {
+    let base = if base.trim().is_empty() {
+        strings::THEME_DEFAULT_NAME
+    } else {
+        base
+    };
+    if theme_name_available(base, category, custom_themes) {
+        return base.to_owned();
+    }
+    let base_chars: Vec<char> = base.chars().collect();
+    for ordinal in 1usize.. {
+        let suffix = strings::theme_copy_suffix(ordinal);
+        let suffix_len = suffix.chars().count();
+        let keep = base_chars.len().min(64usize.saturating_sub(suffix_len));
+        let prefix: String = base_chars[..keep].iter().collect();
+        let candidate = format!("{}{suffix}", prefix.trim_end());
+        if theme_name_available(&candidate, category, custom_themes) {
+            return candidate;
+        }
+    }
+    unreachable!("unique theme name loop always terminates under the 64-char cap")
+}
+
+/// Allocates a valid custom-theme ID that does not collide with built-ins or existing customs.
+pub fn next_custom_theme_id(custom_themes: &[CustomTheme]) -> String {
+    for ordinal in 1usize.. {
+        let candidate = format!("custom:{ordinal}");
+        if valid_custom_id(&candidate) && !custom_themes.iter().any(|theme| theme.id == candidate) {
+            return candidate;
+        }
+    }
+    unreachable!("custom theme id loop always terminates")
 }
 
 fn parse_custom_theme(value: &Json) -> Option<CustomTheme> {
