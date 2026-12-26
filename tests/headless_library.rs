@@ -659,6 +659,7 @@ fn run_cli(tag: &str, args: &[&str], envs: &[(&str, &str)]) -> CliRun {
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("AMARKDOWN_ROOT")
+        .env_remove(amarkdown::app::THEME_PRESET_ENV)
         .env_remove("AMARKDOWN_OPEN");
     command
         .arg("--snap")
