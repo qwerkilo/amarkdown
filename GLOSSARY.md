@@ -105,7 +105,7 @@ Optional decorative animation bundled with a built-in featured upstream theme pr
 _Avoid_: theme animation, particles mode, background effects.
 
 **Instant preview editor**:
-The default document editing surface that renders Markdown blocks in place: tapping text edits it directly, inline markers appear only for the active element, Enter/Backspace/shortcuts edit block structure, and tabs/fold/enhanced code blocks open their whole-block source entry instead of nested inline editing.
+The default document editing surface that renders each Markdown block in place: tapping a rounded block opens an inline source editor for that block with live re-render while other blocks stay rendered, and tabs/fold/enhanced code blocks keep their whole-block 源码 entry into the Source editor instead of nested inline editing. All edits share the open document's editing session and autosave.
 _Avoid_: WYSIWYG, live preview, realtime preview, rich-text editor.
 
 **Source editor**:
