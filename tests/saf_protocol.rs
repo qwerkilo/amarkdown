@@ -447,7 +447,7 @@ fn rejects_escaping_or_malformed_paths_before_reaching_the_bridge() {
             "list_dir({path:?})"
         );
     }
-    for path in ["", "/abs", "../escape", "a/../b", "a//b", ".", ".."] {
+    for path in ["", "/abs", "../escape", "a/../b", "a//b", ".", "..", "a\\b", "a\u{1}b"] {
         assert_eq!(
             provider.read(path).unwrap_err(),
             FileError::InvalidName,
@@ -489,6 +489,62 @@ fn rejects_escaping_or_malformed_paths_before_reaching_the_bridge() {
         ["list:"],
         "invalid paths never cross the bridge"
     );
+}
+
+#[test]
+fn filters_invalid_saf_listing_entry_names() {
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    fake.set_listing(
+        "",
+        r#"{"ok":true,"entries":[
+            {"name":"..","is_dir":false,"size":9},
+            {"name":".","is_dir":true,"size":0},
+            {"name":"a/b.md","is_dir":false,"size":7},
+            {"name":"/abs.md","is_dir":false,"size":6},
+            {"name":"bad\\name.md","is_dir":false,"size":5},
+            {"name":"bad\u0001name.md","is_dir":false,"size":4},
+            {"name":"","is_dir":false,"size":3},
+            {"name":"valid.md","is_dir":false,"size":12,"modified":1700000000},
+            {"name":".hidden.md","is_dir":false,"size":2},
+            {"name":"旅行","is_dir":true,"size":0},
+            {"name":"valid.md","is_dir":false,"size":4}
+        ]}"#,
+    );
+    let provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
+
+    let entries = provider.list_dir("").expect("root listing");
+    let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [".hidden.md", "valid.md", "valid.md", "旅行"],
+        "invalid names are dropped while valid entries stay sorted"
+    );
+    assert_eq!(entries[1].size, 12);
+    assert_eq!(entries[1].modified, Some(1_700_000_000));
+    assert!(entries[3].is_dir);
+
+    fake.set_listing(
+        "",
+        r#"{"ok":true,"entries":[
+            {"name":""},
+            {"name":"."},
+            {"name":".."},
+            {"name":"a/b"},
+            {"name":"/abs"},
+            {"name":"bad\\name"},
+            {"name":"bad\u0002name"}
+        ]}"#,
+    );
+    assert_eq!(
+        provider.list_dir("").unwrap(),
+        [],
+        "an all-invalid listing is an empty folder, not a listing error"
+    );
+
+    fake.set_listing("", r#"{"ok":true}"#);
+    assert_eq!(provider.list_dir("").unwrap_err(), FileError::Unreadable);
+    fake.set_listing("", r#"{"ok":true,"entries":[{"name":7}]}"#);
+    assert_eq!(provider.list_dir("").unwrap_err(), FileError::Unreadable);
 }
 
 #[test]

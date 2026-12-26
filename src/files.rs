@@ -81,16 +81,26 @@ pub trait FileProvider {
     }
 }
 
-/// Shared relative-path rule for every provider: `/`-separated segments, with no empty, `.` or
-/// `..` segments. An empty path names the notes root and is valid only where `allow_root` is set
-/// (directory listings). Host and SAF providers validate with this same rule before touching disk
-/// or crossing JNI.
+/// Shared single-segment name rule for listing entries and paths: non-empty, no `.`/`..`, no
+/// `/` or `\`, and no control characters.
+pub fn valid_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|ch| ch == '/' || ch == '\\' || ch.is_control())
+}
+
+/// Shared relative-path rule for every provider: `/`-separated segments, each passing
+/// [`valid_entry_name`]. An empty path names the notes root and is valid only where `allow_root`
+/// is set (directory listings). Host and SAF providers validate with this same rule before
+/// touching disk or crossing JNI.
 pub fn valid_relative_path(path: &str, allow_root: bool) -> bool {
     if path.is_empty() {
         return allow_root;
     }
-    path.split('/')
-        .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+    path.split('/').all(valid_entry_name)
 }
 
 fn map_io(err: std::io::Error) -> FileError {

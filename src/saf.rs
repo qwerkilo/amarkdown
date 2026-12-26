@@ -5,7 +5,7 @@
 //! protocol in plain Rust, so [`SafProvider`] can be exercised on the host with a fake transport;
 //! the Android-only `crate::android` module implements the transport with JNI calls.
 
-use crate::files::{Entry, FileError, FileProvider, valid_relative_path};
+use crate::files::{Entry, FileError, FileProvider, valid_entry_name, valid_relative_path};
 use crate::root::{FolderError, FolderState, RootBackend};
 use crate::wire::saf as wire;
 
@@ -116,9 +116,10 @@ fn parse_listing(json: &str) -> Result<Vec<Entry>, FileError> {
         .ok_or(FileError::Unreadable)?;
     let mut entries = Vec::with_capacity(raw_entries.len());
     for item in raw_entries {
-        let name = json_str(item, "name")
-            .filter(|name| !name.is_empty())
-            .ok_or(FileError::Unreadable)?;
+        let name = json_str(item, "name").ok_or(FileError::Unreadable)?;
+        if !valid_entry_name(name) {
+            continue;
+        }
         let is_dir = item
             .get("is_dir")
             .and_then(rune_json::Value::as_bool)

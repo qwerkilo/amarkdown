@@ -46,6 +46,10 @@ fn shared_path_rule_rejects_empty_dot_and_duplicate_segments() {
     for path in ["a.md", "旅行/周末.md", ".hidden.md"] {
         assert!(valid_relative_path(path, false), "{path:?}");
     }
+    for path in ["a\\b.md", "a\u{1}b.md", "旅行/\u{7}"] {
+        assert!(!valid_relative_path(path, false), "invalid {path:?}");
+        assert!(!valid_relative_path(path, true), "invalid {path:?}");
+    }
 
     let root = TempRoot::new("provider-paths");
     let dir = LocalDir::new(root.path());
