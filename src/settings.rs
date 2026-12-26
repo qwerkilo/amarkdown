@@ -213,3 +213,134 @@ impl SettingsStore for MemorySettings {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_defaults_and_enum_parse_serialize_roundtrip() {
+        let default = AppSettings::default();
+        assert_eq!(default.appearance, AppearanceMode::System);
+        assert_eq!(default.font_size, FontSize::Standard);
+        assert!(default.wrap_code);
+        assert_eq!(default.wrap_code_value(), "true");
+
+        for (mode, raw, forced_dark) in [
+            (AppearanceMode::System, "system", false),
+            (AppearanceMode::Light, "light", false),
+            (AppearanceMode::Dark, "dark", true),
+        ] {
+            assert_eq!(mode.as_str(), raw);
+            assert_eq!(AppearanceMode::parse(raw), Some(mode));
+            assert_eq!(
+                mode.effective_dark(true),
+                mode == AppearanceMode::Dark || mode == AppearanceMode::System
+            );
+            assert_eq!(
+                mode.effective_dark(false),
+                forced_dark && mode == AppearanceMode::Dark
+            );
+        }
+        for unknown in ["", " ", "System", "dark ", "light\n"] {
+            assert_eq!(AppearanceMode::parse(unknown), None, "{unknown:?}");
+        }
+        assert_eq!(AppearanceMode::System.effective_dark(true), true);
+        assert_eq!(AppearanceMode::System.effective_dark(false), false);
+        assert_eq!(AppearanceMode::Light.effective_dark(true), false);
+        assert_eq!(AppearanceMode::Dark.effective_dark(false), true);
+
+        for (size, raw, scale) in [
+            (FontSize::Standard, "standard", 1.0),
+            (FontSize::Large, "large", 1.15),
+            (FontSize::ExtraLarge, "extra_large", 1.30),
+        ] {
+            assert_eq!(size.as_str(), raw);
+            assert_eq!(FontSize::parse(raw), Some(size));
+            assert!((size.scale() - scale).abs() < f32::EPSILON);
+        }
+        for unknown in ["", " ", "ExtraLarge", "extra-large", "large "] {
+            assert_eq!(FontSize::parse(unknown), None, "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn settings_load_falls_back_per_field_for_missing_invalid_and_blank_values() {
+        let store = MemorySettings::new();
+        assert_eq!(AppSettings::load(&store), AppSettings::default());
+
+        store.set(KEY_APPEARANCE, "dark").unwrap();
+        store.set(KEY_FONT_SIZE, "bogus").unwrap();
+        store.set(KEY_WRAP_CODE, "false").unwrap();
+        let loaded = AppSettings::load(&store);
+        assert_eq!(loaded.appearance, AppearanceMode::Dark);
+        assert_eq!(
+            loaded.font_size,
+            FontSize::Standard,
+            "invalid font falls back only"
+        );
+        assert!(!loaded.wrap_code);
+        assert_eq!(loaded.wrap_code_value(), "false");
+
+        store.set(KEY_APPEARANCE, "  ").unwrap();
+        store.set(KEY_FONT_SIZE, "extra_large").unwrap();
+        store.set(KEY_WRAP_CODE, "TRUE").unwrap();
+        let loaded = AppSettings::load(&store);
+        assert_eq!(loaded.appearance, AppearanceMode::System);
+        assert_eq!(loaded.font_size, FontSize::ExtraLarge);
+        assert!(loaded.wrap_code, "unknown bool value falls back to default");
+
+        store.set(KEY_APPEARANCE, "light").unwrap();
+        store.set(KEY_FONT_SIZE, "").unwrap();
+        store.set(KEY_WRAP_CODE, "false").unwrap();
+        let loaded = AppSettings::load(&store);
+        assert_eq!(loaded.appearance, AppearanceMode::Light);
+        assert_eq!(loaded.font_size, FontSize::Standard);
+        assert!(!loaded.wrap_code);
+    }
+
+    #[test]
+    fn memory_settings_share_values_and_failing_store_loads_defaults() {
+        let store = MemorySettings::new();
+        store.set(KEY_APPEARANCE, "dark").unwrap();
+        let clone = store.clone();
+        assert_eq!(clone.get(KEY_APPEARANCE).as_deref(), Some("dark"));
+        clone.set(KEY_FONT_SIZE, "large").unwrap();
+        assert_eq!(store.get(KEY_FONT_SIZE).as_deref(), Some("large"));
+
+        struct FailingStore;
+        impl SettingsStore for FailingStore {
+            fn get(&self, _key: &str) -> Option<String> {
+                None
+            }
+            fn set(&self, _key: &str, _value: &str) -> Result<(), SettingsError> {
+                Err(SettingsError::Failed)
+            }
+        }
+        assert_eq!(AppSettings::load(&FailingStore), AppSettings::default());
+        assert_eq!(
+            FailingStore.set(KEY_APPEARANCE, "dark"),
+            Err(SettingsError::Failed)
+        );
+    }
+
+    #[test]
+    fn settings_wire_result_maps_known_and_unknown_codes_safely() {
+        assert_eq!(settings_result_from_wire("ok"), Ok(()));
+        assert_eq!(
+            settings_result_from_wire("unavailable"),
+            Err(SettingsError::Unavailable)
+        );
+        assert_eq!(
+            settings_result_from_wire("failed"),
+            Err(SettingsError::Failed)
+        );
+        for unknown in ["", "unknown", "OK", " ok "] {
+            assert_eq!(
+                settings_result_from_wire(unknown),
+                Err(SettingsError::Failed),
+                "{unknown:?}"
+            );
+        }
+    }
+}

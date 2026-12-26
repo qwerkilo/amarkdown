@@ -1439,3 +1439,281 @@ fn is_closing_fence(line: &str, marker: u8, len: usize) -> bool {
             .iter()
             .all(|&b| b == b' ' || b == b'\t')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synced(source: &str) -> BlockView {
+        let mut view = BlockView::default();
+        view.sync(source);
+        view
+    }
+
+    fn custom_code(view: &BlockView) -> (usize, &CodeBlock) {
+        view.blocks()
+            .iter()
+            .find_map(|block| match &block.kind {
+                BlockKind::Code { id, code } => Some((*id, code)),
+                _ => None,
+            })
+            .expect("enhanced code block")
+    }
+
+    #[test]
+    fn plain_and_old_fenced_documents_stay_markdown() {
+        for source in [
+            "",
+            "just *text*\n",
+            "```tabs\n# | old\n```\n",
+            "```rust\nfn main() {}\n```\n",
+        ] {
+            let view = synced(source);
+            assert_eq!(view.blocks().len(), 1, "source {source:?}");
+            assert!(matches!(view.blocks()[0].kind, BlockKind::Markdown { .. }));
+        }
+        let source = "```tabs\n# | old\n```\nafter\n";
+        let view = synced(source);
+        assert!(match &view.blocks()[0].kind {
+            BlockKind::Markdown { start, text } => *start == 0 && text == source,
+            _ => false,
+        });
+    }
+
+    #[test]
+    fn unclosed_and_malformed_comment_groups_fall_back_to_markdown() {
+        for source in [
+            "<!-- tabs -->\n# | 甲\n正文\n",
+            "<!-- tabs -->\n# 普通标题\n正文\n<!-- /tabs -->\n",
+            "<!-- fold -->\n**A** and **B**\n正文\n<!-- /fold -->\n",
+            "<!-- fold -->\n# 标题\n",
+            "<!-- fold open -->\n\n<!-- /fold -->\n",
+        ] {
+            let view = synced(source);
+            assert!(
+                view.blocks()
+                    .iter()
+                    .all(|block| matches!(block.kind, BlockKind::Markdown { .. })),
+                "source {source:?}: {:?}",
+                view.blocks()
+            );
+        }
+        for source in [
+            "```rust title=\"\"\nfn main() {}\n```\n",
+            "```rust title=\"a\" title=\"b\"\nfn main() {}\n```\n",
+            "```rust {0}\nfn main() {}\n```\n",
+            "```rust {3-1}\nfn main() {}\n```\n",
+            "```rust max-lines=0\nfn main() {}\n```\n",
+            "```rust unknown=1\nfn main() {}\n```\n",
+            "```rust title=\"a\" trailing\nfn main() {}\n```\n",
+            "```rust\nfn main() {}\n",
+        ] {
+            let view = synced(source);
+            assert!(
+                view.blocks()
+                    .iter()
+                    .all(|block| matches!(block.kind, BlockKind::Markdown { .. })),
+                "malformed code source {source:?}: {:?}",
+                view.blocks()
+            );
+        }
+    }
+
+    #[test]
+    fn tabs_parse_preamble_sections_nested_fences_and_list_headings() {
+        let source = "<!-- tabs -->\n前言\n\n# | 甲\n甲正文\n\n## \\| 乙\n- item\n  ## | 列表里的标题\n````\n```rust\ninner\n```\n````\n<!-- /tabs -->\n结尾\n";
+        let view = synced(source);
+        let (id, tabs) = view
+            .blocks()
+            .iter()
+            .find_map(|block| match &block.kind {
+                BlockKind::Tabs { id, tabs } => Some((*id, tabs)),
+                _ => None,
+            })
+            .expect("tabs block");
+        assert_eq!(id, 0);
+        assert_eq!(tabs.preamble, "前言");
+        assert_eq!(tabs.sections.len(), 2);
+        assert_eq!(tabs.sections[0].title, "甲");
+        assert!(tabs.sections[0].body.contains("甲正文"));
+        assert_eq!(tabs.sections[1].title, "乙");
+        assert!(
+            tabs.sections[1].body.contains("列表里的标题"),
+            "list-contained heading must not split tabs: {:?}",
+            tabs.sections[1].body
+        );
+        assert!(tabs.sections[1].body.contains("inner"));
+        assert!(
+            tabs.sections
+                .iter()
+                .all(|section| !section.title.contains("列表里的标题"))
+        );
+        assert!(
+            view.blocks().iter().any(|block| matches!(
+                &block.kind,
+                BlockKind::Markdown { text, .. } if text.contains("结尾")
+            )),
+            "trailing Markdown stays a separate block: {:?}",
+            view.blocks()
+        );
+    }
+
+    #[test]
+    fn fold_parses_summary_defaults_and_toggles_view_state() {
+        let source = "<!-- fold open -->\n\n## **加粗摘要** ##\n折叠正文\n\n<!-- /fold -->";
+        let mut view = synced(source);
+        let (id, fold) = view
+            .blocks()
+            .iter()
+            .find_map(|block| match &block.kind {
+                BlockKind::Fold { id, fold } => Some((*id, fold)),
+                _ => None,
+            })
+            .expect("fold block");
+        assert_eq!(id, 0);
+        assert_eq!(fold.summary, "加粗摘要");
+        assert!(fold.open);
+        assert_eq!(fold.body, "折叠正文");
+        assert!(view.fold_expanded(0));
+        view.toggle_fold(0);
+        assert!(!view.fold_expanded(0));
+        view.toggle_fold(0);
+        assert!(view.fold_expanded(0));
+
+        let source = "<!-- fold -->\n**粗体摘要**\n正文\n<!-- /fold -->";
+        let view = synced(source);
+        let fold = view
+            .blocks()
+            .iter()
+            .find_map(|block| match &block.kind {
+                BlockKind::Fold { fold, .. } => Some(fold),
+                _ => None,
+            })
+            .expect("bold fold block");
+        assert_eq!(fold.summary, "粗体摘要");
+        assert!(!fold.open);
+    }
+
+    #[test]
+    fn enhanced_code_parses_metadata_ranges_clipping_and_expansion() {
+        let source = "```rust {1, 3-4, 3} title=\"main.rs\" max-lines=2\nline1\nline2\nline3\nline4\nline5\n```";
+        let view = synced(source);
+        let (id, code) = custom_code(&view);
+        assert_eq!(id, 0);
+        assert_eq!(code.language, "rust");
+        assert_eq!(code.title.as_deref(), Some("main.rs"));
+        assert_eq!(code.max_lines, Some(2));
+        assert_eq!(
+            code.highlighted_lines,
+            vec![
+                LineRange { start: 1, end: 1 },
+                LineRange { start: 3, end: 4 }
+            ]
+        );
+        assert_eq!(code.code, "line1\nline2\nline3\nline4\nline5");
+        assert_eq!(code.line_count(), 5);
+        assert_eq!(code.clip_at(), Some(2));
+        assert_eq!(code.visible_line_count(false), 2);
+        assert_eq!(code.visible_line_count(true), 5);
+        assert!(code.is_highlighted(1));
+        assert!(!code.is_highlighted(2));
+        assert!(code.is_highlighted(3));
+        assert!(code.is_highlighted(4));
+        assert!(!code.is_highlighted(5));
+
+        let source = "```js max-lines=none title=\"a.js\"\na\nb\n```";
+        let view = synced(source);
+        let (_, code) = custom_code(&view);
+        assert_eq!(code.title.as_deref(), Some("a.js"));
+        assert_eq!(code.max_lines, None);
+        assert_eq!(code.clip_at(), None);
+        assert_eq!(code.visible_line_count(false), 2);
+
+        let source = "```rust {2-9, 8}\nline1\nline2\nline3\n```";
+        let view = synced(source);
+        let (_, code) = custom_code(&view);
+        assert_eq!(
+            code.highlighted_lines,
+            vec![LineRange { start: 2, end: 3 }],
+            "ranges clamp to the code line count"
+        );
+
+        let source = "```rust {9}\nline1\n```";
+        let view = synced(source);
+        let (_, code) = custom_code(&view);
+        assert!(code.highlighted_lines.is_empty());
+    }
+
+    #[test]
+    fn top_level_markdown_scan_finds_headings_and_toc_and_excludes_containers() {
+        let source = "# 顶层\n\n二级\n---\n\n```\n# 围栏\n```\n\n    # 缩进\n\n> # 引用\n\n- list\n  # 列表项\n\n[TOC]\n\n`[TOC]`\n\n[ref]: https://example.com\n---\n";
+        let base = 100usize;
+        let items = scan_top_level_markdown(source, base);
+        let mut headings = Vec::new();
+        let mut tocs = Vec::new();
+        for item in items {
+            match item {
+                TopLevelMarkdownItem::Heading {
+                    level,
+                    text,
+                    offset,
+                } => {
+                    headings.push((level, text, offset));
+                }
+                TopLevelMarkdownItem::TocParagraph { start, end } => tocs.push((start, end)),
+            }
+        }
+        assert_eq!(
+            headings
+                .iter()
+                .map(|(level, text, _)| (*level, text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "顶层"), (2, "二级")],
+            "only top-level ATX/Setext headings are reported"
+        );
+        assert_eq!(headings[0].2, base);
+        assert_eq!(tocs.len(), 1, "[TOC] inside code/inline code is ignored");
+        let (start, end) = tocs[0];
+        assert_eq!(&source[start - base..end - base].trim(), &"[TOC]");
+        assert_eq!(start, base + source.find("[TOC]").unwrap());
+        assert_eq!(
+            reference_definition_label("[ref]: https://example.com"),
+            Some("ref")
+        );
+        assert_eq!(
+            reference_definition_label("[ref]: <https://example.com>"),
+            Some("ref")
+        );
+        assert_eq!(
+            reference_definition_label("    [ref]: https://example.com"),
+            None
+        );
+        assert_eq!(reference_definition_label("[not a ref]"), None);
+    }
+
+    #[test]
+    fn markdown_spans_skip_custom_blocks_and_toc_markers() {
+        let source = "<!-- tabs -->\n# | 甲\n正文\n<!-- /tabs -->\n\n[TOC]\n\n尾\n";
+        let view = synced(source);
+        let kinds: Vec<&str> = view
+            .blocks()
+            .iter()
+            .map(|block| match block.kind {
+                BlockKind::Markdown { .. } => "markdown",
+                BlockKind::Toc => "toc",
+                BlockKind::Tabs { .. } => "tabs",
+                BlockKind::Fold { .. } => "fold",
+                BlockKind::Code { .. } => "code",
+            })
+            .collect();
+        assert_eq!(kinds, ["tabs", "toc", "markdown"]);
+        let spans = markdown_spans(source);
+        let chunks: Vec<&str> = spans.iter().map(|range| &source[range.clone()]).collect();
+        assert!(chunks.iter().any(|chunk| chunk.contains("尾")));
+        assert!(chunks.iter().all(|chunk| !chunk.contains("<!-- tabs -->")));
+        assert!(chunks.iter().all(|chunk| chunk.trim() != "[TOC]"));
+        let view = synced("<!-- tabs -->\n# | 甲\n正文\n<!-- /tabs -->");
+        assert_eq!(view.blocks().len(), 1);
+        assert!(matches!(view.blocks()[0].kind, BlockKind::Tabs { .. }));
+    }
+}

@@ -286,3 +286,137 @@ pub(crate) fn find_matches(source: &str, query: &str, case_sensitive: bool) -> V
     }
     Fold::default().find(source, query)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_matches_handles_empty_inputs_and_literal_case_sensitive_ranges() {
+        assert!(find_matches("", "a", false).is_empty());
+        assert!(find_matches("abc", "", false).is_empty());
+        assert!(find_matches("abc", "", true).is_empty());
+        assert_eq!(
+            find_matches("aaaa", "aa", true),
+            vec![0..2, 2..4],
+            "literal matches advance left-to-right without overlapping"
+        );
+        assert_eq!(find_matches("AaA", "aa", true), Vec::<Range<usize>>::new());
+        let folded = find_matches("AaA", "aa", false);
+        assert_eq!(folded.len(), 1);
+        assert_eq!(
+            &"AaA"[folded[0].clone()],
+            "Aa",
+            "matches advance left-to-right without overlapping after folding"
+        );
+        assert!(find_matches("中 文", "中文", true).is_empty());
+        assert_eq!(find_matches("中文 查找 中文", "中文", true).len(), 2);
+    }
+
+    #[test]
+    fn find_matches_uses_full_unicode_case_folding() {
+        for (source, query) in [
+            ("Straße", "STRASSE"),
+            ("Straße", "strasse"),
+            ("İstanbul", "istanbul"),
+            ("İstanbul", "i"),
+            ("ΟΔΟΣ", "οδος"),
+            ("ΟΔΟΣ", "οδοσ"),
+            ("Café Łódź", "cafe"),
+            ("Café Łódź", "lodz"),
+            ("ＣＡＴ", "cat"),
+        ] {
+            let matches = find_matches(source, query, false);
+            assert!(
+                !matches.is_empty(),
+                "folded query {query:?} should match {source:?}"
+            );
+            assert!(
+                find_matches(source, query, true).is_empty() || source.contains(query),
+                "case-sensitive mode must not fold {query:?} in {source:?}"
+            );
+        }
+        let matches = find_matches("Straße", "STRASSE", false);
+        assert_eq!(matches, vec![0..7]);
+        let matches = find_matches("İstanbul", "i", false);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(&"İstanbul"[matches[0].clone()], "İ");
+    }
+
+    #[test]
+    fn find_session_tracks_matches_navigation_and_reset() {
+        let mut find = FindSession::default();
+        assert!(!find.panel_open());
+        assert!(find.matches().is_empty());
+
+        let out = find.open("cat cat", Some("cat"));
+        assert!(out.changed);
+        assert!(find.panel_open());
+        assert_eq!(find.query_text(), "cat");
+        assert_eq!(find.matches().len(), 2);
+        assert_eq!(find.current_range(), Some(0..3));
+
+        assert!(find.next_match().changed);
+        assert_eq!(find.current_index(), 1);
+        assert!(find.next_match().changed);
+        assert_eq!(find.current_index(), 0, "next wraps around");
+        assert!(find.prev_match().changed);
+        assert_eq!(find.current_index(), 1, "previous wraps around");
+
+        find.open("cat cat", Some("cat\ncat"));
+        assert_eq!(
+            find.query_text(),
+            "cat",
+            "multi-line selections do not replace the query"
+        );
+
+        let out = find.open("cat dog", Some("dog"));
+        assert!(out.changed);
+        assert_eq!(find.query_text(), "dog");
+        assert_eq!(find.matches(), &[4..7]);
+
+        assert!(find.toggle_case("cat dog").changed);
+        assert!(find.case_sensitive());
+        find.query_mut().replace_text("CAT".to_owned());
+        assert!(find.query_changed("cat dog").changed);
+        assert!(find.matches().is_empty());
+        assert!(!find.next_match().changed);
+        assert!(!find.prev_match().changed);
+        find.toggle_case("cat dog");
+        assert!(!find.case_sensitive());
+        find.query_mut().replace_text("CAT".to_owned());
+        find.query_changed("cat dog");
+        assert_eq!(find.matches().len(), 1);
+
+        let closed = find.close();
+        assert!(closed.changed);
+        assert!(!find.panel_open());
+        assert_eq!(find.query_text(), "CAT", "close retains query state");
+        assert!(!find.source_changed("cat dog cat").changed);
+        assert_eq!(find.matches().len(), 1, "closed panel ignores source edits");
+
+        find.open("cat dog cat", None);
+        assert_eq!(
+            find.matches().len(),
+            2,
+            "reopening retains and recomputes matches"
+        );
+        assert!(find.reset().changed);
+        assert!(!find.panel_open());
+        assert_eq!(find.query_text(), "");
+        assert_eq!(find.replacement_edit().text, "");
+        assert!(find.matches().is_empty());
+        assert_eq!(find.current_index(), 0);
+        assert!(!find.case_sensitive());
+
+        let mut empty_session = EditingSession::default();
+        assert_eq!(
+            find.replace_current(&mut empty_session, 1.0),
+            FindEffect::default()
+        );
+        assert_eq!(
+            find.replace_all(&mut empty_session, 1.0),
+            FindEffect::default()
+        );
+    }
+}

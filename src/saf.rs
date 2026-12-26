@@ -199,3 +199,112 @@ impl FileProvider for SafProvider {
         parse_result(&self.transport.delete(name))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saf_error_and_picker_result_mappings_cover_known_and_unknown_codes() {
+        for (code, expected) in [
+            ("not_found", FileError::NotFound),
+            ("already_exists", FileError::AlreadyExists),
+            ("revoked", FileError::PermissionLost),
+            ("invalid_name", FileError::InvalidName),
+            ("unwritable", FileError::Unwritable),
+            ("unreadable", FileError::Unreadable),
+            ("too_large", FileError::TooLarge),
+            (" unknown ", FileError::Unreadable),
+            ("", FileError::Unreadable),
+        ] {
+            assert_eq!(parse_error(code), expected, "error {code:?}");
+        }
+        assert_eq!(parse_result("ok"), Ok(()));
+        assert_eq!(parse_result(" ok "), Ok(()));
+        assert_eq!(
+            parse_result("already_exists"),
+            Err(FileError::AlreadyExists)
+        );
+        assert_eq!(parse_result("unknown"), Err(FileError::Unreadable));
+        assert_eq!(parse_result(""), Err(FileError::Unreadable));
+
+        assert_eq!(parse_pick_error(""), None);
+        assert_eq!(parse_pick_error("none"), None);
+        assert_eq!(
+            parse_pick_error("permission_denied"),
+            Some(FolderError::PermissionDenied)
+        );
+        assert_eq!(parse_pick_error("failed"), Some(FolderError::PickerFailed));
+        assert_eq!(parse_pick_error("other"), Some(FolderError::PickerFailed));
+    }
+
+    #[test]
+    fn saf_listing_parses_valid_entries_and_filters_invalid_names() {
+        let listing = parse_listing(
+            r#"{"ok":true,"entries":[
+                {"name":"b.md","is_dir":false,"size":9,"modified":123},
+                {"name":"folder","is_dir":true,"size":99},
+                {"name":"..","is_dir":false},
+                {"name":"a/b.md","is_dir":false},
+                {"name":"bad\\name","is_dir":false},
+                {"name":"bad\u0007name","is_dir":false},
+                {"name":"","is_dir":false},
+                {"name":".hidden.md","is_dir":false,"size":2}
+            ]}"#,
+        )
+        .expect("valid listing");
+        let names: Vec<&str> = listing.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, [".hidden.md", "b.md", "folder"]);
+        assert_eq!(listing[0].size, 2);
+        assert_eq!(listing[1].size, 9);
+        assert_eq!(listing[1].modified, Some(123));
+        assert!(listing[2].is_dir);
+        assert_eq!(listing[2].size, 0, "directory sizes normalize to zero");
+
+        assert_eq!(
+            parse_listing(r#"{"ok":true,"entries":[{"name":".."},{"name":"a/b"}]}"#).unwrap(),
+            []
+        );
+        assert_eq!(
+            parse_listing(r#"{"ok":false,"error":"too_large"}"#).unwrap_err(),
+            FileError::TooLarge
+        );
+    }
+
+    #[test]
+    fn saf_malformed_listing_and_paths_fail_safely() {
+        for malformed in [
+            "not json",
+            r#"{"ok":true}"#,
+            r#"{"ok":true,"entries":{}}"#,
+            r#"{"ok":true,"entries":[{"is_dir":false}]}"#,
+            r#"{"ok":true,"entries":[{"name":7}]}"#,
+            r#"{"ok":false,"error":"unknown"}"#,
+        ] {
+            assert_eq!(
+                parse_listing(malformed).unwrap_err(),
+                FileError::Unreadable,
+                "malformed listing {malformed:?}"
+            );
+        }
+
+        assert_eq!(require_path("", true), Ok(()));
+        assert_eq!(require_path("", false), Err(FileError::InvalidName));
+        for invalid in ["/abs", "../escape", "a//b", "a\\b", "a\u{1}b", ".", ".."] {
+            assert_eq!(
+                require_path(invalid, true),
+                Err(FileError::InvalidName),
+                "{invalid:?}"
+            );
+            assert_eq!(
+                require_path(invalid, false),
+                Err(FileError::InvalidName),
+                "{invalid:?}"
+            );
+        }
+        for valid in ["note.md", "旅行/周末.md", ".hidden.md"] {
+            assert_eq!(require_path(valid, true), Ok(()), "{valid:?}");
+            assert_eq!(require_path(valid, false), Ok(()), "{valid:?}");
+        }
+    }
+}

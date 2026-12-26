@@ -84,3 +84,57 @@ fn is_cjk_char(ch: char) -> bool {
             | 0x30000..=0x323AF
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stats_of_empty_and_whitespace_only_sources_are_zero() {
+        assert_eq!(DocumentStats::from_source(""), DocumentStats::default());
+        assert_eq!(
+            DocumentStats::from_source(" \t\r\n\n\u{3000}"),
+            DocumentStats {
+                words: 0,
+                chars_with_spaces: 6,
+                chars_no_spaces: 0,
+                paragraphs: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn stats_count_cjk_words_runs_characters_and_paragraphs() {
+        let source = "你好 world 123\n\n第二段\n";
+        let stats = DocumentStats::from_source(source);
+        assert_eq!(stats.words, 7);
+        assert_eq!(stats.chars_with_spaces, source.chars().count());
+        assert_eq!(stats.chars_no_spaces, 13);
+        assert_eq!(stats.paragraphs, 2);
+
+        let mixed = DocumentStats::from_source("abc-def 42\nfoo_bar");
+        assert_eq!(mixed.words, 5);
+        assert_eq!(
+            mixed.paragraphs, 1,
+            "contiguous non-blank lines share a paragraph"
+        );
+
+        let scripts = DocumentStats::from_source("あア한");
+        assert_eq!(scripts.words, 3);
+        assert_eq!(scripts.chars_no_spaces, 3);
+        assert_eq!(scripts.paragraphs, 1);
+    }
+
+    #[test]
+    fn stats_ignore_punctuation_symbols_and_count_paragraph_blocks() {
+        let source = "--- *** !!!\n\nAlpha\nBeta\n\n\n   \nGamma\n";
+        let stats = DocumentStats::from_source(source);
+        assert_eq!(stats.words, 3, "Alpha Beta Gamma only");
+        assert_eq!(stats.paragraphs, 3);
+        assert_eq!(stats.chars_with_spaces, source.chars().count());
+        assert_eq!(
+            stats.chars_no_spaces,
+            source.chars().filter(|ch| !ch.is_whitespace()).count()
+        );
+    }
+}
