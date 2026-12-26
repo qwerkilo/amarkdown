@@ -5,7 +5,7 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§23）与 `tests/snapshots/theme/README.md`：
+> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§23–§24）与 `tests/snapshots/theme/README.md`：
 > **341 项测试、148 张主题 golden PNG（8 张书房逐字节不变 + 140 张上游新增）、
 > 4,329 个文字区域 / 2,183 个边框区域**（§17 收尾时为 325 项；工单 03 新增 12 项至 337；
 > 工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变）。
@@ -568,9 +568,9 @@ cargo test --offline --test offline_audit
   - 渲染 PNG/树联合审计扩展到全部 148 张：每主题 4 屏 = **117 文字 / 59 边框区域**
     （library 27/25、preview 37/10、edit-palette 33/15、blocks 20/9），全 37 主题合计
     **4,329 文字 / 2,183 边框区域**（8 张书房子集仍为 234 / 118，与工单 04 一致）。声明对比度
-    门槛保持 4.5/3.0；抗锯齿字形像素门槛改为 `min(2.95, declared × 0.40)`，以容纳上游 3:1 /
-    4.5:1 边界主题的细字在 CPU 光栅器下无法达到满像素覆盖率，同时仍要求可见字形与声明对比度
-    相符。工单 04 的 37 preset 令牌/对比度/语法色/全表面/无障碍程序化审计保留。
+    门槛保持 4.5/3.0；抗锯齿字形像素门槛：书房 8 张保持 ≥2.95:1，上游 35 主题 ≥2.0:1
+    （37 主题实测最差 2.23:1、书房最差 3.63:1），以容纳上游 3:1 / 4.5:1 边界主题的细字在 CPU
+    光栅器下无法达到满像素覆盖率；详见 §24 评审修复与实测记录。工单 04 的 37 preset 令牌/对比度/语法色/全表面/无障碍程序化审计保留。
 - **本地校验**：`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t05 CARGO_BUILD_JOBS=5 bash
   scripts/check.sh` 通过（`cargo fmt --check`、`cargo clippy --offline --all-targets -- -D warnings`、
   全部 **341** 项离线测试、`aarch64-linux-android` `cargo check`、Kotlin 109 classes；总耗时
@@ -591,3 +591,13 @@ cargo test --offline --test offline_audit
   若字体/工具链环境不同需按 README 重新生成；Android 真机 37 主题视觉/性能/键盘/触摸仍
   **UNVERIFIED**；全量 golden 测试约 3.5 分钟（CI 时长增加已记录）；自定义主题编辑器/JSON
   导入导出（06/07）与主题动效运行时（08/09）仍待后续。
+
+
+## 24. 工单 05 两轴评审修复
+
+- **评审报告**：`.scratch/theme-instant-preview/reviews/05-standards.md` 与 `05-spec.md`（固定点 `59008eb`，评审 `85951c9` / merge `07ce780`）。Spec 判 PASS（无阻塞/遗漏）；Standards 列 2 个 Medium（全量对比度阈值放宽无实测依据、CI 字体未固定）与 4 个 Low。
+- **字形对比度门槛收紧并有实测依据**：`tests/headless_theme.rs::audit_rendered_png_and_tree` 现按主题类别区分：书房 8 张保持原始 **≥2.95:1**，35 套上游主题固定 **≥2.0:1**（不再对全部 148 张统一放宽到 `min(2.95, declared×0.40)`）；声明对比度检查保持 4.5/3.0/1.2。报告实测全 148 张最差：书房 **3.63:1**（`light-edit-palette.png`），上游 **2.23:1**（`upstream/dark/solarized-dark/blocks.png`），全部通过；测试注释、`tests/snapshots/theme/README.md` 与本节/§23 文案同步。审计报告额外输出每条 `min rendered glyph` 与最差值，便于后续复核。
+- **本地/CI 字体环境固定**：`.github/workflows/ci.yml` 的 test/quality 作业固定 `ubuntu-24.04`；test 作业在构建前安装与本地基线一致的 `fonts-dejavu-core=2.37-8`、`fonts-droid-fallback=1:8.1.0r7-1~1.gbp36536b`，执行 `fc-cache -f` 并打印 `fc-match`；步骤名更新为 148 张主题快照。工作流仍未在本机实际执行（**UNVERIFIED**），已同步 `tests/snapshots/theme/README.md` 的重新生成环境要求。
+- **测试环境变量与快照校验强化**：`tests/headless_theme.rs`、`tests/common/mod.rs` 与 6 个含本地 `run_cli` 的测试文件统一引用公开常量 `amarkdown::app::THEME_PRESET_ENV`（并移除继承的该环境变量，防止导出环境污染）；快照循环增加每个场景的 PNG 像素尺寸断言（library/edit-palette 390×844、preview 390×1420、blocks 390×700）。
+- **文档措辞修正**：`README.md` 将书房 8 张基线的“since ticket 10”改为“相对工单 05 前 `59008eb` 逐字节一致”，并同步当前 148 张基线/4,329 文字/2,183 边框计数；本处不改变任何 PNG 基线、测试函数数（341）或生产行为。
+- **验证**：`cargo fmt --check`、相关测试编译通过；收紧门槛后独立运行 `cargo test --offline --test headless_theme theme_snapshot_baselines_match_png_and_tree` 通过（187.09 秒，148 张逐字节一致）。完整 `scripts/check.sh` 将在与工单 06 合并后的集成结果中复验。

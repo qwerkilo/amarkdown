@@ -216,7 +216,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation, format-edit range validation and `close` cleanup (listed in `docs/amarkdown-audit.md`). |
 | `tests/settings_protocol.rs` | Supplementary protocol tests for settings parse/serialize/defaults/fallback (appearance, font, wrapping, theme slots/categories, versioned custom-theme collection, theme motion settings), the 37-preset built-in catalog order/names/ID reservation, `StudyTheme::resolve` slot/category/font resolution, shared `MemorySettings`, and settings/share wire-result mappings matching the Kotlin bridge literals (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
-| `tests/snapshots/theme/` | 148 theme golden PNG baselines (8 light/dark 书房 root files byte-identical since ticket 10 + 140 upstream per-preset folders under `upstream/<category>/<preset-id>/<scene>.png`) + snapshot README. |
+| `tests/snapshots/theme/` | 148 theme golden PNG baselines (8 light/dark 书房 root files byte-identical relative to pre-ticket-05 `59008eb` + 140 upstream per-preset folders under `upstream/<category>/<preset-id>/<scene>.png`) + snapshot README. |
 | `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, terms. |
 | `docs/amarkdown-audit.md` | Edge/a11y/copy/offline audit; post-review changes and known limitations. |
 | `docs/android-wire-protocol.md` | Rust ↔ Kotlin JNI wire contract (status/error literals, one-shot rules). |

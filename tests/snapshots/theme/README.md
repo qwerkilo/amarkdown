@@ -32,8 +32,10 @@
 ## 如何重新生成基线
 
 只有在**有意的视觉改动**后才重新生成；请在 CI 相同的 Linux + 字体环境下运行（工具链
-`rust-toolchain.toml` 钉住的 1.99.1；`/mnt/sdcard` 为 noexec，target 放 `/tmp`）。在仓库
-根目录执行（不依赖旧 worktree 路径）：
+`rust-toolchain.toml` 钉住的 1.99.1；`.github/workflows/ci.yml` 的 test 作业固定
+`ubuntu-24.04` 并安装 `fonts-dejavu-core=2.37-8`、`fonts-droid-fallback=1:8.1.0r7-1~1.gbp36536b`
+作为渲染/中文回退字体，工作流本身尚未在本机实际执行；`/mnt/sdcard` 为 noexec，target 放 `/tmp`）。
+在仓库根目录执行（不依赖旧 worktree 路径）：
 
 ```sh
 CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
@@ -66,9 +68,9 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   的 `paper` 与 `accent` 像素；每个可见文字元素按其 rect 内主导背景像素计算声明的 WCAG
   对比度（正文/链接/代码等 ≥ 4.5，次要文字与大字 ≥ 3.0；色板/代码 token 另由
   `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 审计全部 37 preset，
-  syntax 颜色对每个 preset 的 `code_bg` ≥ 4.5）；字形像素相对背景最高对比度至少达到声明值的
-  40%（上限沿用 2.95:1，容忍 3:1/4.5:1 边界主题的细字抗锯齿覆盖率）；每个边框相对其描边
-  表面 ≥ 1.2；148 张 PNG 字节互不重复。
+  syntax 颜色对每个 preset 的 `code_bg` ≥ 4.5）；字形像素相对背景最高对比度：书房 8 张保持
+  ≥ 2.95:1（实测最差 3.63:1），上游 35 主题 ≥ 2.0:1（37 主题实测最差 2.23:1，容忍 3:1/4.5:1
+  边界主题的细字抗锯齿覆盖率）；每个边框相对其描边表面 ≥ 1.2；148 张 PNG 字节互不重复。
 - **当前全量审计计数（工单 05）**：每个主题 4 屏 = **117 个文字区域 / 59 个边框区域**
   （`library` 27/25、`preview` 37/10、`edit-palette` 33/15、`blocks` 20/9）；37 个内置主题共
   **4,329 个文字区域 / 2,183 个边框区域**，全部通过。8 张书房子集仍为 **234 文字 / 118 边框

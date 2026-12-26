@@ -1141,16 +1141,26 @@ fn assert_palette_only(elements: &[Json], p: &theme::StudyPalette, label: &str) 
 }
 
 /// Audits a rendered snapshot PNG together with its element tree: every visible text element's
-/// declared ink must contrast with the dominant background pixels inside its rendered rect, the
-/// glyph pixels themselves must reach 3:1, and every border must contrast >= 1.2:1 with the
-/// surface it outlines.
+/// declared ink must contrast with the dominant background pixels inside its rendered rect, every
+/// border must contrast >= 1.2:1 with the surface it outlines, and rendered glyph pixels must
+/// reach 2.95:1 for the Study baselines (or 2.0:1 for upstream themes whose thin anti-aliased
+/// glyphs sit at the 3:1/4.5:1 declared floor; measured worst case across all 37 presets is
+/// 2.23:1). Returns `(texts, borders, minimum rendered glyph contrast)` so the snapshot report
+/// can record the measured worst case.
 fn audit_rendered_png_and_tree(
     png_path: &Path,
     tree: &Json,
     p: &theme::StudyPalette,
     label: &str,
-) -> (usize, usize) {
+    study_theme: bool,
+    expected_size: (u32, u32),
+) -> (usize, usize, f64) {
     let (width, height, rgba) = png_rgba(png_path);
+    assert_eq!(
+        (width, height),
+        expected_size,
+        "{label}: rendered PNG dimensions differ from the scene size"
+    );
     let canvas = parse_hex_rgb(&p.canvas.hex()).expect("canvas colour hex");
     assert_eq!(
         rgba.get(0..4),
@@ -1191,6 +1201,7 @@ fn audit_rendered_png_and_tree(
     let code_muted_hex = p.code_muted.hex();
     let mut text_count = 0usize;
     let mut border_count = 0usize;
+    let mut min_rendered = f64::INFINITY;
 
     for element in elements {
         let Some(rect) = element.get("rect").map(|_| j_rect(element)) else {
@@ -1257,16 +1268,17 @@ fn audit_rendered_png_and_tree(
                 .keys()
                 .map(|px| contrast_rgb(*px, mode))
                 .fold(0.0f64, f64::max);
-            // Anti-aliased glyph pixels rarely reach full ink coverage, so thin text declared at
-            // the 3:1 secondary floor or the 4.5:1 contrast-adjusted upstream floor can top out
-            // well below 2.95:1. Require a meaningful fraction of the declared contrast (capped
-            // at the original 2.95:1 rendered-glyph check for high-contrast text).
-            let min_rendered = (declared * 0.40).min(2.95);
+            // Study keeps the original strict rendered-glyph floor. For upstream themes,
+            // anti-aliased thin glyphs at the 3:1/4.5:1 declared floor cannot reach full ink
+            // coverage; measured worst case across all 37 presets is 2.23:1, so require 2.0:1
+            // and record the measured worst case in the audit report.
+            let required = if study_theme { 2.95 } else { 2.0 };
             assert!(
-                rendered >= min_rendered,
-                "{label}: rendered text {text:?} on {:?} reaches only {rendered:.2}:1 contrast against its dominant background (declared {declared:.2}:1, required {min_rendered:.2}:1)",
+                rendered >= required,
+                "{label}: rendered text {text:?} on {:?} reaches only {rendered:.2}:1 contrast against its dominant background (declared {declared:.2}:1, required {required:.2}:1)",
                 j_str(element, "path")
             );
+            min_rendered = min_rendered.min(rendered);
             text_count += 1;
         }
 
@@ -1298,7 +1310,7 @@ fn audit_rendered_png_and_tree(
             border_count += 1;
         }
     }
-    (text_count, border_count)
+    (text_count, border_count, min_rendered)
 }
 
 fn assert_scene_colors(scene: &str, elements: &[Json], p: &theme::StudyPalette, label: &str) {
@@ -1645,6 +1657,8 @@ fn theme_snapshot_baselines_match_png_and_tree() {
 
     let mut report = Vec::new();
     let mut rendered_hashes = BTreeSet::new();
+    let mut worst_study_rendered = f64::INFINITY;
+    let mut worst_upstream_rendered = f64::INFINITY;
     for preset in &presets {
         let dark = preset.category == theme::ThemeCategory::Dark;
         for scene in SNAPSHOT_SCENES {
@@ -1664,7 +1678,7 @@ fn theme_snapshot_baselines_match_png_and_tree() {
                 }
                 other => panic!("unknown scene {other}"),
             }
-            envs.push(("AMARKDOWN_THEME_PRESET", preset.id.as_str()));
+            envs.push((amarkdown::app::THEME_PRESET_ENV, preset.id.as_str()));
             let script = if scene == "edit-palette" {
                 Some(edit_script)
             } else {
@@ -1680,9 +1694,27 @@ fn theme_snapshot_baselines_match_png_and_tree() {
             let elements = tree_elements(&run.tree);
             assert_palette_only(elements, &p, &file);
             assert_scene_colors(scene, elements, &p, &file);
-            let (texts, borders) = audit_rendered_png_and_tree(&run.png, &run.tree, &p, &file);
+            let is_study = preset.id == theme::STUDY_LIGHT_ID || preset.id == theme::STUDY_DARK_ID;
+            let expected_size = match scene {
+                "preview" => (390, 1420),
+                "blocks" => (390, 700),
+                _ => (390, 844),
+            };
+            let (texts, borders, min_rendered) = audit_rendered_png_and_tree(
+                &run.png,
+                &run.tree,
+                &p,
+                &file,
+                is_study,
+                expected_size,
+            );
+            if is_study {
+                worst_study_rendered = worst_study_rendered.min(min_rendered);
+            } else {
+                worst_upstream_rendered = worst_upstream_rendered.min(min_rendered);
+            }
             report.push(format!(
-                "{file}: {texts} text / {borders} border regions audited"
+                "{file}: {texts} text / {borders} border regions audited; min rendered glyph {min_rendered:.2}:1"
             ));
 
             let baseline_path = baseline_dir.join(&rel);
@@ -1717,6 +1749,9 @@ fn theme_snapshot_baselines_match_png_and_tree() {
     }
     if std::env::var_os("AMARKDOWN_THEME_AUDIT_REPORT").is_some() {
         eprintln!("{}", report.join("\n"));
+        eprintln!(
+            "worst rendered glyph contrast: Study {worst_study_rendered:.2}:1, upstream {worst_upstream_rendered:.2}:1"
+        );
     }
 }
 

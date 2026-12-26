@@ -6,9 +6,18 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Pin snapshot fallback fonts (DejaVu + Droid CJK, same versions as local)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-dejavu-core=2.37-8 \
+            fonts-droid-fallback=1:8.1.0r7-1~1.gbp36536b
+          fc-cache -f
+          fc-match sans-serif
+          fc-match ':lang=zh'
       - name: Install pinned Rust toolchain (rust-toolchain.toml pins 1.99.1)
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
@@ -32,7 +41,7 @@ jobs:
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Headless tests (per document type, light/dark snapshots)
+      - name: Headless tests (integration suites + 148 theme golden snapshots)
         run: cargo test --locked
       - name: Kotlin shell type-check
         env:
@@ -42,7 +51,7 @@ jobs:
         run: cargo check --target aarch64-linux-android --locked
 
   quality:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       COVERAGE_OUT: ${{ github.workspace }}/coverage-out
