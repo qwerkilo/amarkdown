@@ -1,17 +1,33 @@
-# 主题快照回归基线（TICKET 10）
+# 主题快照回归基线（TICKET 10；工单 05 扩展为 148 张全主题）
 
 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` 用真实 headless CLI
-（`amarkdown --snap … --tree … --theme light|dark --scale 1`）渲染下列基线，逐字节比对
-PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。当前仓库保留 **8 张书房（Study）基线**；
-工单 04 已补齐 35 套上游内置主题（37 preset 目录）并对全部 preset 做程序化审计，但未重新生成
-任何 PNG；工单 05 再新增 35×4=140 张（共 148 张）全主题 golden 基线。
+（`amarkdown --snap … --tree … --theme light|dark --scale 1`，经宿主/headless 专用
+`AMARKDOWN_THEME_PRESET=<preset-id>` 在启动时把该 preset 选入对应类别主题槽）渲染
+**37 个内置主题 preset × 4 屏 = 148 张 golden PNG**：37 = 书房浅/深 2 + 上游 35
+（11 浅 + 24 深），与 `theme::builtin_presets()`、`tests/headless_theme.rs` 的 37 preset
+程序化审计及 `docs/research/upstream-theme-palettes.md` 使用同一目录与稳定 ID。测试逐字节
+比对全部 148 张 PNG，同时断言精确 PNG 目录树、元素树颜色、实际渲染像素与对比度审计。
 
-| 基线 | 场景 | 视口 |
-|---|---|---|
-| `light-library.png` / `dark-library.png` | 文件库：顶栏「新建」+ 设置齿轮 + 路径行「已自动保存」+ 搜索栏 + 默认展开的文件夹行（展开/收起钮、直接计数、操作钮）+ 嵌套笔记卡 + 根目录组（固定 mtime 的 fixtures 副本） | 390×844 |
-| `light-preview.png` / `dark-preview.png` | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲/分享顶栏） | 390×1420 |
-| `light-edit-palette.png` / `dark-edit-palette.png` | 编辑页（返回/文档信息/查找/大纲/分享顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
-| `light-blocks.png` / `dark-blocks.png` | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/返回/阅读/大纲/分享顶栏） | 390×700 |
+## 命名规则与全量计数
+
+- **书房（Study）2 个 preset、8 张**：保留既有扁平文件名 `light-<scene>.png` /
+  `dark-<scene>.png`（位于本目录根），文件路径与内容与工单 05 之前逐字节一致（本轮未有意
+  改变书房视觉）。
+- **上游 35 个 preset、140 张**：`upstream/<category>/<preset-id>/<scene>.png`，其中
+  `<category>` 为 `light`（11 preset × 4 = 44 张）或 `dark`（24 preset × 4 = 96 张），
+  `<preset-id>` 为内置目录的稳定上游 ID（如 `upstream/light/ayu-light/library.png`、
+  `upstream/dark/tokyo-night/blocks.png`），`<scene>` 为下表四屏之一。
+- 合计 `8 + 44 + 96 = 148` 张 PNG（37 × 4）；每个主题以其类别对应的 `--theme light|dark`
+  渲染，并在对应槽位选中该 preset，使 `StudyTheme::resolve` 解析到该主题色板。全部 148 张
+  均为有意的独立基线：测试断言渲染 PNG 的左上角画布像素等于该 preset 的 `canvas` 色、画面含
+  该 preset 的 `paper`/`accent` 像素且 148 张 PNG 字节互不重复，不是书房图片的复制。
+
+| 场景（`<scene>`） | 覆盖基线 | 内容 | 视口 |
+|---|---|---|---|
+| `library` | 全部 37 主题（书房根文件 + 上游 `upstream/.../library.png`） | 文件库：顶栏「新建」+ 设置齿轮 + 路径行「已自动保存」+ 搜索栏 + 默认展开的文件夹行（展开/收起钮、直接计数、操作钮）+ 嵌套笔记卡 + 根目录组（固定 mtime 的 fixtures 副本） | 390×844 |
+| `preview` | 全部 37 主题 | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲/分享顶栏） | 390×1420 |
+| `edit-palette` | 全部 37 主题 | 编辑页（返回/文档信息/查找/大纲/分享顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
+| `blocks` | 全部 37 主题 | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/返回/阅读/大纲/分享顶栏） | 390×700 |
 
 ## 如何重新生成基线
 
@@ -34,18 +50,30 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
 
 ## 确定性
 
-- 渲染使用 Rune headless CPU 光栅器、固定虚拟时钟、`--scale 1`；重复运行 PNG 字节一致。
+- 渲染使用 Rune headless CPU 光栅器、固定虚拟时钟、`--scale 1`；全部 37 主题共用固定场景、
+  固定类别 `--theme` 与槽位选择，重复运行 PNG 字节一致。
 - 文件库快照使用 fixtures 的临时副本，并把每个文件的 mtime 固定为 `2026-01-15 00:00 UTC`
-  （`1768435200`），避免 checkout 时间改变卡片上的日期。
+  （`1768435200`），避免 checkout 时间改变卡片上的日期；全部 37 个 library 基线共用同一临时副本。
 - 其他场景界面不显示文件日期/时间。
+- 重新生成会写入全部 148 张（含 `upstream/` 嵌套目录），并在完成后校验 PNG 集合恰好等于预期
+  148 条（无缺失、无多余 PNG）；不带 `AMARKDOWN_REGEN_SNAPSHOTS` 时逐张逐字节比对。
 
 ## 自动审计（同一测试内）
 
-- 元素树内所有非透明 `fill` / `color` / `borderColor` 必须是当前主题的 书房 色板 token。
-- 渲染后的 PNG 与树联合审计：每个可见文字元素按其 rect 内主导背景像素计算声明的 WCAG
+- 元素树内所有非透明 `fill` / `color` / `borderColor` 必须是当前解析 preset 的色板 token
+  （颜色全部取自公开 `theme::builtin_presets()`，不硬编码期望 hex）。
+- 渲染后的 PNG 与树联合审计：左上角像素必须是该 preset 的 `canvas` 色，画面必须含该 preset
+  的 `paper` 与 `accent` 像素；每个可见文字元素按其 rect 内主导背景像素计算声明的 WCAG
   对比度（正文/链接/代码等 ≥ 4.5，次要文字与大字 ≥ 3.0；色板/代码 token 另由
   `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 审计全部 37 preset，
-  syntax 颜色对每个 preset 的 `code_bg` ≥ 4.5）；字形像素相对背景最高对比度 ≥ 3.0；每个边框相对其描边表面 ≥ 1.2。
+  syntax 颜色对每个 preset 的 `code_bg` ≥ 4.5）；字形像素相对背景最高对比度至少达到声明值的
+  40%（上限沿用 2.95:1，容忍 3:1/4.5:1 边界主题的细字抗锯齿覆盖率）；每个边框相对其描边
+  表面 ≥ 1.2；148 张 PNG 字节互不重复。
+- **当前全量审计计数（工单 05）**：每个主题 4 屏 = **117 个文字区域 / 59 个边框区域**
+  （`library` 27/25、`preview` 37/10、`edit-palette` 33/15、`blocks` 20/9）；37 个内置主题共
+  **4,329 个文字区域 / 2,183 个边框区域**，全部通过。8 张书房子集仍为 **234 文字 / 118 边框
+  区域**（每主题 117/59 ×2）。工单 04 的全 37 preset 程序化令牌/对比度/语法色/全表面/无障碍
+  审计继续由 `headless_theme` 覆盖；工单 05 新增全主题像素级 golden 基线，未改变生产视觉。
 - P1 阅读与导航落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
   `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
   编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
@@ -94,3 +122,11 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   `builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette`、
   `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`；上游映射/偏差见
   `docs/research/upstream-theme-palettes.md`（`docs/amarkdown-audit.md` §21）。
+
+- 工单 05（148 张全主题 golden 基线）：新增上游 35×4=140 张
+  `upstream/<category>/<preset-id>/<scene>.png`，8 张书房根文件保持原路径并逐字节不变；
+  `theme_snapshot_baselines_match_png_and_tree` 逐字节验证全部 148 张，并校验精确 148 张 PNG
+  目录树、148 张字节唯一、元素树/渲染像素/场景颜色与所解析 preset 色板一致；全量审计
+  **4,329 文字 / 2,183 边框区域**（每主题 117/59）。宿主/headless 启动新增
+  `AMARKDOWN_THEME_PRESET`（Android 忽略，经公开 `State` API 写入对应主题槽）仅供快照 harness
+  输入使用，不改变生产 UI 或主题默认值。详见 `docs/amarkdown-audit.md` §23。

@@ -5,10 +5,10 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§21）与 `tests/snapshots/theme/README.md`：
-> **341 项测试、234 个文字区域 / 118 个边框区域**（§17 收尾时为 325 项；工单 03 新增 12 项至 337；
-> 工单 04 新增 4 项至 341；8 张书房 golden PNG 与 234/118 审计区域保持不变，148 张全主题 golden
-> 基线待工单 05）。
+> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§23）与 `tests/snapshots/theme/README.md`：
+> **341 项测试、148 张主题 golden PNG（8 张书房逐字节不变 + 140 张上游新增）、
+> 4,329 个文字区域 / 2,183 个边框区域**（§17 收尾时为 325 项；工单 03 新增 12 项至 337；
+> 工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变）。
 
 本文件记录最终收尾审计的自动检查方式与结果；所有检查都可通过 `cargo test --offline` 重复执行。
 除 `fixtures/` 的只读语料外，测试生成的文档都写在系统临时目录并通过 `TempRoot` 清理，不改动仓库文件。
@@ -538,3 +538,56 @@ cargo test --offline --test offline_audit
 - **验收与文档补齐**：`tests/headless_theme.rs::all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit` 现在对 **390×844 与 360×640** 两个视口分别跑全部 37 preset × 全表面/无障碍矩阵（同一测试函数，计数仍 341；新增视口标识于断言消息）；`tests/settings_protocol.rs` 跨类别槽循环移除 `STUDY_LIGHT_ID` 过滤，覆盖全部 37 内置；`tests/headless_a11y.rs` 删除 `name_of` 转发包装直接调用 `accessible_name_of`；`tests/headless_theme.rs` 提取共享 `SYNTAX_KINDS` 常量去重。`docs/android-saf-manual-verification.md` 新增 §12「37 主题程序化审计」真机 UNVERIFIED 清单（选择器全目录/逐主题全表面/持久化回退/视觉/无障碍/性能）。
 - **判断性项保留说明**：测试辅助函数在 `headless_theme.rs` / `headless_theme_picker.rs` 的局部重复、`drag_picker` 与 `swipe` 的受控慢速差异、`ThemePreset` 目录每次装配的小规模分配保留为后续维护优化；不影响行为/验收。
 - **验证**：`cargo fmt`、目标测试（`headless_theme` 18 项含双视口矩阵、`headless_theme_picker` 8 项、`headless_a11y` 11 项、`settings_protocol` 10 项）通过；最终 `scripts/check.sh` 341 项测试、fmt/clippy、Android target 与 Kotlin 109 classes 全绿；`git diff --check` 干净；8 张书房 golden PNG 保持逐字节不变（234 文字 / 118 边框区域）。真机 37 主题视觉/性能/键盘仍 **UNVERIFIED**。
+
+## 23. 工单 05：148 张全主题 golden 基线
+
+- **全量 golden 基线（`tests/snapshots/theme/`）**：37 个内置 preset × 4 屏（library / preview /
+  edit-palette / blocks）= **148 张 PNG**。8 张书房既有根文件（`light-<scene>.png` /
+  `dark-<scene>.png`）保持原路径、内容与工单 05 之前逐字节一致（8 个 SHA-256 与修改前完全相同，
+  未出现在 `git diff` 中）；新增 35 个上游主题 × 4 = 140 张按
+  `upstream/<category>/<preset-id>/<scene>.png` 组织（浅色 11×4=44 张、深色 24×4=96 张），
+  `<preset-id>` 为 `theme::builtin_presets()` 的稳定上游 ID。148 张合计 11,678,383 字节
+  （43,037–104,182 字节/张，目录约 12 MB），148 个 SHA-256 互不重复；全部为有意基线而非书房
+  图片复制。
+- **快照 harness（`tests/headless_theme.rs`、`src/app.rs`、`tests/common/mod.rs`）**：
+  - `theme_snapshot_baselines_match_png_and_tree` 遍历公开 `theme::builtin_presets()` 的全部
+    37 preset × 4 scene，按 preset 类别传 `--theme light|dark`（与 tree `dark_system` 一致），
+    并通过宿主/headless-only 环境变量 `AMARKDOWN_THEME_PRESET=<preset-id>`
+    （`src/app.rs::THEME_PRESET_ENV`，Android 忽略）经公开 `State::set_theme_slot` 按
+    `ThemePreset.category` 选入对应槽位，使 `StudyTheme::resolve` 解析到该 preset；未改生产
+    UI/主题默认值，无新增依赖/权限/CSS/WebView。
+  - 测试断言精确 148 张 PNG 目录树（递归收集相对路径，缺失或多余 PNG 即失败）、148 张渲染
+    字节互不重复、元素树非透明颜色仅来自当前 preset 色板、场景关键控件颜色、渲染 PNG 左上角
+    像素等于该 preset `canvas` 且画面含 `paper`/`accent` 像素；全部颜色由
+    `theme::builtin_presets()`/`StudyPalette` 派生，无硬编码期望 hex。`AMARKDOWN_REGEN_SNAPSHOTS=1`
+    路径自动创建 `upstream/...` 目录并写入全部 148 张，写后同样校验精确树；`tests/common` 的
+    CLI helper 清除该环境变量，避免宿主环境污染。
+  - 两个全矩阵主题测试（`all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`
+    与本快照测试）通过 test-only `HEAVY_THEME_TEST_LOCK` 串行，避免 cargo 并行测试线程与快照
+    子进程争抢 CPU 使全表面测试的后台数学光栅器 `pump_until_elements` 饥饿超时。
+  - 渲染 PNG/树联合审计扩展到全部 148 张：每主题 4 屏 = **117 文字 / 59 边框区域**
+    （library 27/25、preview 37/10、edit-palette 33/15、blocks 20/9），全 37 主题合计
+    **4,329 文字 / 2,183 边框区域**（8 张书房子集仍为 234 / 118，与工单 04 一致）。声明对比度
+    门槛保持 4.5/3.0；抗锯齿字形像素门槛改为 `min(2.95, declared × 0.40)`，以容纳上游 3:1 /
+    4.5:1 边界主题的细字在 CPU 光栅器下无法达到满像素覆盖率，同时仍要求可见字形与声明对比度
+    相符。工单 04 的 37 preset 令牌/对比度/语法色/全表面/无障碍程序化审计保留。
+- **本地校验**：`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t05 CARGO_BUILD_JOBS=5 bash
+  scripts/check.sh` 通过（`cargo fmt --check`、`cargo clippy --offline --all-targets -- -D warnings`、
+  全部 **341** 项离线测试、`aarch64-linux-android` `cargo check`、Kotlin 109 classes；总耗时
+  534 秒；`tests/headless_theme.rs` 18 项 281.59 秒）；`git diff --check` 干净。
+- **快照验证**：未设 `AMARKDOWN_REGEN_SNAPSHOTS` 直接运行
+  `cargo test --offline --test headless_theme theme_snapshot_baselines_match_png_and_tree`
+  通过（208 秒，148 张逐字节一致）；`AMARKDOWN_REGEN_SNAPSHOTS=1` 全量生成通过（218 秒，
+  写后精确树检查通过），并验证 148 张 PNG 尺寸、唯一哈希与渲染色板像素。
+- **文档同步**：更新 `tests/snapshots/theme/README.md`（命名规则、148 张计数、场景表、
+  regeneration、确定性与全量审计 4,329/2,183、工单 04 程序化审计上下文）、`README.md`
+  （主题状态、模块/基线目录表、宿主环境变量 `AMARKDOWN_THEME_PRESET`、权威计数）、
+  `docs/qa-process.md`（当前计数、回归门禁与发布清单 §23）、`docs/amarkdown-design.md`
+  （新增工单 05 节与计数）、`docs/amarkdown-upstream-alignment.md`（路线与新增工单 05 节）、
+  `docs/amarkdown-theme-instant-preview-design.md`（当前事实/风险计数）、本审计顶部权威计数
+  与本 §23。历史审计段落保持原样；未改 `.scratch` 工单状态。
+- **边界与未验证项**：不新增 Android 权限、依赖、CSS/WebView 或主题专属字体/布局；37 主题
+  golden 生成/校验全离线（本地 Linux CPU 光栅器 + 钉住的 Rust 1.99.1 工具链/字体环境），CI
+  若字体/工具链环境不同需按 README 重新生成；Android 真机 37 主题视觉/性能/键盘/触摸仍
+  **UNVERIFIED**；全量 golden 测试约 3.5 分钟（CI 时长增加已记录）；自定义主题编辑器/JSON
+  导入导出（06/07）与主题动效运行时（08/09）仍待后续。

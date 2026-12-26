@@ -679,7 +679,8 @@ pub fn run_cli(tag: &str, args: &[&str], envs: &[(&str, &str)], script: Option<&
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("AMARKDOWN_ROOT")
-        .env_remove("AMARKDOWN_OPEN");
+        .env_remove("AMARKDOWN_OPEN")
+        .env_remove("AMARKDOWN_THEME_PRESET");
     command
         .arg("--snap")
         .arg(&png)

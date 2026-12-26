@@ -151,8 +151,12 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   selector, slash palette, share/outline sheets, notices, reading) at 390×844 and 360×640 picker
   geometry; appearance defaults to the system light/dark 书房 palette and can be forced light or
   dark in Settings; document font size (`标准` / `大` / `特大`) scales preview content and source
-  editor text while UI chrome stays fixed, and preview code-block wrapping is configurable; the
-  8 default 书房 golden PNGs stay byte-identical (148-theme goldens follow in ticket 05). zh-CN
+  editor text while UI chrome stays fixed, and preview code-block wrapping is configurable; all
+  37 presets × 4 screens ship **148 theme golden PNGs** (`tests/snapshots/theme/`): the 8 default
+  书房 baselines stay byte-identical and 140 new upstream baselines live under
+  `upstream/<category>/<preset-id>/<scene>.png`; rendered-tree/PNG audits cover 4,329 text /
+  2,183 border regions and verify rendered preset pixels (host/headless
+  `AMARKDOWN_THEME_PRESET` selects a built-in preset for the snapshot harness only). zh-CN
   copy centralized in `src/strings.rs`, accessibility labels/roles audited, no new network
   permissions/dependencies/calls, empty/long/multi-block/malformed fixtures covered.
 - **Test quality & QA gates**: six-category test completion and layered gates (`docs/qa-process.md`):
@@ -204,7 +208,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `res/` | Android resources: adaptive launcher icon (`mipmap-anydpi-v26`, `drawable/ic_launcher_foreground.png`, `mipmap-xxxhdpi` legacy PNG, `values/colors.xml`). |
 | `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt` (SharedPreferences settings), `ShareBridge.kt` (system share chooser), `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
-| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`, P4 `headless_settings.rs`, `headless_document_actions.rs`, theme model/slot/picker `headless_theme_picker.rs` (8 tests, full 37-card catalog), and `headless_theme.rs` (all-37 preset token/contrast/a11y/surface matrix; 8 书房 golden PNGs). |
+| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`, P4 `headless_settings.rs`, `headless_document_actions.rs`, theme model/slot/picker `headless_theme_picker.rs` (8 tests, full 37-card catalog), and `headless_theme.rs` (all-37 preset token/contrast/a11y/surface matrix; 148 theme golden PNGs: 8 书房 + 140 upstream). |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers, scriptable `TestBackend` wrapper). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport (including P3 create/rename/delete protocol and error mapping; listed in `docs/amarkdown-audit.md`). |
 | `tests/files_provider.rs` | Supplementary `LocalDir`/shared path/name/provider tests (edge errors, canonical-root symlink containment, Unicode fold names, concurrent rename no-overwrite; listed in `docs/amarkdown-audit.md`). |
@@ -212,7 +216,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation, format-edit range validation and `close` cleanup (listed in `docs/amarkdown-audit.md`). |
 | `tests/settings_protocol.rs` | Supplementary protocol tests for settings parse/serialize/defaults/fallback (appearance, font, wrapping, theme slots/categories, versioned custom-theme collection, theme motion settings), the 37-preset built-in catalog order/names/ID reservation, `StudyTheme::resolve` slot/category/font resolution, shared `MemorySettings`, and settings/share wire-result mappings matching the Kotlin bridge literals (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
-| `tests/snapshots/theme/` | 8 light/dark 书房 PNG regression baselines (unchanged in ticket 04; all-theme 148 goldens land in ticket 05) + snapshot README. |
+| `tests/snapshots/theme/` | 148 theme golden PNG baselines (8 light/dark 书房 root files byte-identical since ticket 10 + 140 upstream per-preset folders under `upstream/<category>/<preset-id>/<scene>.png`) + snapshot README. |
 | `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, terms. |
 | `docs/amarkdown-audit.md` | Edge/a11y/copy/offline audit; post-review changes and known limitations. |
 | `docs/android-wire-protocol.md` | Rust ↔ Kotlin JNI wire contract (status/error literals, one-shot rules). |
@@ -274,6 +278,9 @@ Android behavior):
 - `AMARKDOWN_ROOT=<dir>` points the local directory provider at another notes root.
 - `AMARKDOWN_OPEN=<root-relative path>` opens a document directly in preview on launch (CLI
   snapshots/tests). It is ignored on Android so production always starts library-first.
+- `AMARKDOWN_THEME_PRESET=<preset-id>` selects one built-in theme preset in its category's theme
+  slot at launch through the public `State::set_theme_slot` API (CLI snapshot harness); ignored
+  on Android so production defaults stay 书房.
 
 `LocalDir::set_writable(false/true)` is a test-support hook used only by headless tests to
 simulate a read-only target (tests run as root so chmod alone cannot exercise failure).
@@ -331,8 +338,8 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **341 tests, 234 text /
-118 border regions** (see `docs/amarkdown-audit.md` §21).
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **341 tests,
+148 theme golden PNGs, 4,329 text / 2,183 border regions** (see `docs/amarkdown-audit.md` §23).
 
 The integration suite launches the real app through the headless Rune seam:
 

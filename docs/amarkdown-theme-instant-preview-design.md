@@ -32,7 +32,7 @@
 
 - **两条独立纵向切片，主题先行（Q1 A）**：同一设计文档拆成可独立验收/回滚的两条交付线：①主题选择 ②即时预览编辑；即时预览先做原型 gate。拒绝：只做一个（用户要两个都推进）、合成一次性大切片（风险互相拖累）。
 - **主题全集与离线边界（Q2 B / Q3 C→Q8 B / Q9 A）**：内置全部 **35 套上游静态主题 + 书房明/暗 = 37 个类别作用域主题**（37 个 theme preset）；不破坏离线保证——不做在线目录/下载/在线商店，不新增网络权限与 HTTP 依赖；支持本地主题 JSON 导入导出；自定义主题为**令牌级编辑器**而非 CSS/DevTools/AI 工坊。拒绝：在线商店（需 INTERNET 权限、客户端/缓存/审计改造）、完整 CSS+AI（Rune 无 CSS/WebView 主题引擎且需网络密钥）、只搬默认两套或精选 10 套（用户要全集）。
-- **主题保真与对比度（Q11 A / Q18 A / Q28 A）**：主题静态色板映射全应用表面、Markdown 预览/即时编辑、源码编辑器、代码语法、数学块与自定义块；不做主题专属布局/字体。上游主题若在书房 1px 边框/次级文字/代码上达不到现有对比度审计，**最小幅度修正并逐项记录偏差**。内置主题必须通过现行 234 文字 / 118 边框区域对比度审计；自定义主题只严格校验格式/字段并实时显示对比度**警告**，仍允许保存和应用。
+- **主题保真与对比度（Q11 A / Q18 A / Q28 A）**：主题静态色板映射全应用表面、Markdown 预览/即时编辑、源码编辑器、代码语法、数学块与自定义块；不做主题专属布局/字体。上游主题若在书房 1px 边框/次级文字/代码上达不到现有对比度审计，**最小幅度修正并逐项记录偏差**。内置主题必须通过现行对比度审计（每主题 117 文字 / 59 边框区域；全 37 主题 148 张共 4,329 文字 / 2,183 边框区域，书房 8 张子集仍 234 / 118）；自定义主题只严格校验格式/字段并实时显示对比度**警告**，仍允许保存和应用。
 - **外观模式与槽位（Q4 A / Q22 A）**：保留现有「跟随系统 / 浅色 / 深色」三模式；跟随系统分别使用浅色槽+深色槽，固定浅/深只使用对应槽；书房浅色/深色仍是默认；槽内只允许对应类别主题（浅槽只列浅色类别，深槽只列深色类别）。自定义主题从当前主题复制（继承类别）或新建空白时选择类别，只出现在该类别选择器。
 - **主题选择与编辑 UI（Q5 A / Q23 A / Q24 A）**：设置面板新增「主题」入口，打开独立 `StudySheet` 主题选择浮层，按浅色/深色分组显示卡片（名称、色板缩略预览、当前勾选）；点选即写入对应类别槽，若该槽对应当前生效外观立即重绘，否则保存供切换外观/系统明暗时生效，并关闭返回设置。主题编辑器带固定小型真实示例卡（标题、正文、次级文字、强调按钮、链接、列表、代码块、边框），随编辑即时刷新。严格整份 JSON 校验（schema/名称/类别/颜色/语法色），任何错误整体拒绝并显示可读原因；同名导入自动生成带「副本」后缀的新名称，不覆盖现有主题。
 - **主题 JSON 导入导出（Q19 A）**：系统文件选择器（SAF `ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`）导入/导出 `.json` 主题文件；扩展 Kotlin/SAF 桥且不新增存储权限；headless 用可注入文件缝模拟。设备选择器行为保持 UNVERIFIED。
@@ -58,20 +58,20 @@
 - 上游 35 套清单：
   - 浅色（11）：Ayu Light、Catppuccin Latte、Everforest Light、GitBook Teal、Graphite Light、Gruvbox Light、松风明月、Rosé Pine Dawn、Solarized Light、Tokyo Night Light、Ulysses Light。
   - 深色（24）：暮紫日记、Ayu Dark、Ayu Mirage、Cadmium Dark、Catppuccin Mocha、cyberdream、Dracula、Everforest Dark、Gruvbox Dark、Horizon Dark、Kanagawa、Material Dark、Monokai Pro、Nightfox、Nord、One Dark、Oxocarbon Dark、Palenight、Rosé Pine、Rosé Pine Moon、Solarized Dark、Synthwave '84、Tokyo Night、Tokyo Night Storm。
-- 当前 `StudyPalette` 有 **13 个语义色**（canvas、paper、ink、muted、border、accent、accent_surface、on_accent、code_bg、code_ink、code_muted、code_highlight、diff_removed）；`StudyTheme::for_theme` 目前只接受 `dark: bool`；`SettingsStore` 是键值字符串接口；主题 golden 为 4 屏 ×明/暗 = 8 张。
+- 当前 `StudyPalette` 有 **13 个语义色**（canvas、paper、ink、muted、border、accent、accent_surface、on_accent、code_bg、code_ink、code_muted、code_highlight、diff_removed）；`StudyTheme::for_theme` 目前只接受 `dark: bool`；`SettingsStore` 是键值字符串接口；主题 golden 覆盖 37 preset × 4 屏 = 148 张（书房 8 张 + 上游 140 张）。
 - 当前应用 Manifest 无 `INTERNET`/存储 `<uses-permission>`，`tests/offline_audit.rs` 禁止网络客户端依赖及网络权限；当前没有 WebView/CSS 主题引擎依赖。
 - 当前 Rune 栈（rev `fe9b5cf`）提供只读 Markdown 渲染、`TextArea`/`TextEdit` 纯文本编辑、自定义 fence 与 `BlockView`；没有现成富文本 WYSIWYG 编辑器或 CSS/WebView 主题层。主题动效原型（`prototypes/theme-motion/`）条件通过：原生循环可驱动标题装饰/有界边缘粒子、30fps 调度与四保护均实测通过，但 Rune 循环只覆盖 opacity/scale/translate/rotate/easing 子集，无法直接执行上游 CSS mask/clip-path/offset-path/SVG dash/canvas；Android 真机仍 UNVERIFIED。
-- 当前单 headless app seam（`tests/common` + `app_spec`/`app_with_state`）与 148 张主题 golden 的测试方案可行但显著增加基线体积/CI 时长；既有 8 张书房 golden PNG 对比度审计为 234 文字 / 118 边框区域（工单 04 已对全部 37 preset 做程序化令牌/对比度/全表面/无障碍审计；148 张全主题 golden 待工单 05）。
+- 当前单 headless app seam（`tests/common` + `app_spec`/`app_with_state`）与 148 张主题 golden 的测试方案可行但显著增加基线体积/CI 时长；工单 04 已对全部 37 preset 做程序化令牌/对比度/全表面/无障碍审计；工单 05 已提交 148 张全主题 golden，联合 PNG 审计为 4,329 文字 / 2,183 边框区域（8 张书房子集仍为 234 文字 / 118 边框区域）。
 
 ## Risks
 
 1. **完整行内 WYSIWYG gate 已失败（已缓解）**：Q14 B 完整产品等价原型实测 FAIL；按 Q12 A 锁定退路改为**块级即时编辑**并已获用户重新确认。剩余风险转为块级实现的顶层块扫描/偏移映射、非活动块 memoization 与长文档性能，需按正式工单验收。
 2. **17 套 featured 主题动效范围（已缓解为轻量原生范围）**：按确认范围只做渲染器驱动的 Gentle 标题装饰 + 有界 Full 边缘粒子；上游 CSS mask/clip-path/SVG dash/canvas 效果仅近似或不做，需逐主题视觉评审并记录近似/归属；资产须控制体积、内存与解码耗时，只使用自绘/小型 SVG 或经许可素材；Android 真机 FPS/内存/生命周期/电池仍 UNVERIFIED，需设备烟测。
 3. **35 套主题色板提取与对比度修正**：上游 CSS/桌面语义到 StudyPalette/语法色的映射可能存在无法直接映射的 token（阴影、渐变、装饰）；q11 最小修正会引入与上游的可见差异，需记录偏差表并提供验收预览。
-4. **148 张 golden PNG**：约 140 张新增基线会显著增加仓库体积与主题回归测试时间，且每个主题需在明/暗类别只渲染一次；需明确命名/压缩/CI 分层，避免评审噪声。
+4. **148 张 golden PNG**：约 140 张新增基线会显著增加仓库体积与主题回归测试时间（当前已提交 148 张共约 11.7 MB，命名 `upstream/<category>/<preset-id>/<scene>.png`，快照测试约 3.5 分钟、`headless_theme` 套件约 4.7 分钟）；每个主题在明/暗类别只渲染一次，后续视觉改动仍需逐字节审查，避免评审噪声。
 5. **自定义主题安全与一致性**：本地 JSON 需严格 schema/大小/字段/颜色校验，防止坏数据/超大文件阻塞 UI；SAF 文件选择器与自定义主题存储/迁移在真机仍为 UNVERIFIED；自定义主题对比度只警告不阻断可能产生低可访问性主题。
 6. **离线约束与主题体系**：在线主题/CSS/AI 工坊已裁掉；若后续重新引入需新增网络权限、WebView/CSS 引擎与安全评估，不能绕过 `offline_audit` 静默加入。
-7. **模式复杂度**：默认即时预览 + Source editor + 阅读模式 + 共享对话框/查找替换/大纲/斜杠/格式工具栏，任何焦点/键盘 inset/自动保存/导航阻塞回归都会影响既有 234/118 审计与当前 341 项测试；所有新增 UI 必须走同一 headless seam 并保持无内部 key/无硬编码期望主题 hex（测试自定义主题 fixture 输入色值除外）。
+7. **模式复杂度**：默认即时预览 + Source editor + 阅读模式 + 共享对话框/查找替换/大纲/斜杠/格式工具栏，任何焦点/键盘 inset/自动保存/导航阻塞回归都会影响当前 4,329/2,183 审计与 341 项测试；所有新增 UI 必须走同一 headless seam 并保持无内部 key/无硬编码期望主题 hex（测试自定义主题 fixture 输入色值除外）。
 8. **主题槽分辨率与迁移**：旧安装没有主题槽/自定义主题键，需默认回退书房浅/深；删除当前自定义主题需回退对应类别书房；非法/缺失设置逐字段回退；主题动效设置非法值回退默认 Gentle/全开。
 
 ## Deferred
