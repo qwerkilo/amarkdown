@@ -316,6 +316,17 @@ impl AppSettings {
         preset_id: &str,
         store: &dyn SettingsStore,
     ) {
+        let _ = self.set_theme_slot_checked(category, preset_id, store);
+    }
+
+    /// [`Self::set_theme_slot`] returning the store write result while always retaining the
+    /// in-memory selection (including the documented invalid/cross-category fallback).
+    pub fn set_theme_slot_checked(
+        &mut self,
+        category: ThemeCategory,
+        preset_id: &str,
+        store: &dyn SettingsStore,
+    ) -> Result<(), SettingsError> {
         let selected = if theme::slot_accepts(preset_id, category, &self.custom_themes) {
             preset_id
         } else {
@@ -329,7 +340,58 @@ impl AppSettings {
             ThemeCategory::Light => KEY_THEME_LIGHT,
             ThemeCategory::Dark => KEY_THEME_DARK,
         };
-        let _ = store.set(key, selected);
+        store.set(key, selected)
+    }
+
+    /// Inserts or replaces a custom theme in memory and persists the versioned collection; the
+    /// in-memory collection keeps the change when the store rejects the write.
+    pub fn upsert_custom_theme(
+        &mut self,
+        theme: CustomTheme,
+        store: &dyn SettingsStore,
+    ) -> Result<(), SettingsError> {
+        if let Some(existing) = self
+            .custom_themes
+            .iter_mut()
+            .find(|existing| existing.id == theme.id)
+        {
+            *existing = theme;
+        } else {
+            self.custom_themes.push(theme);
+        }
+        store.set(
+            KEY_CUSTOM_THEMES,
+            &theme::custom_themes_to_json(&self.custom_themes),
+        )
+    }
+
+    /// Removes a custom theme, falls back its category slot to the matching 书房 preset when it
+    /// was selected, and persists both changes; all in-memory changes survive store failures.
+    pub fn delete_custom_theme(
+        &mut self,
+        id: &str,
+        store: &dyn SettingsStore,
+    ) -> Result<(), SettingsError> {
+        let Some(index) = self.custom_themes.iter().position(|theme| theme.id == id) else {
+            return Ok(());
+        };
+        let category = self.custom_themes.remove(index).category;
+        let collection = store.set(
+            KEY_CUSTOM_THEMES,
+            &theme::custom_themes_to_json(&self.custom_themes),
+        );
+        let slot = if self.slot_id(category) == id {
+            let study = theme::study_id(category).to_owned();
+            let (key, slot, study) = match category {
+                ThemeCategory::Light => (KEY_THEME_LIGHT, &mut self.light_theme, study),
+                ThemeCategory::Dark => (KEY_THEME_DARK, &mut self.dark_theme, study),
+            };
+            *slot = study.clone();
+            store.set(key, &study)
+        } else {
+            Ok(())
+        };
+        collection.and(slot)
     }
 
     /// Serialized boolean value for [`Self::wrap_code`].

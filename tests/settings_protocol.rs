@@ -176,8 +176,10 @@ use amarkdown::settings::{
 use amarkdown::strings;
 use amarkdown::theme::{
     CUSTOM_THEMES_VERSION, CustomTheme, STUDY_DARK_ID, STUDY_LIGHT_ID, StudyPalette, StudyTheme,
-    ThemeCategory, ThemeSyntaxPalette, builtin_preset, builtin_presets, custom_themes_from_json,
-    custom_themes_to_json, presets_for_category, resolve_preset, slot_accepts, study_kit,
+    ThemeCategory, ThemeNameError, ThemeSyntaxPalette, builtin_preset, builtin_presets,
+    custom_themes_from_json, custom_themes_to_json, is_opaque_hex_color, next_custom_theme_id,
+    presets_for_category, resolve_preset, slot_accepts, study_kit, unique_theme_name,
+    validate_custom_theme_name,
 };
 
 fn test_hex(value: &str) -> rune::Color {
@@ -838,4 +840,193 @@ fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].id, light_custom.id);
     assert_eq!(parsed[0].palette, light_custom.palette);
+}
+
+/// Ticket 06 supplementary protocol test (listed in docs/amarkdown-audit.md §23): shared custom
+/// theme name/colour validation rules, unique copy naming, and collection persistence/fallback.
+#[test]
+fn theme_editor_validation_and_custom_collection_write_rules() {
+    let aurora = custom_theme("custom:aurora", "Aurora", ThemeCategory::Light);
+    let dark = custom_theme("custom:dark", "夜岚", ThemeCategory::Dark);
+    let themes = vec![aurora.clone(), dark.clone()];
+
+    for (name, expected) in [
+        ("", ThemeNameError::Empty),
+        ("   ", ThemeNameError::Empty),
+        (" Aurora", ThemeNameError::Untrimmed),
+        ("Aurora ", ThemeNameError::Untrimmed),
+        ("Aur\nora", ThemeNameError::Control),
+        ("Aur\u{7}ora", ThemeNameError::Control),
+    ] {
+        assert_eq!(
+            validate_custom_theme_name(name, ThemeCategory::Light, &themes, None),
+            Err(expected),
+            "name shape {name:?}"
+        );
+    }
+    let exactly_64 = "主".repeat(64);
+    assert_eq!(
+        validate_custom_theme_name(&exactly_64, ThemeCategory::Light, &[], None),
+        Ok(())
+    );
+    let too_long = "主".repeat(65);
+    assert_eq!(
+        validate_custom_theme_name(&too_long, ThemeCategory::Light, &[], None),
+        Err(ThemeNameError::TooLong)
+    );
+
+    // Same-category uniqueness uses Unicode case folding (including ß/ẞ and accents), reserves
+    // built-in names, ignores the renamed theme itself and is scoped to the category.
+    let folded = custom_theme("custom:fold", "Straße", ThemeCategory::Light);
+    let folded_themes = vec![folded.clone()];
+    for duplicate in ["strasse", "STRASSE", "AURORA", "aurora"] {
+        let list = if duplicate.to_ascii_lowercase().starts_with("aurora") {
+            &themes
+        } else {
+            &folded_themes
+        };
+        assert_eq!(
+            validate_custom_theme_name(duplicate, ThemeCategory::Light, list, None),
+            Err(ThemeNameError::Duplicate),
+            "folded duplicate {duplicate:?}"
+        );
+    }
+    assert_eq!(
+        validate_custom_theme_name(
+            "Aurora",
+            ThemeCategory::Light,
+            &themes,
+            Some("custom:aurora")
+        ),
+        Ok(()),
+        "renaming/keeping the same theme's name does not conflict with itself"
+    );
+    assert_eq!(
+        validate_custom_theme_name("Aurora", ThemeCategory::Dark, &themes, None),
+        Ok(()),
+        "same name is allowed in another category"
+    );
+    assert_eq!(
+        validate_custom_theme_name(strings::THEME_STUDY_LIGHT, ThemeCategory::Light, &[], None),
+        Err(ThemeNameError::Duplicate),
+        "built-in names are reserved in their category"
+    );
+    assert_eq!(
+        validate_custom_theme_name(strings::THEME_STUDY_LIGHT, ThemeCategory::Dark, &[], None),
+        Ok(())
+    );
+
+    for valid in ["#000000", "#ffffff", "#AaBbCc", "#123456"] {
+        assert!(is_opaque_hex_color(valid), "{valid:?} accepted");
+    }
+    for invalid in [
+        "",
+        "#abc",
+        "#12345",
+        "#1234567",
+        "#12345678",
+        "123456",
+        "#12345g",
+        " #123456",
+        "#123456 ",
+        "##12345",
+    ] {
+        assert!(!is_opaque_hex_color(invalid), "{invalid:?} rejected");
+    }
+
+    // Unique names keep a free base, append 副本 and increase numbering, and respect the 64 cap.
+    let long = "主".repeat(64);
+    let copy = unique_theme_name(strings::THEME_STUDY_LIGHT, ThemeCategory::Light, &themes);
+    assert_ne!(copy, strings::THEME_STUDY_LIGHT);
+    assert_eq!(
+        validate_custom_theme_name(&copy, ThemeCategory::Light, &themes, None),
+        Ok(())
+    );
+    let mut reserved = vec![
+        custom_theme("custom:a", &copy, ThemeCategory::Light),
+        custom_theme("custom:b", "Aurora 副本", ThemeCategory::Light),
+    ];
+    let second_copy = unique_theme_name("Aurora", ThemeCategory::Light, &reserved);
+    assert_ne!(second_copy, "Aurora 副本");
+    assert_eq!(
+        validate_custom_theme_name(&second_copy, ThemeCategory::Light, &reserved, None),
+        Ok(())
+    );
+    let truncated = unique_theme_name(&long, ThemeCategory::Light, &reserved);
+    assert!(truncated.chars().count() <= 64);
+    assert_eq!(
+        validate_custom_theme_name(&truncated, ThemeCategory::Light, &reserved, None),
+        Ok(())
+    );
+    reserved.push(custom_theme("custom:c", &truncated, ThemeCategory::Light));
+    let next_id = next_custom_theme_id(&reserved);
+    assert!(next_id.starts_with("custom:"));
+    assert!(builtin_preset(&next_id).is_none());
+    assert!(reserved.iter().all(|theme| theme.id != next_id));
+
+    // Custom collection upsert/delete persist changed real bytes and roll back slots on delete.
+    let store = MemorySettings::new();
+    let mut settings = AppSettings::default();
+    let new_theme = custom_theme("custom:new", "新主题", ThemeCategory::Light);
+    settings
+        .upsert_custom_theme(new_theme.clone(), &store)
+        .unwrap();
+    assert_eq!(
+        store.get(KEY_CUSTOM_THEMES).as_deref(),
+        Some(custom_themes_to_json(std::slice::from_ref(&new_theme)).as_str())
+    );
+    let renamed = CustomTheme::new(
+        "custom:new",
+        "改名",
+        ThemeCategory::Light,
+        new_theme.palette,
+        new_theme.syntax,
+    );
+    settings
+        .upsert_custom_theme(renamed.clone(), &store)
+        .unwrap();
+    assert_eq!(
+        store.get(KEY_CUSTOM_THEMES).as_deref(),
+        Some(custom_themes_to_json(std::slice::from_ref(&renamed)).as_str())
+    );
+    settings.upsert_custom_theme(dark.clone(), &store).unwrap();
+    settings
+        .set_theme_slot_checked(ThemeCategory::Light, &renamed.id, &store)
+        .unwrap();
+    settings
+        .set_theme_slot_checked(ThemeCategory::Dark, &dark.id, &store)
+        .unwrap();
+    settings.delete_custom_theme(&renamed.id, &store).unwrap();
+    assert_eq!(settings.light_theme, STUDY_LIGHT_ID);
+    assert_eq!(settings.dark_theme, dark.id);
+    assert_eq!(store.get(KEY_THEME_LIGHT).as_deref(), Some(STUDY_LIGHT_ID));
+    assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(dark.id.as_str()));
+
+    // Store write failure keeps every in-memory collection/slot mutation.
+    let initial_store = MemorySettings::new();
+    let another = custom_theme("custom:another", "另一主题", ThemeCategory::Dark);
+    settings
+        .upsert_custom_theme(another.clone(), &FailingStore)
+        .unwrap_err();
+    settings
+        .set_theme_slot_checked(ThemeCategory::Dark, &another.id, &FailingStore)
+        .unwrap_err();
+    assert!(
+        settings
+            .custom_themes
+            .iter()
+            .any(|theme| theme.id == another.id)
+    );
+    assert_eq!(settings.dark_theme, another.id);
+    settings
+        .delete_custom_theme(&another.id, &FailingStore)
+        .unwrap_err();
+    assert!(
+        settings
+            .custom_themes
+            .iter()
+            .all(|theme| theme.id != another.id)
+    );
+    assert_eq!(settings.dark_theme, STUDY_DARK_ID);
+    assert_eq!(initial_store.get(KEY_CUSTOM_THEMES), None);
 }

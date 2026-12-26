@@ -353,6 +353,168 @@ pub const THEME_CHECK: &str = "✓";
 /// Trailing affordance glyph on the settings 「主题」 entry row.
 pub const THEME_ENTRY_GLYPH: &str = "›";
 
+/// Theme selector custom-theme actions and theme editor sheet copy.
+pub const THEME_COPY_CURRENT: &str = "从当前主题复制";
+pub const THEME_COPY_CURRENT_HELP: &str = "复制当前主题并继承浅色或深色类别";
+pub const THEME_NEW_BLANK: &str = "新建空白";
+pub const THEME_NEW_BLANK_HELP: &str = "新建空白自定义主题并选择浅色或深色类别";
+pub const THEME_EDITOR_TITLE: &str = "主题编辑器";
+pub const THEME_EDITOR_CATEGORY: &str = "类别";
+pub const THEME_EDITOR_PREVIEW: &str = "实时预览";
+pub const THEME_EDITOR_PREVIEW_LABEL: &str = "主题实时示例卡";
+pub const THEME_EDITOR_CONTRAST: &str = "对比度警告";
+pub const THEME_EDITOR_PALETTE: &str = "语义色";
+pub const THEME_EDITOR_SYNTAX: &str = "语法高亮";
+pub const THEME_EDITOR_RESET: &str = "恢复默认";
+pub const THEME_DEFAULT_NAME: &str = "未命名主题";
+pub const THEME_DELETE_TITLE: &str = "删除主题";
+pub const THEME_DELETE_CONFIRM: &str = "确认删除";
+pub const THEME_WRITE_FAILED: &str = "设置写入失败，主题已在当前会话中生效。";
+
+/// Accessible names of a custom theme card's edit/delete actions.
+pub fn theme_edit_label(name: &str) -> String {
+    format!("编辑主题：{name}")
+}
+pub fn theme_delete_label(name: &str) -> String {
+    format!("删除主题：{name}")
+}
+/// Visible category summary inside the theme editor for copy/edit modes.
+pub fn theme_category_label(category: &str) -> String {
+    format!("{THEME_EDITOR_CATEGORY}：{category}")
+}
+/// Confirmation body before deleting a custom theme.
+pub fn theme_delete_body(name: &str) -> String {
+    format!("确定删除自定义主题「{name}」吗？删除当前主题后会回退到同类别书房主题。")
+}
+/// `副本` suffix (numbered for further collisions) used for copied/imported custom theme names.
+pub fn theme_copy_suffix(ordinal: usize) -> String {
+    if ordinal == 1 {
+        " 副本".to_owned()
+    } else {
+        format!(" 副本 {ordinal}")
+    }
+}
+
+/// Shared custom-theme name validation copy.
+pub const THEME_NAME_EMPTY: &str = "主题名称不能为空";
+pub const THEME_NAME_UNTRIMMED: &str = "主题名称不能以空白开头或结尾";
+pub const THEME_NAME_CONTROL: &str = "主题名称不能包含控制字符";
+pub const THEME_NAME_TOO_LONG: &str = "主题名称不能超过 64 个字符";
+pub const THEME_NAME_DUPLICATE: &str = "同类别中已存在同名主题";
+
+/// Inline validation copy for one invalid palette/syntax colour field.
+pub fn theme_color_required(label: &str) -> String {
+    format!("{label}颜色不能为空，请输入不透明 #rrggbb。")
+}
+pub fn theme_color_invalid(label: &str) -> String {
+    format!("{label}颜色格式无效，请输入不透明 #rrggbb（例如 #1a2b3c）。")
+}
+
+/// Live contrast warnings and healthy status in the theme editor.
+pub const THEME_CONTRAST_TEXT_WARNING: &str =
+    "文字对比度偏低：部分文字与背景的可读性不足，仍可保存与应用。";
+pub const THEME_CONTRAST_BORDER_WARNING: &str =
+    "边框对比度偏低：边框与纸面的区分度不足，仍可保存与应用。";
+pub const THEME_CONTRAST_OK: &str = "文字与边框对比度良好";
+
+/// 13 StudyPalette semantic colour field labels in token order.
+pub const THEME_COLOR_CANVAS: &str = "画布";
+pub const THEME_COLOR_PAPER: &str = "纸面";
+pub const THEME_COLOR_INK: &str = "正文";
+pub const THEME_COLOR_MUTED: &str = "次级文字";
+pub const THEME_COLOR_BORDER: &str = "边框";
+pub const THEME_COLOR_ACCENT: &str = "强调";
+pub const THEME_COLOR_ACCENT_SURFACE: &str = "强调表面";
+pub const THEME_COLOR_ON_ACCENT: &str = "强调上文字";
+pub const THEME_COLOR_CODE_BG: &str = "代码背景";
+pub const THEME_COLOR_CODE_INK: &str = "代码正文";
+pub const THEME_COLOR_CODE_MUTED: &str = "代码次级";
+pub const THEME_COLOR_CODE_HIGHLIGHT: &str = "代码高亮";
+pub const THEME_COLOR_DIFF_REMOVED: &str = "删除背景";
+pub const THEME_COLOR_LABELS: [&str; 13] = [
+    THEME_COLOR_CANVAS,
+    THEME_COLOR_PAPER,
+    THEME_COLOR_INK,
+    THEME_COLOR_MUTED,
+    THEME_COLOR_BORDER,
+    THEME_COLOR_ACCENT,
+    THEME_COLOR_ACCENT_SURFACE,
+    THEME_COLOR_ON_ACCENT,
+    THEME_COLOR_CODE_BG,
+    THEME_COLOR_CODE_INK,
+    THEME_COLOR_CODE_MUTED,
+    THEME_COLOR_CODE_HIGHLIGHT,
+    THEME_COLOR_DIFF_REMOVED,
+];
+
+/// 17 ThemeSyntaxPalette colour field labels in token order.
+pub const THEME_SYNTAX_KEYWORD: &str = "关键字";
+pub const THEME_SYNTAX_STRING: &str = "字符串";
+pub const THEME_SYNTAX_NUMBER: &str = "数字";
+pub const THEME_SYNTAX_COMMENT: &str = "注释";
+pub const THEME_SYNTAX_TYPE: &str = "类型";
+pub const THEME_SYNTAX_FUNCTION: &str = "函数";
+pub const THEME_SYNTAX_PROPERTY: &str = "属性";
+pub const THEME_SYNTAX_PUNCTUATION: &str = "标点";
+pub const THEME_SYNTAX_INSERTED: &str = "新增";
+pub const THEME_SYNTAX_DELETED: &str = "删除";
+pub const THEME_SYNTAX_PARAMETER: &str = "参数";
+pub const THEME_SYNTAX_HEADING: &str = "标题";
+pub const THEME_SYNTAX_LINK: &str = "链接";
+pub const THEME_SYNTAX_OPERATOR: &str = "运算符";
+pub const THEME_SYNTAX_REGEX: &str = "正则";
+pub const THEME_SYNTAX_ATTRIBUTE: &str = "标记属性";
+pub const THEME_SYNTAX_VARIABLE: &str = "变量";
+pub const THEME_SYNTAX_LABELS: [&str; 17] = [
+    THEME_SYNTAX_KEYWORD,
+    THEME_SYNTAX_STRING,
+    THEME_SYNTAX_NUMBER,
+    THEME_SYNTAX_COMMENT,
+    THEME_SYNTAX_TYPE,
+    THEME_SYNTAX_FUNCTION,
+    THEME_SYNTAX_PROPERTY,
+    THEME_SYNTAX_PUNCTUATION,
+    THEME_SYNTAX_INSERTED,
+    THEME_SYNTAX_DELETED,
+    THEME_SYNTAX_PARAMETER,
+    THEME_SYNTAX_HEADING,
+    THEME_SYNTAX_LINK,
+    THEME_SYNTAX_OPERATOR,
+    THEME_SYNTAX_REGEX,
+    THEME_SYNTAX_ATTRIBUTE,
+    THEME_SYNTAX_VARIABLE,
+];
+
+/// Fixed sample card copy (heading, body, muted text, accent button, link, list, code block).
+pub const THEME_SAMPLE_HEADING: &str = "示例标题";
+pub const THEME_SAMPLE_BODY: &str = "这是一段正文示例，展示纸面与墨色的可读效果。";
+pub const THEME_SAMPLE_MUTED: &str = "次级说明文字，用于时间与状态提示。";
+pub const THEME_SAMPLE_ACCENT_BUTTON: &str = "强调按钮";
+pub const THEME_SAMPLE_BADGE: &str = "强调表面示例";
+pub const THEME_SAMPLE_LINK: &str = "示例链接";
+pub const THEME_SAMPLE_LIST_1: &str = "• 列表项一：提纲";
+pub const THEME_SAMPLE_LIST_2: &str = "• 列表项二：正文";
+pub const THEME_SAMPLE_CODE_HEADER: &str = "代码块示例";
+pub const THEME_SAMPLE_CODE_MUTED: &str = "代码次级说明";
+pub const THEME_SAMPLE_CODE_KEYWORD: &str = "fn";
+pub const THEME_SAMPLE_CODE_FUNCTION: &str = "render";
+pub const THEME_SAMPLE_CODE_PUNCTUATION: &str = "()";
+pub const THEME_SAMPLE_CODE_PARAMETER: &str = "palette";
+pub const THEME_SAMPLE_CODE_TYPE: &str = "Theme";
+pub const THEME_SAMPLE_CODE_VARIABLE: &str = "color";
+pub const THEME_SAMPLE_CODE_OPERATOR: &str = "=";
+pub const THEME_SAMPLE_CODE_STRING: &str = "\"书房\"";
+pub const THEME_SAMPLE_CODE_NUMBER: &str = "42";
+pub const THEME_SAMPLE_CODE_PROPERTY: &str = "property";
+pub const THEME_SAMPLE_CODE_ATTRIBUTE: &str = "@标记";
+pub const THEME_SAMPLE_CODE_REGEX: &str = "/theme/";
+pub const THEME_SAMPLE_CODE_COMMENT: &str = "// 注释";
+pub const THEME_SAMPLE_CODE_HEADING: &str = "# 标题";
+pub const THEME_SAMPLE_CODE_LINK: &str = "[链接]";
+pub const THEME_SAMPLE_CODE_INSERTED: &str = "+ 新增";
+pub const THEME_SAMPLE_CODE_DELETED: &str = "- 删除";
+pub const THEME_SAMPLE_DIFF: &str = "删除行示例";
+
 /// Accessible name/help of the preview/edit top bar's round 「分享」 button.
 pub const SHARE: &str = "分享";
 pub const SHARE_HELP: &str = "复制或分享 Markdown";
