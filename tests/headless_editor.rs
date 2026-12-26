@@ -8,7 +8,9 @@ use common::*;
 
 use std::path::Path;
 
+use amarkdown::State;
 use amarkdown::app::Screen;
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::strings;
 use rune::Key;
 
@@ -325,6 +327,66 @@ fn leftover_files(root: &TempRoot, expected: &[&str]) -> Vec<String> {
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| !expected.contains(&name.as_str()))
         .collect()
+}
+
+#[test]
+fn permission_revoked_during_pending_autosave_preserves_draft_and_recovers() {
+    let root = TempRoot::new("revoked-pending-autosave");
+    let original = "# 原文\n\n草稿不能丢。\n";
+    root.file("note.md", original);
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+    let app = State::with_root(NotesRoot::new(backend));
+    let mut rt = launch_state(app, false);
+
+    open_doc(&mut rt, "note.md");
+    tap_button(&mut rt, strings::EDIT);
+    ensure_editor_focused(&mut rt);
+    type_text(&mut rt, "未保存");
+    let edited = "# 原文\n\n草稿不能丢。\n未保存";
+    assert_eq!(textbox_text(&rt), edited);
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+
+    // Revoke the folder after typing but before the 600ms autosave debounce fires.
+    control.set_state(FolderState::Revoked);
+    advance(&mut rt, 0.8);
+    let elements = rt.elements();
+    assert!(
+        has_text(&elements, strings::REVOKED_TITLE),
+        "revoked folder gate takes over after the failed autosave"
+    );
+    assert_eq!(
+        root.bytes("note.md"),
+        original.as_bytes(),
+        "failed PermissionLost save must not touch disk"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
+        "the revoked gate replaces the edit screen"
+    );
+
+    // Restoring authorization re-enters the library; the dirty draft is still preserved with
+    // 保存失败 and retry available, and retrying writes the latest in-memory source. The focus
+    // loss happens while still revoked so it cannot flush-and-clear the pending failure.
+    rt.window_focus(false);
+    rt.frame(0.0);
+    control.set_state(FolderState::Ready);
+    rt.window_focus(true);
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::LIB_TITLE));
+    assert!(has_text(&elements, strings::SAVE_FAILED));
+    assert!(
+        rt.find_by_role("button", strings::RETRY_SAVE).is_ok(),
+        "failed draft retry stays available after reauthorization"
+    );
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    pump(&mut rt);
+    assert_eq!(root.bytes("note.md"), edited.as_bytes());
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::SAVED));
+    assert!(!has_text(&elements, strings::SAVE_FAILED));
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_err());
 }
 
 #[test]

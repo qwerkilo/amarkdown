@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -226,6 +226,7 @@ pub struct TestBackendControl {
     state: Arc<Mutex<FolderState>>,
     denied_lists: Arc<Mutex<HashSet<String>>>,
     revoke_on_create: Arc<AtomicBool>,
+    read_errors: Arc<Mutex<HashMap<String, FileError>>>,
 }
 
 impl TestBackendControl {
@@ -234,6 +235,7 @@ impl TestBackendControl {
             state: Arc::new(Mutex::new(state)),
             denied_lists: Arc::new(Mutex::new(HashSet::new())),
             revoke_on_create: Arc::new(AtomicBool::new(false)),
+            read_errors: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -252,6 +254,23 @@ impl TestBackendControl {
 
     pub fn revoke_on_create(&self, enabled: bool) {
         self.revoke_on_create.store(enabled, Ordering::SeqCst);
+    }
+
+    /// Scripts `read`/`read_text` for one root-relative path to fail with `error`.
+    pub fn fail_read(&self, name: &str, error: Option<FileError>) {
+        let mut errors = self.read_errors.lock().unwrap();
+        match error {
+            Some(error) => {
+                errors.insert(name.to_owned(), error);
+            }
+            None => {
+                errors.remove(name);
+            }
+        }
+    }
+
+    fn read_error(&self, name: &str) -> Option<FileError> {
+        self.read_errors.lock().unwrap().get(name).copied()
     }
 }
 
@@ -302,6 +321,9 @@ impl FileProvider for TestBackend {
 
     fn read(&self, name: &str) -> Result<Vec<u8>, FileError> {
         self.check_ready()?;
+        if let Some(error) = self.control.read_error(name) {
+            return Err(error);
+        }
         FileProvider::read(&self.dir, name)
     }
 
@@ -336,6 +358,9 @@ impl FileProvider for TestBackend {
 
     fn read_text(&self, name: &str) -> Result<String, FileError> {
         self.check_ready()?;
+        if let Some(error) = self.control.read_error(name) {
+            return Err(error);
+        }
         FileProvider::read_text(&self.dir, name)
     }
 }

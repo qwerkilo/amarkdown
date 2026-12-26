@@ -293,6 +293,42 @@ fn conflicts_and_provider_errors_show_inline_and_permission_loss_syncs_gate() {
 }
 
 #[test]
+fn too_large_read_shows_readable_banner_and_library_stays_usable() {
+    let root = TempRoot::new("too-large-ui");
+    root.file("big.md", "# 大文件\n\n内容。\n");
+    root.file("good.md", "# 好文件\n\n正常内容。\n");
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+    control.fail_read("big.md", Some(FileError::TooLarge));
+    let app = State::with_root(NotesRoot::new(backend));
+    let mut rt = launch_state(app, false);
+
+    tap_button(&mut rt, "big.md");
+    let elements = rt.elements();
+    let expected = strings::open_error("big.md", FileError::TooLarge);
+    assert!(has_text(&elements, strings::LIB_TITLE), "library remains");
+    assert!(
+        has_text(&elements, &expected),
+        "TooLarge banner shows readable reason {expected:?}"
+    );
+    assert!(
+        has_role_name(&rt, "alert", &expected),
+        "TooLarge error is an accessible alert banner"
+    );
+    assert!(
+        rt.find_by_role("button", strings::DISMISS).is_ok(),
+        "banner can be dismissed without losing the library"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
+        "too-large note does not open an empty editor"
+    );
+
+    rt.click_by_role("button", "good.md");
+    pump(&mut rt);
+    assert_eq!(text_exact(&rt.elements(), "好文件").role, "heading");
+}
+
+#[test]
 fn rename_note_and_folder_via_row_menus_updates_disk_tree_and_search() {
     let root = actions_fixture();
     let mut rt = launch_in(root.path());
