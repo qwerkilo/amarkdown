@@ -92,6 +92,5 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   自定义块、选择器、分享/大纲/提示、阅读、源码/斜杠）与无障碍程序化审计见
   `tests/headless_theme.rs::contrast_audit_meets_documented_thresholds_for_all_builtin_themes`、
   `builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette`、
-  `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit` 与
-  `tests/snapshots/theme/README.md` 所述快照说明；上游映射/偏差见
+  `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`；上游映射/偏差见
   `docs/research/upstream-theme-palettes.md`（`docs/amarkdown-audit.md` §21）。

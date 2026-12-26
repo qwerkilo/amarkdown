@@ -14,7 +14,7 @@ use amarkdown::image_picker::FileImagePicker;
 use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::strings;
 use amarkdown::theme::{self, StudyPalette};
-use rune::{ElementInfo, Key, KeyEvent, Runtime};
+use rune::{Key, KeyEvent, Runtime};
 
 fn launch_gate(
     root: &Path,
@@ -32,10 +32,6 @@ fn launch_gate(
 fn tap_key(rt: &mut Runtime<State>, key: &str) {
     rt.click(key);
     advance(rt, 0.3);
-}
-
-fn name_of(element: &ElementInfo) -> Option<&str> {
-    accessible_name_of(element)
 }
 
 fn a11y_has(rt: &Runtime<State>, expected: &str) -> bool {
@@ -143,10 +139,10 @@ fn library_states_pass_accessibility_audit_in_both_themes() {
         let banner = by_key(&elements, "library-error");
         assert_eq!(banner.role, "alert");
         assert!(
-            name_of(banner).is_some_and(|name| name.contains(strings::OPEN_ERROR_TITLE)
+            accessible_name_of(banner).is_some_and(|name| name.contains(strings::OPEN_ERROR_TITLE)
                 || name.contains("无法读取「发布.md」")),
             "open error banner is announced: {:?}",
-            name_of(banner)
+            accessible_name_of(banner)
         );
         assert!(has_text(&elements, strings::OPEN_ERROR_TITLE));
         let dismiss = rt
@@ -448,7 +444,10 @@ fn preview_blocks_images_and_missing_images_pass_accessibility_audit_in_both_the
         let toggle = by_key(&elements, "fold-toggle-0").clone();
         assert_eq!(toggle.role, "button");
         assert!(toggle.focusable);
-        assert!(name_of(&toggle).is_some(), "fold toggle named by summary");
+        assert!(
+            accessible_name_of(&toggle).is_some(),
+            "fold toggle named by summary"
+        );
         assert_eq!(toggle.expanded, Some(false));
         assert_eq!(toggle.help.as_deref(), Some(strings::FOLD_TOGGLE_HELP));
         tap_key(&mut rt, "fold-toggle-0");
@@ -638,7 +637,7 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
                 .unwrap_or_else(|err| panic!("{theme}: edit button {name}: {err}"));
             assert_eq!(element.role, "button", "{theme}: {name} role");
             assert!(
-                name_of(&element).is_some_and(|label| !label.is_empty()),
+                accessible_name_of(&element).is_some_and(|label| !label.is_empty()),
                 "{theme}: {name} accessible name"
             );
             assert!(element.focusable, "{theme}: {name} focusable");

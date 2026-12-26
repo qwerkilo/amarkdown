@@ -791,7 +791,7 @@ fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
     assert_eq!(dark_list.len(), 26);
     assert_eq!(dark_list[0].id, STUDY_DARK_ID);
     assert_eq!(dark_list.last().map(|p| p.id.as_str()), Some("custom:dark"));
-    for preset in all.iter().filter(|p| p.id != STUDY_LIGHT_ID) {
+    for preset in &all {
         // category-scoped lookup: every built-in ID only fits its own category slot.
         let other = if preset.category == ThemeCategory::Light {
             ThemeCategory::Dark

@@ -691,18 +691,25 @@ fn apply_builtin_preset(rt: &mut rune::Runtime<State>, preset: &theme::ThemePres
 
 #[test]
 fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
+    for (viewport_name, viewport) in [("390x844", WINDOW), ("360x640", (360.0, 640.0))] {
+        verify_all_builtin_surfaces(viewport_name, viewport);
+    }
+}
+
+fn verify_all_builtin_surfaces(viewport_name: &str, viewport: (f32, f32)) {
     let root = TempRoot::new("all-theme-surfaces");
     root.file("山间小记.md", THEME_SURFACE_DOC);
     let presets = theme::builtin_presets();
     assert_eq!(presets.len(), 37);
-    let (mut rt, _clipboard) = launch_state_with_clipboard(State::new(root.path()), false, WINDOW);
+    let (mut rt, _clipboard) =
+        launch_state_with_clipboard(State::new(root.path()), false, viewport);
 
     // Library surface: canvas, title ink, primary accent, gear/paper border, palette-only.
     for preset in &presets {
-        let label = format!("{} ({}) library", preset.name, preset.id);
+        let label = format!("{} {} ({}) library", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
-        assert_canvas_fill(&rt, &p, WINDOW, &label);
+        assert_canvas_fill(&rt, &p, viewport, &label);
         let title = rt
             .find_by_role("heading", strings::LIB_TITLE)
             .unwrap_or_else(|err| panic!("{label} title: {err}"));
@@ -721,14 +728,14 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     // Settings dialog and full theme selector use the same resolved theme and checked state.
     tap_button(&mut rt, strings::SETTINGS);
     for preset in &presets {
-        let label = format!("{} ({}) settings", preset.name, preset.id);
+        let label = format!("{} {} ({}) settings", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
         let settings = rt
             .find_by_role("dialog", strings::SETTINGS)
             .expect("settings dialog");
         assert_eq!(settings.fill, p.paper, "{label}: paper");
-        assert_rect_inside_viewport(settings.rect, WINDOW, &label);
+        assert_rect_inside_viewport(settings.rect, viewport, &label);
         assert_eq!(
             rt.find_by_role_in(&settings.path, "heading", strings::SETTINGS)
                 .expect("settings heading")
@@ -741,14 +748,14 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     }
     tap_button(&mut rt, strings::THEME);
     for preset in &presets {
-        let label = format!("{} ({}) selector", preset.name, preset.id);
+        let label = format!("{} {} ({}) selector", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
         let selector = rt
             .find_by_role("dialog", strings::THEME)
             .expect("theme selector");
         assert_eq!(selector.fill, p.paper, "{label}: paper");
-        assert_rect_inside_viewport(selector.rect, WINDOW, &label);
+        assert_rect_inside_viewport(selector.rect, viewport, &label);
         assert_eq!(
             rt.find_by_role_in(&selector.path, "heading", strings::THEME)
                 .expect("selector heading")
@@ -771,7 +778,7 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     // Preview: document card tokens, code/tabs/fold custom blocks, math bitmap.
     open_card(&mut rt, "山间小记.md");
     for preset in &presets {
-        let label = format!("{} ({}) preview", preset.name, preset.id);
+        let label = format!("{} {} ({}) preview", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
         pump_until_elements(&mut rt, &format!("{label} math"), |elements| {
@@ -781,7 +788,7 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
                     && accessible_name_of(element).is_some_and(|name| name.contains("a^2"))
             })
         });
-        assert_canvas_fill(&rt, &p, WINDOW, &label);
+        assert_canvas_fill(&rt, &p, viewport, &label);
         let elements = rt.elements();
         assert_eq!(
             text_exact(&elements, "山间小记").text_color,
@@ -855,14 +862,14 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     // Outline sheet.
     tap_button(&mut rt, strings::OUTLINE);
     for preset in &presets {
-        let label = format!("{} ({}) outline", preset.name, preset.id);
+        let label = format!("{} {} ({}) outline", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
         let outline = rt
             .find_by_role("dialog", strings::OUTLINE)
             .expect("outline sheet");
         assert_eq!(outline.fill, p.paper, "{label}: paper");
-        assert_rect_inside_viewport(outline.rect, WINDOW, &label);
+        assert_rect_inside_viewport(outline.rect, viewport, &label);
         assert_elements_use_palette(&rt.elements(), &p, &label);
         assert_a11y_clean(&rt, &label);
     }
@@ -871,14 +878,14 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     // Share sheet.
     tap_button(&mut rt, strings::SHARE);
     for preset in &presets {
-        let label = format!("{} ({}) share", preset.name, preset.id);
+        let label = format!("{} {} ({}) share", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
         let share = rt
             .find_by_role("dialog", strings::SHARE_SHEET_TITLE)
             .expect("share sheet");
         assert_eq!(share.fill, p.paper, "{label}: paper");
-        assert_rect_inside_viewport(share.rect, WINDOW, &label);
+        assert_rect_inside_viewport(share.rect, viewport, &label);
         assert_eq!(
             rt.find_by_role_in(&share.path, "heading", strings::SHARE_SHEET_TITLE)
                 .expect("share title")
@@ -908,7 +915,7 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     tap_button(&mut rt, strings::COPY_MARKDOWN);
     advance(&mut rt, 0.05);
     for preset in &presets {
-        let label = format!("{} ({}) notice", preset.name, preset.id);
+        let label = format!("{} {} ({}) notice", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
         let notice = rt
@@ -930,7 +937,7 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     tap_button(&mut rt, strings::SHARE_MARKDOWN);
     advance(&mut rt, 0.05);
     for preset in &presets {
-        let label = format!("{} ({}) alert", preset.name, preset.id);
+        let label = format!("{} {} ({}) alert", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
         let alert = rt
@@ -951,10 +958,10 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     tap_button(&mut rt, strings::READING);
     advance(&mut rt, 0.2);
     for preset in &presets {
-        let label = format!("{} ({}) reading", preset.name, preset.id);
+        let label = format!("{} {} ({}) reading", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
-        assert_canvas_fill(&rt, &p, WINDOW, &label);
+        assert_canvas_fill(&rt, &p, viewport, &label);
         let exit = rt
             .find_by_role("button", strings::READING_EXIT)
             .expect("reading exit");
@@ -974,10 +981,10 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     tap_button(&mut rt, strings::EDIT);
     advance(&mut rt, 0.2);
     for preset in &presets {
-        let label = format!("{} ({}) editor", preset.name, preset.id);
+        let label = format!("{} {} ({}) editor", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
-        assert_canvas_fill(&rt, &p, WINDOW, &label);
+        assert_canvas_fill(&rt, &p, viewport, &label);
         let editor = rt
             .find_by_role("textbox", strings::EDITOR_LABEL)
             .expect("source editor");
@@ -988,14 +995,14 @@ fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
     tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.35);
     for preset in &presets {
-        let label = format!("{} ({}) palette", preset.name, preset.id);
+        let label = format!("{} {} ({}) palette", viewport_name, preset.name, preset.id);
         let p = preset.palette;
         apply_builtin_preset(&mut rt, preset);
         let palette = rt
             .find_by_role("dialog", strings::PALETTE_TITLE)
             .expect("slash palette");
         assert_eq!(palette.fill, p.paper, "{label}: paper");
-        assert_rect_inside_viewport(palette.rect, WINDOW, &label);
+        assert_rect_inside_viewport(palette.rect, viewport, &label);
         assert_elements_use_palette(&rt.elements(), &p, &label);
         assert_a11y_clean(&rt, &label);
     }
@@ -2082,6 +2089,26 @@ fn study_kit_tokens_follow_the_study_palette_in_both_themes() {
     }
 }
 
+const SYNTAX_KINDS: [Syntax; 17] = [
+    Syntax::Keyword,
+    Syntax::String,
+    Syntax::Number,
+    Syntax::Comment,
+    Syntax::Type,
+    Syntax::Function,
+    Syntax::Property,
+    Syntax::Punctuation,
+    Syntax::Inserted,
+    Syntax::Deleted,
+    Syntax::Parameter,
+    Syntax::Heading,
+    Syntax::Link,
+    Syntax::Operator,
+    Syntax::Regex,
+    Syntax::Attribute,
+    Syntax::Variable,
+];
+
 #[test]
 fn contrast_audit_meets_documented_thresholds_for_all_builtin_themes() {
     // Documented thresholds (WCAG 2.x relative-luminance ratio):
@@ -2092,25 +2119,6 @@ fn contrast_audit_meets_documented_thresholds_for_all_builtin_themes() {
     //   removed-diff tint band vs code bg >= 1.1 (subtle row tint; its ink clears 4.5)
     // - hairline palette border vs paper >= 1.2
     // - every syntax token colour on its theme's code background: >= 4.5
-    let syntax_kinds = [
-        Syntax::Keyword,
-        Syntax::String,
-        Syntax::Number,
-        Syntax::Comment,
-        Syntax::Type,
-        Syntax::Function,
-        Syntax::Property,
-        Syntax::Punctuation,
-        Syntax::Inserted,
-        Syntax::Deleted,
-        Syntax::Parameter,
-        Syntax::Heading,
-        Syntax::Link,
-        Syntax::Operator,
-        Syntax::Regex,
-        Syntax::Attribute,
-        Syntax::Variable,
-    ];
     for preset in theme::builtin_presets() {
         let p = preset.palette;
         let theme_name = format!("{} ({})", preset.name, preset.id);
@@ -2189,7 +2197,7 @@ fn contrast_audit_meets_documented_thresholds_for_all_builtin_themes() {
         let syntax = preset
             .syntax
             .to_syntax_theme(preset.category == theme::ThemeCategory::Dark);
-        for kind in syntax_kinds {
+        for kind in SYNTAX_KINDS {
             assert_contrast(
                 &format!("{theme_name} code panel syntax {kind:?}"),
                 syntax.color(kind),
@@ -2233,25 +2241,7 @@ fn builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette() {
         let expected = preset
             .syntax
             .to_syntax_theme(preset.category == theme::ThemeCategory::Dark);
-        for kind in [
-            Syntax::Keyword,
-            Syntax::String,
-            Syntax::Number,
-            Syntax::Comment,
-            Syntax::Type,
-            Syntax::Function,
-            Syntax::Property,
-            Syntax::Punctuation,
-            Syntax::Inserted,
-            Syntax::Deleted,
-            Syntax::Parameter,
-            Syntax::Heading,
-            Syntax::Link,
-            Syntax::Operator,
-            Syntax::Regex,
-            Syntax::Attribute,
-            Syntax::Variable,
-        ] {
+        for kind in SYNTAX_KINDS {
             assert_eq!(
                 resolved.syntax.color(kind),
                 expected.color(kind),

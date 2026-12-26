@@ -14,8 +14,9 @@
 - 主题 CSS 变量：`packages/desktop/src/renderer/src/assets/themes/<id>.theme.css`
   (`<id>` 为下表稳定 ID；`light.theme.css` 亦在快照中)。
 - Prism 语法高亮：`packages/desktop/src/renderer/src/assets/themes/prismjs/<id>.theme.css`
-  （31 套；`light` 对应 `packages/muya/src/assets/styles/prismjs/light.theme.css`）。
-  `light`、`pine-ink`、`violet-diary`、`material-dark` 无对应 prismjs 文件，使用下文fallback。
+  （快照中共 31 套，无 `light`/`pine-ink`/`violet-diary`/`material-dark` 文件）。
+  `light`、`pine-ink`、`violet-diary`、`material-dark` 使用下文 fallback（其中 `light` 取同文件
+  CodeMirror 规则，其余按语义 fallback）。
 - 快照仅存在于本机分析临时目录（`/tmp/opencode/upstream-themes/` 与
   `/tmp/opencode/autumnmark-docs/THEMES.md`）；仓库不新增 CSS、字体、背景素材或网络依赖，
   只固化 35×30 个 `#rrggbb` 色值到 Rust 源，并通过既有 `ThemePreset`/`StudyTheme` 路径应用。
@@ -31,7 +32,7 @@ Tokyo Night、Gogh Themes 等）与各自许可证仍归其作者所有；MIT �
 
 CSS 自定义属性按文件从上到下解析（同名变量取首次出现，优先 `:root`；`var(--x[, fallback])`
 递归解析；`rgba()`/`rgb(r g b / a)` 为不透明 `#rrggbb` 时按指定底色 sRGB 合成；数值按 8-bit
-四舍五入）。所有最终色值都是不透明 `#rrggbb`。35 套主题均按同一规则生成，特殊分支仅限下方
+（最近偶数舍入，个别通道与半入相差 1–2/255））。所有最终色值都是不透明 `#rrggbb`。35 套主题均按同一规则生成，特殊分支仅限下方
 注明者。
 
 ### 13 个 `StudyPalette` 语义色
@@ -81,14 +82,15 @@ Prism token 缺失时按语义回退：`comment=adjusted muted`；`property`/`pu
 `parameter`/`attribute`/`variable=adjusted ink`；其余（`keyword`/`string`/`number`/`type`/
 `function`/`inserted`/`heading`/`link`/`operator`/`regex`）=`adjusted accent`，再执行 S1 对比度修正。
 
-无 prismjs 的 4 套主题的固定 fallback：
+无 prismjs 文件的 4 套主题的固定 fallback：
 
-- `light`（GitBook Teal）：从 `light.theme.css` 的 CodeMirror 规则取色（`comment`/`deleted` = `#414d58`，
-  `heading` = `#255d4f`，`string`/`regex`/`variable` = `#24578e`，`keyword`/`link`/`inserted` = `#17604d`，
-  `number`/`property`/`operator`/`attribute`/`parameter` = `#80450e`，`type`/`function` = `#654383`，
-  `punctuation` = `#3b454e`），再执行 S1 对比度修正。
-- `pine-ink`、`violet-diary`、`material-dark`：无语义语法变量，按上面的语义 fallback
-  （`muted`/`ink`/`accent` 派生）后再执行 S1。
+- `light`（GitBook Teal）：`light.theme.css` 的 CodeMirror 规则直接定义 `#414d58`（`comment`）、
+  `#255d4f`（`heading`）、`#24578e`（`string`）、`#17604d`（`keyword`）、`#80450e`（`number`）、
+  `#654383`（`function`/`type` 对应 `.cm-def`），`punctuation` 取 `--editorColor` `#3b454e`；
+  其余语法类型复用上列最近语义组（`deleted`→comment、`regex`/`variable`→string、
+  `link`/`inserted`→keyword、`property`/`operator`/`attribute`/`parameter`→number），再执行 S1 对比度修正。
+- `pine-ink`、`violet-diary`、`material-dark`：无语义语法变量，未解析其内联 token/CodeMirror 选择器，
+  按上面的语义 fallback（`muted`/`ink`/`accent` 派生）后再执行 S1。
 
 ### 对比度最小修正规则
 
@@ -100,7 +102,8 @@ Prism token 缺失时按语义回退：`comment=adjusted muted`；`property`/`pu
 - **A2 `on_accent`**：相对 `accent` ≥ 4.5
 - **A3 `ink`**：相对 `paper`/`canvas`/`accent_surface` ≥ 4.5
 - **A4 `muted`**：相对 `paper`/`canvas`/`accent_surface` ≥ 3.0
-- **A5 `border`**：相对 `paper`/`canvas`/`accent_surface` ≥ 1.2
+- **A5 `border`**：相对 `paper` ≥ 1.2（与现有对比度审计的 hairline palette border 口径一致；
+  不修改书房 border 以保持既有基线，也不将 `canvas`/`accent_surface` 作为 A5 的修正或断言目标）
 - **A6 `code_ink`**：相对 `code_bg`/`code_highlight`/`diff_removed` ≥ 4.5
 - **A7 `code_muted`**：相对 `code_bg` ≥ 3.0
 - **A8 `code_highlight`**：按上文混合比规则；偏差表附最终 blend `f`
@@ -108,8 +111,8 @@ Prism token 缺失时按语义回退：`comment=adjusted muted`；`property`/`pu
 - **S1 语法色**：每个语法 token 相对本主题 `code_bg` ≥ 4.5
 
 上述阈值在 `tests/headless_theme.rs` 的全部 37 个内置 preset（37 = 书房浅/深 + 35 上游）上由
-`contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 断言；残留偏差全部列于下表
-（颜色均为相对上游映射及语义 fallback 的最终修正值）。
+`contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 断言（其中 border 仅断言
+`paper` 对比度）；残留偏差全部列于下表（颜色均为相对上游映射及语义 fallback 的最终修正值）。
 
 ## 逐主题偏差清单（共 388 项 token 调整）
 

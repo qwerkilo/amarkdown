@@ -144,7 +144,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   `ec9524d7129e63b2e72bd43de3f031aa2a4ce85e`; the deterministic mapping, MIT attribution and
   every minimal contrast deviation are recorded in
   `docs/research/upstream-theme-palettes.md`. 书房 stays first in each category, custom themes
-  follow built-ins, and all 35 upstream IDs are reserved against custom IDs. Missing, malformed,
+  follow built-ins, and all 37 built-in IDs (35 upstream + 2 书房 IDs) are reserved against custom IDs. Missing, malformed,
   unknown, removed or wrong-category slot/custom data falls back to the matching 书房 preset.
   All 37 presets are audited for palette/syntax contrast, palette-only element tokens, a11y and
   surfaces (library, preview/blocks/math/code/custom blocks, source editor, settings, theme
