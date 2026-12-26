@@ -1,6 +1,7 @@
-//! Supplementary P4 protocol tests (listed in docs/amarkdown-audit.md): settings
-//! parse/serialize/fallback, in-memory store sharing, and Rust wire-result mappings matching
-//! the Kotlin bridge literals.
+//! Supplementary protocol tests (listed in docs/amarkdown-audit.md): settings
+//! parse/serialize/defaults/fallback (including theme slots, the versioned custom-theme
+//! collection and theme motion settings), theme resolution/slot fallback, in-memory store
+//! sharing, and Rust wire-result mappings matching the Kotlin bridge literals.
 
 use amarkdown::settings::{
     AppSettings, AppearanceMode, FontSize, KEY_APPEARANCE, KEY_FONT_SIZE, KEY_WRAP_CODE,
@@ -159,4 +160,353 @@ fn share_wire_mapping_matches_kotlin_literals_and_default_sharer_is_unavailable(
         ShareError::Unavailable,
         UnavailableSharer.share("note.md", "# hi").unwrap_err()
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Theme model, theme slots, custom-theme collection and theme motion settings (ticket 03).
+// ---------------------------------------------------------------------------------------------
+
+use amarkdown::settings::{
+    KEY_CUSTOM_THEMES, KEY_THEME_DARK, KEY_THEME_LIGHT, KEY_THEME_MOTION_DISABLE_LARGE_FILES,
+    KEY_THEME_MOTION_INTENSITY, KEY_THEME_MOTION_PAUSE_BACKGROUND, KEY_THEME_MOTION_PAUSE_TYPING,
+    KEY_THEME_MOTION_RESPECT_REDUCED_MOTION, MOTION_LARGE_FILE_BYTES, MOTION_LARGE_FILE_CHARS,
+    MOTION_TYPING_PAUSE_SECONDS, ThemeMotionIntensity, ThemeMotionSettings,
+};
+use amarkdown::theme::{
+    CUSTOM_THEMES_VERSION, CustomTheme, STUDY_DARK_ID, STUDY_LIGHT_ID, StudyPalette, StudyTheme,
+    ThemeCategory, ThemeSyntaxPalette, custom_themes_from_json, custom_themes_to_json, study_kit,
+};
+
+fn test_hex(value: &str) -> rune::Color {
+    rune::color::hex(value).expect("valid test hex")
+}
+
+fn custom_theme(id: &str, name: &str, category: ThemeCategory) -> CustomTheme {
+    let mut palette = StudyPalette::for_theme(category == ThemeCategory::Dark);
+    if category == ThemeCategory::Dark {
+        palette.canvas = test_hex("#101828");
+        palette.accent = test_hex("#38bdf8");
+    } else {
+        palette.canvas = test_hex("#dbe4ff");
+        palette.accent = test_hex("#1d4ed8");
+    }
+    let mut syntax = ThemeSyntaxPalette::from_kit(&study_kit(true));
+    syntax.keyword = test_hex("#7c3aed");
+    CustomTheme::new(id, name, category, palette, syntax)
+}
+
+#[test]
+fn theme_slot_and_motion_defaults_roundtrip_enum_values() {
+    assert_eq!(CUSTOM_THEMES_VERSION, 1);
+    assert_eq!(STUDY_LIGHT_ID, "study-light");
+    assert_eq!(STUDY_DARK_ID, "study-dark");
+    assert_eq!(ThemeCategory::Light.as_str(), "light");
+    assert_eq!(ThemeCategory::Dark.as_str(), "dark");
+    for category in [ThemeCategory::Light, ThemeCategory::Dark] {
+        assert_eq!(ThemeCategory::parse(category.as_str()), Some(category));
+    }
+    for invalid in ["", " ", "Light", "dark ", "system", "neon"] {
+        assert_eq!(ThemeCategory::parse(invalid), None, "{invalid:?}");
+    }
+
+    let defaults = AppSettings::default();
+    assert_eq!(defaults.light_theme, STUDY_LIGHT_ID);
+    assert_eq!(defaults.dark_theme, STUDY_DARK_ID);
+    assert!(defaults.custom_themes.is_empty());
+    let motion = ThemeMotionSettings::default();
+    assert_eq!(motion, defaults.theme_motion);
+    assert_eq!(motion.intensity, ThemeMotionIntensity::Gentle);
+    assert!(motion.respect_reduced_motion);
+    assert!(motion.pause_while_typing);
+    assert!(motion.pause_in_background);
+    assert!(motion.disable_large_files);
+    assert_eq!(MOTION_LARGE_FILE_BYTES, 64 * 1024);
+    assert_eq!(MOTION_LARGE_FILE_CHARS, 30_000);
+    assert!((MOTION_TYPING_PAUSE_SECONDS - 1.5).abs() < f64::EPSILON);
+
+    for (intensity, raw) in [
+        (ThemeMotionIntensity::Gentle, "gentle"),
+        (ThemeMotionIntensity::Full, "full"),
+        (ThemeMotionIntensity::Off, "off"),
+    ] {
+        assert_eq!(intensity.as_str(), raw);
+        assert_eq!(ThemeMotionIntensity::parse(raw), Some(intensity));
+    }
+    for invalid in ["", " ", "Gentle", "full ", "slow"] {
+        assert_eq!(ThemeMotionIntensity::parse(invalid), None, "{invalid:?}");
+    }
+}
+
+#[test]
+fn app_settings_loads_theme_slots_custom_themes_and_motion_per_field() {
+    let light = custom_theme("custom:aurora", "极光", ThemeCategory::Light);
+    let dark = custom_theme("custom:midnight", "夜岚", ThemeCategory::Dark);
+    let collection = custom_themes_to_json(&[light.clone(), dark.clone()]);
+
+    let store = MemorySettings::new();
+    store.set(KEY_CUSTOM_THEMES, &collection).unwrap();
+    store.set(KEY_THEME_LIGHT, &light.id).unwrap();
+    store.set(KEY_THEME_DARK, &dark.id).unwrap();
+    store.set(KEY_THEME_MOTION_INTENSITY, "full").unwrap();
+    store
+        .set(KEY_THEME_MOTION_RESPECT_REDUCED_MOTION, "false")
+        .unwrap();
+    store.set(KEY_THEME_MOTION_PAUSE_TYPING, "bogus").unwrap();
+    store
+        .set(KEY_THEME_MOTION_PAUSE_BACKGROUND, "false")
+        .unwrap();
+    // disable_large_files stays missing.
+    let loaded = AppSettings::load(&store);
+    assert_eq!(loaded.custom_themes.len(), 2);
+    assert_eq!(loaded.custom_themes[0].id, light.id);
+    assert_eq!(loaded.custom_themes[0].name, light.name);
+    assert_eq!(loaded.custom_themes[0].category, ThemeCategory::Light);
+    assert_eq!(loaded.custom_themes[0].palette, light.palette);
+    assert_eq!(loaded.custom_themes[0].syntax.keyword, light.syntax.keyword);
+    assert_eq!(loaded.custom_themes[1].id, dark.id);
+    assert_eq!(loaded.custom_themes[1].name, dark.name);
+    assert_eq!(loaded.custom_themes[1].category, ThemeCategory::Dark);
+    assert_eq!(loaded.custom_themes[1].palette, dark.palette);
+    assert_eq!(loaded.light_theme, light.id);
+    assert_eq!(loaded.dark_theme, dark.id);
+    assert_eq!(loaded.theme_motion.intensity, ThemeMotionIntensity::Full);
+    assert!(!loaded.theme_motion.respect_reduced_motion);
+    assert!(
+        loaded.theme_motion.pause_while_typing,
+        "invalid protection switch falls back to enabled"
+    );
+    assert!(!loaded.theme_motion.pause_in_background);
+    assert!(loaded.theme_motion.disable_large_files);
+
+    // Wrong-category, unknown, built-in-colliding and missing slots fall back independently.
+    let invalid = MemorySettings::new();
+    invalid.set(KEY_THEME_LIGHT, STUDY_DARK_ID).unwrap();
+    invalid.set(KEY_THEME_DARK, "custom:missing").unwrap();
+    invalid.set(KEY_THEME_MOTION_INTENSITY, "fast").unwrap();
+    invalid
+        .set(KEY_THEME_MOTION_RESPECT_REDUCED_MOTION, "no")
+        .unwrap();
+    invalid.set(KEY_THEME_MOTION_PAUSE_TYPING, "FALSE").unwrap();
+    invalid.set(KEY_THEME_MOTION_PAUSE_BACKGROUND, "").unwrap();
+    invalid
+        .set(KEY_THEME_MOTION_DISABLE_LARGE_FILES, "0")
+        .unwrap();
+    let loaded = AppSettings::load(&invalid);
+    assert_eq!(loaded.light_theme, STUDY_LIGHT_ID);
+    assert_eq!(loaded.dark_theme, STUDY_DARK_ID);
+    assert!(loaded.custom_themes.is_empty());
+    assert_eq!(loaded.theme_motion, ThemeMotionSettings::default());
+
+    // Invalid custom-theme collection falls back to empty, so custom slots also fall back.
+    let broken = MemorySettings::new();
+    broken.set(KEY_CUSTOM_THEMES, "{not-json").unwrap();
+    broken.set(KEY_THEME_LIGHT, &light.id).unwrap();
+    broken.set(KEY_THEME_DARK, &dark.id).unwrap();
+    let loaded = AppSettings::load(&broken);
+    assert!(loaded.custom_themes.is_empty());
+    assert_eq!(loaded.light_theme, STUDY_LIGHT_ID);
+    assert_eq!(loaded.dark_theme, STUDY_DARK_ID);
+
+    // Built-in slot IDs are valid only in their matching category and never resolved as custom.
+    let mut mismatched = custom_theme(STUDY_LIGHT_ID, "冒名", ThemeCategory::Light);
+    mismatched.category = ThemeCategory::Light;
+    let mixed = MemorySettings::new();
+    mixed
+        .set(KEY_CUSTOM_THEMES, &custom_themes_to_json(&[mismatched]))
+        .unwrap();
+    mixed.set(KEY_THEME_LIGHT, STUDY_LIGHT_ID).unwrap();
+    mixed.set(KEY_THEME_DARK, STUDY_LIGHT_ID).unwrap();
+    let loaded = AppSettings::load(&mixed);
+    assert_eq!(loaded.light_theme, STUDY_LIGHT_ID);
+    assert_eq!(loaded.dark_theme, STUDY_DARK_ID);
+}
+
+#[test]
+fn set_theme_slot_persists_valid_choice_and_keeps_memory_on_write_failure() {
+    let light = custom_theme("custom:aurora", "极光", ThemeCategory::Light);
+    let dark = custom_theme("custom:midnight", "夜岚", ThemeCategory::Dark);
+    let store = MemorySettings::new();
+
+    let mut settings = AppSettings {
+        custom_themes: vec![light.clone(), dark.clone()],
+        ..AppSettings::default()
+    };
+    settings.set_theme_slot(ThemeCategory::Light, &light.id, &store);
+    settings.set_theme_slot(ThemeCategory::Dark, &dark.id, &store);
+    assert_eq!(settings.light_theme, light.id);
+    assert_eq!(settings.dark_theme, dark.id);
+    assert_eq!(
+        store.get(KEY_THEME_LIGHT).as_deref(),
+        Some(light.id.as_str())
+    );
+    assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(dark.id.as_str()));
+
+    // Wrong-category and unknown IDs are rejected to the matching Study preset.
+    settings.set_theme_slot(ThemeCategory::Light, &dark.id, &store);
+    settings.set_theme_slot(ThemeCategory::Dark, "custom:missing", &store);
+    assert_eq!(settings.light_theme, STUDY_LIGHT_ID);
+    assert_eq!(settings.dark_theme, STUDY_DARK_ID);
+    assert_eq!(store.get(KEY_THEME_LIGHT).as_deref(), Some(STUDY_LIGHT_ID));
+    assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(STUDY_DARK_ID));
+
+    struct FailingStore;
+    impl SettingsStore for FailingStore {
+        fn get(&self, _key: &str) -> Option<String> {
+            None
+        }
+        fn set(&self, _key: &str, _value: &str) -> Result<(), SettingsError> {
+            Err(SettingsError::Failed)
+        }
+    }
+    settings.set_theme_slot(ThemeCategory::Light, &light.id, &FailingStore);
+    settings.set_theme_slot(ThemeCategory::Dark, &dark.id, &FailingStore);
+    assert_eq!(settings.light_theme, light.id);
+    assert_eq!(settings.dark_theme, dark.id);
+    assert_eq!(AppSettings::load(&FailingStore).light_theme, STUDY_LIGHT_ID);
+}
+
+#[test]
+fn custom_theme_collection_json_roundtrips_and_rejects_invalid_data() {
+    let light = custom_theme("custom:aurora", "极光", ThemeCategory::Light);
+    let dark = custom_theme("custom:midnight", "夜岚", ThemeCategory::Dark);
+    let themes = vec![light.clone(), dark.clone()];
+    let json = custom_themes_to_json(&themes);
+    assert!(
+        json.contains("\"version\":1"),
+        "collection is versioned JSON: {json}"
+    );
+    let parsed = custom_themes_from_json(&json).expect("valid collection parses");
+    assert_eq!(parsed.len(), themes.len());
+    for (got, want) in parsed.iter().zip(&themes) {
+        assert_eq!(got.id, want.id);
+        assert_eq!(got.name, want.name);
+        assert_eq!(got.category, want.category);
+        assert_eq!(got.palette, want.palette);
+        assert_eq!(got.syntax.keyword, want.syntax.keyword);
+    }
+    assert_eq!(
+        custom_themes_to_json(&parsed),
+        json,
+        "collection JSON roundtrips deterministically"
+    );
+
+    for invalid in ["", "{}", "[]", "null", "{not-json"] {
+        assert_eq!(custom_themes_from_json(invalid), None, "{invalid:?}");
+    }
+    assert_eq!(
+        custom_themes_from_json(r#"{"version":1,"themes":[]}"#),
+        Some(Vec::new())
+    );
+    for invalid in [
+        r#"{"version":2,"themes":[]}"#,
+        r#"{"version":1}"#,
+        r#"{"version":1,"themes":[],"extra":1}"#,
+        r#"{"version":1,"themes":[{"id":"custom:x","name":"X","category":"light","syntax":{}}]}"#,
+        r#"{"version":1,"themes":[{"id":"custom:x","name":"","category":"light","palette":{},"syntax":{}}]}"#,
+        r#"{"version":1,"themes":[{"id":"study-light","name":"X","category":"light","palette":{},"syntax":{}}]}"#,
+    ] {
+        assert_eq!(custom_themes_from_json(invalid), None, "{invalid:?}");
+    }
+    assert_eq!(
+        custom_themes_from_json(&json.replacen("\"version\":1", "\"version\":2", 1)),
+        None
+    );
+    assert_eq!(
+        custom_themes_from_json(&json.replacen(
+            "\"category\":\"light\"",
+            "\"category\":\"neon\"",
+            1
+        )),
+        None,
+        "invalid category rejected"
+    );
+    assert_eq!(
+        custom_themes_from_json(&json.replacen("\"#", "\"#g", 1)),
+        None,
+        "invalid color rejected"
+    );
+    assert_eq!(
+        custom_themes_from_json(&custom_themes_to_json(&[light.clone(), light.clone()])),
+        None,
+        "duplicate custom theme IDs rejected"
+    );
+    assert_eq!(
+        custom_themes_from_json(&custom_themes_to_json(&[custom_theme(
+            STUDY_LIGHT_ID,
+            "冒名",
+            ThemeCategory::Light
+        )])),
+        None,
+        "built-in ID namespace is reserved"
+    );
+    let mut bad_name = light.clone();
+    bad_name.name = "  ".into();
+    assert_eq!(
+        custom_themes_from_json(&custom_themes_to_json(&[bad_name])),
+        None
+    );
+}
+
+#[test]
+fn study_theme_resolution_uses_effective_category_slot_and_font_size() {
+    let light = custom_theme("custom:aurora", "极光", ThemeCategory::Light);
+    let dark = custom_theme("custom:midnight", "夜岚", ThemeCategory::Dark);
+    let mut settings = AppSettings {
+        custom_themes: vec![light.clone(), dark.clone()],
+        ..AppSettings::default()
+    };
+    settings.set_theme_slot(ThemeCategory::Light, &light.id, &MemorySettings::new());
+    settings.set_theme_slot(ThemeCategory::Dark, &dark.id, &MemorySettings::new());
+
+    // Follow system resolves the two slots independently.
+    let follow_light = StudyTheme::resolve(&settings, false);
+    assert_eq!(follow_light.palette, light.palette);
+    let follow_dark = StudyTheme::resolve(&settings, true);
+    assert_eq!(follow_dark.palette, dark.palette);
+    assert!(follow_dark.kit.dark);
+    assert!(!follow_light.kit.dark);
+
+    // Fixed appearance uses only its matching category slot.
+    settings.appearance = AppearanceMode::Light;
+    let forced_light = StudyTheme::resolve(&settings, true);
+    assert_eq!(forced_light.palette, light.palette);
+    assert!(!forced_light.kit.dark);
+    settings.appearance = AppearanceMode::Dark;
+    let forced_dark = StudyTheme::resolve(&settings, false);
+    assert_eq!(forced_dark.palette, dark.palette);
+    assert!(forced_dark.kit.dark);
+
+    // Document font size still scales the resolved preset.
+    settings.font_size = FontSize::ExtraLarge;
+    let scaled = StudyTheme::resolve(&settings, true);
+    assert!((scaled.font_scale - 1.30).abs() < 1e-6);
+    assert!(scaled.editor_line_height() > 24.0);
+
+    // Missing/wrong-category selections fall back to Study in that category.
+    settings.appearance = AppearanceMode::System;
+    settings.light_theme = "custom:missing".into();
+    settings.dark_theme = STUDY_LIGHT_ID.into();
+    assert_eq!(
+        StudyTheme::resolve(&settings, false).palette,
+        StudyPalette::light()
+    );
+    assert_eq!(
+        StudyTheme::resolve(&settings, true).palette,
+        StudyPalette::dark()
+    );
+
+    // Defaults resolve exactly to the existing Study themes.
+    let defaults = AppSettings::default();
+    let light_default = StudyTheme::resolve(&defaults, false);
+    let legacy_light = StudyTheme::for_theme_with_font_size(false, FontSize::Standard);
+    assert_eq!(light_default.palette, legacy_light.palette);
+    assert_eq!(light_default.syntax, legacy_light.syntax);
+    assert_eq!(
+        light_default.editor_kit.metrics.text_area,
+        legacy_light.editor_kit.metrics.text_area
+    );
+    let dark_default = StudyTheme::resolve(&defaults, true);
+    let legacy_dark = StudyTheme::for_theme(true);
+    assert_eq!(dark_default.palette, legacy_dark.palette);
+    assert_eq!(dark_default.syntax, legacy_dark.syntax);
 }

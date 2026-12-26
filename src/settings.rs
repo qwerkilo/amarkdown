@@ -1,16 +1,25 @@
-//! User preferences: appearance mode, document font size and preview code-block wrapping,
-//! backed by a tiny platform settings store (in-memory on host/tests, SharedPreferences on
-//! Android).
+//! User preferences: appearance mode, document font size, preview code-block wrapping, light
+//! and dark theme slots, custom themes and theme motion settings, backed by a tiny platform
+//! settings store (in-memory on host/tests, SharedPreferences on Android).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::theme::{self, CustomTheme, ThemeCategory};
 use crate::wire::settings as settings_wire;
 
 /// Setting-store keys shared with the Android `SettingsBridge`.
 pub const KEY_APPEARANCE: &str = "appearance";
 pub const KEY_FONT_SIZE: &str = "font_size";
 pub const KEY_WRAP_CODE: &str = "wrap_code";
+pub const KEY_THEME_LIGHT: &str = "theme_light";
+pub const KEY_THEME_DARK: &str = "theme_dark";
+pub const KEY_CUSTOM_THEMES: &str = "custom_themes";
+pub const KEY_THEME_MOTION_INTENSITY: &str = "theme_motion_intensity";
+pub const KEY_THEME_MOTION_RESPECT_REDUCED_MOTION: &str = "theme_motion_respect_reduced_motion";
+pub const KEY_THEME_MOTION_PAUSE_TYPING: &str = "theme_motion_pause_typing";
+pub const KEY_THEME_MOTION_PAUSE_BACKGROUND: &str = "theme_motion_pause_background";
+pub const KEY_THEME_MOTION_DISABLE_LARGE_FILES: &str = "theme_motion_disable_large_files";
 
 /// Appearance override: follow the system or force light/dark for the whole app.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,8 +99,112 @@ impl FontSize {
     }
 }
 
+/// Theme motion intensity (Gentle is the default; ticket 08 owns runtime playback).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemeMotionIntensity {
+    #[default]
+    Gentle,
+    Full,
+    Off,
+}
+
+impl ThemeMotionIntensity {
+    /// Wire/storage value written to the settings store.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThemeMotionIntensity::Gentle => "gentle",
+            ThemeMotionIntensity::Full => "full",
+            ThemeMotionIntensity::Off => "off",
+        }
+    }
+
+    /// Parses a stored intensity; unknown values return `None` so callers use the default.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "gentle" => Some(ThemeMotionIntensity::Gentle),
+            "full" => Some(ThemeMotionIntensity::Full),
+            "off" => Some(ThemeMotionIntensity::Off),
+            _ => None,
+        }
+    }
+}
+
+/// Large-file motion threshold: documents at or above 64 KiB disable theme motion.
+pub const MOTION_LARGE_FILE_BYTES: u64 = 64 * 1024;
+/// Large-file motion threshold: documents with at least 30,000 characters disable motion.
+pub const MOTION_LARGE_FILE_CHARS: usize = 30_000;
+/// Seconds after the last input before input-paused theme motion resumes.
+pub const MOTION_TYPING_PAUSE_SECONDS: f64 = 1.5;
+
+/// Theme motion intensity plus the four protection switches (all enabled by default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemeMotionSettings {
+    /// Gentle / Full / Off intensity.
+    pub intensity: ThemeMotionIntensity,
+    /// Respect the system's reduced-motion setting.
+    pub respect_reduced_motion: bool,
+    /// Pause motion while typing and resume 1.5s after the last input.
+    pub pause_while_typing: bool,
+    /// Pause motion while the app is in the background.
+    pub pause_in_background: bool,
+    /// Disable motion for large documents (≥64 KiB or ≥30,000 characters).
+    pub disable_large_files: bool,
+}
+
+impl Default for ThemeMotionSettings {
+    fn default() -> Self {
+        Self {
+            intensity: ThemeMotionIntensity::Gentle,
+            respect_reduced_motion: true,
+            pause_while_typing: true,
+            pause_in_background: true,
+            disable_large_files: true,
+        }
+    }
+}
+
+impl ThemeMotionSettings {
+    /// Loads each motion setting independently, falling back to its default when missing or
+    /// unknown.
+    pub fn load(store: &dyn SettingsStore) -> Self {
+        let default = Self::default();
+        let intensity = store
+            .get(KEY_THEME_MOTION_INTENSITY)
+            .as_deref()
+            .and_then(ThemeMotionIntensity::parse)
+            .unwrap_or(default.intensity);
+        let respect_reduced_motion = store
+            .get(KEY_THEME_MOTION_RESPECT_REDUCED_MOTION)
+            .as_deref()
+            .and_then(parse_bool)
+            .unwrap_or(default.respect_reduced_motion);
+        let pause_while_typing = store
+            .get(KEY_THEME_MOTION_PAUSE_TYPING)
+            .as_deref()
+            .and_then(parse_bool)
+            .unwrap_or(default.pause_while_typing);
+        let pause_in_background = store
+            .get(KEY_THEME_MOTION_PAUSE_BACKGROUND)
+            .as_deref()
+            .and_then(parse_bool)
+            .unwrap_or(default.pause_in_background);
+        let disable_large_files = store
+            .get(KEY_THEME_MOTION_DISABLE_LARGE_FILES)
+            .as_deref()
+            .and_then(parse_bool)
+            .unwrap_or(default.disable_large_files);
+        Self {
+            intensity,
+            respect_reduced_motion,
+            pause_while_typing,
+            pause_in_background,
+            disable_large_files,
+        }
+    }
+}
+
 /// The persisted settings with documented defaults.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AppSettings {
     /// Follow the system appearance or force light/dark.
     pub appearance: AppearanceMode,
@@ -99,6 +212,14 @@ pub struct AppSettings {
     pub font_size: FontSize,
     /// Wrap long lines in preview code blocks (built-in and enhanced).
     pub wrap_code: bool,
+    /// Theme preset ID stored in the light theme slot (default 书房浅色).
+    pub light_theme: String,
+    /// Theme preset ID stored in the dark theme slot (default 书房深色).
+    pub dark_theme: String,
+    /// Locally stored custom themes persisted as versioned JSON.
+    pub custom_themes: Vec<CustomTheme>,
+    /// Theme motion intensity and protection switches.
+    pub theme_motion: ThemeMotionSettings,
 }
 
 impl Default for AppSettings {
@@ -107,7 +228,22 @@ impl Default for AppSettings {
             appearance: AppearanceMode::System,
             font_size: FontSize::Standard,
             wrap_code: true,
+            light_theme: theme::STUDY_LIGHT_ID.to_owned(),
+            dark_theme: theme::STUDY_DARK_ID.to_owned(),
+            custom_themes: Vec::new(),
+            theme_motion: ThemeMotionSettings::default(),
         }
+    }
+}
+
+fn load_theme_slot(
+    stored: Option<&str>,
+    category: ThemeCategory,
+    custom_themes: &[CustomTheme],
+) -> String {
+    match stored {
+        Some(id) if theme::slot_accepts(id, category, custom_themes) => id.to_owned(),
+        _ => theme::study_id(category).to_owned(),
     }
 }
 
@@ -131,16 +267,69 @@ impl AppSettings {
             .as_deref()
             .and_then(parse_bool)
             .unwrap_or(default.wrap_code);
+        let custom_themes = store
+            .get(KEY_CUSTOM_THEMES)
+            .as_deref()
+            .and_then(theme::custom_themes_from_json)
+            .unwrap_or_default();
+        let light_theme = load_theme_slot(
+            store.get(KEY_THEME_LIGHT).as_deref(),
+            ThemeCategory::Light,
+            &custom_themes,
+        );
+        let dark_theme = load_theme_slot(
+            store.get(KEY_THEME_DARK).as_deref(),
+            ThemeCategory::Dark,
+            &custom_themes,
+        );
+        let theme_motion = ThemeMotionSettings::load(store);
         Self {
             appearance,
             font_size,
             wrap_code,
+            light_theme,
+            dark_theme,
+            custom_themes,
+            theme_motion,
         }
     }
 
     /// Resolves the effective dark appearance for `system_dark`.
     pub fn effective_dark(&self, system_dark: bool) -> bool {
         self.appearance.effective_dark(system_dark)
+    }
+
+    /// The selected preset ID for the category's theme slot.
+    pub fn slot_id(&self, category: ThemeCategory) -> &str {
+        match category {
+            ThemeCategory::Light => &self.light_theme,
+            ThemeCategory::Dark => &self.dark_theme,
+        }
+    }
+
+    /// Selects a theme preset for the category's slot in memory and persists it; an invalid or
+    /// wrong-category preset falls back to the matching 书房 preset, and a store failure keeps
+    /// the in-memory choice without blocking the UI.
+    pub fn set_theme_slot(
+        &mut self,
+        category: ThemeCategory,
+        preset_id: &str,
+        store: &dyn SettingsStore,
+    ) {
+        let selected = if theme::slot_accepts(preset_id, category, &self.custom_themes) {
+            preset_id
+        } else {
+            theme::study_id(category)
+        };
+        match category {
+            ThemeCategory::Light => self.light_theme = selected.to_owned(),
+            ThemeCategory::Dark => self.dark_theme = selected.to_owned(),
+        }
+        let key = match category {
+            ThemeCategory::Light => KEY_THEME_LIGHT,
+            ThemeCategory::Dark => KEY_THEME_DARK,
+        };
+        let _ = store.set(key, selected);
     }
 
     /// Serialized boolean value for [`Self::wrap_code`].

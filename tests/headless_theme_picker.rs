@@ -1,0 +1,949 @@
+//! Ticket 03 acceptance tests through the single headless app seam: the theme preset/slot model
+//! resolves the active theme, the settings 「主题」 entry opens an independent grouped 书房 picker,
+//! selections persist/fall back safely and the picker fits 390×844 and 360×640 with keyboard.
+
+mod common;
+
+use common::*;
+
+use amarkdown::State;
+use amarkdown::files::LocalDir;
+use amarkdown::root::NotesRoot;
+use amarkdown::settings::{
+    KEY_APPEARANCE, KEY_CUSTOM_THEMES, KEY_THEME_DARK, KEY_THEME_LIGHT, MemorySettings,
+    SettingsError, SettingsStore,
+};
+use amarkdown::strings;
+use amarkdown::theme::{
+    CustomTheme, STUDY_DARK_ID, STUDY_LIGHT_ID, StudyPalette, ThemeCategory, ThemePreset,
+    ThemeSyntaxPalette, custom_themes_to_json, study_kit,
+};
+use rune::{ElementInfo, Key, Runtime};
+
+fn fixture() -> TempRoot {
+    let root = TempRoot::new("theme-picker");
+    root.file("山间小记.md", "# 山间小记\n\n清晨出发，沿溪而行。\n");
+    root
+}
+
+fn launch_with_store(
+    root: &TempRoot,
+    store: impl SettingsStore + 'static,
+    dark: bool,
+    size: (f32, f32),
+) -> Runtime<State> {
+    let state = State::with_settings(NotesRoot::local(LocalDir::new(root.path())), store);
+    launch_state_in(state, dark, size)
+}
+
+fn custom_theme(
+    id: &str,
+    name: &str,
+    category: ThemeCategory,
+    canvas: &str,
+    paper: &str,
+    ink: &str,
+    accent: &str,
+) -> CustomTheme {
+    let mut palette = StudyPalette::for_theme(category == ThemeCategory::Dark);
+    palette.canvas = color(canvas);
+    palette.paper = color(paper);
+    palette.ink = color(ink);
+    palette.muted = color(if category == ThemeCategory::Dark {
+        "#a7b4c8"
+    } else {
+        "#5b6478"
+    });
+    palette.border = color(if category == ThemeCategory::Dark {
+        "#2b3a55"
+    } else {
+        "#c3cde0"
+    });
+    palette.accent = color(accent);
+    palette.accent_surface = palette.paper;
+    palette.on_accent = color(if category == ThemeCategory::Dark {
+        "#06121f"
+    } else {
+        "#ffffff"
+    });
+    palette.code_bg = color(if category == ThemeCategory::Dark {
+        "#070c16"
+    } else {
+        "#15213a"
+    });
+    let syntax = ThemeSyntaxPalette::from_kit(&study_kit(true));
+    CustomTheme::new(id, name, category, palette, syntax)
+}
+
+fn aurora_light() -> CustomTheme {
+    custom_theme(
+        "custom:aurora",
+        "极光",
+        ThemeCategory::Light,
+        "#dbe4ff",
+        "#f6f8ff",
+        "#18213a",
+        "#1d4ed8",
+    )
+}
+
+fn midnight_dark() -> CustomTheme {
+    custom_theme(
+        "custom:midnight",
+        "夜岚",
+        ThemeCategory::Dark,
+        "#0b1220",
+        "#111b2e",
+        "#e6edf7",
+        "#38bdf8",
+    )
+}
+
+fn seeded_themes(themes: &[CustomTheme]) -> MemorySettings {
+    let store = MemorySettings::new();
+    store
+        .set(KEY_CUSTOM_THEMES, &custom_themes_to_json(themes))
+        .unwrap();
+    store
+}
+
+fn states_has(rt: &Runtime<State>, role: &str, name: &str, state: &str) -> bool {
+    a11y_states_for(rt, role, name)
+        .unwrap_or_else(|| panic!("missing a11y node role={role} name={name:?}"))
+        .iter()
+        .any(|value| value == state)
+}
+
+fn assert_checked(rt: &Runtime<State>, name: &str, checked: bool) {
+    let state = if checked { "checked" } else { "unchecked" };
+    assert!(
+        states_has(rt, "radio-button", name, state),
+        "theme card {name:?} should be {state}"
+    );
+}
+
+fn open_settings(rt: &mut Runtime<State>) {
+    tap_button(rt, strings::SETTINGS);
+    assert!(
+        rt.find_by_role("dialog", strings::SETTINGS).is_ok(),
+        "settings dialog should be open"
+    );
+}
+
+fn open_picker(rt: &mut Runtime<State>) {
+    let settings = rt
+        .find_by_role("dialog", strings::SETTINGS)
+        .expect("settings dialog");
+    let entry = rt
+        .find_by_role_in(&settings.path, "button", strings::THEME)
+        .expect("settings theme entry");
+    assert!(entry.focusable, "theme entry must be keyboard focusable");
+    assert_eq!(entry.accessible_name.as_deref(), Some(strings::THEME));
+    assert_eq!(entry.help.as_deref(), Some(strings::SETTINGS_THEME_HELP));
+    rt.click(&entry.path);
+    advance(rt, 0.35);
+    assert!(
+        rt.find_by_role("dialog", strings::THEME).is_ok(),
+        "theme selector should open as an independent sheet"
+    );
+}
+
+fn assert_entry_focused(rt: &Runtime<State>, what: &str) {
+    let entry = rt
+        .find_by_role("button", strings::THEME)
+        .unwrap_or_else(|err| panic!("{what}: theme entry after selector close: {err}"));
+    assert!(entry.focused, "{what}: focus returns to theme entry");
+}
+
+fn assert_canvas_fill(
+    rt: &Runtime<State>,
+    palette: &StudyPalette,
+    viewport: (f32, f32),
+    what: &str,
+) {
+    let found = rt.elements().into_iter().any(|element| {
+        !element.exiting
+            && element.role == "group"
+            && element.fill == palette.canvas
+            && near(element.rect[0], 0.0)
+            && near(element.rect[1], 0.0)
+            && near(element.rect[2], viewport.0)
+            && near(element.rect[3], viewport.1)
+    });
+    assert!(
+        found,
+        "{what}: app canvas group is not filled with palette.canvas"
+    );
+}
+
+fn assert_settings_palette(
+    rt: &Runtime<State>,
+    palette: &StudyPalette,
+    viewport: (f32, f32),
+    what: &str,
+) {
+    assert_canvas_fill(rt, palette, viewport, what);
+    let dialog = rt
+        .find_by_role("dialog", strings::SETTINGS)
+        .unwrap_or_else(|err| panic!("{what}: settings dialog: {err}"));
+    assert_eq!(dialog.fill, palette.paper, "{what}: settings dialog paper");
+    let heading = rt
+        .find_by_role_in(&dialog.path, "heading", strings::SETTINGS)
+        .expect("settings heading");
+    assert_eq!(
+        heading.text_color,
+        Some(palette.ink),
+        "{what}: settings heading ink"
+    );
+}
+
+fn assert_library_palette(
+    rt: &Runtime<State>,
+    palette: &StudyPalette,
+    viewport: (f32, f32),
+    what: &str,
+) {
+    assert_canvas_fill(rt, palette, viewport, what);
+    let title = rt
+        .find_by_role("heading", strings::LIB_TITLE)
+        .unwrap_or_else(|err| panic!("{what}: library title: {err}"));
+    assert_eq!(title.text_color, Some(palette.ink), "{what}: title ink");
+    let new = rt
+        .find_by_role("button", strings::NEW)
+        .unwrap_or_else(|err| panic!("{what}: new button: {err}"));
+    assert_eq!(new.fill, palette.accent, "{what}: new button accent");
+    let gear = rt
+        .find_by_role("button", strings::SETTINGS)
+        .unwrap_or_else(|err| panic!("{what}: settings gear: {err}"));
+    assert_eq!(gear.fill, palette.paper, "{what}: gear paper");
+    assert_eq!(
+        gear.border_color,
+        Some(palette.border),
+        "{what}: gear border"
+    );
+}
+
+fn palette_tokens(palette: &StudyPalette) -> Vec<(&'static str, rune::Color)> {
+    vec![
+        ("canvas", palette.canvas),
+        ("paper", palette.paper),
+        ("ink", palette.ink),
+        ("muted", palette.muted),
+        ("border", palette.border),
+        ("accent", palette.accent),
+        ("accent_surface", palette.accent_surface),
+        ("on_accent", palette.on_accent),
+        ("code_bg", palette.code_bg),
+        ("code_ink", palette.code_ink),
+        ("code_muted", palette.code_muted),
+        ("code_highlight", palette.code_highlight),
+        ("diff_removed", palette.diff_removed),
+    ]
+}
+
+fn assert_theme_card(rt: &Runtime<State>, preset: &ThemePreset, checked: bool, what: &str) {
+    let card = rt
+        .find_by_role("radio", &preset.name)
+        .unwrap_or_else(|err| panic!("{what}: card radio: {err}"));
+    assert!(card.focusable, "{what}: card focusable");
+    assert_eq!(
+        card.accessible_name.as_deref(),
+        Some(preset.name.as_str()),
+        "{what}: card accessible name"
+    );
+    assert_checked(rt, &preset.name, checked);
+    let prefix = format!("{}/", card.path);
+    let elements = rt.elements();
+    let inside: Vec<&ElementInfo> = elements
+        .iter()
+        .filter(|element| !element.exiting && element.path.starts_with(&prefix))
+        .collect();
+    assert!(
+        inside
+            .iter()
+            .any(|element| element.text.as_deref() == Some(preset.name.as_str())),
+        "{what}: card shows its preset name"
+    );
+    for (token, color) in palette_tokens(&preset.palette) {
+        assert!(
+            inside.iter().any(|element| element.fill == color),
+            "{what}: palette swatch preview missing token {token}"
+        );
+    }
+    let has_check = inside
+        .iter()
+        .any(|element| element.text.as_deref() == Some(strings::THEME_CHECK));
+    assert_eq!(
+        has_check, checked,
+        "{what}: check mark matches selection ({checked})"
+    );
+}
+
+fn overflow_themes() -> Vec<CustomTheme> {
+    let light_names = ["晨雾", "松林", "海岸", "晴空", "麦田"];
+    let dark_names = ["星河", "深海", "月夜", "炭火", "紫电"];
+    let mut themes = Vec::new();
+    for (index, name) in light_names.into_iter().enumerate() {
+        themes.push(custom_theme(
+            &format!("custom:light-{index}"),
+            name,
+            ThemeCategory::Light,
+            &format!("#e{index}e{index}f{index}"),
+            &format!("#f{index}f{index}f{index}"),
+            "#172033",
+            "#1d4ed8",
+        ));
+    }
+    for (index, name) in dark_names.into_iter().enumerate() {
+        themes.push(custom_theme(
+            &format!("custom:dark-{index}"),
+            name,
+            ThemeCategory::Dark,
+            &format!("#0{index}1{index}2{index}"),
+            &format!("#1{index}2{index}3{index}"),
+            "#eef2f8",
+            "#38bdf8",
+        ));
+    }
+    themes
+}
+
+#[test]
+fn settings_theme_entry_opens_grouped_study_picker_and_closes_with_focus_return() {
+    let root = fixture();
+    let store = MemorySettings::new();
+    let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+
+    let selector = rt
+        .find_by_role("dialog", strings::THEME)
+        .expect("theme selector dialog");
+    assert_eq!(selector.accessible_name.as_deref(), Some(strings::THEME));
+    let title = rt
+        .find_by_role_in(&selector.path, "heading", strings::THEME)
+        .expect("selector heading");
+    assert_eq!(title.level, Some(2));
+    let light_heading = rt
+        .find_by_role_in(&selector.path, "heading", strings::THEME_GROUP_LIGHT)
+        .expect("light group heading");
+    assert_eq!(light_heading.level, Some(3));
+    let dark_heading = rt
+        .find_by_role_in(&selector.path, "heading", strings::THEME_GROUP_DARK)
+        .expect("dark group heading");
+    assert_eq!(dark_heading.level, Some(3));
+
+    let light = ThemePreset::study(ThemeCategory::Light);
+    let dark = ThemePreset::study(ThemeCategory::Dark);
+    assert_theme_card(&rt, &light, true, "default light study card");
+    assert_theme_card(&rt, &dark, true, "default dark study card");
+    let selector_prefix = format!("{}/", selector.path);
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|element| {
+                !element.exiting
+                    && element.role == "radio"
+                    && element.path.starts_with(&selector_prefix)
+            })
+            .count(),
+        2,
+        "default picker lists only the two 书房 presets"
+    );
+    let light_card = rt.find_by_role("radio", &light.name).unwrap();
+    let dark_card = rt.find_by_role("radio", &dark.name).unwrap();
+    assert!(light_heading.rect[1] < light_card.rect[1]);
+    assert!(
+        light_card.rect[1] + light_card.rect[3] <= dark_heading.rect[1] + 0.5,
+        "light group comes before dark group"
+    );
+    assert!(dark_heading.rect[1] < dark_card.rect[1]);
+
+    // Escape closes only the selector, keeps settings open and returns focus to the entry.
+    press_escape(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_entry_focused(&rt, "escape");
+
+    // Keyboard navigation: focus the entry, Return opens, focus a card, Return selects.
+    rt.focus_by_role("button", strings::THEME);
+    rt.frame(0.0);
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.35);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_ok());
+    rt.focus_by_role("radio", &dark.name);
+    rt.frame(0.0);
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.35);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_entry_focused(&rt, "keyboard selection");
+    assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(STUDY_DARK_ID));
+    assert_eq!(store.get(KEY_THEME_LIGHT), None);
+
+    // Selector close button closes only the selector and returns focus.
+    open_picker(&mut rt);
+    let selector = rt.find_by_role("dialog", strings::THEME).unwrap();
+    let close = rt
+        .find_by_role_in(&selector.path, "button", strings::CLOSE)
+        .expect("selector close button");
+    assert!(close.focusable);
+    rt.click(&close.path);
+    advance(&mut rt, 0.35);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_entry_focused(&rt, "close button");
+
+    // Tapping the scrim dismisses only the selector and returns focus.
+    open_picker(&mut rt);
+    tap_scrim(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_entry_focused(&rt, "scrim");
+}
+
+#[test]
+fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
+    let root = fixture();
+    let aurora = aurora_light();
+    let midnight = midnight_dark();
+    let store = seeded_themes(&[aurora.clone(), midnight.clone()]);
+    let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+    assert_library_palette(
+        &rt,
+        &StudyPalette::light(),
+        WINDOW,
+        "default follow-system light",
+    );
+
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    let selector = rt.find_by_role("dialog", strings::THEME).unwrap();
+    let light_heading = rt
+        .find_by_role_in(&selector.path, "heading", strings::THEME_GROUP_LIGHT)
+        .expect("light group heading");
+    let dark_heading = rt
+        .find_by_role_in(&selector.path, "heading", strings::THEME_GROUP_DARK)
+        .expect("dark group heading");
+    for name in [strings::THEME_STUDY_LIGHT, aurora.name.as_str()] {
+        let card = rt.find_by_role("radio", name).unwrap();
+        assert!(
+            card.rect[1] >= light_heading.rect[1] - 0.5
+                && card.rect[1] + card.rect[3] <= dark_heading.rect[1] + 0.5,
+            "{name} is listed in the light group"
+        );
+    }
+    for name in [strings::THEME_STUDY_DARK, midnight.name.as_str()] {
+        let card = rt.find_by_role("radio", name).unwrap();
+        assert!(
+            card.rect[1] >= dark_heading.rect[1] - 0.5,
+            "{name} is listed in the dark group"
+        );
+    }
+    assert_theme_card(&rt, &aurora.preset(), false, "custom light card unselected");
+    assert_theme_card(
+        &rt,
+        &midnight.preset(),
+        false,
+        "custom dark card unselected",
+    );
+
+    // Selecting the active light slot repaints immediately and closes back to settings.
+    tap_role(&mut rt, "radio", &aurora.name);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_entry_focused(&rt, "light selection");
+    assert_settings_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "immediate light slot selection",
+    );
+    assert_eq!(
+        store.get(KEY_THEME_LIGHT).as_deref(),
+        Some(aurora.id.as_str())
+    );
+    assert_eq!(store.get(KEY_THEME_DARK), None);
+
+    open_picker(&mut rt);
+    assert_checked(&rt, &aurora.name, true);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Light).name, false);
+    assert_checked(&rt, &midnight.name, false);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, true);
+    // Selecting the inactive dark slot stores it without repainting the light surface.
+    tap_role(&mut rt, "radio", &midnight.name);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert_entry_focused(&rt, "dark selection while light");
+    assert_settings_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "deferred dark slot keeps light theme",
+    );
+    assert_eq!(
+        store.get(KEY_THEME_DARK).as_deref(),
+        Some(midnight.id.as_str())
+    );
+    assert_eq!(
+        store.get(KEY_THEME_LIGHT).as_deref(),
+        Some(aurora.id.as_str())
+    );
+
+    // Follow-system dark now resolves the stored dark slot; light again restores light slot.
+    rt.set_system_dark(true);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &midnight.palette,
+        WINDOW,
+        "follow-system dark uses dark slot",
+    );
+    rt.set_system_dark(false);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "follow-system light uses light slot",
+    );
+
+    // Selecting the 书房 light card again applies immediately.
+    open_picker(&mut rt);
+    tap_role(&mut rt, "radio", strings::THEME_STUDY_LIGHT);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &StudyPalette::light(),
+        WINDOW,
+        "revert to study light immediately",
+    );
+    assert_eq!(store.get(KEY_THEME_LIGHT).as_deref(), Some(STUDY_LIGHT_ID));
+    assert_eq!(
+        store.get(KEY_THEME_DARK).as_deref(),
+        Some(midnight.id.as_str())
+    );
+}
+
+#[test]
+fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later() {
+    let root = fixture();
+    let aurora = aurora_light();
+    let midnight = midnight_dark();
+    let store = seeded_themes(&[aurora.clone(), midnight.clone()]);
+    store.set(KEY_APPEARANCE, "dark").unwrap();
+    let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+    assert_library_palette(
+        &rt,
+        &StudyPalette::dark(),
+        WINDOW,
+        "fixed dark uses default dark slot",
+    );
+    open_settings(&mut rt);
+
+    // Active fixed-dark slot selection repaints immediately.
+    open_picker(&mut rt);
+    tap_role(&mut rt, "radio", &midnight.name);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &midnight.palette,
+        WINDOW,
+        "fixed dark active slot immediate",
+    );
+    assert_eq!(
+        store.get(KEY_THEME_DARK).as_deref(),
+        Some(midnight.id.as_str())
+    );
+
+    // Selecting a light preset under fixed dark stores only the light slot.
+    open_picker(&mut rt);
+    tap_role(&mut rt, "radio", &aurora.name);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &midnight.palette,
+        WINDOW,
+        "fixed dark defers light slot selection",
+    );
+    assert_eq!(
+        store.get(KEY_THEME_LIGHT).as_deref(),
+        Some(aurora.id.as_str())
+    );
+    assert_eq!(
+        store.get(KEY_THEME_DARK).as_deref(),
+        Some(midnight.id.as_str())
+    );
+
+    // Switching appearance to fixed light activates the stored light slot immediately.
+    tap_role(&mut rt, "radio", strings::APPEARANCE_LIGHT);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "fixed light uses stored light slot",
+    );
+    rt.set_system_dark(true);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "fixed light ignores dark system",
+    );
+
+    // Selecting a dark preset under fixed light stores only the dark slot.
+    open_picker(&mut rt);
+    tap_role(&mut rt, "radio", strings::THEME_STUDY_DARK);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "fixed light defers dark slot selection",
+    );
+    assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(STUDY_DARK_ID));
+
+    // Switching appearance to dark activates the newly stored dark slot.
+    tap_role(&mut rt, "radio", strings::APPEARANCE_DARK);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &StudyPalette::dark(),
+        WINDOW,
+        "fixed dark uses newly stored dark slot",
+    );
+}
+
+#[test]
+fn invalid_missing_and_removed_theme_slots_fall_back_to_study() {
+    let root = fixture();
+    let aurora = aurora_light();
+    let midnight = midnight_dark();
+
+    let store = seeded_themes(&[aurora.clone(), midnight.clone()]);
+    store.set(KEY_THEME_LIGHT, "custom:ghost").unwrap();
+    store.set(KEY_THEME_DARK, STUDY_LIGHT_ID).unwrap();
+    let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+    assert_library_palette(
+        &rt,
+        &StudyPalette::light(),
+        WINDOW,
+        "missing custom theme in light slot falls back",
+    );
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Light).name, true);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, true);
+    assert_checked(&rt, &aurora.name, false);
+    assert_checked(&rt, &midnight.name, false);
+    press_escape(&mut rt);
+    press_escape(&mut rt);
+    rt.set_system_dark(true);
+    pump(&mut rt);
+    assert_library_palette(
+        &rt,
+        &StudyPalette::dark(),
+        WINDOW,
+        "wrong-category dark slot falls back to study dark",
+    );
+
+    // Corrupt collection falls back to empty, so custom slot references also fall back.
+    let broken = MemorySettings::new();
+    broken.set(KEY_CUSTOM_THEMES, "{broken").unwrap();
+    broken.set(KEY_THEME_LIGHT, &aurora.id).unwrap();
+    broken.set(KEY_THEME_DARK, &midnight.id).unwrap();
+    let mut rt = launch_with_store(&root, broken, false, WINDOW);
+    assert_library_palette(
+        &rt,
+        &StudyPalette::light(),
+        WINDOW,
+        "corrupt custom collection falls back to study light",
+    );
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    let selector = rt.find_by_role("dialog", strings::THEME).unwrap();
+    let prefix = format!("{}/", selector.path);
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|element| {
+                !element.exiting && element.role == "radio" && element.path.starts_with(&prefix)
+            })
+            .count(),
+        2,
+        "corrupt collection exposes only the two 书房 presets"
+    );
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Light).name, true);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, true);
+    let elements = rt.elements();
+    assert!(!has_text(&elements, &aurora.name));
+    assert!(!has_text(&elements, &midnight.name));
+}
+
+#[test]
+fn selected_theme_slots_persist_across_restart_and_write_failure_keeps_memory() {
+    let root = fixture();
+    let aurora = aurora_light();
+    let midnight = midnight_dark();
+    let store = seeded_themes(&[aurora.clone(), midnight.clone()]);
+    {
+        let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+        open_settings(&mut rt);
+        open_picker(&mut rt);
+        tap_role(&mut rt, "radio", &aurora.name);
+        pump(&mut rt);
+        rt.set_system_dark(true);
+        pump(&mut rt);
+        open_picker(&mut rt);
+        tap_role(&mut rt, "radio", &midnight.name);
+        pump(&mut rt);
+        assert_settings_palette(
+            &rt,
+            &midnight.palette,
+            WINDOW,
+            "dark slot selection before restart",
+        );
+    }
+
+    let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+    assert_library_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "restored light slot after restart",
+    );
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    assert_checked(&rt, &aurora.name, true);
+    assert_checked(&rt, &midnight.name, true);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Light).name, false);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, false);
+    press_escape(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    rt.set_system_dark(true);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &midnight.palette,
+        WINDOW,
+        "restored dark slot after restart",
+    );
+
+    struct FailingWrites {
+        backing: MemorySettings,
+    }
+    impl SettingsStore for FailingWrites {
+        fn get(&self, key: &str) -> Option<String> {
+            self.backing.get(key)
+        }
+        fn set(&self, _key: &str, _value: &str) -> Result<(), SettingsError> {
+            Err(SettingsError::Failed)
+        }
+    }
+    let backing = seeded_themes(&[aurora.clone(), midnight.clone()]);
+    let mut rt = launch_with_store(
+        &root,
+        FailingWrites {
+            backing: backing.clone(),
+        },
+        false,
+        WINDOW,
+    );
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    tap_role(&mut rt, "radio", &aurora.name);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "write failure keeps in-memory light slot",
+    );
+    assert_eq!(backing.get(KEY_THEME_LIGHT), None);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    rt.set_system_dark(true);
+    pump(&mut rt);
+    open_picker(&mut rt);
+    tap_role(&mut rt, "radio", &midnight.name);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &midnight.palette,
+        WINDOW,
+        "write failure keeps in-memory dark slot",
+    );
+    assert_eq!(backing.get(KEY_THEME_DARK), None);
+    rt.set_system_dark(false);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &aurora.palette,
+        WINDOW,
+        "light slot still in memory after failed writes",
+    );
+    press_escape(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
+
+    let rt = launch_with_store(&root, backing, false, WINDOW);
+    assert_library_palette(
+        &rt,
+        &StudyPalette::light(),
+        WINDOW,
+        "failed writes leave persisted defaults",
+    );
+}
+
+#[test]
+fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard() {
+    let themes = overflow_themes();
+    let last = themes.last().expect("overflow theme").clone();
+    let store_template = seeded_themes(&themes);
+    for (viewport, keyboard) in [
+        ((390.0, 844.0), 0.0),
+        ((360.0, 640.0), 0.0),
+        ((390.0, 844.0), 300.0),
+        ((360.0, 640.0), 240.0),
+    ] {
+        let root = fixture();
+        let store = store_template.clone();
+        let mut rt = launch_with_store(&root, store.clone(), false, viewport);
+        if keyboard > 0.0 {
+            rt.set_keyboard_inset(keyboard);
+            advance(&mut rt, 0.1);
+        }
+        let visible = (viewport.0, viewport.1 - keyboard);
+        open_settings(&mut rt);
+        let settings = rt.find_by_role("dialog", strings::SETTINGS).unwrap();
+        assert_rect_inside_viewport(
+            settings.rect,
+            visible,
+            &format!("settings dialog {viewport:?} keyboard {keyboard}"),
+        );
+        open_picker(&mut rt);
+        let selector = rt.find_by_role("dialog", strings::THEME).unwrap();
+        assert_rect_inside_viewport(
+            selector.rect,
+            visible,
+            &format!("theme selector {viewport:?} keyboard {keyboard}"),
+        );
+        let light_heading = rt
+            .find_by_role_in(&selector.path, "heading", strings::THEME_GROUP_LIGHT)
+            .expect("light group heading");
+        assert!(
+            light_heading.rect[1] >= selector.rect[1] - 0.5
+                && light_heading.rect[1] + light_heading.rect[3]
+                    <= selector.rect[1] + selector.rect[3] + 0.5,
+            "group heading inside selector {viewport:?} keyboard {keyboard}: {:?} in {:?}",
+            light_heading.rect,
+            selector.rect
+        );
+        let first = rt.find_by_role("radio", "晨雾").expect("first card");
+        assert!(
+            first.rect[1] >= selector.rect[1] - 0.5
+                && first.rect[1] + first.rect[3] <= visible.1 + 0.5,
+            "first card visible {viewport:?} keyboard {keyboard}: {:?}",
+            first.rect
+        );
+
+        // Scroll until the final dark card is reachable inside the visible selector area.
+        let mut reached = false;
+        for _ in 0..14 {
+            let selector = rt.find_by_role("dialog", strings::THEME).unwrap();
+            let card = rt.find_by_role("radio", &last.name).unwrap();
+            let card_bottom = card.rect[1] + card.rect[3];
+            let selector_bottom = selector.rect[1] + selector.rect[3];
+            if card.rect[1] >= selector.rect[1] - 0.5
+                && card_bottom <= selector_bottom + 0.5
+                && card.rect[1] >= 0.0
+                && card_bottom <= visible.1 + 0.5
+            {
+                reached = true;
+                break;
+            }
+            let cx = selector.rect[0] + selector.rect[2] / 2.0;
+            let top = selector.rect[1].max(0.0);
+            let bottom = (selector.rect[1] + selector.rect[3]).min(visible.1);
+            swipe(&mut rt, (cx, bottom - 40.0), (cx, top + 50.0));
+            pump(&mut rt);
+        }
+        assert!(
+            reached,
+            "last theme card reachable by scrolling {viewport:?} keyboard {keyboard}"
+        );
+        let card = rt.find_by_role("radio", &last.name).unwrap();
+        assert!(card.focusable);
+        assert_eq!(card.accessible_name.as_deref(), Some(last.name.as_str()));
+
+        // Keyboard focus + Return selects the card, closes the selector and returns focus.
+        rt.focus_by_role("radio", &last.name);
+        rt.frame(0.0);
+        press_key(&mut rt, Key::Enter);
+        advance(&mut rt, 0.35);
+        assert!(
+            rt.find_by_role("dialog", strings::THEME).is_err(),
+            "keyboard selection closes selector {viewport:?} keyboard {keyboard}"
+        );
+        assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+        assert_entry_focused(&rt, "scrolled keyboard selection");
+        assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(last.id.as_str()));
+        assert_settings_palette(
+            &rt,
+            &StudyPalette::light(),
+            viewport,
+            "deferred dark selection keeps light palette",
+        );
+    }
+}
+
+#[test]
+fn custom_theme_slot_applies_to_library_preview_editor_and_slash_palette() {
+    let root = fixture();
+    let aurora = aurora_light();
+    let store = seeded_themes(&[aurora.clone(), midnight_dark()]);
+    store.set(KEY_THEME_LIGHT, &aurora.id).unwrap();
+    let mut rt = launch_with_store(&root, store, false, WINDOW);
+    assert_library_palette(&rt, &aurora.palette, WINDOW, "custom light library");
+
+    open_card(&mut rt, "山间小记.md");
+    assert_canvas_fill(&rt, &aurora.palette, WINDOW, "custom light preview canvas");
+    let elements = rt.elements();
+    assert_eq!(
+        text_exact(&elements, "山间小记").text_color,
+        Some(aurora.palette.ink),
+        "preview heading uses resolved ink"
+    );
+    assert!(
+        elements.iter().any(|element| !element.exiting
+            && element.fill == aurora.palette.paper
+            && element.rect[2] > 200.0),
+        "preview paper card uses resolved paper"
+    );
+
+    tap_button(&mut rt, strings::EDIT);
+    assert_canvas_fill(&rt, &aurora.palette, WINDOW, "custom light editor canvas");
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("source editor");
+    assert_eq!(
+        editor.text_color,
+        Some(aurora.palette.ink),
+        "source editor text uses resolved ink"
+    );
+    tap_button(&mut rt, strings::PALETTE_OPEN);
+    let palette = rt
+        .find_by_role("dialog", strings::PALETTE_TITLE)
+        .expect("slash palette dialog");
+    assert_eq!(
+        palette.fill, aurora.palette.paper,
+        "slash palette uses resolved paper"
+    );
+    press_escape(&mut rt);
+    tap_button(&mut rt, strings::BACK);
+    tap_button(&mut rt, strings::SETTINGS);
+    assert_settings_palette(&rt, &aurora.palette, WINDOW, "custom light settings dialog");
+}

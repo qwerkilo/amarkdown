@@ -144,6 +144,13 @@ impl State {
         self.settings.set_wrap_code(wrap_code, store);
     }
 
+    /// Selects a light/dark slot theme preset, applies it immediately when that slot drives the
+    /// current effective appearance and persists it (store failures keep the in-memory choice).
+    pub fn set_theme_slot(&mut self, category: crate::theme::ThemeCategory, preset_id: &str) {
+        let store = self.settings_store.as_ref();
+        self.settings.set_theme_slot(category, preset_id, store);
+    }
+
     /// Copies the current in-memory source (including unsaved edits) to the clipboard, closes
     /// the share sheet, and reports success/failure with a transient notice.
     pub fn copy_markdown(&mut self, tx: &mut Tx) {

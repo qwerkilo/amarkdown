@@ -51,6 +51,7 @@ pub struct AppSurface {
     outline_open: bool,
     palette_open: bool,
     settings_open: bool,
+    theme_selector_open: bool,
     share_sheet_open: bool,
     document_notice: Option<DocumentNotice>,
 }
@@ -81,6 +82,11 @@ impl AppSurface {
         self.settings_open
     }
 
+    /// Whether the theme selector sheet is showing above the settings dialog.
+    pub fn theme_selector_open(&self) -> bool {
+        self.theme_selector_open
+    }
+
     /// Whether the document share sheet is showing over preview/edit.
     pub fn share_sheet_open(&self) -> bool {
         self.share_sheet_open
@@ -95,6 +101,7 @@ impl AppSurface {
         self.outline_open = false;
         self.palette_open = false;
         self.settings_open = false;
+        self.theme_selector_open = false;
         self.share_sheet_open = false;
     }
 
@@ -179,9 +186,22 @@ impl AppSurface {
         }
     }
 
-    /// Closes the settings dialog.
+    /// Closes the settings dialog and any theme selector sheet opened above it.
     pub fn close_settings(&mut self) {
         self.settings_open = false;
+        self.theme_selector_open = false;
+    }
+
+    /// Opens the theme selector sheet above the open settings dialog on the library.
+    pub fn open_theme_selector(&mut self) {
+        if self.screen == Screen::Library && self.settings_open && !self.reading_mode {
+            self.theme_selector_open = true;
+        }
+    }
+
+    /// Closes the theme selector sheet back to the settings dialog.
+    pub fn close_theme_selector(&mut self) {
+        self.theme_selector_open = false;
     }
 
     /// Opens the slash palette on the uncluttered edit screen, closing other overlays.

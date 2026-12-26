@@ -303,6 +303,20 @@ pub const FONT_EXTRA_LARGE: &str = "特大";
 pub const SETTINGS_WRAP: &str = "换行";
 pub const WRAP_CODE_LABEL: &str = "代码块自动换行";
 
+/// Settings entry that opens the theme selector sheet, and the theme selector sheet title.
+pub const THEME: &str = "主题";
+pub const SETTINGS_THEME_HELP: &str = "选择浅色与深色主题";
+/// Theme selector group headings; light and dark slots each list matching-category presets.
+pub const THEME_GROUP_LIGHT: &str = "浅色";
+pub const THEME_GROUP_DARK: &str = "深色";
+/// Built-in 书房 preset display names.
+pub const THEME_STUDY_LIGHT: &str = "书房浅色";
+pub const THEME_STUDY_DARK: &str = "书房深色";
+/// Check-mark glyph on the theme card currently selected in its category slot.
+pub const THEME_CHECK: &str = "✓";
+/// Trailing affordance glyph on the settings 「主题」 entry row.
+pub const THEME_ENTRY_GLYPH: &str = "›";
+
 /// Accessible name/help of the preview/edit top bar's round 「分享」 button.
 pub const SHARE: &str = "分享";
 pub const SHARE_HELP: &str = "复制或分享 Markdown";

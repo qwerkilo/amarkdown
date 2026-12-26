@@ -3,7 +3,8 @@
 //! plus its empty, error and banner states.
 
 use rune::{
-    Cx, El, GrowthSpec, Icon, KeyEvent, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon, row, text,
+    Color, Cx, El, GrowthSpec, Icon, KeyEvent, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon,
+    row, text,
 };
 use rune_kit::TextInput;
 use rune_kit::search::Fold;
@@ -18,7 +19,7 @@ use crate::library_session::{self, LibraryDialog, MenuAction, MenuKind};
 use crate::root::FolderState;
 use crate::settings::{AppearanceMode, FontSize};
 use crate::strings;
-use crate::theme::StudyTheme;
+use crate::theme::{self, StudyTheme, ThemeCategory, ThemePreset};
 use crate::view as app_view;
 
 /// 1.8px line icon: folder.
@@ -995,6 +996,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
         library_dialog(s, theme, cx, layer);
         settings_dialog(s, theme, cx, layer);
+        theme_selector_dialog(s, theme, cx, layer);
     })
 }
 
@@ -1770,6 +1772,193 @@ fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
         .on_press(|s: &mut State| s.set_wrap_code(!s.settings.wrap_code))
 }
 
+fn settings_theme_row(theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    row()
+        .key("settings-theme")
+        .role("button")
+        .label(strings::THEME)
+        .help(strings::SETTINGS_THEME_HELP)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .px(12.0)
+        .py(11.0)
+        .radius(12.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(
+            text(strings::THEME)
+                .font(TextStyle::new(13.0, 600.0).lh(18.0))
+                .color(p.ink),
+        )
+        .child(
+            text(strings::THEME_ENTRY_GLYPH)
+                .font(TextStyle::new(15.0, 600.0).lh(18.0))
+                .color(p.muted),
+        )
+        .on_press(|s: &mut State| s.surface.open_theme_selector())
+}
+
+fn theme_swatches(palette: theme::StudyPalette) -> [Color; 13] {
+    [
+        palette.canvas,
+        palette.paper,
+        palette.ink,
+        palette.muted,
+        palette.border,
+        palette.accent,
+        palette.accent_surface,
+        palette.on_accent,
+        palette.code_bg,
+        palette.code_ink,
+        palette.code_muted,
+        palette.code_highlight,
+        palette.diff_removed,
+    ]
+}
+
+fn theme_card(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key: String) -> El {
+    let chrome = theme.palette;
+    let palette = preset.palette;
+    let mut swatches = row().items_center().gap(2.0);
+    for token in theme_swatches(palette) {
+        swatches = swatches.child(
+            row()
+                .size(12.0, 12.0)
+                .radius(3.0)
+                .fill(token)
+                .border(0.5, palette.border),
+        );
+    }
+    let id = preset.id.clone();
+    let category = preset.category;
+    let mut card = row()
+        .key(key)
+        .role("radio")
+        .label(preset.name.clone())
+        .checked(checked)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .gap(10.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(12.0)
+        .fill(if checked {
+            chrome.accent_surface
+        } else {
+            chrome.paper
+        })
+        .border(
+            1.0,
+            if checked {
+                chrome.accent
+            } else {
+                chrome.border
+            },
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(6.0)
+                .child(
+                    text(preset.name.clone())
+                        .font(TextStyle::new(13.0, if checked { 600.0 } else { 500.0 }).lh(18.0))
+                        .color(if checked { chrome.accent } else { chrome.ink }),
+                )
+                .child(swatches),
+        );
+    if checked {
+        card = card.child(
+            text(strings::THEME_CHECK)
+                .font(TextStyle::new(14.0, 700.0).lh(18.0))
+                .color(chrome.accent),
+        );
+    }
+    card.on_press(move |s: &mut State| {
+        s.set_theme_slot(category, &id);
+        s.surface.close_theme_selector();
+    })
+}
+
+fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
+    if !s.surface.theme_selector_open() {
+        return;
+    }
+    let p = theme.palette;
+    let header = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(
+            text(strings::THEME)
+                .key("theme-selector-title")
+                .role("heading")
+                .level(2)
+                .font(TextStyle::new(17.0, 700.0).lh(24.0))
+                .color(p.ink),
+        )
+        .child(
+            app_view::round_button(
+                theme,
+                "theme-selector-close",
+                strings::CLOSE,
+                &app_view::ICON_CLOSE,
+                16.0,
+            )
+            .on_press(|s: &mut State| s.surface.close_theme_selector()),
+        );
+    let mut scroll = col()
+        .key("theme-selector-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .gap(12.0);
+    for category in [ThemeCategory::Light, ThemeCategory::Dark] {
+        let title = match category {
+            ThemeCategory::Light => strings::THEME_GROUP_LIGHT,
+            ThemeCategory::Dark => strings::THEME_GROUP_DARK,
+        };
+        let selected = theme::resolve_preset(
+            category,
+            s.settings.slot_id(category),
+            &s.settings.custom_themes,
+        );
+        let mut group = col().w_full().gap(6.0);
+        for (index, preset) in theme::presets_for_category(category, &s.settings.custom_themes)
+            .into_iter()
+            .enumerate()
+        {
+            let checked = preset.id == selected.id;
+            let key = format!("theme-card-{}-{index}", category.as_str());
+            group = group.child(theme_card(theme, &preset, checked, key));
+        }
+        scroll = scroll
+            .child(settings_section_heading(theme, title))
+            .child(group);
+    }
+    let body = col()
+        .key("theme-selector-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(12.0)
+        .child(header)
+        .child(scroll);
+    crate::sheet::StudySheet::new("theme-selector", strings::THEME, "settings-theme")
+        .height(crate::sheet::SheetHeight::Max(500.0))
+        .body(body)
+        .on_close(|s: &mut State| s.surface.close_theme_selector())
+        .show(theme, cx, layer);
+}
+
 fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
     if !s.surface.settings_open() {
         return;
@@ -1850,6 +2039,7 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .gap(12.0)
+        .child(settings_theme_row(theme))
         .child(settings_section_heading(
             theme,
             strings::SETTINGS_APPEARANCE,
