@@ -13,9 +13,30 @@ jobs:
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
           rustup default 1.99.1
+          rustup target add aarch64-linux-android --toolchain 1.99.1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Kotlin compiler 2.0.21
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/kotlin.zip" \
+            https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP"
+          echo "KOTLIN_HOME=$RUNNER_TEMP/kotlinc" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android platform android-34 (android.jar for Kotlin check)
+        run: sdkmanager "platforms;android-34"
       - name: Format check
         run: cargo fmt --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Headless tests (per document type, light/dark snapshots)
         run: cargo test --locked
+      - name: Kotlin shell type-check
+        env:
+          KOTLIN_CHECK_STRICT: "1"
+        run: bash scripts/kotlin-check.sh
+      - name: Android target type-check
+        run: cargo check --target aarch64-linux-android --locked
