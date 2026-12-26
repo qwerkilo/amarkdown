@@ -1387,3 +1387,125 @@ fn theme_editor_validation_warnings_and_delete_sheets_pass_accessibility_audit_i
         assert_a11y_clean(&rt, &format!("settings-closed-after-editor-{theme}"));
     }
 }
+
+#[test]
+fn theme_file_import_export_actions_and_notices_pass_accessibility_audit_in_both_themes() {
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let root = TempRoot::new("theme-files-a11y");
+        root.file("山间小记.md", "# 山间小记\n\n正文。\n");
+        let store = amarkdown::settings::MemorySettings::new();
+        use amarkdown::settings::SettingsStore as _;
+        let mut palette = StudyPalette::for_theme(dark);
+        palette.canvas = color(if dark { "#0b1220" } else { "#dbe4ff" });
+        let existing = theme::CustomTheme::new(
+            "custom:a11y-export",
+            "审计导出",
+            theme::ThemeCategory::Light,
+            palette,
+            theme::ThemeSyntaxPalette::from_kit(&theme::study_kit(true)),
+        );
+        store
+            .set(
+                amarkdown::settings::KEY_CUSTOM_THEMES,
+                &theme::custom_themes_to_json(std::slice::from_ref(&existing)),
+            )
+            .unwrap();
+        let imported = theme::CustomTheme::new(
+            "custom:a11y-import",
+            "审计导入",
+            theme::ThemeCategory::Light,
+            palette,
+            existing.syntax,
+        );
+        let io = FakeThemeFileIo::new();
+        io.queue_open(amarkdown::theme_file::ThemeFileOpenOutcome::Opened(
+            amarkdown::theme_file::theme_file_to_json(&imported).into_bytes(),
+        ));
+        io.queue_save(amarkdown::theme_file::ThemeFileSaveOutcome::Saved);
+        let state =
+            State::with_settings(NotesRoot::local(LocalDir::new(root.path())), store.clone())
+                .with_theme_file_io(io.clone());
+        let mut rt = launch_state(state, dark);
+        tap_button(&mut rt, strings::SETTINGS);
+        tap_button(&mut rt, strings::THEME);
+        let selector = rt
+            .find_by_role("dialog", strings::THEME)
+            .expect("theme selector");
+        for action in [
+            strings::THEME_IMPORT.to_owned(),
+            strings::theme_export_label(&existing.name),
+        ] {
+            let button = rt
+                .find_by_role_in(&selector.path, "button", &action)
+                .unwrap_or_else(|err| panic!("{theme}: selector action {action}: {err}"));
+            assert!(button.focusable);
+            assert_eq!(button.accessible_name.as_deref(), Some(action.as_str()));
+        }
+        assert_a11y_clean(&rt, &format!("theme-files-selector-{theme}"));
+
+        tap_button(&mut rt, strings::THEME_IMPORT);
+        let imported_notice = strings::theme_imported(&imported.name);
+        let notice = rt
+            .find_by_role("status", &imported_notice)
+            .expect("named import success status");
+        assert_eq!(
+            notice.accessible_name.as_deref(),
+            Some(imported_notice.as_str())
+        );
+        assert_a11y_clean(&rt, &format!("theme-file-import-status-{theme}"));
+
+        io.queue_open(amarkdown::theme_file::ThemeFileOpenOutcome::Failed(
+            amarkdown::theme_file::ThemeFileIoError::ReadFailed,
+        ));
+        tap_button(&mut rt, strings::THEME_IMPORT);
+        let alert = rt
+            .find_by_role("alert", strings::THEME_IMPORT_READ_FAILED)
+            .expect("named import failure alert");
+        assert_eq!(
+            alert.accessible_name.as_deref(),
+            Some(strings::THEME_IMPORT_READ_FAILED)
+        );
+        assert_a11y_clean(&rt, &format!("theme-file-import-alert-{theme}"));
+
+        let export_label = strings::theme_export_label(&existing.name);
+        rt.focus_by_role("button", &export_label);
+        rt.frame(0.0);
+        press_key(&mut rt, Key::Enter);
+        pump(&mut rt);
+        let exported_notice = strings::theme_exported(&existing.name);
+        let notice = rt
+            .find_by_role("status", &exported_notice)
+            .expect("named export success status");
+        assert_eq!(
+            notice.accessible_name.as_deref(),
+            Some(exported_notice.as_str())
+        );
+        assert_a11y_clean(&rt, &format!("theme-file-export-status-{theme}"));
+
+        io.queue_save(amarkdown::theme_file::ThemeFileSaveOutcome::Failed(
+            amarkdown::theme_file::ThemeFileIoError::WriteFailed,
+        ));
+        rt.focus_by_role("button", &export_label);
+        rt.frame(0.0);
+        press_key(&mut rt, Key::Enter);
+        pump(&mut rt);
+        let alert = rt
+            .find_by_role("alert", strings::THEME_EXPORT_WRITE_FAILED)
+            .expect("named export failure alert");
+        assert_eq!(
+            alert.accessible_name.as_deref(),
+            Some(strings::THEME_EXPORT_WRITE_FAILED)
+        );
+        assert_a11y_clean(&rt, &format!("theme-file-export-alert-{theme}"));
+
+        press_escape(&mut rt);
+        assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+        assert!(
+            rt.find_by_role("alert", strings::THEME_EXPORT_WRITE_FAILED)
+                .is_err()
+        );
+        press_escape(&mut rt);
+        assert_a11y_clean(&rt, &format!("theme-file-settings-closed-{theme}"));
+    }
+}

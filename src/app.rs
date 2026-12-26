@@ -1,6 +1,7 @@
 //! Application state and `AppSpec` wiring for the real Rune app.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rune::{AppSpec, Key, KeyEvent, Mods, TextEdit, Tx};
 
@@ -18,7 +19,11 @@ use crate::settings::{AppSettings, AppearanceMode, FontSize, SettingsStore};
 use crate::share::Sharer;
 use crate::stats::DocumentStats;
 use crate::strings;
-use crate::surface::{AppSurface, DocumentNoticeKind};
+use crate::surface::{AppSurface, DocumentNoticeKind, ThemeFilePending};
+use crate::theme_file::{
+    ThemeFileIo, ThemeFileIoError, ThemeFileOpenOutcome, ThemeFileSaveOutcome,
+    parse_theme_file_bytes, prepare_imported_theme, suggested_theme_filename, theme_file_to_json,
+};
 use crate::view;
 
 pub use crate::library_session::OpenError;
@@ -71,6 +76,8 @@ pub struct State {
     settings_store: Box<dyn SettingsStore>,
     /// Platform share-sheet seam.
     sharer: Box<dyn Sharer>,
+    /// Platform theme-file open/save seam (SAF document picker on Android, fake in tests).
+    theme_file_io: Box<dyn ThemeFileIo>,
 }
 
 impl State {
@@ -113,6 +120,7 @@ impl State {
             settings,
             settings_store: store,
             sharer,
+            theme_file_io: default_theme_file_io(),
         }
     }
 
@@ -125,6 +133,12 @@ impl State {
     /// Replaces the default platform share-sheet seam (constructor injection for tests).
     pub fn with_sharer<S: Sharer + 'static>(mut self, sharer: S) -> Self {
         self.sharer = Box::new(sharer);
+        self
+    }
+
+    /// Replaces the default platform theme-file seam (constructor injection for tests).
+    pub fn with_theme_file_io(mut self, io: impl ThemeFileIo + 'static) -> Self {
+        self.theme_file_io = Box::new(io);
         self
     }
 
@@ -159,14 +173,15 @@ impl State {
     }
 
     fn record_theme_write(&mut self, result: Result<(), crate::settings::SettingsError>) {
-        let notice = match result {
-            Ok(()) => None,
-            Err(_) => Some(strings::THEME_WRITE_FAILED),
-        };
-        self.surface.set_theme_notice(notice);
+        match result {
+            Ok(()) => self.surface.clear_theme_notice(),
+            Err(_) => self
+                .surface
+                .set_theme_notice(DocumentNoticeKind::Alert, strings::THEME_WRITE_FAILED),
+        }
     }
 
-    pub(crate) fn theme_notice_text(&self) -> Option<&'static str> {
+    pub(crate) fn theme_notice(&self) -> Option<&crate::surface::ThemeNotice> {
         self.surface.theme_notice()
     }
 
@@ -182,6 +197,8 @@ impl State {
         if !self.surface.theme_selector_open() {
             return;
         }
+        self.surface.clear_theme_notice();
+        self.surface.set_theme_file_pending(None);
         let draft = crate::theme_editor::ThemeEditorDraft::new_blank(
             category,
             &self.settings.custom_themes,
@@ -194,6 +211,8 @@ impl State {
         if !self.surface.theme_selector_open() {
             return;
         }
+        self.surface.clear_theme_notice();
+        self.surface.set_theme_file_pending(None);
         let draft = crate::theme_editor::ThemeEditorDraft::copy(
             source,
             &self.settings.custom_themes,
@@ -216,6 +235,8 @@ impl State {
             return;
         };
         let trigger = format!("theme-edit-{id}");
+        self.surface.clear_theme_notice();
+        self.surface.set_theme_file_pending(None);
         let draft = crate::theme_editor::ThemeEditorDraft::edit(&theme, trigger);
         self.surface.theme_editor_mut().open(draft);
     }
@@ -296,6 +317,8 @@ impl State {
         {
             return;
         }
+        self.surface.clear_theme_notice();
+        self.surface.set_theme_file_pending(None);
         self.surface
             .theme_editor_mut()
             .open_delete_confirm(id.to_owned());
@@ -312,6 +335,140 @@ impl State {
         let store = self.settings_store.as_ref();
         let result = self.settings.delete_custom_theme(&id, store);
         self.record_theme_write(result);
+    }
+
+    /// Starts importing a theme JSON file through the platform seam while the selector is open.
+    pub(crate) fn import_theme_file(&mut self) {
+        if !self.surface.theme_selector_open() || self.surface.theme_file_pending().is_some() {
+            return;
+        }
+        self.surface.clear_theme_notice();
+        let outcome = self.theme_file_io.open();
+        self.handle_theme_open_outcome(outcome);
+    }
+
+    /// Starts exporting the current saved custom theme through the platform seam.
+    pub(crate) fn export_theme_file(&mut self, id: &str) {
+        if !self.surface.theme_selector_open() || self.surface.theme_file_pending().is_some() {
+            return;
+        }
+        let Some(theme) = self
+            .settings
+            .custom_themes
+            .iter()
+            .find(|theme| theme.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.surface.clear_theme_notice();
+        let json = theme_file_to_json(&theme);
+        let suggested = suggested_theme_filename(&theme, &self.settings.custom_themes);
+        let outcome = self.theme_file_io.save(&suggested, json.as_bytes());
+        self.handle_theme_save_outcome(outcome, &theme.name);
+    }
+
+    fn handle_theme_open_outcome(&mut self, outcome: ThemeFileOpenOutcome) {
+        match outcome {
+            ThemeFileOpenOutcome::Cancelled => {}
+            ThemeFileOpenOutcome::Failed(error) => {
+                let message = match error {
+                    ThemeFileIoError::Unavailable => strings::THEME_IMPORT_PICKER_UNAVAILABLE,
+                    ThemeFileIoError::TooLarge => strings::THEME_FILE_TOO_LARGE,
+                    _ => strings::THEME_IMPORT_READ_FAILED,
+                };
+                self.surface
+                    .set_theme_notice(DocumentNoticeKind::Alert, message);
+            }
+            ThemeFileOpenOutcome::Opened(bytes) => self.apply_theme_import(&bytes),
+            ThemeFileOpenOutcome::Pending => self
+                .surface
+                .set_theme_file_pending(Some(ThemeFilePending::Open)),
+        }
+    }
+
+    fn apply_theme_import(&mut self, bytes: &[u8]) {
+        match parse_theme_file_bytes(bytes) {
+            Err(error) => self
+                .surface
+                .set_theme_notice(DocumentNoticeKind::Alert, error.message()),
+            Ok(parsed) => {
+                let prepared = prepare_imported_theme(parsed, &self.settings.custom_themes);
+                let imported_name = prepared.name.clone();
+                let store = self.settings_store.as_ref();
+                let result = self.settings.upsert_custom_theme(prepared, store);
+                match result {
+                    Ok(()) => self.surface.set_theme_notice(
+                        DocumentNoticeKind::Status,
+                        strings::theme_imported(&imported_name),
+                    ),
+                    Err(_) => self
+                        .surface
+                        .set_theme_notice(DocumentNoticeKind::Alert, strings::THEME_WRITE_FAILED),
+                }
+            }
+        }
+    }
+
+    fn handle_theme_save_outcome(&mut self, outcome: ThemeFileSaveOutcome, theme_name: &str) {
+        match outcome {
+            ThemeFileSaveOutcome::Saved => self.surface.set_theme_notice(
+                DocumentNoticeKind::Status,
+                strings::theme_exported(theme_name),
+            ),
+            ThemeFileSaveOutcome::Cancelled => {}
+            ThemeFileSaveOutcome::Failed(error) => {
+                let message = match error {
+                    ThemeFileIoError::Unavailable => strings::THEME_EXPORT_PICKER_UNAVAILABLE,
+                    ThemeFileIoError::WriteFailed | ThemeFileIoError::TooLarge => {
+                        strings::THEME_EXPORT_WRITE_FAILED
+                    }
+                    _ => strings::THEME_EXPORT_FAILED,
+                };
+                self.surface
+                    .set_theme_notice(DocumentNoticeKind::Alert, message);
+            }
+            ThemeFileSaveOutcome::Pending => {
+                self.surface
+                    .set_theme_file_pending(Some(ThemeFilePending::Save {
+                        theme_name: theme_name.to_owned(),
+                    }));
+            }
+        }
+    }
+
+    fn poll_theme_file(&mut self, tx: &mut Tx) -> bool {
+        let Some(pending) = self.surface.theme_file_pending().cloned() else {
+            return false;
+        };
+        match pending {
+            ThemeFilePending::Open => {
+                if let Some(outcome) = self.theme_file_io.take_open_result() {
+                    self.surface.set_theme_file_pending(None);
+                    if self.surface.theme_selector_open() {
+                        self.handle_theme_open_outcome(outcome);
+                        return true;
+                    }
+                    false
+                } else {
+                    tx.wake_after(Duration::from_millis(100));
+                    false
+                }
+            }
+            ThemeFilePending::Save { theme_name } => {
+                if let Some(outcome) = self.theme_file_io.take_save_result() {
+                    self.surface.set_theme_file_pending(None);
+                    if self.surface.theme_selector_open() {
+                        self.handle_theme_save_outcome(outcome, &theme_name);
+                        return true;
+                    }
+                    false
+                } else {
+                    tx.wake_after(Duration::from_millis(100));
+                    false
+                }
+            }
+        }
     }
 
     /// Copies the current in-memory source (including unsaved edits) to the clipboard, closes
@@ -902,6 +1059,18 @@ fn default_sharer() -> Box<dyn Sharer> {
     Box::new(crate::share::UnavailableSharer)
 }
 
+/// Host/headless default theme-file seam (no picker); tests inject a fake.
+#[cfg(target_os = "android")]
+fn default_theme_file_io() -> Box<dyn ThemeFileIo> {
+    Box::new(crate::android::theme_file_io())
+}
+
+/// Host/headless default theme-file seam (no picker); tests inject a fake.
+#[cfg(not(target_os = "android"))]
+fn default_theme_file_io() -> Box<dyn ThemeFileIo> {
+    Box::new(crate::theme_file::UnavailableThemeFileIo)
+}
+
 impl Default for State {
     fn default() -> Self {
         #[cfg(not(target_os = "android"))]
@@ -948,6 +1117,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if let Some(interval) = s.image_session.poll_interval() {
         tx.wake_after(interval);
     }
+    changed |= s.poll_theme_file(tx);
     changed |= s.surface.poll_notice(t);
     changed
 }

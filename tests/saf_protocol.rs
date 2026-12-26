@@ -9,6 +9,10 @@ use std::sync::{Arc, Mutex};
 use amarkdown::files::{FileError, FileProvider};
 use amarkdown::root::{FolderError, FolderState, RootBackend};
 use amarkdown::saf::{SafProvider, SafTransport};
+use amarkdown::theme_file::{
+    ThemeFileIoError, ThemeOpenStatus, ThemeSaveStatus, parse_theme_file_launch,
+    parse_theme_open_status, parse_theme_save_status,
+};
 
 #[derive(Default)]
 struct FakeData {
@@ -557,6 +561,60 @@ fn filters_invalid_saf_listing_entry_names() {
     assert_eq!(provider.list_dir("").unwrap_err(), FileError::Unreadable);
     fake.set_listing("", r#"{"ok":true,"entries":[{"name":7}]}"#);
     assert_eq!(provider.list_dir("").unwrap_err(), FileError::Unreadable);
+}
+
+#[test]
+fn theme_file_wire_status_codes_map_known_and_unknown_safely() {
+    assert_eq!(parse_theme_file_launch("ok"), Ok(()));
+    assert_eq!(
+        parse_theme_file_launch("unavailable"),
+        Err(ThemeFileIoError::Unavailable)
+    );
+    assert_eq!(
+        parse_theme_file_launch("failed"),
+        Err(ThemeFileIoError::Failed)
+    );
+    for unknown in ["", "unknown", "OK", " ok ", "pending"] {
+        assert_eq!(
+            parse_theme_file_launch(unknown),
+            Err(ThemeFileIoError::Failed),
+            "unknown launch code {unknown:?} fails safely"
+        );
+    }
+
+    for (status, expected) in [
+        ("none", ThemeOpenStatus::None),
+        ("pending", ThemeOpenStatus::Pending),
+        ("picked", ThemeOpenStatus::Picked),
+        ("cancelled", ThemeOpenStatus::Cancelled),
+        ("read_error", ThemeOpenStatus::ReadFailed),
+        ("too_large", ThemeOpenStatus::TooLarge),
+        ("unknown", ThemeOpenStatus::Failed),
+        ("", ThemeOpenStatus::Failed),
+        ("PICKED", ThemeOpenStatus::Failed),
+    ] {
+        assert_eq!(
+            parse_theme_open_status(status),
+            expected,
+            "open status {status:?}"
+        );
+    }
+    for (status, expected) in [
+        ("none", ThemeSaveStatus::None),
+        ("pending", ThemeSaveStatus::Pending),
+        ("saved", ThemeSaveStatus::Saved),
+        ("cancelled", ThemeSaveStatus::Cancelled),
+        ("write_error", ThemeSaveStatus::WriteFailed),
+        ("unknown", ThemeSaveStatus::Failed),
+        ("", ThemeSaveStatus::Failed),
+        ("SAVED", ThemeSaveStatus::Failed),
+    ] {
+        assert_eq!(
+            parse_theme_save_status(status),
+            expected,
+            "save status {status:?}"
+        );
+    }
 }
 
 #[test]

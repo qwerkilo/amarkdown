@@ -144,3 +144,14 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   补充名称/颜色/集合写入协议规则见
   `tests/settings_protocol.rs::theme_editor_validation_and_custom_collection_write_rules`
   （`docs/amarkdown-audit.md` §25）。
+
+- 工单 07（主题 JSON 导入导出与 SAF 文件缝）未改变默认书房视觉：主题选择浮层新增固定「导入主题」
+  按钮与自定义卡片「导出主题」动作、固定成功/失败提示行，均不出现在 4 屏基线场景中；
+  `theme_snapshot_baselines_match_png_and_tree` 未设 `AMARKDOWN_REGEN_SNAPSHOTS` 仍逐字节通过，
+  全部 148 张主题 PNG 保持不变（8 张书房根文件 + 140 张上游），书房子集对比度审计仍为
+  **234 个文字区域 / 118 个边框区域**（全量 148 张为 4,329 / 2,183）。主题文件 schema 往返/严格校验、
+  同名「副本」与 ID 碰撞、取消/失败/过大/非法 UTF-8/写失败非破坏、当前颜色导出与清洗/默认/唯一建议
+  文件名、单一 headless 接缝验收见 `tests/headless_theme_files.rs`，明暗无障碍见
+  `tests/headless_a11y.rs::theme_file_import_export_actions_and_notices_pass_accessibility_audit_in_both_themes`，
+  补充协议/schema/wire 测试见 `tests/theme_file_protocol.rs`、`tests/saf_protocol.rs` 与
+  `tests/wire_protocol.rs`（`docs/amarkdown-audit.md` §27）。

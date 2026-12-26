@@ -2,14 +2,14 @@
 
 The Rust core talks to the thin Kotlin shell only through four JNI bridge objects:
 
-- `dev.amarkdown.SafBridge` — persisted SAF folder status, listing, read, write and file-management operations (create file/folder, rename, delete).
+- `dev.amarkdown.SafBridge` — persisted SAF folder status, listing, read, write and file-management operations (create file/folder, rename, delete) plus single-document theme JSON import/export (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`).
 - `dev.amarkdown.ImageBridge` — system image picker launch and one-shot picked bytes.
 - `dev.amarkdown.SettingsBridge` — private SharedPreferences key/value settings persistence (appearance, font size, code wrap, theme slots, custom themes and theme-motion settings).
 - `dev.amarkdown.ShareBridge` — system text share chooser launch.
 
 All literals live in one place on each side:
 
-- Rust: `src/wire.rs` (`wire::saf`, `wire::image`, `wire::settings`, `wire::share`, `MAX_ANDROID_INPUT_BYTES`)
+- Rust: `src/wire.rs` (`wire::saf`, `wire::theme_file`, `wire::image`, `wire::settings`, `wire::share`, `MAX_ANDROID_INPUT_BYTES`)
 - Kotlin: `android/src/dev/amarkdown/Wire.kt`
 
 Change both sides and this document together. Unknown status/error strings fall back to safe
@@ -31,6 +31,11 @@ succeed (settings writes report `failed`, share reports `failed`).
 | `createDir(path): String` | `"ok"` or error code | Exclusive non-recursive directory create (`MIME_TYPE_DIR`) under an existing parent; existing destination returns `already_exists`, missing parent `not_found`; verifies the resulting display name equals the requested name (auto-rename is deleted and reported as `already_exists`). All early-return/error paths invalidate cache and reachability. |
 | `rename(from, to): String` | `"ok"` or error code | Renames a file or directory in the **same tree parent only** without overwriting: source must exist, destination must be absent (`already_exists`), source/destination parents must exist and match (cross-parent requests return `invalid_name`); uses `DocumentsContract.renameDocument`, verifies the resulting display name equals the new name (provider auto-rename tries to restore the old name and returns `already_exists`), and refreshes cache. Failures preserve source and destination; all early-return/error paths invalidate cache and reachability. |
 | `delete(path): String` | `"ok"` or error code | Deletes a document, or a directory after recursively deleting its children (`deleteDocument`); returns errors honestly if any child deletion fails (partial children already deleted stay deleted because SAF deletion is not transactional), and invalidates cache/reachability on both success and failure. |
+| `openThemeFile(): String` | `"ok"`, `"unavailable"`, `"failed"` | Launches `ACTION_OPEN_DOCUMENT` (`CATEGORY_OPENABLE`, `application/json`, single-document read grant, request code `0x5242`); no storage permission is requested. `"ok"` means launched; result/bytes arrive through the one-shot status/bytes methods below. |
+| `takeThemeOpenStatus(): String` | `"none"`, `"pending"`, `"picked"`, `"cancelled"`, `"read_error"`, `"too_large"` | One-shot status of the theme open flow. `pending` while the picker is open; `picked` keeps bytes until `takeThemeOpenBytes`; terminal cancel/error statuses clear after being read. Reads are bounded to 64 KiB (`MAX_THEME_FILE_BYTES`). |
+| `takeThemeOpenBytes(): ByteArray?` | bytes or `null` | Consumes the picked theme file bytes and resets the open result; `null` while no picked bytes are pending. |
+| `saveThemeFile(suggestedName: String, bytes: ByteArray): String` | `"ok"`, `"unavailable"`, `"failed"` | Launches `ACTION_CREATE_DOCUMENT` (`CATEGORY_OPENABLE`, `application/json`, `EXTRA_TITLE = suggestedName`, single-document write grant, request code `0x5243`) holding the pending export bytes; never overwrites an existing document or requests a storage permission. |
+| `takeThemeSaveStatus(): String` | `"none"`, `"pending"`, `"saved"`, `"cancelled"`, `"write_error"` | One-shot status of the theme save flow. On a chosen URI the pending bytes are written with flush/`fd.sync`; a write failure best-effort deletes the freshly created partial document and reports `"write_error"`. Terminal statuses clear after being read. |
 
 Error codes: `not_found`, `already_exists`, `revoked`, `invalid_name`, `unwritable`, `unreadable`, `too_large`.
 `too_large` maps to Rust `FileError::TooLarge`; `already_exists` maps to `FileError::AlreadyExists`;
@@ -47,6 +52,21 @@ never trusting stale deleted paths; mutations also start from a fresh cache so p
 live provider children. Lost permissions are surfaced as `revoked`. Cleanup of temp/auto-renamed
 documents is best-effort on providers that reject `deleteDocument`; all real-SAF behavior remains
 device-UNVERIFIED (see `docs/android-saf-manual-verification.md`).
+
+Theme-file request codes are `SafBridge.REQUEST_THEME_OPEN = 0x5242` and
+`SafBridge.REQUEST_THEME_SAVE = 0x5243` (existing `REQUEST_PICK_TREE = 0x5240`,
+`ImageBridge.REQUEST_PICK_IMAGE = 0x5241`; all stay outside Rune's `0x5255..=0x5267` range and
+are routed in `MainActivity.onActivityResult`). Rust's `ThemeFileIo` seam
+(`crate::theme_file`) maps the launch/status codes above via `parse_theme_file_launch`,
+`parse_theme_open_status` and `parse_theme_save_status`: unknown codes fail safely as
+`Failed`/`ReadFailed`/`WriteFailed`, never success. Android reads synchronously on the UI-thread
+result callback with a 64 KiB cap (`SafBridge.MAX_THEME_FILE_BYTES`, mirrored by
+`theme_file::MAX_THEME_FILE_BYTES`), and `State::poll` polls the one-shot results with
+`tx.wake_after` while a theme-file operation is pending. Cancellation, read failure, too-large
+files, invalid UTF-8 and write failure are non-destructive to existing themes; real device
+picker/provider behavior remains UNVERIFIED. No new storage permissions or network access are
+added (theme JSON content is validated strictly in Rust, including 64 KiB raw bytes, schema,
+fields, name/id and `#rrggbb` colours).
 
 ## ImageBridge
 
@@ -75,7 +95,8 @@ manually verified only; see `docs/android-saf-manual-verification.md`.
 | `setSetting(key: String, value: String): String` | `"ok"`, `"unavailable"`, `"failed"` | Persists one value with `SharedPreferences.Editor.commit()` (durable success); `unavailable` when the Activity is not bound, `failed` when commit fails or throws. Never crashes the app. |
 
 `MainActivity.onCreate` binds and `onDestroy` unbinds alongside `SafBridge`/`ImageBridge`/
-`ShareBridge`. Settings keys/values are owned by `src/settings.rs`: `appearance=system|light|dark`,
+`ShareBridge`; `onActivityResult` routes folder-picker, image-picker and theme-file request codes
+before delegating Rune's own codes. Settings keys/values are owned by `src/settings.rs`: `appearance=system|light|dark`,
 `font_size=standard|large|extra_large`, `wrap_code=true|false`, `theme_light=<preset-id>`,
 `theme_dark=<preset-id>` (the ID must match that slot's category; invalid/missing values fall back
 to `study-light`/`study-dark`), `custom_themes=<versioned JSON collection>`,

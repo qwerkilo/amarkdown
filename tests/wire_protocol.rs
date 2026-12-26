@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use amarkdown::wire::{self, image, saf, settings, share};
+use amarkdown::wire::{self, image, saf, settings, share, theme_file};
 
 fn kotlin_string_constants(source: &str) -> HashMap<&str, &str> {
     let mut constants = HashMap::new();
@@ -58,7 +58,7 @@ fn wire_constants_match_kotlin_sources_and_input_cap() {
     .expect("read Wire.kt");
     let constants = kotlin_string_constants(&wire_kt);
 
-    let expected: [(&str, &str); 33] = [
+    let expected: [(&str, &str); 44] = [
         ("SAF_STATUS_NONE", saf::STATUS_NONE),
         ("SAF_STATUS_READY", saf::STATUS_READY),
         ("SAF_STATUS_REVOKED", saf::STATUS_REVOKED),
@@ -95,6 +95,23 @@ fn wire_constants_match_kotlin_sources_and_input_cap() {
         ("SHARE_RESULT_OK", share::RESULT_OK),
         ("SHARE_RESULT_UNAVAILABLE", share::RESULT_UNAVAILABLE),
         ("SHARE_RESULT_FAILED", share::RESULT_FAILED),
+        ("THEME_FILE_PICK_OK", theme_file::PICK_OK),
+        ("THEME_FILE_PICK_UNAVAILABLE", theme_file::PICK_UNAVAILABLE),
+        ("THEME_FILE_PICK_FAILED", theme_file::PICK_FAILED),
+        ("THEME_FILE_STATUS_NONE", theme_file::STATUS_NONE),
+        ("THEME_FILE_STATUS_PENDING", theme_file::STATUS_PENDING),
+        ("THEME_FILE_STATUS_PICKED", theme_file::STATUS_PICKED),
+        ("THEME_FILE_STATUS_CANCELLED", theme_file::STATUS_CANCELLED),
+        (
+            "THEME_FILE_STATUS_READ_ERROR",
+            theme_file::STATUS_READ_ERROR,
+        ),
+        ("THEME_FILE_STATUS_TOO_LARGE", theme_file::STATUS_TOO_LARGE),
+        ("THEME_FILE_STATUS_SAVED", theme_file::STATUS_SAVED),
+        (
+            "THEME_FILE_STATUS_WRITE_ERROR",
+            theme_file::STATUS_WRITE_ERROR,
+        ),
     ];
     assert_eq!(
         constants.len(),
@@ -119,6 +136,34 @@ fn wire_constants_match_kotlin_sources_and_input_cap() {
         "/android/src/dev/amarkdown/ImageBridge.kt"
     ))
     .expect("read ImageBridge.kt");
+    let request_pick_tree = kotlin_int_constant(&saf_kt, "REQUEST_PICK_TREE");
+    let request_pick_image = kotlin_int_constant(&image_kt, "REQUEST_PICK_IMAGE");
+    let request_theme_open = kotlin_int_constant(&saf_kt, "REQUEST_THEME_OPEN");
+    let request_theme_save = kotlin_int_constant(&saf_kt, "REQUEST_THEME_SAVE");
+    assert_eq!(request_pick_tree, 0x5240);
+    assert_eq!(request_pick_image, 0x5241);
+    assert_eq!(request_theme_open, wire::theme_file::REQUEST_THEME_OPEN);
+    assert_eq!(request_theme_save, wire::theme_file::REQUEST_THEME_SAVE);
+    for (name, code) in [
+        ("tree", request_pick_tree),
+        ("image", request_pick_image),
+        ("theme open", request_theme_open),
+        ("theme save", request_theme_save),
+    ] {
+        assert!(
+            !(0x5255..=0x5267).contains(&code),
+            "{name} request code {code:#06x} must stay outside Rune's 0x5255..=0x5267 range"
+        );
+    }
+    let mut codes = vec![
+        request_pick_tree,
+        request_pick_image,
+        request_theme_open,
+        request_theme_save,
+    ];
+    codes.sort_unstable();
+    codes.dedup();
+    assert_eq!(codes.len(), 4, "all SAF request codes are distinct");
     assert_eq!(
         kotlin_cap_constant(&saf_kt, "MAX_READ_BYTES"),
         wire::MAX_ANDROID_INPUT_BYTES,
@@ -129,5 +174,29 @@ fn wire_constants_match_kotlin_sources_and_input_cap() {
         wire::MAX_ANDROID_INPUT_BYTES,
         "ImageBridge picker cap must match the Rust input cap"
     );
+    assert_eq!(
+        kotlin_cap_constant(&saf_kt, "MAX_THEME_FILE_BYTES"),
+        amarkdown::theme_file::MAX_THEME_FILE_BYTES,
+        "SafBridge theme file cap must match the Rust theme file cap"
+    );
     assert_eq!(wire::MAX_ANDROID_INPUT_BYTES, 32 * 1024 * 1024);
+}
+
+fn kotlin_int_constant(source: &str, name: &str) -> u32 {
+    let needle = format!("const val {name}");
+    let line = source
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(&needle))
+        .unwrap_or_else(|| panic!("Kotlin int constant {name} not found"));
+    let (_, expression) = line
+        .split_once('=')
+        .unwrap_or_else(|| panic!("constant {name} has no value: {line:?}"));
+    let raw = expression.trim();
+    let hex = raw
+        .strip_prefix("0x")
+        .or_else(|| raw.strip_prefix("0X"))
+        .unwrap_or_else(|| panic!("{name} is expected as a hex literal: {raw:?}"));
+    u32::from_str_radix(hex, 16)
+        .unwrap_or_else(|_| panic!("invalid hex literal for {name}: {raw:?}"))
 }

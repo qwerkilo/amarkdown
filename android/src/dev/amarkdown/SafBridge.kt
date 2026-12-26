@@ -36,6 +36,8 @@ import java.util.UUID
  */
 object SafBridge {
     const val REQUEST_PICK_TREE = 0x5240
+    const val REQUEST_THEME_OPEN = 0x5242
+    const val REQUEST_THEME_SAVE = 0x5243
 
     private const val PREFS = "amarkdown"
     private const val KEY_TREE_URI = "tree_uri"
@@ -43,7 +45,11 @@ object SafBridge {
     /** Read cap for `readFile`: 32 MiB, mirrored by Rust `MAX_ANDROID_INPUT_BYTES`. */
     private const val MAX_READ_BYTES = 32 * 1024 * 1024
 
+    /** Theme file cap: 64 KiB, mirrored by Rust `theme_file::MAX_THEME_FILE_BYTES`. */
+    private const val MAX_THEME_FILE_BYTES = 64 * 1024
+
     private const val MIME_MARKDOWN = "text/markdown"
+    private const val MIME_JSON = "application/json"
 
     private val READ_WRITE_FLAGS =
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -60,6 +66,15 @@ object SafBridge {
     @Volatile
     private var pickErrorCode: String = Wire.PICK_ERROR_NONE
 
+    /** Theme file open/save one-shot state (UI thread; guard with [themeLock]). */
+    private val themeLock = Any()
+    private var themeOpenToken = 0L
+    private var themeOpenStatus: String = Wire.THEME_FILE_STATUS_NONE
+    private var themeOpenBytes: ByteArray? = null
+    private var themeSaveToken = 0L
+    private var themeSaveStatus: String = Wire.THEME_FILE_STATUS_NONE
+    private var themeSaveBytes: ByteArray? = null
+
     /** Last reachability probe result, invalidated on foreground resume, pick and errors. */
     private var reachability: Reachability? = null
 
@@ -67,6 +82,12 @@ object SafBridge {
     private val childCache = HashMap<String, Resolved>()
 
     private data class Reachability(val treeUri: String, val reachable: Boolean)
+
+    private sealed class ThemeFileRead {
+        class Ok(val bytes: ByteArray) : ThemeFileRead()
+        object TooLarge : ThemeFileRead()
+        object Failed : ThemeFileRead()
+    }
 
     fun bind(activity: Activity) {
         activityRef = activity
@@ -884,6 +905,203 @@ object SafBridge {
         }
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree.uri, target.docId)
         return deleteRecursiveDocument(resolver, uri)
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Theme JSON import/export (ticket 07): ACTION_OPEN_DOCUMENT / ACTION_CREATE_DOCUMENT.
+    // No storage permissions are requested; single-document URI grants only.
+    // ------------------------------------------------------------------------------------
+
+    /** Launches ACTION_OPEN_DOCUMENT for a theme JSON file. */
+    @Suppress("DEPRECATION")
+    @JvmStatic
+    fun openThemeFile(): String {
+        val activity = activityRef ?: return Wire.THEME_FILE_PICK_UNAVAILABLE
+        synchronized(themeLock) {
+            themeOpenToken += 1
+            themeOpenStatus = Wire.THEME_FILE_STATUS_NONE
+            themeOpenBytes = null
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = MIME_JSON
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return try {
+            activity.startActivityForResult(intent, REQUEST_THEME_OPEN)
+            synchronized(themeLock) {
+                themeOpenStatus = Wire.THEME_FILE_STATUS_PENDING
+            }
+            Wire.THEME_FILE_PICK_OK
+        } catch (_: Exception) {
+            synchronized(themeLock) {
+                themeOpenStatus = Wire.THEME_FILE_STATUS_NONE
+                themeOpenBytes = null
+            }
+            Wire.THEME_FILE_PICK_FAILED
+        }
+    }
+
+    /** Handles the ACTION_OPEN_DOCUMENT result: reads bytes bounded to 64 KiB. */
+    fun onThemeFileOpened(activity: Activity, resultCode: Int, data: Intent?) {
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            synchronized(themeLock) {
+                themeOpenStatus = Wire.THEME_FILE_STATUS_CANCELLED
+                themeOpenBytes = null
+            }
+            return
+        }
+        val token = synchronized(themeLock) { themeOpenToken }
+        val outcome = readThemeFile(activity.applicationContext.contentResolver, uri)
+        synchronized(themeLock) {
+            if (themeOpenToken != token) return
+            when (outcome) {
+                is ThemeFileRead.Ok -> {
+                    themeOpenStatus = Wire.THEME_FILE_STATUS_PICKED
+                    themeOpenBytes = outcome.bytes
+                }
+                ThemeFileRead.TooLarge -> {
+                    themeOpenStatus = Wire.THEME_FILE_STATUS_TOO_LARGE
+                    themeOpenBytes = null
+                }
+                ThemeFileRead.Failed -> {
+                    themeOpenStatus = Wire.THEME_FILE_STATUS_READ_ERROR
+                    themeOpenBytes = null
+                }
+            }
+        }
+    }
+
+    /** One-shot status of the open flow; picked bytes stay until takeThemeOpenBytes. */
+    @JvmStatic
+    fun takeThemeOpenStatus(): String = synchronized(themeLock) {
+        val status = themeOpenStatus
+        if (status != Wire.THEME_FILE_STATUS_NONE &&
+            status != Wire.THEME_FILE_STATUS_PENDING &&
+            status != Wire.THEME_FILE_STATUS_PICKED
+        ) {
+            themeOpenStatus = Wire.THEME_FILE_STATUS_NONE
+            themeOpenBytes = null
+        }
+        status
+    }
+
+    /** Consumes the picked theme file bytes and resets the one-shot open result. */
+    @JvmStatic
+    fun takeThemeOpenBytes(): ByteArray? = synchronized(themeLock) {
+        val bytes = themeOpenBytes
+        themeOpenStatus = Wire.THEME_FILE_STATUS_NONE
+        themeOpenBytes = null
+        bytes
+    }
+
+    /** Launches ACTION_CREATE_DOCUMENT with a suggested filename and pending theme bytes. */
+    @Suppress("DEPRECATION")
+    @JvmStatic
+    fun saveThemeFile(suggestedName: String, bytes: ByteArray): String {
+        val activity = activityRef ?: return Wire.THEME_FILE_PICK_UNAVAILABLE
+        synchronized(themeLock) {
+            themeSaveToken += 1
+            themeSaveBytes = bytes.copyOf()
+            themeSaveStatus = Wire.THEME_FILE_STATUS_NONE
+        }
+        val title = suggestedName.ifBlank { "amarkdown-theme.json" }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = MIME_JSON
+            putExtra(Intent.EXTRA_TITLE, title)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        return try {
+            activity.startActivityForResult(intent, REQUEST_THEME_SAVE)
+            synchronized(themeLock) {
+                themeSaveStatus = Wire.THEME_FILE_STATUS_PENDING
+            }
+            Wire.THEME_FILE_PICK_OK
+        } catch (_: Exception) {
+            synchronized(themeLock) {
+                themeSaveStatus = Wire.THEME_FILE_STATUS_NONE
+                themeSaveBytes = null
+            }
+            Wire.THEME_FILE_PICK_FAILED
+        }
+    }
+
+    /** Handles the ACTION_CREATE_DOCUMENT result: writes bytes and gives one-shot status. */
+    fun onThemeFileSaved(activity: Activity, resultCode: Int, data: Intent?) {
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            synchronized(themeLock) {
+                themeSaveStatus = Wire.THEME_FILE_STATUS_CANCELLED
+                themeSaveBytes = null
+            }
+            return
+        }
+        val token = synchronized(themeLock) { themeSaveToken }
+        val bytes = synchronized(themeLock) {
+            if (themeSaveToken != token) return
+            themeSaveBytes
+        }
+        if (bytes == null) {
+            synchronized(themeLock) {
+                if (themeSaveToken == token) {
+                    themeSaveStatus = Wire.THEME_FILE_STATUS_WRITE_ERROR
+                }
+            }
+            return
+        }
+        val resolver = activity.applicationContext.contentResolver
+        val written = writeAndSync(resolver, uri, bytes)
+        if (!written) {
+            // Best-effort cleanup of the freshly-created partial document; existing files and
+            // documents outside this create-document URI are never touched.
+            deleteDocument(resolver, uri)
+        }
+        synchronized(themeLock) {
+            if (themeSaveToken != token) return
+            themeSaveBytes = null
+            themeSaveStatus = if (written) {
+                Wire.THEME_FILE_STATUS_SAVED
+            } else {
+                Wire.THEME_FILE_STATUS_WRITE_ERROR
+            }
+        }
+    }
+
+    /** One-shot status of the save flow; terminal statuses clear after being read. */
+    @JvmStatic
+    fun takeThemeSaveStatus(): String = synchronized(themeLock) {
+        val status = themeSaveStatus
+        if (status != Wire.THEME_FILE_STATUS_NONE &&
+            status != Wire.THEME_FILE_STATUS_PENDING
+        ) {
+            themeSaveBytes = null
+            themeSaveStatus = Wire.THEME_FILE_STATUS_NONE
+        }
+        status
+    }
+
+    private fun readThemeFile(resolver: ContentResolver, uri: Uri): ThemeFileRead {
+        return try {
+            val input = resolver.openInputStream(uri) ?: return ThemeFileRead.Failed
+            input.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    total += read
+                    if (total > MAX_THEME_FILE_BYTES) return ThemeFileRead.TooLarge
+                    out.write(buffer, 0, read)
+                }
+                ThemeFileRead.Ok(out.toByteArray())
+            }
+        } catch (_: Exception) {
+            ThemeFileRead.Failed
+        }
     }
 
     private fun errorJson(code: String): ByteArray =

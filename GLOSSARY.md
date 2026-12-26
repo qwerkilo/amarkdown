@@ -104,6 +104,14 @@ _Avoid_: theme workshop, CSS editor, theme builder.
 Optional decorative animation bundled with a built-in featured upstream theme preset, governed by Gentle/Full/Off intensity and four protection switches; custom themes are static palettes only.
 _Avoid_: theme animation, particles mode, background effects.
 
+**Theme file**:
+The versioned single-theme `.json` document (`schema` `amarkdown-theme`, `version` 1, id, name, category, 13 semantic colours and 17 syntax colours, all opaque `#rrggbb`) used for local export/import; strict whole-file validation rejects any error without partial changes, same-name same-category imports get numbered 副本 names, and imported themes never change the active slot automatically.
+_Avoid_: theme bundle, settings export, CSS theme file.
+
+**Theme file IO**:
+The single injectable `ThemeFileIo` platform seam that opens theme JSON bytes or saves exported bytes under a suggested sanitized filename (host/headless test fake; Android SAF `ACTION_OPEN_DOCUMENT`/`ACTION_CREATE_DOCUMENT` with no storage permissions), reporting cancellation, size, read and write failures without changing existing themes.
+_Avoid_: file picker service, theme downloader, import manager.
+
 **Instant preview editor**:
 The default document editing surface that renders each Markdown block in place: tapping a rounded block opens an inline source editor for that block with live re-render while other blocks stay rendered, and tabs/fold/enhanced code blocks keep their whole-block 源码 entry into the Source editor instead of nested inline editing. All edits share the open document's editing session and autosave.
 _Avoid_: WYSIWYG, live preview, realtime preview, rich-text editor.

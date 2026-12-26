@@ -45,6 +45,14 @@ class MainActivity : RuneActivity() {
             ImageBridge.onImagePicked(this, resultCode, data)
             return
         }
+        if (requestCode == SafBridge.REQUEST_THEME_OPEN) {
+            SafBridge.onThemeFileOpened(this, resultCode, data)
+            return
+        }
+        if (requestCode == SafBridge.REQUEST_THEME_SAVE) {
+            SafBridge.onThemeFileSaved(this, resultCode, data)
+            return
+        }
         // Rune's own request codes (0x5255..0x5267) must keep reaching RuneActivity.
         super.onActivityResult(requestCode, resultCode, data)
     }

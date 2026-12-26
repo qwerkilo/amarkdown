@@ -1953,8 +1953,10 @@ fn theme_card_entry(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key
         return card;
     }
     let edit_id = preset.id.clone();
+    let export_id = preset.id.clone();
     let delete_id = preset.id.clone();
     let edit_label = strings::theme_edit_label(&preset.name);
+    let export_label = strings::theme_export_label(&preset.name);
     let delete_label = strings::theme_delete_label(&preset.name);
     col().w_full().gap(4.0).child(card).child(
         row()
@@ -1971,6 +1973,13 @@ fn theme_card_entry(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key
             ))
             .child(theme_card_action_button(
                 theme,
+                format!("theme-export-{}", preset.id),
+                export_label,
+                strings::EXPORT,
+                move |s: &mut State| s.export_theme_file(&export_id),
+            ))
+            .child(theme_card_action_button(
+                theme,
                 format!("theme-delete-{}", preset.id),
                 delete_label,
                 strings::DELETE,
@@ -1980,13 +1989,14 @@ fn theme_card_entry(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key
 }
 
 fn theme_notice_row(s: &State, theme: &StudyTheme) -> Option<El> {
-    let message = s.theme_notice_text()?;
+    let notice = s.theme_notice()?;
     let p = theme.palette;
+    let message = notice.message.clone();
     Some(
         row()
             .key("theme-notice")
-            .role("alert")
-            .label(message)
+            .role(notice.kind.role())
+            .label(message.clone())
             .w_full()
             .px(12.0)
             .py(9.0)
@@ -2081,27 +2091,41 @@ fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, laye
             .on_press(|s: &mut State| s.surface.close_theme_selector()),
         );
     let copy_source = current_preset.clone();
-    let actions = row()
+    let actions = col()
         .key("theme-selector-actions")
         .w_full()
         .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(theme_action_button(
+                    theme,
+                    "theme-copy-current",
+                    strings::THEME_COPY_CURRENT.to_owned(),
+                    strings::THEME_COPY_CURRENT,
+                    Some(strings::THEME_COPY_CURRENT_HELP),
+                    true,
+                    move |s: &mut State| s.open_theme_editor_copy(&copy_source),
+                ))
+                .child(theme_action_button(
+                    theme,
+                    "theme-new-blank",
+                    strings::THEME_NEW_BLANK.to_owned(),
+                    strings::THEME_NEW_BLANK,
+                    Some(strings::THEME_NEW_BLANK_HELP),
+                    false,
+                    move |s: &mut State| s.open_theme_editor_blank(current_category),
+                )),
+        )
         .child(theme_action_button(
             theme,
-            "theme-copy-current",
-            strings::THEME_COPY_CURRENT.to_owned(),
-            strings::THEME_COPY_CURRENT,
-            Some(strings::THEME_COPY_CURRENT_HELP),
-            true,
-            move |s: &mut State| s.open_theme_editor_copy(&copy_source),
-        ))
-        .child(theme_action_button(
-            theme,
-            "theme-new-blank",
-            strings::THEME_NEW_BLANK.to_owned(),
-            strings::THEME_NEW_BLANK,
-            Some(strings::THEME_NEW_BLANK_HELP),
+            "theme-import",
+            strings::THEME_IMPORT.to_owned(),
+            strings::THEME_IMPORT,
+            Some(strings::THEME_IMPORT_HELP),
             false,
-            move |s: &mut State| s.open_theme_editor_blank(current_category),
+            |s: &mut State| s.import_theme_file(),
         ));
     let mut scroll = col()
         .key("theme-selector-scroll")
@@ -2110,9 +2134,6 @@ fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, laye
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .gap(12.0);
-    if let Some(notice) = theme_notice_row(s, theme) {
-        scroll = scroll.child(notice);
-    }
     for category in [ThemeCategory::Light, ThemeCategory::Dark] {
         let title = match category {
             ThemeCategory::Light => strings::THEME_GROUP_LIGHT,
@@ -2136,15 +2157,18 @@ fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, laye
             .child(settings_section_heading(theme, title))
             .child(group);
     }
-    let body = col()
+    let mut body = col()
         .key("theme-selector-body")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(12.0)
         .child(header)
-        .child(actions)
-        .child(scroll);
+        .child(actions);
+    if let Some(notice) = theme_notice_row(s, theme) {
+        body = body.child(notice);
+    }
+    let body = body.child(scroll);
     crate::sheet::StudySheet::new("theme-selector", strings::THEME, "settings-theme")
         .height(crate::sheet::SheetHeight::Max(500.0))
         .body(body)
