@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn stats_count_cjk_words_runs_characters_and_paragraphs() {
-        let source = "\u{4f60}\u{597d} world 123\n\n\u{7b2c}\u{4e8c}\u{6bb5}\n";
+        let source = "你好 world 123\n\n第二段\n";
         let stats = DocumentStats::from_source(source);
         assert_eq!(stats.words, 7);
         assert_eq!(stats.chars_with_spaces, source.chars().count());
@@ -119,7 +119,7 @@ mod tests {
             "contiguous non-blank lines share a paragraph"
         );
 
-        let scripts = DocumentStats::from_source("\u{3042}\u{30a2}\u{d55c}");
+        let scripts = DocumentStats::from_source("あア한");
         assert_eq!(scripts.words, 3);
         assert_eq!(scripts.chars_no_spaces, 3);
         assert_eq!(scripts.paragraphs, 1);

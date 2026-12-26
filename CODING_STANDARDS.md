@@ -37,6 +37,9 @@ diff.
 - **UI copy lives in `src/strings.rs` only.** New zh-CN labels/help/error copy belongs there;
   syntax tokens (`tabs`, `fold`, `rust`, `image`) and document data are not UI copy. Add
   accessibility roles/labels for every interactive or meaningful element as you add it.
+  Fixtures inside `#[cfg(test)] mod tests` are document data: write readable Chinese literals there
+  (the CJK audit skips test modules) rather than `\u{...}` escapes; production literals outside
+  `src/strings.rs` remain audited.
 - **Android-only behaviour stays behind the platform seam.** Core modules remain
   platform-agnostic; anything requiring Android types/JNI is gated (`cfg(target_os = "android")`
   or the `RootBackend`/`SafTransport`/`ImagePicker` seams). Document what is device-unverified

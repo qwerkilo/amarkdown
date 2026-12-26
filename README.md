@@ -194,10 +194,11 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `quality/crap-baseline.json` | Committed full-row CRAP baseline (667 entries; 27 CC ≥10 legacy functions tracked as debt) for `scripts/crap-gate.sh`. |
 | `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir. Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
 | `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 10 executable core modules ≥80% (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report. |
-| `scripts/crap-gate.sh` | Optional CRAP gate: changed functions ≤10 vs base (`--fail-changed`) and baseline regression check (`--fail-regression`); `--update-baseline` refreshes `quality/crap-baseline.json`; skips missing tool/baseline locally, fails under `STRICT=1`/`CI=1`. |
+| `scripts/crap-gate.sh` | Optional CRAP gate: changed functions ≤10 vs base (`--fail-changed`) and baseline regression check (`--fail-regression`); `--update-baseline` refreshes `quality/crap-baseline.json`; a base resolving to HEAD skips the changed-function gate locally (baseline regression still runs, no OK claim) and fails under `STRICT=1`/`CI=1`; missing tool/baseline skips locally unless strict. |
 | `scripts/mutants.sh` | Optional `cargo-mutants` (27.1.0) report for five pure-logic modules; supports `--file`, `--shard M/N`, `--output-dir`, `--report`; JSON summary records commit, killed/total and survived list; ≥80% killed is report-only and non-blocking; skips loudly if tool missing unless `STRICT=1`/`CI=1`. |
 | `scripts/kotlin-check.sh` | Kotlin shell type-check against Rune Android host sources via `kotlinc` or Gradle's embedded compiler (skips loudly if prerequisites are missing). |
 | `scripts/clean-targets.sh` | Read-only target/worktree report by default; `--yes`/`--all` remove stale `/tmp/opencode/amarkdown-target-*` directories and prune worktrees. |
+| `scripts/quality-doctor.sh` | Read-only quality-gate readiness report: checks `cargo-llvm-cov 0.9.4`, `cargo-crap 0.13.0`, LLVM 23 tools, `python3`/`git`, baseline JSON; probes the local `/tmp/opencode/quality-probe` layout and prints copy-paste `PATH`/`LLVM_TOOLS_DIR` exports; `cargo-mutants` is optional warning-only. |
 | `scripts/android-doctor.sh` | Read-only Android build/device/NP-signing readiness report. |
 | `.github/workflows/ci.yml` | CI `test` job (fmt, clippy, `cargo test --locked`, strict Kotlin check, Android target check) and blocking `quality` job (prebuilt coverage/CRAP tools, online fetch via `CI=1`, coverage + CRAP gates against PR/push base, report artifacts) on pinned Rust 1.99.1 (workflow unrun locally). |
 | `.github/workflows/mutation.yml` | Manual `workflow_dispatch` + optional Sunday schedule mutation workflow using prebuilt cargo-mutants; uploads report artifacts, non-blocking PR (workflow unrun locally). |
@@ -279,19 +280,27 @@ target (`CARGO_TARGET_DIR`) and prunes vanished worktrees, while `--all` removes
 Optional quality gates (not part of the fast `scripts/check.sh` path; see `docs/qa-process.md`):
 
 ```sh
+bash scripts/quality-doctor.sh    # read-only readiness report + local PATH/LLVM_TOOLS_DIR hints
 bash scripts/coverage.sh          # 10 executable core modules >=80% lines (wire.rs N/A); writes coverage-report.md; skips without tools unless STRICT=1/CI=1
 bash scripts/crap-gate.sh --lcov <lcov.info> --base <merge-base>   # changed functions <=10 + baseline regression
 bash scripts/mutants.sh --file src/find.rs --shard 1/2 --output-dir /tmp/opencode/mutants
 ```
 
-`coverage.sh` accepts `LLVM_COV`/`LLVM_PROFDATA` overrides (or `LLVM_TOOLS_DIR`) for matching LLVM 23
+`quality-doctor.sh` checks the pinned quality tools and, when they exist only under
+`/tmp/opencode/quality-probe` (`AMARKDOWN_QUALITY_PROBE` overrides the probe root), prints the
+`export PATH=...` / `export LLVM_TOOLS_DIR=...` lines to run first; missing required tools fail,
+while missing `cargo-mutants` is a warning because mutation is report-only. `coverage.sh` accepts
+`LLVM_COV`/`LLVM_PROFDATA` overrides (or `LLVM_TOOLS_DIR`) for matching LLVM 23
 tools and `--lcov-only` to skip the threshold; CI mode (`CI=1`) allows dependency fetch on a fresh
 runner and only `wire.rs` is allowed to have no executable-line records. `crap-gate.sh` supports
 `--update-baseline` to refresh `quality/crap-baseline.json`; local runs on `main` should pass the branch
 merge-base so changed-function checking is not vacuous (CI resolves PR base SHA / push-before commit).
-`mutants.sh` writes a JSON summary (commit, counts, survived list) via `--report` and treats ≥80% killed as
-a report-only, non-blocking metric. Missing tools skip loudly locally (`STRICT=1`/`CI=1` fail). The current
-authoritative test/audit count is **324 tests, 234 text / 118 border regions** (see `docs/amarkdown-audit.md` §17).
+If base resolves to HEAD, local runs skip only the changed-function gate (baseline regression still
+runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
+claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
+`--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **325 tests, 234 text /
+118 border regions** (see `docs/amarkdown-audit.md` §17).
 
 The integration suite launches the real app through the headless Rune seam:
 

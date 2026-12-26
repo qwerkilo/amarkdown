@@ -1483,10 +1483,10 @@ mod tests {
     #[test]
     fn unclosed_and_malformed_comment_groups_fall_back_to_markdown() {
         for source in [
-            "<!-- tabs -->\n# | \u{7532}\n\u{6b63}\u{6587}\n",
-            "<!-- tabs -->\n# \u{666e}\u{901a}\u{6807}\u{9898}\n\u{6b63}\u{6587}\n<!-- /tabs -->\n",
-            "<!-- fold -->\n**A** and **B**\n\u{6b63}\u{6587}\n<!-- /fold -->\n",
-            "<!-- fold -->\n# \u{6807}\u{9898}\n",
+            "<!-- tabs -->\n# | 甲\n正文\n",
+            "<!-- tabs -->\n# 普通标题\n正文\n<!-- /tabs -->\n",
+            "<!-- fold -->\n**A** and **B**\n正文\n<!-- /fold -->\n",
+            "<!-- fold -->\n# 标题\n",
             "<!-- fold open -->\n\n<!-- /fold -->\n",
         ] {
             let view = synced(source);
@@ -1521,7 +1521,7 @@ mod tests {
 
     #[test]
     fn tabs_parse_preamble_sections_nested_fences_and_list_headings() {
-        let source = "<!-- tabs -->\n\u{524d}\u{8a00}\n\n# | \u{7532}\n\u{7532}\u{6b63}\u{6587}\n\n## \\| \u{4e59}\n- item\n  ## | \u{5217}\u{8868}\u{91cc}\u{7684}\u{6807}\u{9898}\n````\n```rust\ninner\n```\n````\n<!-- /tabs -->\n\u{7ed3}\u{5c3e}\n";
+        let source = "<!-- tabs -->\n前言\n\n# | 甲\n甲正文\n\n## \\| 乙\n- item\n  ## | 列表里的标题\n````\n```rust\ninner\n```\n````\n<!-- /tabs -->\n结尾\n";
         let view = synced(source);
         let (id, tabs) = view
             .blocks()
@@ -1532,35 +1532,33 @@ mod tests {
             })
             .expect("tabs block");
         assert_eq!(id, 0);
-        assert_eq!(tabs.preamble, "\u{524d}\u{8a00}");
+        assert_eq!(tabs.preamble, "前言");
         assert_eq!(tabs.sections.len(), 2);
-        assert_eq!(tabs.sections[0].title, "\u{7532}");
-        assert!(tabs.sections[0].body.contains("\u{7532}\u{6b63}\u{6587}"));
-        assert_eq!(tabs.sections[1].title, "\u{4e59}");
+        assert_eq!(tabs.sections[0].title, "甲");
+        assert!(tabs.sections[0].body.contains("甲正文"));
+        assert_eq!(tabs.sections[1].title, "乙");
         assert!(
-            tabs.sections[1]
-                .body
-                .contains("\u{5217}\u{8868}\u{91cc}\u{7684}\u{6807}\u{9898}"),
+            tabs.sections[1].body.contains("列表里的标题"),
             "list-contained heading must not split tabs: {:?}",
             tabs.sections[1].body
         );
         assert!(tabs.sections[1].body.contains("inner"));
-        assert!(tabs.sections.iter().all(|section| {
-            !section
-                .title
-                .contains("\u{5217}\u{8868}\u{91cc}\u{7684}\u{6807}\u{9898}")
-        }));
+        assert!(
+            tabs.sections
+                .iter()
+                .all(|section| { !section.title.contains("列表里的标题") })
+        );
         assert!(
             view.blocks().iter().any(|block| matches!(
                 &block.kind,
-                BlockKind::Markdown { text, .. } if text.contains("\u{7ed3}\u{5c3e}")
+                BlockKind::Markdown { text, .. } if text.contains("结尾")
             )),
             "trailing Markdown stays a separate block: {:?}",
             view.blocks()
         );
 
         // Equal-length nested fences stay opaque to tab-heading scanning too.
-        let equal = "<!-- tabs -->\n# | \u{7532}\n````\n# | \u{975e}\u{6807}\u{7b7e}\n````\n\u{6b63}\u{6587}\n<!-- /tabs -->";
+        let equal = "<!-- tabs -->\n# | 甲\n````\n# | 非标签\n````\n正文\n<!-- /tabs -->";
         let equal_view = synced(equal);
         let equal_tabs = equal_view
             .blocks()
@@ -1571,17 +1569,13 @@ mod tests {
             })
             .expect("equal-length fence tabs block");
         assert_eq!(equal_tabs.sections.len(), 1);
-        assert_eq!(equal_tabs.sections[0].title, "\u{7532}");
-        assert!(
-            equal_tabs.sections[0]
-                .body
-                .contains("# | \u{975e}\u{6807}\u{7b7e}")
-        );
+        assert_eq!(equal_tabs.sections[0].title, "甲");
+        assert!(equal_tabs.sections[0].body.contains("# | 非标签"));
     }
 
     #[test]
     fn fold_parses_summary_defaults_and_toggles_view_state() {
-        let source = "<!-- fold open -->\n\n## **\u{52a0}\u{7c97}\u{6458}\u{8981}** ##\n\u{6298}\u{53e0}\u{6b63}\u{6587}\n\n<!-- /fold -->";
+        let source = "<!-- fold open -->\n\n## **加粗摘要** ##\n折叠正文\n\n<!-- /fold -->";
         let mut view = synced(source);
         let (id, fold) = view
             .blocks()
@@ -1592,17 +1586,16 @@ mod tests {
             })
             .expect("fold block");
         assert_eq!(id, 0);
-        assert_eq!(fold.summary, "\u{52a0}\u{7c97}\u{6458}\u{8981}");
+        assert_eq!(fold.summary, "加粗摘要");
         assert!(fold.open);
-        assert_eq!(fold.body, "\u{6298}\u{53e0}\u{6b63}\u{6587}");
+        assert_eq!(fold.body, "折叠正文");
         assert!(view.fold_expanded(0));
         view.toggle_fold(0);
         assert!(!view.fold_expanded(0));
         view.toggle_fold(0);
         assert!(view.fold_expanded(0));
 
-        let source =
-            "<!-- fold -->\n**\u{7c97}\u{4f53}\u{6458}\u{8981}**\n\u{6b63}\u{6587}\n<!-- /fold -->";
+        let source = "<!-- fold -->\n**粗体摘要**\n正文\n<!-- /fold -->";
         let view = synced(source);
         let fold = view
             .blocks()
@@ -1612,7 +1605,7 @@ mod tests {
                 _ => None,
             })
             .expect("bold fold block");
-        assert_eq!(fold.summary, "\u{7c97}\u{4f53}\u{6458}\u{8981}");
+        assert_eq!(fold.summary, "粗体摘要");
         assert!(!fold.open);
     }
 
@@ -1668,7 +1661,7 @@ mod tests {
 
     #[test]
     fn top_level_markdown_scan_finds_headings_and_toc_and_excludes_containers() {
-        let source = "# \u{9876}\u{5c42}\n\n\u{4e8c}\u{7ea7}\n---\n\n```\n# \u{56f4}\u{680f}\n```\n\n    # \u{7f29}\u{8fdb}\n\n> # \u{5f15}\u{7528}\n\n- list\n  # \u{5217}\u{8868}\u{9879}\n\n[TOC]\n\n`[TOC]`\n\n[ref]: dest\n---\n";
+        let source = "# 顶层\n\n二级\n---\n\n```\n# 围栏\n```\n\n    # 缩进\n\n> # 引用\n\n- list\n  # 列表项\n\n[TOC]\n\n`[TOC]`\n\n[ref]: dest\n---\n";
         let base = 100usize;
         let items = scan_top_level_markdown(source, base);
         let mut headings = Vec::new();
@@ -1690,7 +1683,7 @@ mod tests {
                 .iter()
                 .map(|(level, text, _)| (*level, text.as_str()))
                 .collect::<Vec<_>>(),
-            vec![(1, "\u{9876}\u{5c42}"), (2, "\u{4e8c}\u{7ea7}")],
+            vec![(1, "顶层"), (2, "二级")],
             "only top-level ATX/Setext headings are reported"
         );
         assert_eq!(headings[0].2, base);
@@ -1709,8 +1702,7 @@ mod tests {
 
     #[test]
     fn markdown_spans_skip_custom_blocks_and_toc_markers() {
-        let source =
-            "<!-- tabs -->\n# | \u{7532}\n\u{6b63}\u{6587}\n<!-- /tabs -->\n\n[TOC]\n\n\u{5c3e}\n";
+        let source = "<!-- tabs -->\n# | 甲\n正文\n<!-- /tabs -->\n\n[TOC]\n\n尾\n";
         let view = synced(source);
         let kinds: Vec<&str> = view
             .blocks()
@@ -1726,10 +1718,10 @@ mod tests {
         assert_eq!(kinds, ["tabs", "toc", "markdown"]);
         let spans = markdown_spans(source);
         let chunks: Vec<&str> = spans.iter().map(|range| &source[range.clone()]).collect();
-        assert!(chunks.iter().any(|chunk| chunk.contains("\u{5c3e}")));
+        assert!(chunks.iter().any(|chunk| chunk.contains("尾")));
         assert!(chunks.iter().all(|chunk| !chunk.contains("<!-- tabs -->")));
         assert!(chunks.iter().all(|chunk| chunk.trim() != "[TOC]"));
-        let view = synced("<!-- tabs -->\n# | \u{7532}\n\u{6b63}\u{6587}\n<!-- /tabs -->");
+        let view = synced("<!-- tabs -->\n# | 甲\n正文\n<!-- /tabs -->");
         assert_eq!(view.blocks().len(), 1);
         assert!(matches!(view.blocks()[0].kind, BlockKind::Tabs { .. }));
     }

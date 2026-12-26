@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `find` 单元：空查询、大小写折叠（`Straße`/`STRASSE`、`İstanbul`/`i`、希腊 sigma、重音拉丁）、`Aa` 精确匹配、非重叠/重叠匹配、零匹配无操作、非法范围批量替换保持源码不变。
 - [ ] `stats` 单元：空文本、纯空白、CJK/拉丁/数字混排、标点、段落/空白行分隔计数与字数/字符数（含/不含空白）精确值。
@@ -13,3 +13,10 @@
 - [ ] `blocks` 单元：标准/嵌套等长围栏扫描、`tabs`/`fold`/增强代码块元数据边界与畸形回退、top-level Markdown/标题/TOC 扫描的边界输入（不测试私有 UI 状态）。
 - [ ] 测试只通过模块公共/纯函数行为断言；若发现真实缺陷先写失败测试再按现有合同修复；测试名称登记为补充性单元测试（供工单 11 汇总审计）。
 - [ ] 验证：`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-main CARGO_BUILD_JOBS=5 bash scripts/check.sh` 通过；`git diff --check` 干净；不改变任何主题 golden PNG。
+
+
+## Comments
+
+- Closed after implementation commits `2e59d78..2796458` and two-axis review fix `7e6d696` on `main`; review reports saved under `.scratch/test-quality/reviews/`.
+- Verification: `bash scripts/check.sh` passed (324 tests at review time; 325 after the retro audit-test addition), Android target check and Kotlin type-check (109 classes) passed; coverage and CRAP gates passed against real merge-base `37379d0`. Retro follow-up adds the CRAP base-equals-HEAD guard and closes the tracker state.
+- Device-only Android SAF/SharedPreferences/share/clipboard/IME/keyboard items remain **UNVERIFIED**; see `docs/android-saf-manual-verification.md`.

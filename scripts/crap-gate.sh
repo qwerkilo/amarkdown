@@ -109,11 +109,30 @@ if [[ -z "$base" ]]; then
   if strict_fail; then exit 1; else exit 0; fi
 fi
 
-printf '[crap-gate] lcov=%s\n' "$lcov"
-printf '[crap-gate] changed-function gate: CRAP <= %s vs base %s\n' "$threshold" "$base"
-if ! run_crap --base "$base" --fail-changed; then
-  printf '[crap-gate] FAILED: changed function(s) exceed CRAP %s vs %s\n' "$threshold" "$base" >&2
+if ! base_commit="$(git rev-parse --verify "${base}^{commit}" 2>/dev/null)"; then
+  printf '[error] crap-gate: cannot resolve base revision: %s\n' "$base" >&2
   exit 1
+fi
+head_commit="$(git rev-parse --verify HEAD^{commit} 2>/dev/null || true)"
+vacuous_base=0
+if [[ -n "$head_commit" && "$base_commit" == "$head_commit" ]]; then
+  vacuous_base=1
+  printf '[crap-gate] WARNING: base %s resolves to HEAD (%s); the changed-function gate would be vacuous (pass --base <merge-base>)\n' "$base" "$head_commit" >&2
+  if strict_fail; then
+    printf '[crap-gate] FAILED: base equals HEAD under STRICT/CI; refusing a vacuous changed-function pass\n' >&2
+    exit 1
+  fi
+fi
+
+printf '[crap-gate] lcov=%s\n' "$lcov"
+if [[ "$vacuous_base" == "1" ]]; then
+  printf '[skip] crap-gate: changed-function gate skipped because base %s equals HEAD (local baseline regression still runs)\n' "$base"
+else
+  printf '[crap-gate] changed-function gate: CRAP <= %s vs base %s\n' "$threshold" "$base"
+  if ! run_crap --base "$base" --fail-changed; then
+    printf '[crap-gate] FAILED: changed function(s) exceed CRAP %s vs %s\n' "$threshold" "$base" >&2
+    exit 1
+  fi
 fi
 
 if [[ ! -f "$baseline" ]]; then
@@ -143,4 +162,8 @@ if ! run_crap --baseline "$baseline" --fail-regression; then
   printf '[crap-gate] FAILED: CRAP regression detected against %s\n' "$baseline" >&2
   exit 1
 fi
-printf '[crap-gate] OK: changed functions <= %s and no baseline regression\n' "$threshold"
+if [[ "$vacuous_base" == "1" ]]; then
+  printf '[crap-gate] PASS (baseline regression only; changed-function gate SKIPPED: base equals HEAD)\n'
+else
+  printf '[crap-gate] OK: changed functions <= %s and no baseline regression\n' "$threshold"
+fi

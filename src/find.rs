@@ -309,36 +309,22 @@ mod tests {
             "Aa",
             "matches advance left-to-right without overlapping after folding"
         );
-        assert!(find_matches("\u{4e2d} \u{6587}", "\u{4e2d}\u{6587}", true).is_empty());
-        assert_eq!(
-            find_matches(
-                "\u{4e2d}\u{6587} \u{67e5}\u{627e} \u{4e2d}\u{6587}",
-                "\u{4e2d}\u{6587}",
-                true
-            )
-            .len(),
-            2
-        );
+        assert!(find_matches("中 文", "中文", true).is_empty());
+        assert_eq!(find_matches("中文 查找 中文", "中文", true).len(), 2);
     }
 
     #[test]
     fn find_matches_uses_full_unicode_case_folding() {
         for (source, query) in [
-            ("Stra\u{df}e", "STRASSE"),
-            ("Stra\u{df}e", "strasse"),
-            ("\u{130}stanbul", "istanbul"),
-            ("\u{130}stanbul", "i"),
-            (
-                "\u{39f}\u{394}\u{39f}\u{3a3}",
-                "\u{3bf}\u{3b4}\u{3bf}\u{3c2}",
-            ),
-            (
-                "\u{39f}\u{394}\u{39f}\u{3a3}",
-                "\u{3bf}\u{3b4}\u{3bf}\u{3c3}",
-            ),
-            ("Caf\u{e9} \u{141}\u{f3}d\u{17a}", "cafe"),
-            ("Caf\u{e9} \u{141}\u{f3}d\u{17a}", "lodz"),
-            ("\u{ff23}\u{ff21}\u{ff34}", "cat"),
+            ("Straße", "STRASSE"),
+            ("Straße", "strasse"),
+            ("İstanbul", "istanbul"),
+            ("İstanbul", "i"),
+            ("ΟΔΟΣ", "οδος"),
+            ("ΟΔΟΣ", "οδοσ"),
+            ("Café Łódź", "cafe"),
+            ("Café Łódź", "lodz"),
+            ("ＣＡＴ", "cat"),
         ] {
             let matches = find_matches(source, query, false);
             assert!(
@@ -350,11 +336,11 @@ mod tests {
                 "case-sensitive mode must not fold {query:?} in {source:?}"
             );
         }
-        let matches = find_matches("Stra\u{df}e", "STRASSE", false);
+        let matches = find_matches("Straße", "STRASSE", false);
         assert_eq!(matches, vec![0..7]);
-        let matches = find_matches("\u{130}stanbul", "i", false);
+        let matches = find_matches("İstanbul", "i", false);
         assert_eq!(matches.len(), 1);
-        assert_eq!(&"\u{130}stanbul"[matches[0].clone()], "\u{130}");
+        assert_eq!(&"İstanbul"[matches[0].clone()], "İ");
     }
 
     #[test]
