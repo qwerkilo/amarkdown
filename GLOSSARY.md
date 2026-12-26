@@ -61,7 +61,7 @@ Whether preview code blocks (built-in Markdown fences and enhanced code blocks) 
 _Avoid_: code soft wrap toggle, line break mode.
 
 **Settings store**:
-The narrow key/value persistence seam (`SettingsStore`) holding appearance mode, document font size, and code block wrapping; malformed or missing individual values fall back to their defaults, and write failures are reported without blocking in-memory changes.
+The narrow key/value persistence seam (`SettingsStore`) holding appearance mode, document font size, code block wrapping, theme selections, custom themes, and theme motion settings; malformed or missing individual values fall back to their defaults, and write failures are reported without blocking in-memory changes.
 _Avoid_: preferences database, config file, settings manager.
 
 **Share sheet**:
@@ -69,7 +69,7 @@ The preview/edit `Dialog` for the open document offering copy Markdown, system s
 _Avoid_: export dialog, share menu, clipboard panel.
 
 **Study theme**:
-The resolved 书房 appearance tokens for one effective appearance and document font size, shared by the library, preview, editor, settings panel, share sheet and slash palette.
+The resolved appearance tokens (palette, Rune Kit, editor Kit, Markdown style, and syntax theme) for the active theme preset, effective appearance and document font size, shared by the library, preview, editor, settings panel, share sheet and slash palette.
 _Avoid_: theme bundle, theme state, theme manager.
 
 **Library session**:
@@ -83,3 +83,31 @@ _Avoid_: file tree view, folder cache, nested listing.
 **Library search**:
 The live filter over note filenames or `/` root-relative paths using Unicode case folding (Chinese exact), recursively loading unloaded folders without letting a per-folder error block siblings; an empty query restores the expanded tree and its prior expansion state, and the mounted search layer is hidden and non-interactive off the library screen.
 _Avoid_: global search, search index, find controller.
+
+**Theme preset**:
+A named light- or dark-category color scheme (one of the 35 upstream themes, the brand 书房 light/dark, or a custom theme) supplying StudyPalette colors and syntax colors for one theme slot.
+_Avoid_: skin, color scheme, theme bundle, CSS theme.
+
+**Theme slot**:
+The light or dark selection position that holds one matching-category theme preset; follow-system uses both slots, forced light/dark uses its matching slot, and custom themes belong only to their chosen category.
+_Avoid_: theme variant, mode pair, light/dark switch.
+
+**Custom theme**:
+A locally stored user-created or imported theme preset edited by its 13 StudyPalette semantic colors plus syntax highlight colors, exportable/importable as versioned JSON with no network dependency.
+_Avoid_: user skin, downloaded theme, online theme, CSS theme.
+
+**Theme editor**:
+The settings sheet for creating or editing a custom theme with live sample preview and contrast warnings.
+_Avoid_: theme workshop, CSS editor, theme builder.
+
+**Theme motion**:
+Optional decorative animation bundled with a built-in featured upstream theme preset, governed by Gentle/Full/Off intensity and four protection switches; custom themes are static palettes only.
+_Avoid_: theme animation, particles mode, background effects.
+
+**Instant preview editor**:
+The default document editing surface that renders Markdown blocks in place: tapping text edits it directly, inline markers appear only for the active element, Enter/Backspace/shortcuts edit block structure, and tabs/fold/enhanced code blocks open their whole-block source entry instead of nested inline editing.
+_Avoid_: WYSIWYG, live preview, realtime preview, rich-text editor.
+
+**Source editor**:
+The whole-document raw Markdown editing surface retained behind the topbar 源码 switch and used as the custom blocks' whole-block edit entry; it shares EditingSession autosave and the existing writing tools.
+_Avoid_: code mode, raw mode, markdown editor, text editor.

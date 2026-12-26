@@ -1,0 +1,87 @@
+# AMarkdown 主题选择与即时预览编辑设计
+
+## Summary
+
+本设计补全两块此前延后的上游能力：**完整主题选择体系**（35 套上游静态主题 + 书房明/暗，离线内置、浅/深主题槽、令牌级自定义主题编辑器与本地 JSON 导入导出、可原型验证的 17 套 featured 主题动效）与**即时预览编辑**（把预览页变成默认可直接编辑的渲染编辑面，保留顶部「源码」编辑页与只读阅读模式；首版支持完整块级编辑与核心 Markdown 块，tabs/fold/增强代码块通过整块源码入口编辑；完整行内 WYSIWYG 以原型为前置 gate）。两条纵向切片共用一份设计、按主题优先独立交付；没有生成视觉原型（本轮未触发 Visualize）。
+
+## Terms
+
+权威定义见 `GLOSSARY.md`；本设计新增或修改的术语：
+
+- **Theme preset**：命名、归类为浅色或深色的配色方案（35 套上游、书房浅/深或自定义主题），为一个主题槽提供 StudyPalette 与语法色。_Avoid_: skin, color scheme, theme bundle, CSS theme。
+- **Theme slot**：浅色或深色主题槽，只保存对应类别的主题；跟随系统同时使用两槽，固定浅/深只用对应槽。_Avoid_: theme variant, mode pair, light/dark switch。
+- **Custom theme**：本地保存的自定义/导入主题，由 13 个 StudyPalette 语义色 + 语法高亮色组成，可离线导入导出为版本化 JSON。_Avoid_: user skin, downloaded theme, online theme, CSS theme。
+- **Theme editor**：创建或编辑自定义主题的设置浮层，带实时示例预览与对比度警告。_Avoid_: theme workshop, CSS editor, theme builder。
+- **Theme motion**：内置 featured 主题附带的装饰动效，受 Gentle/Full/Off 与四项保护开关约束；自定义主题为静态色板。_Avoid_: theme animation, particles mode, background effects。
+- **Instant preview editor**：默认文档编辑面，在渲染块中直接编辑文本；行内标记只在当前活动元素显示；Enter/Backspace/快捷前缀改块结构；tabs/fold/增强代码块进入整块源码入口。_Avoid_: WYSIWYG, live preview, realtime preview, rich-text editor。
+- **Source editor**：顶部「源码」进入的整页原始 Markdown 编辑面，也是自定义块的整块源码入口；共享 EditingSession 自动保存与写作工具。_Avoid_: code mode, raw mode, markdown editor, text editor。
+- 同时更新 **Study theme**（不再限定书房配色，而是当前主题 preset、生效外观与文档字号解析出的整套令牌）与 **Settings store**（持久化外观、主题槽、自定义主题与主题动效设置）。
+
+## Why
+
+用户指出 AMarkdown 还缺少上游 AutumnMark 的两项功能：
+
+1. **主题选择**：当前只有书房明/暗两套固定配色（P4 外观模式只能选跟随系统/浅色/深色），无法像上游一样在 Preferences → Theme 中选择多种主题。
+2. **即时预览下直接编辑**：当前流程是「只读预览 ↔ 整页 Markdown 源码编辑」，用户希望像上游默认的实时预览编辑器那样，在渲染出的即时预览界面里直接修改内容，而不是每次跳去编辑 Markdown 源码。
+
+用户明确选择了上游完整方向：全部 35 套内置主题、完整主题体系（在线/自定义工坊/动效拆项确认后选择全离线 + 本地 JSON + 令牌编辑器 + 17 套 featured 完整动效）、完整行内 WYSIWYG（先原型验证）、全量主题 golden 基线。
+
+## Locked decisions
+
+> 本 grill 没有标记 durable 问题，也没有写 ADR；以下是用户已确认、后续实现不应静默改变的锁定决策（与 Q1–Q29 逐一对应；被否选项与原因一并记录）。
+
+- **两条独立纵向切片，主题先行（Q1 A）**：同一设计文档拆成可独立验收/回滚的两条交付线：①主题选择 ②即时预览编辑；即时预览先做原型 gate。拒绝：只做一个（用户要两个都推进）、合成一次性大切片（风险互相拖累）。
+- **主题全集与离线边界（Q2 B / Q3 C→Q8 B / Q9 A）**：内置全部 **35 套上游静态主题 + 书房明/暗 = 37 个类别作用域主题**（37 个 theme preset）；不破坏离线保证——不做在线目录/下载/在线商店，不新增网络权限与 HTTP 依赖；支持本地主题 JSON 导入导出；自定义主题为**令牌级编辑器**而非 CSS/DevTools/AI 工坊。拒绝：在线商店（需 INTERNET 权限、客户端/缓存/审计改造）、完整 CSS+AI（Rune 无 CSS/WebView 主题引擎且需网络密钥）、只搬默认两套或精选 10 套（用户要全集）。
+- **主题保真与对比度（Q11 A / Q18 A / Q28 A）**：主题静态色板映射全应用表面、Markdown 预览/即时编辑、源码编辑器、代码语法、数学块与自定义块；不做主题专属布局/字体。上游主题若在书房 1px 边框/次级文字/代码上达不到现有对比度审计，**最小幅度修正并逐项记录偏差**。内置主题必须通过现行 234 文字 / 118 边框区域对比度审计；自定义主题只严格校验格式/字段并实时显示对比度**警告**，仍允许保存和应用。
+- **外观模式与槽位（Q4 A / Q22 A）**：保留现有「跟随系统 / 浅色 / 深色」三模式；跟随系统分别使用浅色槽+深色槽，固定浅/深只使用对应槽；书房浅色/深色仍是默认；槽内只允许对应类别主题（浅槽只列浅色类别，深槽只列深色类别）。自定义主题从当前主题复制（继承类别）或新建空白时选择类别，只出现在该类别选择器。
+- **主题选择与编辑 UI（Q5 A / Q23 A / Q24 A）**：设置面板新增「主题」入口，打开独立 `StudySheet` 主题选择浮层，按浅色/深色分组显示卡片（名称、色板缩略预览、当前勾选）；点选即写入对应类别槽，若该槽对应当前生效外观立即重绘，否则保存供切换外观/系统明暗时生效，并关闭返回设置。主题编辑器带固定小型真实示例卡（标题、正文、次级文字、强调按钮、链接、列表、代码块、边框），随编辑即时刷新。严格整份 JSON 校验（schema/名称/类别/颜色/语法色），任何错误整体拒绝并显示可读原因；同名导入自动生成带「副本」后缀的新名称，不覆盖现有主题。
+- **主题 JSON 导入导出（Q19 A）**：系统文件选择器（SAF `ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`）导入/导出 `.json` 主题文件；扩展 Kotlin/SAF 桥且不新增存储权限；headless 用可注入文件缝模拟。设备选择器行为保持 UNVERIFIED。
+- **全量主题快照（Q17 B → Q21 A）**：37 个主题 × 现有 4 屏（library / preview / edit-palette / blocks）= **148 张 golden PNG**（书房浅/深对应现有 8 张，新增 35×4=140 张）；所有主题另做程序化令牌/对比度/几何/无障碍检查。拒绝：每主题 8 屏 296 张（无对应第 5–8 屏）、只做 74 张（漏 edit-palette/blocks 像素回归）。
+- **主题动效（Q10 C / Q20 A / Q29 A）**：对齐上游 **17 套 featured 主题**的标题装饰与背景/粒子动效，完整控制面：Gentle（默认）/ Full / Off 三档 + 四项默认开启保护开关（尊重系统减弱动态效果、输入时暂停、后台暂停、大文件禁用：≥64 KiB 或 ≥30,000 字符）。先做独立 Rune 动效原型验证帧调度/素材/性能/reduced-motion；不达标退回静态色板或仅轻量标题装饰并重新确认。动效只在渲染文档表面显示，源码编辑器/主题缩略图/静态导出保持静态；自定义主题只做静态色板。
+- **即时预览编辑模型（Q6 B / Q7 A / Q12 A / Q13 A / Q14 B / Q15 A / Q26 A / Q27 A）**：预览页本身成为默认即时预览编辑面；点击渲染文本任意位置直接进入编辑，光标定位到最近字符源位置；行内标记只在光标/选区进入该元素时临时显示，离开隐藏；Enter/Backspace/Markdown 快捷前缀、格式工具栏、斜杠、查找替换（在渲染文本中定位/高亮并写回源码）、大纲/TOC、统计、分享/设置、阅读模式全部可用。首版核心 Markdown 块（段落、标题、列表/待办、引用、代码块、表格、数学、图片占位、TOC 交互）直接即时编辑；tabs/fold/增强代码块保持渲染，显示可聚焦「源码」按钮，点击进入现有整页源码编辑页并定位到该块源码范围，返回即时预览；自定义块内层内联编辑延后。顶部保留「源码」按钮进入 Source editor；阅读模式保持只读并隐藏编辑入口。
+- **完整行内 WYSIWYG 原型 gate（Q14 B / Q12 A）**：先做可丢弃原型，必须一次验证**完整产品等价范围**：隐藏行内标记、块内/跨块光标、选区与删除、IME 组合输入、撤销/重做、与 EditingSession 自动保存联动，覆盖全部核心块/表格/数学/图片、无障碍、性能与全部主题外观。原型不达标时按 Q12 A 退回块级即时编辑（预览页点哪块编辑哪块，非活动块保持渲染、活动块内联编辑器可显示该块源码并实时重渲染，不跳整页源码）并重新确认范围。
+
+## Routine choices
+
+其余已答问题（均记录决定，不再重开）：
+
+- **Q3 / Q10 / Q20 的拆分结果**：Q3 选择完整上游主题体系的意向，经 q8–q10、q20 落地为离线内置 35 套 + 本地 JSON 自定义 + 17 套动效原型 gate；在线目录、CSS/AI 工坊、DevTools 不进入本次交付。
+- **Q7 / Q13 / Q16 的模式关系**：即时预览为默认编辑面；Source editor 保留但不再是默认；自定义块通过「源码」按钮定位进入 Source editor 后返回。
+- **Q15 行内标记**：活动元素临时显示标记，其他情况保持渲染外观；工具栏与斜杠在两种状态都可用。
+- **Q25 结构编辑**：完整块级语义——Enter 拆分/续列表，Backspace 合并块/去掉块前缀，Markdown 快捷输入（`# `、`- `、`> `、``` 等）与工具栏/斜杠并存，撤销/重做覆盖结构变更。
+- **Q27 点击与切换**：单击已渲染文本直接编辑并定位最近源位置；即时预览↔源码切换尽量保留光标/选区（或块偏移）并滚动同一块，越界回退块首/末尾。
+- **Q29 动效控制**：完整上游三档 + 四保护开关默认开启，设置入口仍在主题相关设置内。
+
+## Verified facts
+
+- 上游 AutumnMark 文档（本地快照 `/tmp/opencode/autumnmark-docs`，根 `package.json` 版本 `0.32.16`）列出 **11 套浅色 + 24 套深色 = 35 套内置主题**，默认浅色 `松风明月`（id `pine-ink`）、默认深色 `暮紫日记`（id `violet-diary`），另有 17 套 featured 主题带主题动效；上游主题还包含在线主题、自定义 CSS/Chromium DevTools/AI 工坊、动效保护开关。
+- 上游 35 套清单：
+  - 浅色（11）：Ayu Light、Catppuccin Latte、Everforest Light、GitBook Teal、Graphite Light、Gruvbox Light、松风明月、Rosé Pine Dawn、Solarized Light、Tokyo Night Light、Ulysses Light。
+  - 深色（24）：暮紫日记、Ayu Dark、Ayu Mirage、Cadmium Dark、Catppuccin Mocha、cyberdream、Dracula、Everforest Dark、Gruvbox Dark、Horizon Dark、Kanagawa、Material Dark、Monokai Pro、Nightfox、Nord、One Dark、Oxocarbon Dark、Palenight、Rosé Pine、Rosé Pine Moon、Solarized Dark、Synthwave '84、Tokyo Night、Tokyo Night Storm。
+- 当前 `StudyPalette` 有 **13 个语义色**（canvas、paper、ink、muted、border、accent、accent_surface、on_accent、code_bg、code_ink、code_muted、code_highlight、diff_removed）；`StudyTheme::for_theme` 目前只接受 `dark: bool`；`SettingsStore` 是键值字符串接口；主题 golden 为 4 屏 ×明/暗 = 8 张。
+- 当前应用 Manifest 无 `INTERNET`/存储 `<uses-permission>`，`tests/offline_audit.rs` 禁止网络客户端依赖及网络权限；当前没有 WebView/CSS 主题引擎依赖。
+- 当前 Rune 栈（rev `fe9b5cf`）提供只读 Markdown 渲染、`TextArea`/`TextEdit` 纯文本编辑、自定义 fence 与 `BlockView`；没有现成富文本 WYSIWYG 编辑器或 CSS/WebView 主题层；主题动效所需帧调度/素材性能尚未验证，需按 Q20 原型 gate。
+- 当前单 headless app seam（`tests/common` + `app_spec`/`app_with_state`）与 148 张主题 golden 的测试方案可行但显著增加基线体积/CI 时长；既有主题对比度审计为 234 文字 / 118 边框区域。
+
+## Risks
+
+1. **完整 WYSIWYG 原型范围过大**：Q14 B 要求原型一次验证完整产品等价，实际接近正式实现；若失败需按 Q12 A 退回块级即时编辑并重新确认，可能延后即时编辑切片。
+2. **17 套主题动效/素材**：需要提取上游 featured 主题装饰与背景素材，处理许可证/署名、包体增长、帧率、低端机内存、输入/后台暂停与 reduced-motion；原型不达标必须降级并重确认（Q20 A）。
+3. **35 套主题色板提取与对比度修正**：上游 CSS/桌面语义到 StudyPalette/语法色的映射可能存在无法直接映射的 token（阴影、渐变、装饰）；q11 最小修正会引入与上游的可见差异，需记录偏差表并提供验收预览。
+4. **148 张 golden PNG**：约 140 张新增基线会显著增加仓库体积与主题回归测试时间，且每个主题需在明/暗类别只渲染一次；需明确命名/压缩/CI 分层，避免评审噪声。
+5. **自定义主题安全与一致性**：本地 JSON 需严格 schema/大小/字段/颜色校验，防止坏数据/超大文件阻塞 UI；SAF 文件选择器与自定义主题存储/迁移在真机仍为 UNVERIFIED；自定义主题对比度只警告不阻断可能产生低可访问性主题。
+6. **离线约束与主题体系**：在线主题/CSS/AI 工坊已裁掉；若后续重新引入需新增网络权限、WebView/CSS 引擎与安全评估，不能绕过 `offline_audit` 静默加入。
+7. **模式复杂度**：默认即时预览 + Source editor + 阅读模式 + 共享对话框/查找替换/大纲/斜杠/格式工具栏，任何焦点/键盘 inset/自动保存/导航阻塞回归都会影响既有 234/118 审计与 325 项测试；所有新增 UI 必须走同一 headless seam 并保持无内部 key/无硬编码 hex。
+8. **主题槽分辨率与迁移**：旧安装没有主题槽/自定义主题键，需默认回退书房浅/深；删除当前自定义主题需回退对应类别书房；非法/缺失设置逐字段回退；主题动效设置非法值回退默认 Gentle/全开。
+
+## Deferred
+
+- 在线主题目录/下载/更新（需要网络权限、HTTP 客户端、证书/缓存/回退、offline audit 改造；重开条件：用户明确接受新网络权限与安全设计）。
+- 完整上游自定义 CSS 编辑器 + Chromium DevTools + AI assistant 主题工坊（需要 WebView/CSS 引擎、外部 API key/网络；重开条件：单独可行性原型与安全/隐私评估通过）。
+- 自定义块（tabs/fold/增强代码块）的嵌套行内即时编辑（Q13 A 首版只做整块源码入口；重开条件：核心即时预览稳定后再深化）。
+- 在线/自定义主题的动效（Q10/Q20 先做内置 featured 主题；自定义主题静态；重开条件：动效原型通过且性能预算允许）。
+
+## Open threads
+
+- 技术可行性 gate 尚未运行（按设计前置）：Q14 B 完整 WYSIWYG 原型、Q20 A 主题动效原型；两者不改变已锁定范围，但若失败将按锁定退路回到块级即时编辑/静态或轻量动效并重新确认。
+- 本 grill 的决策全部记录在本文与 `GLOSSARY.md`；无未答复问题、无未写入的 ADR。
