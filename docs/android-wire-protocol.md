@@ -75,9 +75,15 @@ manually verified only; see `docs/android-saf-manual-verification.md`.
 | `setSetting(key: String, value: String): String` | `"ok"`, `"unavailable"`, `"failed"` | Persists one value with `SharedPreferences.Editor.commit()` (durable success); `unavailable` when the Activity is not bound, `failed` when commit fails or throws. Never crashes the app. |
 
 `MainActivity.onCreate` binds and `onDestroy` unbinds alongside `SafBridge`/`ImageBridge`/
-`ShareBridge`. Settings keys/values are owned by `src/settings.rs`
-(`appearance=system|light|dark`, `font_size=standard|large|extra_large`,
-`wrap_code=true|false`); Rust maps `"ok"` to success and unknown/`"failed"`/`"unavailable"` to
+`ShareBridge`. Settings keys/values are owned by `src/settings.rs`: `appearance=system|light|dark`,
+`font_size=standard|large|extra_large`, `wrap_code=true|false`, `theme_light=<preset-id>`,
+`theme_dark=<preset-id>` (the ID must match that slot's category; invalid/missing values fall back
+to `study-light`/`study-dark`), `custom_themes=<versioned JSON collection>`,
+`theme_motion_intensity=gentle|full|off`, and
+`theme_motion_respect_reduced_motion`/`theme_motion_pause_typing`/`theme_motion_pause_background`/
+`theme_motion_disable_large_files=true|false` (the motion UI keys are consumed in later tickets;
+the generic key/value bridge already persists them). The JNI ABI remains one generic key/value
+pair; Rust maps `"ok"` to success and unknown/`"failed"`/`"unavailable"` to
 `SettingsError::{Failed,Unavailable}`. A write failure leaves the in-memory choice active and is
 non-blocking. No network, files, or permissions are involved. Real-device SharedPreferences
 persistence remains manually verified only; see `docs/android-saf-manual-verification.md`.

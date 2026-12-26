@@ -256,7 +256,29 @@ adb push fixtures /sdcard/Download/我的笔记
 - [ ] 未打开文档（库页）时复制/分享命令无动作、不弹面板、不写剪贴板；设置与分享浮层在软键盘 inset 下
       不遮挡控件。
 - [ ] `adb shell run-as dev.amarkdown cat shared_prefs/amarkdown_settings.xml` 可看到保存的
-      `appearance`/`font_size`/`wrap_code`（可测试写入失败场景：只读/存储异常时应用不崩溃、当前选择仍生效）。
+      `appearance`/`font_size`/`wrap_code`（可测试写入失败场景：只读/存储异常时应用不崩溃、当前选择仍生效）；
+      主题槽键与主题选择器见下方「主题模型、主题槽与主题选择器」检查项。
+
+### 11. 主题模型、主题槽与主题选择器（工单 03）（UNVERIFIED）
+
+> 本机无 Android 设备；宿主 headless 测试（`tests/headless_theme_picker.rs`、
+> `tests/settings_protocol.rs`、`tests/headless_a11y.rs`）只用 `MemorySettings` 与 headless 布局验证
+> 同一 Rust 侧逻辑。真机 SharedPreferences 持久化、软键盘 inset 与触摸/键盘交互均未验证。
+
+- [ ] 文件库设置面板显示可聚焦「主题」入口；点击打开独立书房 `StudySheet` 主题选择浮层，按
+      「浅色」/「深色」分组显示主题卡片，卡片可被读屏按 radio 名称、checked 状态、名称文本与色板缩略
+      识别；390×844 与 360×640（含 300/240pt 软键盘 inset）下浮层不溢出，可滑动到达全部卡片。
+- [ ] Esc、关闭按钮与遮罩只关闭主题选择浮层并回到设置面板，焦点归还「主题」入口；焦点/键盘 Return
+      可打开入口、聚焦卡片并选择主题。
+- [ ] 跟随系统时浅色槽主题在系统浅色下生效、深色槽主题在系统深色下生效；固定浅色/深色只使用对应类别槽。
+      选择当前生效槽的主题立即在同帧重绘库页/预览/源码编辑/设置/斜杠面板等；选择非当前生效槽时只保存，
+      切换系统外观或外观模式后再生效。
+- [ ] 重启应用（或强杀后重进）后浅色/深色槽选择保持；`adb shell run-as dev.amarkdown cat
+      shared_prefs/amarkdown_settings.xml` 可看到 `theme_light`/`theme_dark`（以及既有
+      `appearance`/`font_size`/`wrap_code`）；后续工单启用自定义主题集合/动效控制 UI 后，对应
+      `custom_themes`/`theme_motion_*` 键也应可读回。
+- [ ] 写入失败/只读存储异常时应用不崩溃，当前内存槽选择继续生效并可正常关闭，重启后未落盘键回退书房
+      浅/深；缺失、非法或跨类别槽 ID/损坏自定义主题集合回退对应类别书房主题。
 
 ## 本机已完成的验证（2026-12-25 P4 评审修复后复验，非真机）
 
