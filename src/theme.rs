@@ -1,22 +1,25 @@
-//! The selected visual style, variant C 「书房」 (Study): light sage canvas, white paper cards,
-//! one deep-green accent and dark ink-green code panels.
+//! The selected visual style, default variant C 「书房」 (Study): light sage canvas, white
+//! paper cards, one deep-green accent and dark ink-green code panels, plus the theme preset
+//! model (category, slots and custom themes) that resolves the active preset for each frame.
 //!
 //! Rune kit components read every colour from semantic `Kit` tokens, so the app only maps the
-//! Study palette onto `Kit` and derives `MarkdownStyle` from it.
+//! resolved palette onto `Kit` and derives `MarkdownStyle` from it.
 
 use rune::color::hex;
 use rune::{Color, TextStyle};
-use rune_kit::syntax::SyntaxTheme;
+use rune_json::Value as Json;
+use rune_kit::syntax::{Syntax, SyntaxTheme};
 use rune_kit::{Kit, MarkdownStyle, Radius, TextAreaMetrics};
 
-use crate::settings::FontSize;
+use crate::settings::{AppSettings, FontSize};
+use crate::strings;
 
 fn c(hex_color: &str) -> Color {
     hex(hex_color).expect("study palette colour is valid hex")
 }
 
 /// The Study palette's raw colours (design doc: 色板（明 / 暗）).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StudyPalette {
     /// Canvas behind the paper.
     pub canvas: Color,
@@ -90,10 +93,514 @@ impl StudyPalette {
     }
 }
 
-/// Builds Rune kit's semantic tokens with the Study palette applied to both appearances, so no
-/// component falls back to Rune's neutral blue-grey theme tokens.
-pub fn study_kit(dark: bool) -> Kit {
-    let p = StudyPalette::for_theme(dark);
+/// Stable ID of the built-in 书房浅色 preset (default light theme slot).
+pub const STUDY_LIGHT_ID: &str = "study-light";
+/// Stable ID of the built-in 书房深色 preset (default dark theme slot).
+pub const STUDY_DARK_ID: &str = "study-dark";
+/// Schema version of the persisted custom-theme collection.
+pub const CUSTOM_THEMES_VERSION: u64 = 1;
+
+/// Whether a theme preset belongs to the light or dark category (and matching theme slot).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeCategory {
+    Light,
+    Dark,
+}
+
+impl ThemeCategory {
+    /// Wire/storage value for the theme category.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThemeCategory::Light => "light",
+            ThemeCategory::Dark => "dark",
+        }
+    }
+
+    /// Parses a stored category; unknown values return `None`.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "light" => Some(ThemeCategory::Light),
+            "dark" => Some(ThemeCategory::Dark),
+            _ => None,
+        }
+    }
+}
+
+/// The default (书房) theme preset ID for a slot category.
+pub fn study_id(category: ThemeCategory) -> &'static str {
+    match category {
+        ThemeCategory::Light => STUDY_LIGHT_ID,
+        ThemeCategory::Dark => STUDY_DARK_ID,
+    }
+}
+
+/// The complete syntax-highlighting colour group (one opaque colour per Rune syntax kind).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThemeSyntaxPalette {
+    pub keyword: Color,
+    pub string: Color,
+    pub number: Color,
+    pub comment: Color,
+    pub type_: Color,
+    pub function: Color,
+    pub property: Color,
+    pub punctuation: Color,
+    pub inserted: Color,
+    pub deleted: Color,
+    pub parameter: Color,
+    pub heading: Color,
+    pub link: Color,
+    pub operator: Color,
+    pub regex: Color,
+    pub attribute: Color,
+    pub variable: Color,
+}
+
+impl ThemeSyntaxPalette {
+    /// Captures every syntax kind colour from a resolved Rune kit theme.
+    pub fn from_kit(kit: &Kit) -> Self {
+        let theme = SyntaxTheme::from_kit(kit);
+        let color = |kind: Syntax| theme.color(kind);
+        Self {
+            keyword: color(Syntax::Keyword),
+            string: color(Syntax::String),
+            number: color(Syntax::Number),
+            comment: color(Syntax::Comment),
+            type_: color(Syntax::Type),
+            function: color(Syntax::Function),
+            property: color(Syntax::Property),
+            punctuation: color(Syntax::Punctuation),
+            inserted: color(Syntax::Inserted),
+            deleted: color(Syntax::Deleted),
+            parameter: color(Syntax::Parameter),
+            heading: color(Syntax::Heading),
+            link: color(Syntax::Link),
+            operator: color(Syntax::Operator),
+            regex: color(Syntax::Regex),
+            attribute: color(Syntax::Attribute),
+            variable: color(Syntax::Variable),
+        }
+    }
+
+    fn from_colors(colors: [Color; 17]) -> Self {
+        Self {
+            keyword: colors[0],
+            string: colors[1],
+            number: colors[2],
+            comment: colors[3],
+            type_: colors[4],
+            function: colors[5],
+            property: colors[6],
+            punctuation: colors[7],
+            inserted: colors[8],
+            deleted: colors[9],
+            parameter: colors[10],
+            heading: colors[11],
+            link: colors[12],
+            operator: colors[13],
+            regex: colors[14],
+            attribute: colors[15],
+            variable: colors[16],
+        }
+    }
+
+    fn colors(self) -> [Color; 17] {
+        [
+            self.keyword,
+            self.string,
+            self.number,
+            self.comment,
+            self.type_,
+            self.function,
+            self.property,
+            self.punctuation,
+            self.inserted,
+            self.deleted,
+            self.parameter,
+            self.heading,
+            self.link,
+            self.operator,
+            self.regex,
+            self.attribute,
+            self.variable,
+        ]
+    }
+
+    /// Builds Rune's syntax theme with this colour group applied to every syntax kind.
+    pub fn to_syntax_theme(self, dark: bool) -> SyntaxTheme {
+        let theme = SyntaxTheme::neutral(dark);
+        let apply = |theme: SyntaxTheme, kind: Syntax, color: Color| theme.with(kind, color);
+        let theme = apply(theme, Syntax::Keyword, self.keyword);
+        let theme = apply(theme, Syntax::String, self.string);
+        let theme = apply(theme, Syntax::Number, self.number);
+        let theme = apply(theme, Syntax::Comment, self.comment);
+        let theme = apply(theme, Syntax::Type, self.type_);
+        let theme = apply(theme, Syntax::Function, self.function);
+        let theme = apply(theme, Syntax::Property, self.property);
+        let theme = apply(theme, Syntax::Punctuation, self.punctuation);
+        let theme = apply(theme, Syntax::Inserted, self.inserted);
+        let theme = apply(theme, Syntax::Deleted, self.deleted);
+        let theme = apply(theme, Syntax::Parameter, self.parameter);
+        let theme = apply(theme, Syntax::Heading, self.heading);
+        let theme = apply(theme, Syntax::Link, self.link);
+        let theme = apply(theme, Syntax::Operator, self.operator);
+        let theme = apply(theme, Syntax::Regex, self.regex);
+        let theme = apply(theme, Syntax::Attribute, self.attribute);
+        apply(theme, Syntax::Variable, self.variable)
+    }
+}
+
+/// A named light- or dark-category colour scheme supplying palette and syntax colours.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemePreset {
+    /// Stable built-in or custom preset ID.
+    pub id: String,
+    /// User-visible display name.
+    pub name: String,
+    /// Light or dark category (only matching-category presets fit a slot).
+    pub category: ThemeCategory,
+    /// The 13 semantic StudyPalette colours.
+    pub palette: StudyPalette,
+    /// The syntax-highlighting colour group.
+    pub syntax: ThemeSyntaxPalette,
+}
+
+impl ThemePreset {
+    /// The built-in 书房 preset for `category` (default for that category's slot).
+    pub fn study(category: ThemeCategory) -> Self {
+        let dark = category == ThemeCategory::Dark;
+        Self {
+            id: study_id(category).to_owned(),
+            name: match category {
+                ThemeCategory::Light => strings::THEME_STUDY_LIGHT,
+                ThemeCategory::Dark => strings::THEME_STUDY_DARK,
+            }
+            .to_owned(),
+            category,
+            palette: StudyPalette::for_theme(dark),
+            // Code panels stay dark in both themes, so the highlighter follows the dark Study kit.
+            syntax: ThemeSyntaxPalette::from_kit(&study_kit(true)),
+        }
+    }
+}
+
+/// A locally stored custom theme preset (versioned JSON persistence, static colours only).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomTheme {
+    pub id: String,
+    pub name: String,
+    pub category: ThemeCategory,
+    pub palette: StudyPalette,
+    pub syntax: ThemeSyntaxPalette,
+}
+
+impl CustomTheme {
+    /// Creates a custom theme from its validated fields.
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        category: ThemeCategory,
+        palette: StudyPalette,
+        syntax: ThemeSyntaxPalette,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            category,
+            palette,
+            syntax,
+        }
+    }
+
+    /// Resolves this custom theme as a shared [`ThemePreset`].
+    pub fn preset(&self) -> ThemePreset {
+        ThemePreset {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            category: self.category,
+            palette: self.palette,
+            syntax: self.syntax,
+        }
+    }
+}
+
+/// The built-in theme catalog (ticket 03 ships the two 书房 presets; ticket 04 extends it).
+pub fn builtin_presets() -> Vec<ThemePreset> {
+    vec![
+        ThemePreset::study(ThemeCategory::Light),
+        ThemePreset::study(ThemeCategory::Dark),
+    ]
+}
+
+/// Looks up a built-in preset by its reserved stable ID.
+pub fn builtin_preset(id: &str) -> Option<ThemePreset> {
+    match id {
+        STUDY_LIGHT_ID => Some(ThemePreset::study(ThemeCategory::Light)),
+        STUDY_DARK_ID => Some(ThemePreset::study(ThemeCategory::Dark)),
+        _ => None,
+    }
+}
+
+/// Built-in presets followed by custom presets that belong to `category`.
+pub fn presets_for_category(
+    category: ThemeCategory,
+    custom_themes: &[CustomTheme],
+) -> Vec<ThemePreset> {
+    let mut presets: Vec<ThemePreset> = builtin_presets()
+        .into_iter()
+        .filter(|preset| preset.category == category)
+        .collect();
+    presets.extend(
+        custom_themes
+            .iter()
+            .filter(|theme| theme.category == category)
+            .map(CustomTheme::preset),
+    );
+    presets
+}
+
+/// Whether `slot_id` names a valid built-in or custom preset for `category`.
+pub fn slot_accepts(slot_id: &str, category: ThemeCategory, custom_themes: &[CustomTheme]) -> bool {
+    if let Some(preset) = builtin_preset(slot_id) {
+        return preset.category == category;
+    }
+    custom_themes
+        .iter()
+        .any(|theme| theme.id == slot_id && theme.category == category)
+}
+
+/// Resolves a slot ID to its preset, falling back to the 书房 preset of `category` whenever the
+/// ID is missing, unknown, reserved by the other category or points at a removed custom theme.
+pub fn resolve_preset(
+    category: ThemeCategory,
+    slot_id: &str,
+    custom_themes: &[CustomTheme],
+) -> ThemePreset {
+    if let Some(preset) = builtin_preset(slot_id) {
+        if preset.category == category {
+            return preset;
+        }
+        return ThemePreset::study(category);
+    }
+    if let Some(theme) = custom_themes
+        .iter()
+        .find(|theme| theme.id == slot_id && theme.category == category)
+    {
+        return theme.preset();
+    }
+    ThemePreset::study(category)
+}
+
+const PALETTE_FIELDS: [&str; 13] = [
+    "canvas",
+    "paper",
+    "ink",
+    "muted",
+    "border",
+    "accent",
+    "accent_surface",
+    "on_accent",
+    "code_bg",
+    "code_ink",
+    "code_muted",
+    "code_highlight",
+    "diff_removed",
+];
+
+const SYNTAX_FIELDS: [&str; 17] = [
+    "keyword",
+    "string",
+    "number",
+    "comment",
+    "type",
+    "function",
+    "property",
+    "punctuation",
+    "inserted",
+    "deleted",
+    "parameter",
+    "heading",
+    "link",
+    "operator",
+    "regex",
+    "attribute",
+    "variable",
+];
+
+fn palette_colors(palette: StudyPalette) -> [Color; 13] {
+    [
+        palette.canvas,
+        palette.paper,
+        palette.ink,
+        palette.muted,
+        palette.border,
+        palette.accent,
+        palette.accent_surface,
+        palette.on_accent,
+        palette.code_bg,
+        palette.code_ink,
+        palette.code_muted,
+        palette.code_highlight,
+        palette.diff_removed,
+    ]
+}
+
+fn palette_from_colors(colors: [Color; 13]) -> StudyPalette {
+    StudyPalette {
+        canvas: colors[0],
+        paper: colors[1],
+        ink: colors[2],
+        muted: colors[3],
+        border: colors[4],
+        accent: colors[5],
+        accent_surface: colors[6],
+        on_accent: colors[7],
+        code_bg: colors[8],
+        code_ink: colors[9],
+        code_muted: colors[10],
+        code_highlight: colors[11],
+        diff_removed: colors[12],
+    }
+}
+
+fn opaque_hex(color: Color) -> String {
+    // `Color::hex` renders `#rrggbbaa`; persisted theme colours are opaque `#rrggbb` only.
+    color.hex()[..7].to_owned()
+}
+
+fn parse_opaque_hex(raw: &str) -> Option<Color> {
+    let digits = raw.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |index: usize| u8::from_str_radix(&digits[index..index + 2], 16).ok();
+    Some(Color::srgb_u8(channel(0)?, channel(2)?, channel(4)?))
+}
+
+fn exact_object<'a>(value: &'a Json, keys: &[&str]) -> Option<&'a [(String, Json)]> {
+    let entries = value.as_object()?;
+    if entries.len() != keys.len() {
+        return None;
+    }
+    for key in keys {
+        if !entries.iter().any(|(name, _)| name == key) {
+            return None;
+        }
+    }
+    Some(entries)
+}
+
+fn parse_palette(value: &Json) -> Option<StudyPalette> {
+    exact_object(value, &PALETTE_FIELDS)?;
+    let mut colors = [Color::BLACK; 13];
+    for (slot, key) in colors.iter_mut().zip(PALETTE_FIELDS) {
+        *slot = parse_opaque_hex(value.get(key)?.as_str()?)?;
+    }
+    Some(palette_from_colors(colors))
+}
+
+fn parse_syntax_palette(value: &Json) -> Option<ThemeSyntaxPalette> {
+    exact_object(value, &SYNTAX_FIELDS)?;
+    let mut colors = [Color::BLACK; 17];
+    for (slot, key) in colors.iter_mut().zip(SYNTAX_FIELDS) {
+        *slot = parse_opaque_hex(value.get(key)?.as_str()?)?;
+    }
+    Some(ThemeSyntaxPalette::from_colors(colors))
+}
+
+fn valid_custom_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.trim() == id
+        && !id.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        && builtin_preset(id).is_none()
+}
+
+fn valid_custom_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed == name
+        && name.chars().count() <= 64
+        && !name.chars().any(char::is_control)
+}
+
+fn parse_custom_theme(value: &Json) -> Option<CustomTheme> {
+    exact_object(value, &["id", "name", "category", "palette", "syntax"])?;
+    let id = value.get("id")?.as_str()?;
+    let name = value.get("name")?.as_str()?;
+    let category = ThemeCategory::parse(value.get("category")?.as_str()?)?;
+    if !valid_custom_id(id) || !valid_custom_name(name) {
+        return None;
+    }
+    let palette = parse_palette(value.get("palette")?)?;
+    let syntax = parse_syntax_palette(value.get("syntax")?)?;
+    Some(CustomTheme::new(id, name, category, palette, syntax))
+}
+
+fn hex_colors_value(fields: &[&str], colors: &[Color]) -> Json {
+    Json::Object(
+        fields
+            .iter()
+            .zip(colors)
+            .map(|(key, color)| ((*key).to_owned(), Json::String(opaque_hex(*color))))
+            .collect(),
+    )
+}
+
+fn custom_theme_value(theme: &CustomTheme) -> Json {
+    Json::Object(vec![
+        ("id".to_owned(), Json::String(theme.id.clone())),
+        ("name".to_owned(), Json::String(theme.name.clone())),
+        (
+            "category".to_owned(),
+            Json::String(theme.category.as_str().to_owned()),
+        ),
+        (
+            "palette".to_owned(),
+            hex_colors_value(&PALETTE_FIELDS, &palette_colors(theme.palette)),
+        ),
+        (
+            "syntax".to_owned(),
+            hex_colors_value(&SYNTAX_FIELDS, &theme.syntax.colors()),
+        ),
+    ])
+}
+
+/// Serializes the custom-theme collection as versioned JSON for the settings store.
+pub fn custom_themes_to_json(themes: &[CustomTheme]) -> String {
+    let value = Json::Object(vec![
+        ("version".to_owned(), Json::Uint(CUSTOM_THEMES_VERSION)),
+        (
+            "themes".to_owned(),
+            Json::Array(themes.iter().map(custom_theme_value).collect()),
+        ),
+    ]);
+    rune_json::to_string(&value)
+        .unwrap_or_else(|_| format!("{{\"version\":{CUSTOM_THEMES_VERSION},\"themes\":[]}}"))
+}
+
+/// Strictly parses the versioned custom-theme collection; any malformed field rejects the whole
+/// collection so callers fall back to the empty collection.
+pub fn custom_themes_from_json(raw: &str) -> Option<Vec<CustomTheme>> {
+    let value = rune_json::parse_owned(raw).ok()?;
+    exact_object(&value, &["version", "themes"])?;
+    if value.get("version")?.as_u64()? != CUSTOM_THEMES_VERSION {
+        return None;
+    }
+    let items = value.get("themes")?.as_array()?;
+    let mut themes: Vec<CustomTheme> = Vec::with_capacity(items.len());
+    for item in items {
+        let theme = parse_custom_theme(item)?;
+        if themes.iter().any(|existing| existing.id == theme.id) {
+            return None;
+        }
+        themes.push(theme);
+    }
+    Some(themes)
+}
+
+fn study_kit_for(palette: StudyPalette, dark: bool) -> Kit {
+    let p = palette;
     let mut k = Kit::neutral(dark);
     k.dark = dark;
     let c = &mut k.c;
@@ -169,6 +676,12 @@ pub fn study_kit(dark: bool) -> Kit {
     k
 }
 
+/// Builds Rune kit's semantic tokens with the Study palette applied to both appearances, so no
+/// component falls back to Rune's neutral blue-grey theme tokens.
+pub fn study_kit(dark: bool) -> Kit {
+    study_kit_for(StudyPalette::for_theme(dark), dark)
+}
+
 /// Source editor text padding inside the paper card (also reserved in the height budget).
 pub const EDITOR_TEXT_PADDING: f32 = 12.0;
 /// Standard source editor font size before document font-size scaling.
@@ -185,12 +698,13 @@ pub const CODE_BLOCK_PADDING: f32 = 12.0;
 pub const CODE_BLOCK_RADIUS: f32 = 14.0;
 pub const CODE_BLOCK_BORDER: f32 = 0.5;
 
-/// The resolved 书房 appearance tokens for one effective appearance and document font size,
-/// shared by the library, preview, editor and slash palette. UI chrome keeps fixed sizes; only
-/// preview document content and the source editor read [`StudyTheme::font_scale`].
+/// The resolved 书房 appearance tokens for one active theme preset, effective appearance and
+/// document font size, shared by the library, preview, editor, settings and slash palette. UI
+/// chrome keeps fixed sizes; only preview document content and the source editor read
+/// [`StudyTheme::font_scale`].
 #[derive(Clone)]
 pub struct StudyTheme {
-    /// The Study palette's raw colours.
+    /// The resolved palette's raw colours.
     pub palette: StudyPalette,
     /// Rune kit's semantic tokens for surfaces and components.
     pub kit: Kit,
@@ -198,7 +712,7 @@ pub struct StudyTheme {
     pub editor_kit: Kit,
     /// The 书房 Markdown look (fonts, spacing, code panels, link/quote inks).
     pub markdown: MarkdownStyle,
-    /// Syntax colours for the dark code panels, from the dark Study kit.
+    /// Syntax colours for the dark code panels.
     pub syntax: SyntaxTheme,
     /// Document font scale (1.0 standard, 1.15 large, 1.30 extra large).
     pub font_scale: f32,
@@ -213,8 +727,35 @@ impl StudyTheme {
 
     /// Resolves every appearance token for the given effective appearance and document font size.
     pub fn for_theme_with_font_size(dark: bool, font_size: FontSize) -> Self {
-        let palette = StudyPalette::for_theme(dark);
-        let kit = study_kit(dark);
+        let category = if dark {
+            ThemeCategory::Dark
+        } else {
+            ThemeCategory::Light
+        };
+        Self::for_preset(&ThemePreset::study(category), font_size)
+    }
+
+    /// Resolves the active light/dark theme slot for the effective appearance (follow-system or
+    /// forced) and scales document typography by the persisted font size.
+    pub fn resolve(settings: &AppSettings, system_dark: bool) -> Self {
+        let category = if settings.effective_dark(system_dark) {
+            ThemeCategory::Dark
+        } else {
+            ThemeCategory::Light
+        };
+        let preset = resolve_preset(
+            category,
+            settings.slot_id(category),
+            &settings.custom_themes,
+        );
+        Self::for_preset(&preset, settings.font_size)
+    }
+
+    /// Builds the complete per-frame theme from one resolved preset and document font size.
+    pub fn for_preset(preset: &ThemePreset, font_size: FontSize) -> Self {
+        let dark = preset.category == ThemeCategory::Dark;
+        let palette = preset.palette;
+        let kit = study_kit_for(palette, dark);
         let scale = font_size.scale();
         let mut editor_kit = kit.clone();
         editor_kit.metrics.text_area = Some(TextAreaMetrics {
@@ -223,8 +764,7 @@ impl StudyTheme {
                 .mono(),
             padding: EDITOR_TEXT_PADDING,
         });
-        // Code panels stay dark in both themes, so the highlighter uses the dark Study kit.
-        let syntax = SyntaxTheme::from_kit(&study_kit(true));
+        let syntax = preset.syntax.to_syntax_theme(dark);
         // `SyntaxTheme` is `Copy`, so markdown and the syntax field share the same theme by value.
         let markdown = markdown_style(&kit, palette, syntax, scale);
         Self {

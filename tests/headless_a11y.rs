@@ -1258,6 +1258,42 @@ fn settings_share_sheets_and_notices_pass_accessibility_audit_in_both_themes() {
             switch.accessible_name.as_deref(),
             Some(strings::WRAP_CODE_LABEL)
         );
+        let theme_entry = rt
+            .find_by_role_in(&dialog.path, "button", strings::THEME)
+            .unwrap_or_else(|err| panic!("{theme}: theme entry: {err}"));
+        assert!(theme_entry.focusable);
+        assert_eq!(theme_entry.accessible_name.as_deref(), Some(strings::THEME));
+        assert_eq!(
+            theme_entry.help.as_deref(),
+            Some(strings::SETTINGS_THEME_HELP)
+        );
+        rt.click(&theme_entry.path);
+        advance(&mut rt, 0.35);
+        assert_a11y_clean(&rt, &format!("theme-selector-{theme}"));
+        let selector = rt
+            .find_by_role("dialog", strings::THEME)
+            .expect("named theme selector dialog");
+        assert_eq!(selector.accessible_name.as_deref(), Some(strings::THEME));
+        assert!(
+            rt.find_by_role_in(&selector.path, "heading", strings::THEME)
+                .is_ok()
+        );
+        for group in [strings::THEME_GROUP_LIGHT, strings::THEME_GROUP_DARK] {
+            let heading = rt
+                .find_by_role_in(&selector.path, "heading", group)
+                .unwrap_or_else(|err| panic!("{theme}: theme group {group}: {err}"));
+            assert_eq!(heading.level, Some(3));
+        }
+        for name in [strings::THEME_STUDY_LIGHT, strings::THEME_STUDY_DARK] {
+            let card = rt
+                .find_by_role_in(&selector.path, "radio", name)
+                .unwrap_or_else(|err| panic!("{theme}: theme card {name}: {err}"));
+            assert!(card.focusable);
+            assert_eq!(card.accessible_name.as_deref(), Some(name));
+        }
+        press_escape(&mut rt);
+        assert_a11y_clean(&rt, &format!("theme-selector-closed-{theme}"));
+        assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
         tap_button(&mut rt, strings::CLOSE);
         assert_a11y_clean(&rt, &format!("settings-closed-{theme}"));
 

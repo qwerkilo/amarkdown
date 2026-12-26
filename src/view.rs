@@ -117,8 +117,7 @@ pub static ICON_SHARE: Icon = Icon {
 };
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = s.settings.effective_dark(cx.system_dark());
-    let theme = StudyTheme::for_theme_with_font_size(dark, s.settings.font_size);
+    let theme = StudyTheme::resolve(&s.settings, cx.system_dark());
     if s.library.folder_state() != FolderState::Ready {
         return library::folder_gate(s, cx, &theme);
     }

@@ -95,7 +95,17 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   `SettingsStore` seam with per-field fallback on malformed/missing/blank values and non-blocking
   write failures; host default is `MemorySettings`, Android persists to private
   `amarkdown_settings` SharedPreferences via `SettingsBridge` (identity-checked
-  `bind`/`unbind`). Preview (`返回 / 阅读 / 大纲 / 分享`) and edit
+  `bind`/`unbind`). The settings panel also has a 「主题」 entry opening an independent 书房
+  `StudySheet` theme selector grouped by light/dark categories: each card shows the preset name,
+  a 13-colour palette swatch strip and a check mark for the current slot selection; clicking a
+  card writes that category's slot (defaults 书房浅色 / 书房深色), redraws immediately only when
+  that slot drives the current effective appearance and otherwise stores it for the next matching
+  appearance/system switch, then closes back to settings with focus return. Persisted theme
+  slots, a versioned custom-theme JSON collection and theme motion settings (Gentle default plus
+  four protections enabled; runtime/editor UI lands in later tickets) live beside the existing
+  settings with per-field fallback to 书房 light/dark, an empty custom collection and default
+  motion; unknown/wrong-category/missing custom slots fall back to the matching 书房 preset.
+  Preview (`返回 / 阅读 / 大纲 / 分享`) and edit
   (`返回 / 查找 / 大纲 / 分享`) top bars open a `分享文档` sheet naming the file with
   `复制 Markdown` (real clipboard via Rune `Tx::copy_then`, latest in-memory source including
   unsaved edits, 2s `已复制 Markdown` / `无法复制 Markdown` bottom-anchored non-blocking toasts)
@@ -119,12 +129,17 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   poll), background picker byte read, private SharedPreferences settings persistence and system
   share chooser launch. **Real-device flows remain unverified in this environment** — see
   `docs/android-saf-manual-verification.md`.
-- **Theme, language, offline**: appearance defaults to the system light/dark 书房 palette and can
-  be forced light or dark in Settings (P4); document font size (`标准` / `大` / `特大`) scales
-  preview content and source editor text while UI chrome stays fixed, and preview code-block
-  wrapping is configurable; zh-CN copy centralized in `src/strings.rs`, accessibility
-  labels/roles audited, no network permissions/dependencies/calls, empty/long/multi-block/malformed
-  fixtures covered.
+- **Theme, language, offline**: the theme preset model (`ThemeCategory` / `ThemePreset`,
+  `ThemeSyntaxPalette`, `CustomTheme` collection) resolves one per-frame `StudyTheme` from the
+  active light/dark theme slot, effective appearance and document font size; every surface reads
+  that same theme. The built-in catalog currently ships the two 书房 presets (浅色 / 深色, still
+  the defaults for follow-system / forced light / forced dark), and missing, malformed or
+  wrong-category slot/custom data falls back to the matching 书房 preset. Appearance defaults to
+  the system light/dark 书房 palette and can be forced light or dark in Settings; document font
+  size (`标准` / `大` / `特大`) scales preview content and source editor text while UI chrome
+  stays fixed, and preview code-block wrapping is configurable; the 8 default golden PNGs stay
+  byte-identical. zh-CN copy centralized in `src/strings.rs`, accessibility labels/roles audited,
+  no network permissions/dependencies/calls, empty/long/multi-block/malformed fixtures covered.
 - **Test quality & QA gates**: six-category test completion and layered gates (`docs/qa-process.md`):
   SAF listing filters invalid entry names (`src/saf.rs` + `tests/saf_protocol.rs`), `LocalDir`
   confines symlinks to its canonical root (`src/files.rs` + `tests/files_provider.rs`), Kotlin
@@ -143,8 +158,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
 | `src/app.rs` | `State`: orchestrates `state.surface` with the library/editing/find/image sessions, app settings/sharer seams and Rune math client; high-level navigation (open/back/edit/preview/reading/outline entries), find/replace and selection formatting, image-session effects, library-session outcome/effect application (relocating or clearing the open document, opening created notes in Edit, returning to the library gate when authorization is not ready), launchers, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. Re-exports `Screen` from `surface`. |
-| `src/surface.rs` | `AppSurface` (`Screen`, mutually exclusive outline/share/settings/palette overlays, reading mode, `DocumentNotice`/`DocumentNoticeKind`/`NOTICE_SECONDS`): narrow read API plus silent no-op screen-gated transitions (`show_library`/`open_document`/`enter_edit`/`show_preview`/`enter_reading`/`exit_reading`/`open_*`/`close_*`), notice deadline and `poll_notice`. |
-| `src/sheet.rs` | `StudySheet` 书房 dialog layer shared by the outline, share, settings and library forms (fit/fixed/max height clamped to available space, scrim, safe-area and keyboard padding, dismissal/focus return) and `app_root` composition mounting the persistent search field + settings gear base layers under every screen root. |
+| `src/surface.rs` | `AppSurface` (`Screen`, mutually exclusive outline/share/settings/palette overlays, the theme selector sheet above settings, reading mode, `DocumentNotice`/`DocumentNoticeKind`/`NOTICE_SECONDS`): narrow read API plus silent no-op screen-gated transitions (`show_library`/`open_document`/`enter_edit`/`show_preview`/`enter_reading`/`exit_reading`/`open_*`/`close_*`), notice deadline and `poll_notice`. |
+| `src/sheet.rs` | `StudySheet` 书房 dialog layer shared by the outline, share, settings, theme selector and library forms (fit/fixed/max height clamped to available space, scrim, safe-area and keyboard padding, dismissal/focus return) and `app_root` composition mounting the persistent search field + settings gear base layers under every screen root. |
 | `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text (literal `_`/`*`, links/references/autolinks), source offsets and stable content-derived preview anchor keys. |
 | `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode full-case-fold matching (`rune_kit::search::Fold`) or `Aa` exact matching, current/total match state, and find/replace commands returning `FindEffect`. |
 | `src/format.rs` | `FormatAction` (11 toolbar actions) and pure `apply(source, selection, action) -> FormatEdit` UTF-8-safe wrap/toggle/link/block transformations plus toolbar-only line icons. |
@@ -154,14 +169,14 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/library_session.rs` | `LibrarySession`: notes-root authorization, recursive tree with expansion/lazy-load cache, flattened rows, scroll/search/dialog state and error banners; pick/sync/reload/reconcile commands returning `LibraryOutcome`, tree/search/dialog commands returning `LibraryEffect` (created note, rename/delete effects), and `FileProvider` forwarding to the root. |
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only, plus narrow `relocate` / `close` methods for library rename/delete reconciliation. |
 | `src/image_session.rs` | `ImageSession`: image picker seam, background encode job with latest-wins replacement, pending state, zh-CN error copy and `ImageEffect` for app wiring. |
-| `src/library.rs` | Recursive library tree model (`Library`, `Folder`, `Note`, `LibraryRow`), pure name/search helpers, shared header/state panels, virtualized tree/search lists, row menus, form/delete and settings dialogs built on `StudySheet`, folder gate. |
+| `src/library.rs` | Recursive library tree model (`Library`, `Folder`, `Note`, `LibraryRow`), pure name/search helpers, shared header/state panels, virtualized tree/search lists, row menus, form/delete, settings dialog (with 「主题」 entry) and grouped light/dark theme selector dialog built on `StudySheet`, folder gate. |
 | `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size/字 count + autosave status), paper card, reading mode chrome/exit FAB, tabs/fold/code blocks (preamble, scaled max-lines toggle, code-only wrap scroll frame off-mode), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline and share sheets built on `StudySheet`, bottom-anchored document notice toast, image frame hook. |
 | `src/editor.rs` | Edit screen: top bar (返回/查找/大纲/分享), horizontally scrollable 11-action format toolbar, inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, scrollable slash popover, image error banner, `app_root` layer composition with share sheet and bottom toast hooks. |
 | `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`. |
 | `src/palette.rs` | Twelve slash commands in two groups (上游块 four + 标准 Markdown eight) with one metadata table per command, icons and vertically scrollable bubble view. |
-| `src/settings.rs` | P4 settings model (`AppSettings`, `AppearanceMode`, `FontSize`, code wrapping), per-field parse/serialize fallback, `SettingsStore` seam with `MemorySettings`, and wire result mapping. |
+| `src/settings.rs` | Settings model (`AppSettings`, `AppearanceMode`, `FontSize`, code wrapping, light/dark theme slots, custom-theme collection, `ThemeMotionSettings`/`ThemeMotionIntensity` keys and motion thresholds), per-field parse/serialize fallback, `SettingsStore` seam with `MemorySettings`, and wire result mapping. |
 | `src/share.rs` | Platform sharing seam (`Sharer`/`ShareError`, host `UnavailableSharer`) and wire result mapping. |
-| `src/theme.rs` | `StudyTheme`: resolved 书房 palette, surface/editor Rune kit tokens (including font-size-scaled editor/markdown tokens), `MarkdownStyle` and syntax theme built once per frame and consumed by preview, editor, library and palette. |
+| `src/theme.rs` | `ThemeCategory`, `ThemePreset`/`ThemeSyntaxPalette`, `CustomTheme` + versioned custom-theme JSON collection, 书房 preset catalog and slot resolution, `StudyPalette`/`study_kit`, and `StudyTheme` (resolved palette, surface/editor Rune kit tokens, font-size-scaled editor/markdown tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by every screen). |
 | `src/files.rs` | `FileProvider` seam (list/read/replace-only write, exclusive `create_file`/`create_dir`, non-overwriting `rename`, recursive `delete`) + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
 | `src/root.rs` | `NotesRoot`, folder authorization state and platform backend seam (`RootBackend`). |
 | `src/saf.rs` | `SafBridge` protocol provider (`SafProvider`/`SafTransport`) with wire status/error mapping including `AlreadyExists` and create/rename/delete operations. |
@@ -173,13 +188,13 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `res/` | Android resources: adaptive launcher icon (`mipmap-anydpi-v26`, `drawable/ic_launcher_foreground.png`, `mipmap-xxxhdpi` legacy PNG, `values/colors.xml`). |
 | `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt` (SharedPreferences settings), `ShareBridge.kt` (system share chooser), `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
-| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs` and P4 `headless_settings.rs`, `headless_document_actions.rs`. |
+| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`, P4 `headless_settings.rs`, `headless_document_actions.rs`, and theme model/slot/picker `headless_theme_picker.rs`. |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers, scriptable `TestBackend` wrapper). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport (including P3 create/rename/delete protocol and error mapping; listed in `docs/amarkdown-audit.md`). |
 | `tests/files_provider.rs` | Supplementary `LocalDir`/shared path/name/provider tests (edge errors, canonical-root symlink containment, Unicode fold names, concurrent rename no-overwrite; listed in `docs/amarkdown-audit.md`). |
 | `tests/wire_protocol.rs` | Supplementary source-consistency test: Rust wire literals/caps vs Kotlin `Wire.kt`/`SafBridge.kt`/`ImageBridge.kt` (listed in `docs/amarkdown-audit.md`). |
 | `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation, format-edit range validation and `close` cleanup (listed in `docs/amarkdown-audit.md`). |
-| `tests/settings_protocol.rs` | Supplementary P4 protocol tests for settings parse/serialize/defaults/fallback, shared `MemorySettings`, and settings/share wire-result mappings matching the Kotlin bridge literals (listed in `docs/amarkdown-audit.md`). |
+| `tests/settings_protocol.rs` | Supplementary protocol tests for settings parse/serialize/defaults/fallback (appearance, font, wrapping, theme slots/categories, versioned custom-theme collection, theme motion settings), `StudyTheme::resolve` slot/category/font resolution, shared `MemorySettings`, and settings/share wire-result mappings matching the Kotlin bridge literals (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
 | `tests/snapshots/theme/` | 8 light/dark PNG regression baselines + snapshot README. |
 | `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, terms. |
@@ -299,8 +314,8 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **325 tests, 234 text /
-118 border regions** (see `docs/amarkdown-audit.md` §17).
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **337 tests, 234 text /
+118 border regions** (see `docs/amarkdown-audit.md` §18).
 
 The integration suite launches the real app through the headless Rune seam:
 
