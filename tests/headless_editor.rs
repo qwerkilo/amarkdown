@@ -390,6 +390,40 @@ fn permission_revoked_during_pending_autosave_preserves_draft_and_recovers() {
 }
 
 #[test]
+fn autosave_preserves_utf8_bom_and_mixed_line_endings_byte_for_byte() {
+    let root = TempRoot::new("bom-line-endings");
+    let original = [
+        "\u{feff}# 标题\r\n\r\nCRLF 段\r\nLF 段\nCR 段\r\n\r\n末尾",
+        "",
+    ]
+    .concat();
+    root.write_bytes("mixed.md", original.as_bytes());
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "mixed.md");
+    tap_button(&mut rt, strings::EDIT);
+    ensure_editor_focused(&mut rt);
+
+    // Move the caret from the end to just before the middle 「CR 段」 and edit there, then let
+    // the real debounced autosave write through LocalDir.
+    press_repeat(&mut rt, Key::Left, rune::Mods::default(), 8);
+    type_text(&mut rt, "新增");
+    advance(&mut rt, 0.8);
+    let expected = original.replacen("CR 段", "新增CR 段", 1);
+    assert_eq!(
+        root.bytes("mixed.md"),
+        expected.as_bytes(),
+        "BOM and CRLF/LF/isolated-CR bytes stay intact outside the edit"
+    );
+    let shown = textbox_text(&rt);
+    assert_eq!(shown, expected, "editor source preserves BOM and mixed breaks");
+    assert!(
+        rt.find_by_role("button", strings::RETRY_SAVE).is_err(),
+        "autosave succeeded without a failure retry state"
+    );
+    assert!(has_text(&rt.elements(), strings::SAVED));
+}
+
+#[test]
 fn failed_save_keeps_source_and_existing_file_then_retry_succeeds() {
     let root = TempRoot::new("failure");
     let original = "# 原文\n\n不能丢的内容。\n";
