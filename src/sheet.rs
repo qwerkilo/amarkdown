@@ -1,6 +1,6 @@
-//! 书房 study sheet: one dialog layer for the outline, share, settings and library forms, plus
-//! the shared app-root composition that mounts the persistent base layers (search field and
-//! settings gear) under any screen's content and overlay layers.
+//! 书房 study sheet: one dialog layer for the outline, share, settings, theme selector and
+//! library forms, plus the shared app-root composition that mounts the persistent base layers
+//! (search field and settings gear) under any screen's content and overlay layers.
 
 use rune::{Cx, El};
 use rune_kit::{Dialog, root};

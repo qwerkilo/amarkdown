@@ -91,6 +91,44 @@ impl StudyPalette {
     pub fn for_theme(dark: bool) -> Self {
         if dark { Self::dark() } else { Self::light() }
     }
+
+    /// Semantic palette colours in stable JSON/swatch order.
+    pub fn token_colors(self) -> [Color; 13] {
+        [
+            self.canvas,
+            self.paper,
+            self.ink,
+            self.muted,
+            self.border,
+            self.accent,
+            self.accent_surface,
+            self.on_accent,
+            self.code_bg,
+            self.code_ink,
+            self.code_muted,
+            self.code_highlight,
+            self.diff_removed,
+        ]
+    }
+
+    /// Builds a palette from [`Self::token_colors`] order.
+    pub fn from_token_colors(colors: [Color; 13]) -> Self {
+        Self {
+            canvas: colors[0],
+            paper: colors[1],
+            ink: colors[2],
+            muted: colors[3],
+            border: colors[4],
+            accent: colors[5],
+            accent_surface: colors[6],
+            on_accent: colors[7],
+            code_bg: colors[8],
+            code_ink: colors[9],
+            code_muted: colors[10],
+            code_highlight: colors[11],
+            diff_removed: colors[12],
+        }
+    }
 }
 
 /// Stable ID of the built-in 书房浅色 preset (default light theme slot).
@@ -427,42 +465,6 @@ const SYNTAX_FIELDS: [&str; 17] = [
     "variable",
 ];
 
-fn palette_colors(palette: StudyPalette) -> [Color; 13] {
-    [
-        palette.canvas,
-        palette.paper,
-        palette.ink,
-        palette.muted,
-        palette.border,
-        palette.accent,
-        palette.accent_surface,
-        palette.on_accent,
-        palette.code_bg,
-        palette.code_ink,
-        palette.code_muted,
-        palette.code_highlight,
-        palette.diff_removed,
-    ]
-}
-
-fn palette_from_colors(colors: [Color; 13]) -> StudyPalette {
-    StudyPalette {
-        canvas: colors[0],
-        paper: colors[1],
-        ink: colors[2],
-        muted: colors[3],
-        border: colors[4],
-        accent: colors[5],
-        accent_surface: colors[6],
-        on_accent: colors[7],
-        code_bg: colors[8],
-        code_ink: colors[9],
-        code_muted: colors[10],
-        code_highlight: colors[11],
-        diff_removed: colors[12],
-    }
-}
-
 fn opaque_hex(color: Color) -> String {
     // `Color::hex` renders `#rrggbbaa`; persisted theme colours are opaque `#rrggbb` only.
     color.hex()[..7].to_owned()
@@ -496,7 +498,7 @@ fn parse_palette(value: &Json) -> Option<StudyPalette> {
     for (slot, key) in colors.iter_mut().zip(PALETTE_FIELDS) {
         *slot = parse_opaque_hex(value.get(key)?.as_str()?)?;
     }
-    Some(palette_from_colors(colors))
+    Some(StudyPalette::from_token_colors(colors))
 }
 
 fn parse_syntax_palette(value: &Json) -> Option<ThemeSyntaxPalette> {
@@ -557,7 +559,7 @@ fn custom_theme_value(theme: &CustomTheme) -> Json {
         ),
         (
             "palette".to_owned(),
-            hex_colors_value(&PALETTE_FIELDS, &palette_colors(theme.palette)),
+            hex_colors_value(&PALETTE_FIELDS, &theme.palette.token_colors()),
         ),
         (
             "syntax".to_owned(),

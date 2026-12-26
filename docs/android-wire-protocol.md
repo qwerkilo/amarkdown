@@ -4,7 +4,7 @@ The Rust core talks to the thin Kotlin shell only through four JNI bridge object
 
 - `dev.amarkdown.SafBridge` — persisted SAF folder status, listing, read, write and file-management operations (create file/folder, rename, delete).
 - `dev.amarkdown.ImageBridge` — system image picker launch and one-shot picked bytes.
-- `dev.amarkdown.SettingsBridge` — private SharedPreferences settings persistence (appearance mode, document font size, code-block wrapping).
+- `dev.amarkdown.SettingsBridge` — private SharedPreferences key/value settings persistence (appearance, font size, code wrap, theme slots, custom themes and theme-motion settings).
 - `dev.amarkdown.ShareBridge` — system text share chooser launch.
 
 All literals live in one place on each side:

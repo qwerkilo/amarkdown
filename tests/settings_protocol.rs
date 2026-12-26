@@ -8,6 +8,7 @@ use amarkdown::settings::{
     MemorySettings, SettingsError, SettingsStore, settings_result_from_wire,
 };
 use amarkdown::share::{ShareError, Sharer, UnavailableSharer, share_result_from_wire};
+use amarkdown::surface::AppSurface;
 use amarkdown::wire::{settings as settings_wire, share as share_wire};
 
 #[test]
@@ -235,6 +236,28 @@ fn theme_slot_and_motion_defaults_roundtrip_enum_values() {
     for invalid in ["", " ", "Gentle", "full ", "slow"] {
         assert_eq!(ThemeMotionIntensity::parse(invalid), None, "{invalid:?}");
     }
+
+    let mut surface = AppSurface::default();
+    surface.open_theme_selector();
+    assert!(
+        !surface.theme_selector_open(),
+        "theme selector requires an open settings dialog"
+    );
+    surface.open_settings();
+    surface.open_theme_selector();
+    assert!(surface.theme_selector_open());
+    surface.show_library();
+    assert!(
+        !surface.theme_selector_open(),
+        "screen changes clear the theme selector"
+    );
+    surface.open_settings();
+    surface.open_theme_selector();
+    surface.close_settings();
+    assert!(
+        !surface.theme_selector_open(),
+        "closing settings also closes the theme selector"
+    );
 }
 
 #[test]
@@ -307,16 +330,35 @@ fn app_settings_loads_theme_slots_custom_themes_and_motion_per_field() {
     assert_eq!(loaded.light_theme, STUDY_LIGHT_ID);
     assert_eq!(loaded.dark_theme, STUDY_DARK_ID);
 
-    // Built-in slot IDs are valid only in their matching category and never resolved as custom.
-    let mut mismatched = custom_theme(STUDY_LIGHT_ID, "冒名", ThemeCategory::Light);
-    mismatched.category = ThemeCategory::Light;
+    // A collection with one valid and one invalid theme is rejected as a whole at load time.
+    let mixed_store = MemorySettings::new();
+    let mut bad = light.clone();
+    bad.id = "bad id".into();
+    mixed_store
+        .set(
+            KEY_CUSTOM_THEMES,
+            &custom_themes_to_json(&[light.clone(), bad]),
+        )
+        .unwrap();
+    mixed_store.set(KEY_THEME_LIGHT, &light.id).unwrap();
+    let loaded = AppSettings::load(&mixed_store);
+    assert!(loaded.custom_themes.is_empty());
+    assert_eq!(loaded.light_theme, STUDY_LIGHT_ID);
+
+    // Built-in IDs are reserved and never parsed into custom collections; cross-category
+    // slots fall back independently to the matching 书房 preset.
+    let reserved_builtin = custom_theme(STUDY_LIGHT_ID, "冒名", ThemeCategory::Light);
     let mixed = MemorySettings::new();
     mixed
-        .set(KEY_CUSTOM_THEMES, &custom_themes_to_json(&[mismatched]))
+        .set(
+            KEY_CUSTOM_THEMES,
+            &custom_themes_to_json(&[reserved_builtin]),
+        )
         .unwrap();
-    mixed.set(KEY_THEME_LIGHT, STUDY_LIGHT_ID).unwrap();
+    mixed.set(KEY_THEME_LIGHT, STUDY_DARK_ID).unwrap();
     mixed.set(KEY_THEME_DARK, STUDY_LIGHT_ID).unwrap();
     let loaded = AppSettings::load(&mixed);
+    assert!(loaded.custom_themes.is_empty());
     assert_eq!(loaded.light_theme, STUDY_LIGHT_ID);
     assert_eq!(loaded.dark_theme, STUDY_DARK_ID);
 }
@@ -349,15 +391,6 @@ fn set_theme_slot_persists_valid_choice_and_keeps_memory_on_write_failure() {
     assert_eq!(store.get(KEY_THEME_LIGHT).as_deref(), Some(STUDY_LIGHT_ID));
     assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(STUDY_DARK_ID));
 
-    struct FailingStore;
-    impl SettingsStore for FailingStore {
-        fn get(&self, _key: &str) -> Option<String> {
-            None
-        }
-        fn set(&self, _key: &str, _value: &str) -> Result<(), SettingsError> {
-            Err(SettingsError::Failed)
-        }
-    }
     settings.set_theme_slot(ThemeCategory::Light, &light.id, &FailingStore);
     settings.set_theme_slot(ThemeCategory::Dark, &dark.id, &FailingStore);
     assert_eq!(settings.light_theme, light.id);
@@ -440,11 +473,47 @@ fn custom_theme_collection_json_roundtrips_and_rejects_invalid_data() {
         "built-in ID namespace is reserved"
     );
     let mut bad_name = light.clone();
-    bad_name.name = "  ".into();
-    assert_eq!(
-        custom_themes_from_json(&custom_themes_to_json(&[bad_name])),
-        None
-    );
+    for name in [" 极光", "极光 ", "极\n光", &"光".repeat(65)] {
+        bad_name.name = name.to_owned();
+        assert_eq!(
+            custom_themes_from_json(&custom_themes_to_json(&[bad_name.clone()])),
+            None,
+            "invalid name {name:?}"
+        );
+    }
+    let mut bad_id = light.clone();
+    for id in [
+        " custom:pad",
+        "custom:pad ",
+        "custom:has space",
+        "custom:line\nbreak",
+        &"x".repeat(65),
+    ] {
+        bad_id.id = id.to_owned();
+        assert_eq!(
+            custom_themes_from_json(&custom_themes_to_json(&[bad_id.clone()])),
+            None,
+            "invalid id {id:?}"
+        );
+    }
+    for invalid in [
+        json.replacen(
+            "\"id\":\"custom:aurora\"",
+            "\"extra\":1,\"id\":\"custom:aurora\"",
+            1,
+        ),
+        json.replacen("\"palette\":{", "\"palette\":{\"extra\":\"#000000\",", 1),
+        json.replacen("\"syntax\":{", "\"syntax\":{\"extra\":\"#000000\",", 1),
+        json.replacen("\"id\":\"custom:aurora\"", "\"id\":123", 1),
+        json.replacen("\"canvas\":\"#", "\"canvas\":\"#00", 1),
+        r#"{"version":1,"themes":["not-an-object"]}"#.to_owned(),
+    ] {
+        assert_eq!(
+            custom_themes_from_json(&invalid),
+            None,
+            "invalid collection shape rejected: {invalid}"
+        );
+    }
 }
 
 #[test]

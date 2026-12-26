@@ -3,8 +3,7 @@
 //! plus its empty, error and banner states.
 
 use rune::{
-    Color, Cx, El, GrowthSpec, Icon, KeyEvent, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon,
-    row, text,
+    Cx, El, GrowthSpec, Icon, KeyEvent, ScrollPos, ScrollSpec, TextStyle, Tx, col, icon, row, text,
 };
 use rune_kit::TextInput;
 use rune_kit::search::Fold;
@@ -1803,29 +1802,11 @@ fn settings_theme_row(theme: &StudyTheme) -> El {
         .on_press(|s: &mut State| s.surface.open_theme_selector())
 }
 
-fn theme_swatches(palette: theme::StudyPalette) -> [Color; 13] {
-    [
-        palette.canvas,
-        palette.paper,
-        palette.ink,
-        palette.muted,
-        palette.border,
-        palette.accent,
-        palette.accent_surface,
-        palette.on_accent,
-        palette.code_bg,
-        palette.code_ink,
-        palette.code_muted,
-        palette.code_highlight,
-        palette.diff_removed,
-    ]
-}
-
 fn theme_card(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key: String) -> El {
     let chrome = theme.palette;
     let palette = preset.palette;
     let mut swatches = row().items_center().gap(2.0);
-    for token in theme_swatches(palette) {
+    for token in palette.token_colors() {
         swatches = swatches.child(
             row()
                 .size(12.0, 12.0)

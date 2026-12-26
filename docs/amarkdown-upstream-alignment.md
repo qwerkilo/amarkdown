@@ -5,7 +5,7 @@
 ## 原则与非目标
 
 - 采用上游规范语法，使上游 Markdown 文件在 AMarkdown 中正确渲染，AMarkdown 生成的文件在上游及其它 Markdown 编辑器中可读（comments 隐藏、正文保留）。
-- 不做 / 延后：实时 WYSIWYG、Excalidraw、AI 侧栏、云上传器、视频、动画/鼠标手势主题、自定义 CSS 工坊、多窗口、拼写检查。
+- 不做 / 延后：完整行内 WYSIWYG（已按原型退路改为块级即时编辑，见 `.scratch/theme-instant-preview/spec.md`）、Excalidraw、AI 侧栏、云上传器、视频、上游 CSS/鼠标手势/完整像素级主题动效（仅 17 套 featured 主题原生轻量动效，见 `docs/amarkdown-theme-instant-preview-design.md`）、自定义 CSS 工坊、多窗口、拼写检查。
 - 图片保持单文件 JPEG data URL 主路径；延后拖拽缩放、相对路径/local-asset 转换、`am3:` 紧凑格式、视频、上传器与 Excalidraw。
 
 ## 优先级路线（逐项推进）
@@ -15,6 +15,7 @@
 - **P2 写作工具（已实现）**：选择格式工具栏、扩展 slash/快捷插入、阅读/专注模式（可控时）。
 - **P3 文件管理（已实现）**：新建/重命名/删除笔记与文件夹（含递归删除）、嵌套文件夹树、库内搜索。
 - **P4 设置与分享（已实现）**：外观模式（跟随系统/浅/深）、字体/换行设置、复制/分享 Markdown；导出延后。
+- **主题选择（工单 03 已实现）**：内置主题目录/浅深主题槽/主题选择 `StudySheet` 与设置键扩展；35 套上游主题、自定义主题编辑器/JSON 与原生轻量动效由后续工单 04–09 推进；即时预览采用已确认的块级即时编辑退路。
 
 ## P0 规范（已确认）
 
@@ -132,19 +133,19 @@
 
 ### 设置存储与外观模式
 
-- `src/settings.rs`：`AppearanceMode { System, Light, Dark }`（默认 System）、`FontSize { Standard, Large, ExtraLarge }`（默认 Standard；缩放 1.0 / 1.15 / 1.30）、`AppSettings { appearance, font_size, wrap_code }`（默认 System / Standard / true）。字符串键 `appearance` / `font_size` / `wrap_code`，值 `system|light|dark`、`standard|large|extra_large`、`true|false`；解析按字段独立回退默认值，缺失/未知/非法值不拖累其它字段。
-- `SettingsStore` 窄接缝：`get(&self, key) -> Option<String>` 与 `set(&self, key, value) -> Result<(), SettingsError>`（`Unavailable`/`Failed`）；宿主默认及测试共享 `MemorySettings`（`Arc<Mutex<HashMap>>`，克隆共享）；Android `AndroidSettings` 经 JNI 调 Kotlin `SettingsBridge`。`State::with_settings(root, store)` 在首帧前加载；外观/字体/换行变更立即更新内存并持久化，写失败保持当前有效选择不崩溃、不阻断 UI。
-- `AppearanceMode::effective_dark(system_dark)`：System 跟随 `cx.system_dark()` 实时变化、Light 恒 false、Dark 恒 true；`view::view` 以有效外观 + `settings.font_size` 构建主题，所有表面（库/预览/编辑/大纲/斜杠面板/设置/分享/对话框/提示）同帧切换。
+- `src/settings.rs`：`AppearanceMode { System, Light, Dark }`（默认 System）、`FontSize { Standard, Large, ExtraLarge }`（默认 Standard；缩放 1.0 / 1.15 / 1.30）、`AppSettings`（P4 初版 `{ appearance, font_size, wrap_code }`，默认 System / Standard / true；工单 03 扩展为 `{ appearance, font_size, wrap_code, light_theme, dark_theme, custom_themes, theme_motion }`，详见末节「主题选择（工单 03，已实现）」）。字符串键 `appearance` / `font_size` / `wrap_code`（工单 03 新增 `theme_light` / `theme_dark` / `custom_themes` / `theme_motion_intensity` / 四个 `theme_motion_*` 布尔键）、值 `system|light|dark`、`standard|large|extra_large`、`true|false`；解析按字段独立回退默认值，缺失/未知/非法值不拖累其它字段。
+- `SettingsStore` 窄接缝：`get(&self, key) -> Option<String>` 与 `set(&self, key, value) -> Result<(), SettingsError>`（`Unavailable`/`Failed`）；宿主默认及测试共享 `MemorySettings`（`Arc<Mutex<HashMap>>`，克隆共享）；Android `AndroidSettings` 经 JNI 调 Kotlin `SettingsBridge`。`State::with_settings(root, store)` 在首帧前加载；外观/字体/换行变更立即更新内存并持久化，写失败保持当前有效选择不崩溃、不阻断 UI；工单 03 主题槽写入同样立即更新内存并持久化、写失败保留内存选择。
+- `AppearanceMode::effective_dark(system_dark)`：System 跟随 `cx.system_dark()` 实时变化、Light 恒 false、Dark 恒 true；`view::view` 现用 `StudyTheme::resolve(&settings, cx.system_dark())` 按主题槽/有效外观/字号构建主题（P4 初版为有效外观 + 字号），所有表面（库/预览/编辑/大纲/斜杠面板/设置/分享/对话框/提示）同帧切换。
 - Kotlin `SettingsBridge.kt`：`bind/unbind(activity)`（保存绑定的 Activity 引用，仅当 `activityRef === activity` 时解绑清空，与 SafBridge/ImageBridge/ShareBridge 一致）、`@JvmStatic getSetting(key): String?`（返回已存字符串或 `null`）、`setSetting(key, value): String`（仅写入方法返回 `"ok"` / `"unavailable"` / `"failed"`）；私有 SharedPreferences `amarkdown_settings`，`commit()` 落盘；无网络/权限/文件 API；`MainActivity` 在 `onCreate`/`onDestroy` 与 SafBridge/ImageBridge/ShareBridge 一同绑定/解绑。`src/wire.rs`/`Wire.kt` 同步字面量。
 
 ### 设置面板（库页齿轮）
 
 - 文件库标题行右侧动作顺序：圆形纸面「设置」齿轮（在「新建」左侧）→ 主色「新建」；齿轮经与搜索框相同的共享 `sheet::app_root` 基础层常驻跨屏挂载、仅在授权库页可见/可交互（隐藏时不可聚焦、不接收点击/不进入无障碍树），避免跨屏卸载触发 Rune 拓扑断言；视觉位置与标题行对齐，390×844 与 360×640 不拥挤不重叠。
-- 点击齿轮打开书房纸面 `Dialog`「设置」（`role=dialog`、标题 heading level 2、右上圆形关闭按钮「关闭」），内容纵向可滚动（390×844 与 360×640 含软键盘 inset 时全部控件可达）：分区 heading level 3「外观」「文档字体」「换行」；外观三行 `role=radio`「跟随系统」「浅色」「深色」+ checked 状态；字体三行 `role=radio`「标准」「大」「特大」+ checked 状态；换行 `role=switch`「代码块自动换行」+ checked 状态。点选或聚焦 Return 立即应用/持久化/重绘面板与全应用，无保存/应用按钮；关闭按钮/Esc/遮罩关闭并归焦齿轮。
+- 点击齿轮打开书房纸面 `Dialog`「设置」（`role=dialog`、标题 heading level 2、右上圆形关闭按钮「关闭」），内容纵向可滚动（390×844 与 360×640 含软键盘 inset 时全部控件可达）：工单 03 在顶部新增可聚焦「主题」入口（打开独立分组主题选择 `StudySheet`，按浅/深槽卡片选择并即时或延迟重绘、关闭归焦入口）；分区 heading level 3「外观」「文档字体」「换行」；外观三行 `role=radio`「跟随系统」「浅色」「深色」+ checked 状态；字体三行 `role=radio`「标准」「大」「特大」+ checked 状态；换行 `role=switch`「代码块自动换行」+ checked 状态。点选或聚焦 Return 立即应用/持久化/重绘面板与全应用，无保存/应用按钮；关闭按钮/Esc/遮罩关闭并归焦齿轮。
 
 ### 文档字体大小与代码块换行
 
-- `StudyTheme::for_theme_with_font_size(dark, font_size)` 生成缩放后的预览 `MarkdownStyle` 与 app 自有块字体：Markdown 正文/标题/列表/引用/表格/内置代码块、增强代码块标题/语言标签/代码行与 `max-lines` 展开/收起切换文字、tabs 胶囊与正文、fold 摘要与正文、`[TOC]` 行、行内/块级 math 布局全部按 1.0/1.15/1.30 缩放；UI chrome（库标题/编辑文档名/顶栏/按钮/FAB/设置与文件对话框/大纲浮层/查找与斜杠面板/状态与提示）保持固定字号。`StudyTheme::for_theme(dark)` 等价标准字号。
+- `StudyTheme::resolve` 现按主题槽、有效外观与文档字号解析同一 `StudyTheme`；`StudyTheme::for_theme_with_font_size(dark, font_size)` 保留为书房兼容入口并生成缩放后的预览 `MarkdownStyle` 与 app 自有块字体：Markdown 正文/标题/列表/引用/表格/内置代码块、增强代码块标题/语言标签/代码行与 `max-lines` 展开/收起切换文字、tabs 胶囊与正文、fold 摘要与正文、`[TOC]` 行、行内/块级 math 布局全部按 1.0/1.15/1.30 缩放；UI chrome（库标题/编辑文档名/顶栏/按钮/FAB/设置与文件对话框/大纲浮层/查找与斜杠面板/状态与提示）保持固定字号。`StudyTheme::for_theme(dark)` 等价标准字号。
 - 源码编辑器 `TextArea` 基础 13.5pt / 行高 24pt 按同比例缩放；`StudyTheme` 暴露缩放后的编辑器行高，`src/editor.rs` 由可用视口高度、键盘 inset、格式工具栏与查找面板预算推导源码最大高度与自动增高最小行数，三档字号在 390×844 / 360×640 长文档 + find 面板打开下不裁切不重叠。
 - `wrap_code` 默认 true 且只影响代码块：`Markdown` 始终 `scroll_wide(false)`，因此表格/引用/diff 围栏保持约束宽度布局；开启时 `wrap_code(true)` 折行内置 Markdown 围栏代码（Rune kit 自动折行 + 2 列悬挂缩进），增强代码块文本 `.w_full().wrap().wrap_greedy()`；关闭时 `wrap_code(false)` 并通过 `code_frame` 钩子把每个内置代码卡片放入固定宽度卡片内的横向 `scroll_x` 视口（内容宽度按最长源码行测量，卡片不撑宽），增强代码块同样在卡片内横向 `scroll_x` 容器中单行显示，两者卡片都不越界；切换立即重渲染并持久化；源码编辑器始终换行、无横向滚动（Rune `TextArea` 无法关闭，已记录）。
 
@@ -162,3 +163,10 @@
 - 补充协议测试（审计文档列出）：`tests/settings_protocol.rs`（5）覆盖设置字符串默认值/解析/序列化、逐字段回退（含空串与纯空白枚举值解析 `None`、空白存储值回退默认）、`MemorySettings` 共享、设置/分享 wire 结果映射（含未知值安全失败、宿主默认 `UnavailableSharer`）。
 - 主题基线：8 张基线均有意重新生成——library 两张新增设置齿轮，preview/blocks/edit-palette 六张新增分享按钮；此外默认 `wrap_code(true)` 使 `light/dark-preview` 内置 rust 围栏长行采用自动折行 + 2 列悬挂缩进，代码续行缩进/排版相对 P3 有意变化（不止顶栏），`light/dark-blocks` 仅 app 自绘增强代码短行、library/edit-palette 无内置代码预览；审计 **234 文字 / 118 边框区域**（每主题 +4 边框区域）。P4 评审修复（底部 toast/阅读模式清除、max-lines 标签缩放、仅代码块换行、共享常量与断言修正）不改变默认基线，8 张 PNG 逐字节不变，计数仍为 234/118；全量 **285** 项测试通过。
 - 同步更新 `docs/amarkdown-design.md`、`.scratch/amarkdown/spec.md`、`README.md`、`GLOSSARY.md`（Appearance mode / Document font size / Code block wrapping / Settings store / Share sheet）、`docs/amarkdown-audit.md`、`docs/android-wire-protocol.md`、`docs/android-saf-manual-verification.md`、`tests/snapshots/theme/README.md`；不写 ADR、不改历史 ticket。
+
+## 主题选择（工单 03，已实现）
+
+- **范围**：对应 `docs/amarkdown-theme-instant-preview-design.md` 与 `.scratch/theme-instant-preview/spec.md`；当前已合并主题模型/槽位/选择器（工单 03），35 套上游主题、自定义主题编辑器/JSON 导入导出与 17 套 featured 原生轻量动效留给后续工单 04–09。上游 17 套 featured 主题动效已按原型条件通过结果确认原生轻量范围（Gentle 标题装饰 + 有界 Full 边缘粒子；不承诺 CSS mask/canvas 像素级还原）；完整行内 WYSIWYG 原型 FAIL 后即时预览采用块级即时编辑退路。
+- **模型与持久化**：`ThemeCategory { Light, Dark }`、`ThemePreset`、`ThemeSyntaxPalette`、`CustomTheme`（版本化集合 JSON）；内置当前仅 `study-light`/`study-dark` 两个书房 preset；`AppSettings` 新增 `light_theme`/`dark_theme`（默认书房）、`custom_themes`、`theme_motion`，键为 `theme_light`/`theme_dark`/`custom_themes`/`theme_motion_intensity`/四个 `theme_motion_*` 布尔键；缺失/非法/跨类别/已删除自定义槽逐项回退对应类别书房。`StudyTheme::resolve` 按槽位/有效外观/字号解析同一每帧主题。
+- **选择器**：设置面板顶部「主题」入口（`role=button`，帮助文案）；独立书房 `StudySheet` 按浅色/深色分组显示卡片（名称、13 色板缩略、当前槽勾选、`role=radio` + checked）；点击/Return 写入对应类别槽并在当前生效时立即重绘、否则保存供后续生效；关闭/Esc/遮罩仅关闭浮层并归焦入口；390×844 与 360×640 含软键盘 inset 可滚动到达全部卡片。
+- **验收**：`tests/headless_theme_picker.rs`（7 项，单一 headless seam）+ `tests/settings_protocol.rs` 新增 5 项补充协议/模型测试 + `tests/headless_a11y.rs` 扩展主题选择浮层明暗审计；工单 03 合并后全量 **337** 项测试通过、8 张书房 golden PNG 逐字节不变（234 文字 / 118 边框区域）。`docs/android-wire-protocol.md`、`docs/android-saf-manual-verification.md`（§11 主题真机 UNVERIFIED 清单）与 `docs/amarkdown-audit.md` §18–§19 已同步；真机 Android SharedPreferences 持久化、键盘/触摸与自定义主题/动效导入仍为 **UNVERIFIED**。

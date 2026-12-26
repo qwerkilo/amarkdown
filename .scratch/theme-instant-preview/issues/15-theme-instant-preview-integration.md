@@ -11,4 +11,4 @@
 - [ ] 主题切片与即时预览切片交互无回归（包括分享/复制、大纲/TOC、统计、设置、阅读模式、格式工具栏、斜杠与图片嵌入）
 - [ ] 同步 README、设计文档、上游对齐、审计、wire 协议、Android 手动验证清单、GLOSSARY 与 snapshot README；真机、CI 与上游 CSS/canvas 动效未还原项诚实标注 UNVERIFIED
 - [ ] `bash scripts/check.sh`、Android target 检查、Kotlin 类型检查、覆盖率门禁与 CRAP 门禁通过；不新增网络权限/依赖；`offline_audit` 保持通过
-- [ ] 无内部 key 断言、无硬编码主题 hex、所有 zh-CN 文案在 strings 模块；测试总数与审计区域计数同步
+- [ ] 无内部 key 断言、无硬编码期望主题 hex（自定义主题 fixture 输入色值除外）、所有 zh-CN 文案在 strings 模块；测试总数与审计区域计数同步

@@ -224,21 +224,22 @@ fn assert_library_palette(
 }
 
 fn palette_tokens(palette: &StudyPalette) -> Vec<(&'static str, rune::Color)> {
-    vec![
-        ("canvas", palette.canvas),
-        ("paper", palette.paper),
-        ("ink", palette.ink),
-        ("muted", palette.muted),
-        ("border", palette.border),
-        ("accent", palette.accent),
-        ("accent_surface", palette.accent_surface),
-        ("on_accent", palette.on_accent),
-        ("code_bg", palette.code_bg),
-        ("code_ink", palette.code_ink),
-        ("code_muted", palette.code_muted),
-        ("code_highlight", palette.code_highlight),
-        ("diff_removed", palette.diff_removed),
-    ]
+    const NAMES: [&str; 13] = [
+        "canvas",
+        "paper",
+        "ink",
+        "muted",
+        "border",
+        "accent",
+        "accent_surface",
+        "on_accent",
+        "code_bg",
+        "code_ink",
+        "code_muted",
+        "code_highlight",
+        "diff_removed",
+    ];
+    NAMES.into_iter().zip(palette.token_colors()).collect()
 }
 
 fn assert_theme_card(rt: &Runtime<State>, preset: &ThemePreset, checked: bool, what: &str) {
@@ -264,10 +265,27 @@ fn assert_theme_card(rt: &Runtime<State>, preset: &ThemePreset, checked: bool, w
             .any(|element| element.text.as_deref() == Some(preset.name.as_str())),
         "{what}: card shows its preset name"
     );
-    for (token, color) in palette_tokens(&preset.palette) {
-        assert!(
-            inside.iter().any(|element| element.fill == color),
-            "{what}: palette swatch preview missing token {token}"
+    let swatches: Vec<&&ElementInfo> = inside
+        .iter()
+        .filter(|element| {
+            (element.rect[2] - 12.0).abs() < 0.01 && (element.rect[3] - 12.0).abs() < 0.01
+        })
+        .collect();
+    assert_eq!(
+        swatches.len(),
+        13,
+        "{what}: card renders exactly 13 palette swatches"
+    );
+    let tokens = palette_tokens(&preset.palette);
+    for (token, color) in &tokens {
+        let expected = tokens.iter().filter(|(_, other)| other == color).count();
+        let actual = swatches
+            .iter()
+            .filter(|element| element.fill == *color)
+            .count();
+        assert_eq!(
+            actual, expected,
+            "{what}: swatch preview count for token {token} matches palette multiset"
         );
     }
     let has_check = inside
@@ -946,4 +964,48 @@ fn custom_theme_slot_applies_to_library_preview_editor_and_slash_palette() {
     tap_button(&mut rt, strings::BACK);
     tap_button(&mut rt, strings::SETTINGS);
     assert_settings_palette(&rt, &aurora.palette, WINDOW, "custom light settings dialog");
+    tap_button(&mut rt, strings::THEME);
+    let selector = rt
+        .find_by_role("dialog", strings::THEME)
+        .expect("custom theme selector sheet");
+    assert_eq!(
+        selector.fill, aurora.palette.paper,
+        "theme selector sheet uses resolved paper"
+    );
+    let selector_title = rt
+        .find_by_role_in(&selector.path, "heading", strings::THEME)
+        .expect("theme selector heading");
+    assert_eq!(
+        selector_title.text_color,
+        Some(aurora.palette.ink),
+        "theme selector heading uses resolved ink"
+    );
+    press_escape(&mut rt);
+    assert!(
+        rt.find_by_role("dialog", strings::SETTINGS).is_ok(),
+        "escaping the theme selector returns to settings"
+    );
+    press_escape(&mut rt);
+    open_card(&mut rt, "山间小记.md");
+    tap_button(&mut rt, strings::OUTLINE);
+    let outline = rt
+        .find_by_role("dialog", strings::OUTLINE)
+        .expect("custom theme outline sheet");
+    assert_eq!(
+        outline.fill, aurora.palette.paper,
+        "outline sheet uses resolved paper"
+    );
+    press_escape(&mut rt);
+    tap_button(&mut rt, strings::SHARE);
+    let share = rt
+        .find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+        .expect("custom theme share sheet");
+    assert_eq!(
+        share.fill, aurora.palette.paper,
+        "share sheet uses resolved paper"
+    );
+    press_escape(&mut rt);
+    tap_button(&mut rt, strings::READING);
+    assert_canvas_fill(&rt, &aurora.palette, WINDOW, "custom light reading canvas");
+    tap_button(&mut rt, strings::READING_EXIT);
 }
