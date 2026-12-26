@@ -33,6 +33,9 @@ pub const ROOT_ENV: &str = "AMARKDOWN_ROOT";
 /// Host/headless-only environment variable naming a document to open on launch (skips the
 /// library start for CLI snapshots/tests). Ignored on Android so production starts library-first.
 pub const OPEN_ENV: &str = "AMARKDOWN_OPEN";
+/// Host/headless-only environment variable naming a built-in theme preset ID to select in its
+/// category's theme slot at launch (for golden snapshot harnesses). Ignored on Android.
+pub const THEME_PRESET_ENV: &str = "AMARKDOWN_THEME_PRESET";
 /// Default portrait phone viewport in points.
 pub const WINDOW_SIZE: (f32, f32) = (390.0, 844.0);
 
@@ -750,6 +753,12 @@ impl Default for State {
                 && let Some(open) = open.to_str()
             {
                 state.open_note(open);
+            }
+            if let Some(preset) = std::env::var_os(THEME_PRESET_ENV)
+                .and_then(|value| value.into_string().ok())
+                .and_then(|id| crate::theme::builtin_preset(&id))
+            {
+                state.set_theme_slot(preset.category, &preset.id);
             }
             state
         };

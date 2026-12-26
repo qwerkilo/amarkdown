@@ -15,7 +15,7 @@
 - **P2 写作工具（已实现）**：选择格式工具栏、扩展 slash/快捷插入、阅读/专注模式（可控时）。
 - **P3 文件管理（已实现）**：新建/重命名/删除笔记与文件夹（含递归删除）、嵌套文件夹树、库内搜索。
 - **P4 设置与分享（已实现）**：外观模式（跟随系统/浅/深）、字体/换行设置、复制/分享 Markdown；导出延后。
-- **主题选择（工单 03 已实现）**：内置主题目录/浅深主题槽/主题选择 `StudySheet` 与设置键扩展；35 套上游主题、自定义主题编辑器/JSON 与原生轻量动效由后续工单 04–09 推进；即时预览采用已确认的块级即时编辑退路。
+- **主题选择（工单 03/04/05 已实现）**：内置主题目录/浅深主题槽/主题选择 `StudySheet` 与设置键扩展；35 套上游主题（工单 04）与 148 张全主题 golden 基线（工单 05，见末节）；自定义主题编辑器/JSON 与原生轻量动效由后续工单 06–09 推进；即时预览采用已确认的块级即时编辑退路。
 
 ## P0 规范（已确认）
 
@@ -175,4 +175,9 @@
 
 - **内置 37 套目录**：`src/theme_builtin.rs` 固定 35 套上游静态主题（浅色 11：`ayu-light`、`catppuccin-latte`、`everforest-light`、`light`(GitBook Teal)、`graphite`、`gruvbox-light`、`pine-ink`(松风明月)、`rose-pine-dawn`、`solarized-light`、`tokyo-night-light`、`ulysses`；深色 24：`violet-diary`(暮紫日记)、`ayu-dark`、`ayu-mirage`、`dark`(Cadmium Dark)、`catppuccin-mocha`、`cyberdream`、`dracula`、`everforest-dark`、`gruvbox-dark`、`horizon-dark`、`kanagawa`、`material-dark`、`monokai-pro`、`nightfox`、`nord`、`one-dark`、`oxocarbon-dark`、`palenight`、`rose-pine`、`rose-pine-moon`、`solarized-dark`、`synthwave-84`、`tokyo-night`、`tokyo-night-storm`），与书房浅/深组成 37 个类别作用域 `ThemePreset`（12 浅 + 25 深，含书房）。显示名称全部集中在 `src/strings.rs`；每类书房第一、其后上游主题按文档顺序、自定义主题在内置之后；35 个上游 ID 与 2 个书房 ID 均在 `custom_themes_from_json` 中保留拒绝覆盖。
 - **固定来源与最小修正**：色板/语法色取自 AutumnMark 提交 `ec9524d7129e63b2e72bd43de3f031aa2a4ce85e` 的固定快照（`<id>.theme.css`、`prismjs/<id>.theme.css` 与 `THEMES.md`/`theme.ts` 名称类别）；确定性变量映射、`light`/`pine-ink`/`violet-diary`/`material-dark` 无 prismjs 的 fallback、MIT 归属与 388 项逐主题最小对比度修正全部记录在 `docs/research/upstream-theme-palettes.md`。无主题专属布局/字体/背景/CSS/WebView/网络或新依赖权限；所有主题仍经单一每帧 `StudyTheme` 路径进入全部表面。
-- **验收与文档**：全 37 preset 的 13 语义色/17 语法色对比度审计、`StudyTheme::for_preset`/kit/syntax 纯令牌审计（`tests/headless_theme.rs::builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette`）、全 37 主题跨全部表面 + 数学/代码/自定义块 + 无障碍 `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`、更新后的 8 项 `tests/headless_theme_picker.rs`（含上游明暗立即/延迟选择、完整 37 卡片顺序/类别/名称/勾选与 390×844/360×640 含键盘 inset 滚动几何、自定义在内置之后与非法/未知/删除回退）与 `tests/settings_protocol.rs::builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids` 通过；全量 **341** 项测试、8 张书房 golden PNG 逐字节不变（234 文字 / 118 边框区域），`tests/headless_a11y.rs` 扩展至 37 卡片名称/可聚焦审计。工单 04 未改 `.scratch` 工单状态；148 张全主题 golden PNG（工单 05）、自定义编辑器/JSON SAF（06/07）、主题动效运行时（08/09）仍待后续；真机 Android 视觉/键盘/触摸仍 **UNVERIFIED**。
+- **验收与文档**：全 37 preset 的 13 语义色/17 语法色对比度审计、`StudyTheme::for_preset`/kit/syntax 纯令牌审计（`tests/headless_theme.rs::builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette`）、全 37 主题跨全部表面 + 数学/代码/自定义块 + 无障碍 `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`、更新后的 8 项 `tests/headless_theme_picker.rs`（含上游明暗立即/延迟选择、完整 37 卡片顺序/类别/名称/勾选与 390×844/360×640 含键盘 inset 滚动几何、自定义在内置之后与非法/未知/删除回退）与 `tests/settings_protocol.rs::builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids` 通过；全量 **341** 项测试、8 张书房 golden PNG 逐字节不变（234 文字 / 118 边框区域），`tests/headless_a11y.rs` 扩展至 37 卡片名称/可聚焦审计。工单 04 未改 `.scratch` 工单状态；148 张全主题 golden PNG 已由工单 05 提交（见下节）、自定义编辑器/JSON SAF（06/07）、主题动效运行时（08/09）仍待后续；真机 Android 视觉/键盘/触摸仍 **UNVERIFIED**。
+
+## 主题快照（工单 05，已实现）
+
+- **全量 golden**：37 个内置 preset × 4 屏（library / preview / edit-palette / blocks）= **148 张 PNG** 提交于 `tests/snapshots/theme/`；8 张书房根文件保持原路径并逐字节不变，140 张上游新增按 `upstream/<category>/<preset-id>/<scene>.png` 组织（浅 11×4=44 + 深 24×4=96）。
+- **验收与文档**：`theme_snapshot_baselines_match_png_and_tree` 按各主题类别 `--theme light|dark` 渲染，宿主/headless 专用 `AMARKDOWN_THEME_PRESET` 经公开 `State::set_theme_slot` 选入对应槽位；逐字节比对 148 张、校验精确 PNG 目录树/148 张字节唯一/元素树与渲染像素来自当前 preset 色板，并联合审计 **4,329 文字 / 2,183 边框区域**（每主题 117/59；8 张书房子集仍 234/118）。未改生产 UI/主题默认值，不新增依赖/权限/CSS/WebView；同步 README、设计、QA、审计 §23 与快照 README；真机 Android 视觉仍 **UNVERIFIED**。
