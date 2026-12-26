@@ -415,7 +415,10 @@ fn autosave_preserves_utf8_bom_and_mixed_line_endings_byte_for_byte() {
         "BOM and CRLF/LF/isolated-CR bytes stay intact outside the edit"
     );
     let shown = textbox_text(&rt);
-    assert_eq!(shown, expected, "editor source preserves BOM and mixed breaks");
+    assert_eq!(
+        shown, expected,
+        "editor source preserves BOM and mixed breaks"
+    );
     assert!(
         rt.find_by_role("button", strings::RETRY_SAVE).is_err(),
         "autosave succeeded without a failure retry state"
