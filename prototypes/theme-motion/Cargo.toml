@@ -1,0 +1,28 @@
+[package]
+name = "theme-motion-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Disposable Rune prototype for the ticket-01 theme motion gate"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "theme-motion-prototype"
+path = "src/main.rs"
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+debug = 0
