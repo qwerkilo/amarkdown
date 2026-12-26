@@ -563,9 +563,7 @@ cargo test --offline --test offline_audit
     `theme::builtin_presets()`/`StudyPalette` 派生，无硬编码期望 hex。`AMARKDOWN_REGEN_SNAPSHOTS=1`
     路径自动创建 `upstream/...` 目录并写入全部 148 张，写后同样校验精确树；`tests/common` 的
     CLI helper 清除该环境变量，避免宿主环境污染。
-  - 两个全矩阵主题测试（`all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`
-    与本快照测试）通过 test-only `HEAVY_THEME_TEST_LOCK` 串行，避免 cargo 并行测试线程与快照
-    子进程争抢 CPU 使全表面测试的后台数学光栅器 `pump_until_elements` 饥饿超时。
+  - `tests/headless_theme.rs` 的 18 项测试通过 test-only `THEME_TEST_LOCK` 串行，避免 cargo 并行测试线程与快照子进程争抢 CPU 使数学光栅器在 Rune 250 ms 沙箱时限下偶发超时（合并工单 06 后评审修复扩展为全部 18 项测试串行）。
   - 渲染 PNG/树联合审计扩展到全部 148 张：每主题 4 屏 = **117 文字 / 59 边框区域**
     （library 27/25、preview 37/10、edit-palette 33/15、blocks 20/9），全 37 主题合计
     **4,329 文字 / 2,183 边框区域**（8 张书房子集仍为 234 / 118，与工单 04 一致）。声明对比度
@@ -624,4 +622,5 @@ cargo test --offline --test offline_audit
 - **名称边界修复**：`theme::unique_theme_name` 先剔除非首尾控制字符并 trim 再生成候选（含全空白/控制字符基名回退默认名），消除空白或控制字符导致的无限循环；`ThemeEditorDraft` 记录 `auto_name`，空白编辑类别切换只在该名称仍等于自动生成名称时重命名，不再覆盖用户输入的「未命名主题 …」名称（恢复默认仍重置颜色）。补充协议测试覆盖未 trim/控制字符/全控制字符基名。
 - **测试补齐（扩展既有用例，测试函数总数不变仍为 353）**：`headless_theme_editor` 扩展演示：槽写入失败提示在设置中显示、关闭设置后消失且重开不复现；选择器关闭清除主题失败提示；屏幕切换清除草稿（重新打开为默认名并可保存）；编辑态恢复默认颜色；小屏 360×640+240pt 键盘下选择器动作、自定义卡片编辑/删除按钮与删除确认/取消几何，以及上游 Ayu Light 内置卡片无编辑/删除入口。`settings_protocol` 增加未 trim/控制字符 `unique_theme_name` 断言；`headless_a11y` 保持明暗主题编辑器无障碍审计。
 - **文档与历史修正**：`docs/amarkdown-design.md` 将工单 03/04 历史验收行恢复为当时 341 项测试 / 8 张书房 PNG / 234 文字·118 边框，并另行说明工单 05/06 的 148 张 golden 与当前 353 项；`tests/settings_protocol.rs` 注释改引 §25，`tests/snapshots/theme/README.md` 改引 §25；本节补全此前缺失的 §26；其余当前计数保持 353 / 148 / 4,329 / 2,183。保留未改的 Low 判断项：`unique_theme_name`/Fold 比较与对比度阈值的小规模重复、系统外观复制与删除遮罩点击未单列测试（现有取消/焦点/明暗测试覆盖主路径）。
-- **合并后复验**：`cargo fmt --check`、`clippy --offline --all-targets -- -D warnings` 通过；全量离线测试 **353 项全部通过**（38 项单元 + 297 项其余集成 + 18 项 `headless_theme` 含 148 张 golden PNG 逐字节）；`cargo check --target aarch64-linux-android --offline` 与 Kotlin（6 应用 + 19 宿主源 → 109 classes）通过。原单次 `scripts/check.sh` 因本地工具调用 10 分钟上限被截断，按等价分片完成上述验证；148 张 PNG 与 8 张书房根基线未变，审计仍 4,329 文字 / 2,183 边框（书房子集 234/118）。真实 Android 设备 SharedPreferences、软键盘/IME、TalkBack、触摸滚动与低对比度视觉仍 **UNVERIFIED**。
+- **数学测试超时加固**：合并后首次完整 `headless_theme` 复验在并行测试线程争抢下偶发 `360x640 Tokyo Night (tokyo-night) preview math` 超时（Rune 数学沙箱 250ms 单公式时限，`pump_until_elements` 超时保护触发），而单个测试与独立串行重跑均通过。将其余测试也纳入同一 test-only `THEME_TEST_LOCK`：`tests/headless_theme.rs` 全部 18 项测试串行执行（替换原仅两个重测试加锁；§23 文案同步），重跑 18 项全部通过（245.48 秒，含 148 张 golden PNG 逐字节与 37 主题全表面/数学矩阵）。
+- **合并后复验**：`cargo fmt --check`、`clippy --offline --all-targets -- -D warnings` 通过；全量离线测试 **353 项全部通过**（38 项单元 + 297 项其余集成 + 18 项 `headless_theme` 含 148 张 golden PNG 逐字节；测试函数数不变）；`cargo check --target aarch64-linux-android --offline` 与 Kotlin（6 应用 + 19 宿主源 → 109 classes）通过。原单次 `scripts/check.sh` 因本地工具调用 10 分钟上限被截断，按等价分片完成上述验证；148 张 PNG 与 8 张书房根基线未变，审计仍 4,329 文字 / 2,183 边框（书房子集 234/118）。真实 Android 设备 SharedPreferences、软键盘/IME、TalkBack、触摸滚动与低对比度视觉仍 **UNVERIFIED**。

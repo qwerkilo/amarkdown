@@ -17,10 +17,17 @@ use rune_kit::syntax::Syntax;
 
 /// The two full-matrix theme tests are CPU-heavy and the surface test waits on a background
 /// math rasterizer; run them one at a time so cargo's parallel test threads do not starve it.
-static HEAVY_THEME_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static THEME_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_theme_tests() -> std::sync::MutexGuard<'static, ()> {
+    THEME_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 #[test]
 fn dark_library_uses_dark_study_palette() {
+    let _guard = lock_theme_tests();
     let p = theme::StudyPalette::dark();
     let rt = launch_theme(&fixtures_dir(), true);
     let elements = rt.elements();
@@ -106,6 +113,7 @@ fn dark_library_uses_dark_study_palette() {
 
 #[test]
 fn dark_preview_uses_dark_study_palette() {
+    let _guard = lock_theme_tests();
     let mut rt = launch_theme(&fixtures_dir(), true);
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
@@ -282,6 +290,7 @@ fn dark_preview_uses_dark_study_palette() {
 
 #[test]
 fn dark_folder_gate_and_library_extra_states_follow_dark_palette() {
+    let _guard = lock_theme_tests();
     // First-run onboarding and revoked-folder prompt.
     for (folder_state, key, title) in [
         (
@@ -436,6 +445,7 @@ fn dark_folder_gate_and_library_extra_states_follow_dark_palette() {
 
 #[test]
 fn dark_tabs_fold_and_enhanced_code_blocks_follow_dark_palette() {
+    let _guard = lock_theme_tests();
     // Content tabs: accent selected pill, accent-surface idle pills, dark paper panel.
     let mut rt = launch_theme(&fixtures_dir(), true);
     rt.click_by_role("button", "tabs.md");
@@ -524,6 +534,7 @@ fn dark_tabs_fold_and_enhanced_code_blocks_follow_dark_palette() {
 
 #[test]
 fn image_error_banner_uses_alert_accent_border_and_theme_surfaces() {
+    let _guard = lock_theme_tests();
     for dark in [false, true] {
         let root = TempRoot::new(if dark {
             "img-error-dark"
@@ -695,9 +706,7 @@ fn apply_builtin_preset(rt: &mut rune::Runtime<State>, preset: &theme::ThemePres
 
 #[test]
 fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
-    let _heavy_guard = HEAVY_THEME_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = lock_theme_tests();
     for (viewport_name, viewport) in [("390x844", WINDOW), ("360x640", (360.0, 640.0))] {
         verify_all_builtin_surfaces(viewport_name, viewport);
     }
@@ -1578,9 +1587,7 @@ fn assert_snapshot_tree(baseline_dir: &Path, expected: &BTreeSet<PathBuf>) {
 
 #[test]
 fn theme_snapshot_baselines_match_png_and_tree() {
-    let _heavy_guard = HEAVY_THEME_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = lock_theme_tests();
     let regen = std::env::var("AMARKDOWN_REGEN_SNAPSHOTS").is_ok_and(|v| v == "1");
     let baseline_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/theme");
     if regen {
@@ -1757,6 +1764,7 @@ fn theme_snapshot_baselines_match_png_and_tree() {
 
 #[test]
 fn dark_edit_and_slash_palette_use_dark_study_palette() {
+    let _guard = lock_theme_tests();
     let mut rt = launch_theme(&fixtures_dir(), true);
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
@@ -1836,6 +1844,7 @@ fn dark_edit_and_slash_palette_use_dark_study_palette() {
 
 #[test]
 fn runtime_system_dark_switch_updates_ui_and_preserves_edit_state() {
+    let _guard = lock_theme_tests();
     let root = TempRoot::new("runtime-switch");
     root.copy_fixture("preview.md");
     let mut rt = launch_theme(root.path(), false);
@@ -1908,6 +1917,7 @@ fn runtime_system_dark_switch_updates_ui_and_preserves_edit_state() {
 
 #[test]
 fn runtime_system_dark_switch_keeps_active_tab_and_theme_follows_on_preview() {
+    let _guard = lock_theme_tests();
     let mut rt = launch_theme(&fixtures_dir(), false);
     rt.click_by_role("button", "tabs.md");
     pump(&mut rt);
@@ -1980,6 +1990,7 @@ fn assert_no_theme_toggle(elements: &[ElementInfo]) {
 
 #[test]
 fn theme_controls_exist_only_in_the_settings_dialog() {
+    let _guard = lock_theme_tests();
     // Library header: primary 「新建」 plus the persistent settings gear; no theme controls
     // until settings opens.
     let mut rt = launch_theme(&fixtures_dir(), false);
@@ -2111,6 +2122,7 @@ fn assert_contrast(label: &str, fg: rune::Color, bg: rune::Color, min: f32) {
 
 #[test]
 fn study_palette_matches_the_design_hex_values() {
+    let _guard = lock_theme_tests();
     let light = theme::StudyPalette::light();
     for (name, got, hex) in [
         ("canvas", light.canvas, "#edf0eb"),
@@ -2149,6 +2161,7 @@ fn study_palette_matches_the_design_hex_values() {
 
 #[test]
 fn study_kit_tokens_follow_the_study_palette_in_both_themes() {
+    let _guard = lock_theme_tests();
     for dark in [false, true] {
         let k = theme::study_kit(dark);
         let p = theme::StudyPalette::for_theme(dark);
@@ -2220,6 +2233,7 @@ const SYNTAX_KINDS: [Syntax; 17] = [
 
 #[test]
 fn contrast_audit_meets_documented_thresholds_for_all_builtin_themes() {
+    let _guard = lock_theme_tests();
     // Documented thresholds (WCAG 2.x relative-luminance ratio):
     // - body/heading ink and accent text on paper/canvas/accent_surface: >= 4.5 (AA normal text)
     // - secondary/muted text: >= 3.0 (ticket floor; muted clears 3.0)
@@ -2319,6 +2333,7 @@ fn contrast_audit_meets_documented_thresholds_for_all_builtin_themes() {
 
 #[test]
 fn builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette() {
+    let _guard = lock_theme_tests();
     for preset in theme::builtin_presets() {
         let dark = preset.category == theme::ThemeCategory::Dark;
         let p = preset.palette;
@@ -2363,6 +2378,7 @@ fn builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette() {
 
 #[test]
 fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
+    let _guard = lock_theme_tests();
     for dark in [false, true] {
         let p = theme::StudyPalette::for_theme(dark);
         let root = TempRoot::new("theme-p2");
@@ -2456,6 +2472,7 @@ fn element_text_in<'a>(
 
 #[test]
 fn settings_share_and_notices_use_study_tokens_in_both_themes() {
+    let _guard = lock_theme_tests();
     for dark in [false, true] {
         let p = theme::StudyPalette::for_theme(dark);
         let theme_name = if dark { "dark" } else { "light" };
@@ -2646,6 +2663,7 @@ fn settings_share_and_notices_use_study_tokens_in_both_themes() {
 
 #[test]
 fn library_p3_controls_search_menus_and_dialogs_use_study_tokens_in_both_themes() {
+    let _guard = lock_theme_tests();
     for dark in [false, true] {
         let p = theme::StudyPalette::for_theme(dark);
         let root = TempRoot::new("theme-p3");
