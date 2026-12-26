@@ -1,0 +1,34 @@
+name: Mutation testing (manual)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly on Sunday 03:00 UTC; report-only, never a PR blocker.
+    - cron: "0 3 * * 0"
+
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain (1.99.1)
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup default 1.99.1
+      - name: Install cargo-mutants 27.1.0
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+      - name: Run mutation testing (five pure-logic modules, >=80% killed report-only)
+        run: |
+          bash scripts/mutants.sh \
+            --output-dir "$RUNNER_TEMP/mutants" \
+            --report "$RUNNER_TEMP/mutants/mutation-report.json"
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: |
+            ${{ runner.temp }}/mutants/mutants.out/
+            ${{ runner.temp }}/mutants/mutation-report.json
+          if-no-files-found: warn

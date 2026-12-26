@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install pinned Rust toolchain (rust-toolchain.toml: 1.99.1)
+      - name: Install pinned Rust toolchain (rust-toolchain.toml pins 1.99.1)
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
           rustup default 1.99.1
@@ -40,3 +40,51 @@ jobs:
         run: bash scripts/kotlin-check.sh
       - name: Android target type-check
         run: cargo check --target aarch64-linux-android --locked
+
+  quality:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      COVERAGE_OUT: ${{ github.workspace }}/coverage-out
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install pinned Rust toolchain with llvm-tools-preview (1.99.1)
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component llvm-tools-preview
+          rustup default 1.99.1
+      - name: Install cargo-llvm-cov 0.9.4 and cargo-crap 0.13.0
+        run: |
+          cargo install cargo-llvm-cov --version 0.9.4 --locked
+          cargo install cargo-crap --version 0.13.0 --locked
+      - name: Coverage gate (11 core modules >= 80% lines)
+        env:
+          STRICT: "1"
+          CI: "1"
+        run: bash scripts/coverage.sh
+      - name: CRAP gate (changed functions <= 10, baseline regression)
+        env:
+          STRICT: "1"
+          CI: "1"
+          CRAP_BASE: origin/main
+        run: bash scripts/crap-gate.sh --lcov "$COVERAGE_OUT/lcov.info" --base origin/main
+      - name: Write CRAP report artifacts
+        if: always()
+        run: |
+          mkdir -p reports
+          if [[ -f "$COVERAGE_OUT/lcov.info" ]]; then
+            cargo crap --lcov "$COVERAGE_OUT/lcov.info" --threshold 10 --format markdown --output reports/crap-report.md
+            cargo crap --lcov "$COVERAGE_OUT/lcov.info" --threshold 10 --format json --all-rows --sort file --output reports/crap-report.json
+          else
+            echo "coverage lcov unavailable; CRAP report skipped" > reports/crap-report-missing.txt
+          fi
+      - name: Upload coverage and CRAP reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-reports
+          path: |
+            coverage-out/lcov.info
+            reports/
+          if-no-files-found: warn
