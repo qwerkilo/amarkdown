@@ -29,6 +29,104 @@ fn assert_no_visible_temps(root: &TempRoot) {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn local_dir_symlinks_stay_within_the_canonical_root() {
+    use std::os::unix::fs::symlink;
+
+    let root = TempRoot::new("provider-symlink");
+    let outside = TempRoot::new("provider-symlink-outside");
+    root.file("real.md", "inside");
+    root.file("folder/kept.md", "kept");
+    outside.file("secret.md", "outside");
+    outside.dir("workspace");
+
+    symlink(outside.path().join("secret.md"), root.path().join("escape.md")).unwrap();
+    symlink(outside.path().join("workspace"), root.path().join("escape-dir")).unwrap();
+    symlink("real.md", root.path().join("inside-link.md")).unwrap();
+    symlink("folder", root.path().join("folder-link")).unwrap();
+
+    let dir = LocalDir::new(root.path());
+
+    // Escaping symlinks are rejected by every operation and never touch outside files.
+    assert_eq!(dir.read("escape.md").unwrap_err(), FileError::InvalidName);
+    assert_eq!(
+        dir.write("escape.md", b"changed").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.create_file("escape.md", b"changed").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.create_file("escape-dir/new.md", b"x").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.create_dir("escape-dir/sub").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.rename("escape.md", "moved.md").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.rename("real.md", "escape.md").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.rename("real.md", "escape-dir/moved.md").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(dir.delete("escape.md").unwrap_err(), FileError::InvalidName);
+    assert_eq!(
+        dir.delete("escape-dir").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(
+        dir.list_dir("escape-dir").unwrap_err(),
+        FileError::InvalidName
+    );
+    assert_eq!(outside.read_text("secret.md"), "outside");
+    assert!(!outside.path().join("workspace/new.md").exists());
+    assert!(!outside.path().join("workspace/sub").exists());
+    assert!(!outside.path().join("workspace/moved.md").exists());
+    assert_eq!(root.read_text("real.md"), "inside");
+
+    // Listing skips escaping symlinks but retains in-root links.
+    let listed: Vec<String> = dir
+        .list_dir("")
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert!(listed.contains(&"inside-link.md".to_owned()), "{listed:?}");
+    assert!(listed.contains(&"folder-link".to_owned()), "{listed:?}");
+    assert!(!listed.contains(&"escape.md".to_owned()), "{listed:?}");
+    assert!(!listed.contains(&"escape-dir".to_owned()), "{listed:?}");
+
+    // In-root symlinks keep working and mutations land inside the root.
+    assert_eq!(dir.read("inside-link.md").unwrap(), b"inside");
+    assert_eq!(dir.read("folder-link/kept.md").unwrap(), b"kept");
+    assert_eq!(
+        dir.list_dir("folder-link").unwrap()[0].name,
+        "kept.md".to_owned()
+    );
+    dir.write("inside-link.md", b"updated").unwrap();
+    assert_eq!(root.read_text("real.md"), "updated");
+    dir.create_file("folder-link/new.md", b"new").unwrap();
+    assert_eq!(root.read_text("folder/new.md"), "new");
+
+    // A notes root that is itself a symlink still uses its canonical target as the boundary.
+    let link_root = outside.path().join("notes-link");
+    symlink(root.path(), &link_root).unwrap();
+    let linked = LocalDir::new(&link_root);
+    assert_eq!(linked.read("real.md").unwrap(), b"updated");
+    assert_eq!(linked.read("escape.md").unwrap_err(), FileError::InvalidName);
+    linked.write("real.md", b"via-link").unwrap();
+    assert_eq!(root.read_text("real.md"), "via-link");
+}
+
 #[test]
 fn shared_path_rule_rejects_empty_dot_and_duplicate_segments() {
     assert!(valid_relative_path("", true));

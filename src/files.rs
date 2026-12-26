@@ -243,30 +243,82 @@ impl LocalDir {
         &self.root
     }
 
-    /// Resolves a relative document name under the root, refusing anything that escapes it.
+    /// Canonical notes root (resolving a symlinked root), or the mapped I/O error.
+    fn canonical_root(&self) -> Result<PathBuf, FileError> {
+        std::fs::canonicalize(&self.root).map_err(map_io)
+    }
+
+    /// Canonicalizes `candidate`'s nearest existing ancestor, requires the result to stay inside
+    /// `canonical_root`, and reattaches any not-yet-created trailing components.
+    fn contained_path(canonical_root: &Path, candidate: &Path) -> Result<PathBuf, FileError> {
+        let mut probe = candidate;
+        let mut missing: Vec<std::ffi::OsString> = Vec::new();
+        loop {
+            match std::fs::symlink_metadata(probe) {
+                Ok(_) => break,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    let name = probe.file_name().ok_or(FileError::NotFound)?;
+                    missing.push(name.to_os_string());
+                    probe = probe.parent().ok_or(FileError::NotFound)?;
+                }
+                Err(err) => return Err(map_io(err)),
+            }
+        }
+        let mut resolved = std::fs::canonicalize(probe).map_err(map_io)?;
+        if !resolved.starts_with(canonical_root) {
+            return Err(FileError::InvalidName);
+        }
+        for component in missing.iter().rev() {
+            resolved.push(component);
+        }
+        if !resolved.starts_with(canonical_root) {
+            return Err(FileError::InvalidName);
+        }
+        Ok(resolved)
+    }
+
+    /// Resolves a relative document name under the canonical root, refusing anything that escapes
+    /// it through symlinks or path syntax. Returns the canonical path used for the actual I/O.
     pub fn resolve(&self, name: &str) -> Result<PathBuf, FileError> {
         if !valid_relative_path(name, false) {
             return Err(FileError::InvalidName);
         }
-        Ok(self.root.join(name))
+        let canonical_root = self.canonical_root()?;
+        let candidate = canonical_root.join(name);
+        Self::contained_path(&canonical_root, &candidate)
     }
 
-    /// Resolves a directory under the root; the empty name is the root itself.
+    /// Resolves a directory under the root; the empty name is the canonical root itself.
     pub fn resolve_dir(&self, dir: &str) -> Result<PathBuf, FileError> {
+        let canonical_root = self.canonical_root()?;
         if dir.is_empty() {
-            return Ok(self.root.clone());
+            return Ok(canonical_root);
         }
-        self.resolve(dir)
+        if !valid_relative_path(dir, false) {
+            return Err(FileError::InvalidName);
+        }
+        let candidate = canonical_root.join(dir);
+        Self::contained_path(&canonical_root, &candidate)
     }
 
     /// Lists one directory under the root as sorted entries with size/modification metadata.
-    /// Errors are values, never panics.
+    /// Directory symlinks/hard links that resolve outside the canonical root are skipped. Errors
+    /// are values, never panics.
     pub fn list_dir(&self, dir: &str) -> Result<Vec<Entry>, FileError> {
+        let canonical_root = self.canonical_root()?;
         let path = self.resolve_dir(dir)?;
         let listing = std::fs::read_dir(path).map_err(map_io)?;
         let mut entries = Vec::new();
         for item in listing {
             let item = item.map_err(map_io)?;
+            if let Ok(file_type) = item.file_type()
+                && file_type.is_symlink()
+            {
+                match std::fs::canonicalize(item.path()) {
+                    Ok(target) if target.starts_with(&canonical_root) => {}
+                    _ => continue,
+                }
+            }
             let Ok(name) = item.file_name().into_string() else {
                 continue;
             };
