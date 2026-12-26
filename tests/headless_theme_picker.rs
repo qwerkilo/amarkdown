@@ -16,9 +16,9 @@ use amarkdown::settings::{
 use amarkdown::strings;
 use amarkdown::theme::{
     CustomTheme, STUDY_DARK_ID, STUDY_LIGHT_ID, StudyPalette, ThemeCategory, ThemePreset,
-    ThemeSyntaxPalette, custom_themes_to_json, study_kit,
+    ThemeSyntaxPalette, builtin_preset, builtin_presets, custom_themes_to_json, study_kit,
 };
-use rune::{ElementInfo, Key, Runtime};
+use rune::{ElementInfo, Key, Runtime, TouchPhase};
 
 fn fixture() -> TempRoot {
     let root = TempRoot::new("theme-picker");
@@ -145,6 +145,68 @@ fn open_picker(rt: &mut Runtime<State>) {
     assert!(
         rt.find_by_role("dialog", strings::THEME).is_ok(),
         "theme selector should open as an independent sheet"
+    );
+}
+
+/// Controlled slow drag on the open theme selector without fling momentum.
+fn drag_picker(rt: &mut Runtime<State>, x: f32, from_y: f32, to_y: f32) {
+    let mut t = 10.0;
+    rt.touch(1, TouchPhase::Started, x, from_y, t);
+    rt.frame(1.0 / 60.0);
+    let steps = 12;
+    for step in 1..=steps {
+        let f = step as f32 / steps as f32;
+        let y = from_y + (to_y - from_y) * f;
+        t += 0.02;
+        rt.touch(1, TouchPhase::Moved, x, y, t);
+        rt.frame(1.0 / 60.0);
+    }
+    for _ in 0..6 {
+        t += 0.02;
+        rt.touch(1, TouchPhase::Moved, x, to_y, t);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.touch(1, TouchPhase::Ended, x, to_y, t);
+    rt.frame(1.0 / 60.0);
+    advance(rt, 0.15);
+}
+
+/// Scrolls the open theme selector until the named card is inside its visible clip area.
+fn reveal_picker_card(rt: &mut Runtime<State>, name: &str, viewport: (f32, f32)) {
+    for _ in 0..80 {
+        let selector = rt
+            .find_by_role("dialog", strings::THEME)
+            .expect("theme selector");
+        let card = rt
+            .find_by_role("radio", name)
+            .unwrap_or_else(|err| panic!("theme card {name:?}: {err}"));
+        let card_bottom = card.rect[1] + card.rect[3];
+        let selector_bottom = selector.rect[1] + selector.rect[3];
+        let safe_top = selector.rect[1] + 64.0;
+        let safe_bottom = selector_bottom - 14.0;
+        if card.rect[1] >= safe_top
+            && card_bottom <= safe_bottom
+            && card.rect[1] >= 0.0
+            && card_bottom <= viewport.1 + 0.5
+        {
+            return;
+        }
+        let x = selector.rect[0] + selector.rect[2] / 2.0;
+        let center = selector.rect[1] + selector.rect[3] / 2.0;
+        let card_center = card.rect[1] + card.rect[3] / 2.0;
+        if card_center > center {
+            drag_picker(rt, x, center + 100.0, center - 100.0);
+        } else {
+            drag_picker(rt, x, center - 100.0, center + 100.0);
+        }
+    }
+    let selector = rt.find_by_role("dialog", strings::THEME).expect("selector");
+    let card = rt
+        .find_by_role("radio", name)
+        .unwrap_or_else(|_| panic!("card vanished"));
+    panic!(
+        "theme card {name:?} not reachable by scrolling: card={:?} selector={:?} viewport={viewport:?}",
+        card.rect, selector.rect
     );
 }
 
@@ -353,29 +415,70 @@ fn settings_theme_entry_opens_grouped_study_picker_and_closes_with_focus_return(
 
     let light = ThemePreset::study(ThemeCategory::Light);
     let dark = ThemePreset::study(ThemeCategory::Dark);
-    assert_theme_card(&rt, &light, true, "default light study card");
-    assert_theme_card(&rt, &dark, true, "default dark study card");
+    let presets = builtin_presets();
+    assert_eq!(presets.len(), 37, "Study x2 + 35 upstream built-ins");
+    for preset in &presets {
+        let checked = preset.id == STUDY_LIGHT_ID || preset.id == STUDY_DARK_ID;
+        assert_theme_card(&rt, preset, checked, "default full built-in catalog");
+    }
     let selector_prefix = format!("{}/", selector.path);
+    let cards: Vec<ElementInfo> = rt
+        .elements()
+        .into_iter()
+        .filter(|element| {
+            !element.exiting
+                && element.role == "radio"
+                && element.path.starts_with(&selector_prefix)
+        })
+        .collect();
     assert_eq!(
-        rt.elements()
+        cards.len(),
+        37,
+        "default picker lists all 37 built-in presets in the selector"
+    );
+    let light_cards: Vec<&ThemePreset> = presets
+        .iter()
+        .filter(|preset| preset.category == ThemeCategory::Light)
+        .collect();
+    let dark_cards: Vec<&ThemePreset> = presets
+        .iter()
+        .filter(|preset| preset.category == ThemeCategory::Dark)
+        .collect();
+    assert_eq!((light_cards.len(), dark_cards.len()), (12, 25));
+    let mut ordered = cards;
+    ordered.sort_by(|a, b| {
+        a.rect[1]
+            .partial_cmp(&b.rect[1])
+            .unwrap()
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    assert_eq!(
+        ordered
             .iter()
-            .filter(|element| {
-                !element.exiting
-                    && element.role == "radio"
-                    && element.path.starts_with(&selector_prefix)
-            })
-            .count(),
-        2,
-        "default picker lists only the two 书房 presets"
+            .map(|card| card.accessible_name.as_deref().unwrap_or(""))
+            .collect::<Vec<_>>(),
+        presets
+            .iter()
+            .map(|preset| preset.name.as_str())
+            .collect::<Vec<_>>(),
+        "cards appear in documented order with Study first in each category"
     );
     let light_card = rt.find_by_role("radio", &light.name).unwrap();
     let dark_card = rt.find_by_role("radio", &dark.name).unwrap();
+    let last_light = light_cards.last().expect("last light card");
+    let last_light_card = rt.find_by_role("radio", &last_light.name).unwrap();
     assert!(light_heading.rect[1] < light_card.rect[1]);
     assert!(
-        light_card.rect[1] + light_card.rect[3] <= dark_heading.rect[1] + 0.5,
-        "light group comes before dark group"
+        last_light_card.rect[1] + last_light_card.rect[3] <= dark_heading.rect[1] + 0.5,
+        "all light cards come before the dark group heading"
     );
     assert!(dark_heading.rect[1] < dark_card.rect[1]);
+    let last_dark = dark_cards.last().expect("last dark card");
+    let last_dark_card = rt.find_by_role("radio", &last_dark.name).unwrap();
+    assert!(
+        last_dark_card.rect[1] >= dark_card.rect[1],
+        "dark group keeps documented order"
+    );
 
     // Escape closes only the selector, keeps settings open and returns focus to the entry.
     press_escape(&mut rt);
@@ -467,6 +570,7 @@ fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
     );
 
     // Selecting the active light slot repaints immediately and closes back to settings.
+    reveal_picker_card(&mut rt, &aurora.name, WINDOW);
     tap_role(&mut rt, "radio", &aurora.name);
     pump(&mut rt);
     assert!(rt.find_by_role("dialog", strings::THEME).is_err());
@@ -490,6 +594,7 @@ fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
     assert_checked(&rt, &midnight.name, false);
     assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, true);
     // Selecting the inactive dark slot stores it without repainting the light surface.
+    reveal_picker_card(&mut rt, &midnight.name, WINDOW);
     tap_role(&mut rt, "radio", &midnight.name);
     pump(&mut rt);
     assert!(rt.find_by_role("dialog", strings::THEME).is_err());
@@ -529,6 +634,7 @@ fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
 
     // Selecting the 书房 light card again applies immediately.
     open_picker(&mut rt);
+    reveal_picker_card(&mut rt, strings::THEME_STUDY_LIGHT, WINDOW);
     tap_role(&mut rt, "radio", strings::THEME_STUDY_LIGHT);
     pump(&mut rt);
     assert_settings_palette(
@@ -562,6 +668,7 @@ fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later(
 
     // Active fixed-dark slot selection repaints immediately.
     open_picker(&mut rt);
+    reveal_picker_card(&mut rt, &midnight.name, WINDOW);
     tap_role(&mut rt, "radio", &midnight.name);
     pump(&mut rt);
     assert_settings_palette(
@@ -577,6 +684,7 @@ fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later(
 
     // Selecting a light preset under fixed dark stores only the light slot.
     open_picker(&mut rt);
+    reveal_picker_card(&mut rt, &aurora.name, WINDOW);
     tap_role(&mut rt, "radio", &aurora.name);
     pump(&mut rt);
     assert_settings_palette(
@@ -614,6 +722,7 @@ fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later(
 
     // Selecting a dark preset under fixed light stores only the dark slot.
     open_picker(&mut rt);
+    reveal_picker_card(&mut rt, strings::THEME_STUDY_DARK, WINDOW);
     tap_role(&mut rt, "radio", strings::THEME_STUDY_DARK);
     pump(&mut rt);
     assert_settings_palette(
@@ -668,6 +777,28 @@ fn invalid_missing_and_removed_theme_slots_fall_back_to_study() {
         "wrong-category dark slot falls back to study dark",
     );
 
+    // Unknown/removed upstream-looking IDs also fall back to the matching 书房 preset.
+    let unknown = MemorySettings::new();
+    unknown
+        .set(KEY_THEME_LIGHT, "removed-upstream-theme")
+        .unwrap();
+    unknown.set(KEY_THEME_DARK, "unknown-night-theme").unwrap();
+    let mut rt = launch_with_store(&root, unknown, false, WINDOW);
+    assert_library_palette(
+        &rt,
+        &StudyPalette::light(),
+        WINDOW,
+        "unknown/removed light theme ID falls back to study light",
+    );
+    rt.set_system_dark(true);
+    pump(&mut rt);
+    assert_library_palette(
+        &rt,
+        &StudyPalette::dark(),
+        WINDOW,
+        "unknown/removed dark theme ID falls back to study dark",
+    );
+
     // Corrupt collection falls back to empty, so custom slot references also fall back.
     let broken = MemorySettings::new();
     broken.set(KEY_CUSTOM_THEMES, "{broken").unwrap();
@@ -691,8 +822,8 @@ fn invalid_missing_and_removed_theme_slots_fall_back_to_study() {
                 !element.exiting && element.role == "radio" && element.path.starts_with(&prefix)
             })
             .count(),
-        2,
-        "corrupt collection exposes only the two 书房 presets"
+        37,
+        "corrupt collection exposes the 37 built-in presets"
     );
     assert_checked(&rt, &ThemePreset::study(ThemeCategory::Light).name, true);
     assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, true);
@@ -711,11 +842,13 @@ fn selected_theme_slots_persist_across_restart_and_write_failure_keeps_memory() 
         let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
         open_settings(&mut rt);
         open_picker(&mut rt);
+        reveal_picker_card(&mut rt, &aurora.name, WINDOW);
         tap_role(&mut rt, "radio", &aurora.name);
         pump(&mut rt);
         rt.set_system_dark(true);
         pump(&mut rt);
         open_picker(&mut rt);
+        reveal_picker_card(&mut rt, &midnight.name, WINDOW);
         tap_role(&mut rt, "radio", &midnight.name);
         pump(&mut rt);
         assert_settings_palette(
@@ -773,6 +906,7 @@ fn selected_theme_slots_persist_across_restart_and_write_failure_keeps_memory() 
     );
     open_settings(&mut rt);
     open_picker(&mut rt);
+    reveal_picker_card(&mut rt, &aurora.name, WINDOW);
     tap_role(&mut rt, "radio", &aurora.name);
     pump(&mut rt);
     assert_settings_palette(
@@ -787,6 +921,7 @@ fn selected_theme_slots_persist_across_restart_and_write_failure_keeps_memory() 
     rt.set_system_dark(true);
     pump(&mut rt);
     open_picker(&mut rt);
+    reveal_picker_card(&mut rt, &midnight.name, WINDOW);
     tap_role(&mut rt, "radio", &midnight.name);
     pump(&mut rt);
     assert_settings_palette(
@@ -860,17 +995,68 @@ fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard(
             light_heading.rect,
             selector.rect
         );
-        let first = rt.find_by_role("radio", "晨雾").expect("first card");
+        let first_name = builtin_preset(STUDY_LIGHT_ID).expect("study light").name;
+        let first = rt.find_by_role("radio", &first_name).expect("first card");
+        let light_builtins: Vec<ThemePreset> = builtin_presets()
+            .into_iter()
+            .filter(|preset| preset.category == ThemeCategory::Light)
+            .collect();
+        let last_light = light_builtins.last().expect("last light builtin");
+        let first_custom = rt
+            .find_by_role("radio", "晨雾")
+            .expect("first custom light");
+        let last_light_card = rt
+            .find_by_role("radio", &last_light.name)
+            .expect("last light builtin card");
+        assert!(
+            last_light_card.rect[1] + last_light_card.rect[3] <= first_custom.rect[1] + 0.5,
+            "custom light cards follow built-in light cards"
+        );
         assert!(
             first.rect[1] >= selector.rect[1] - 0.5
                 && first.rect[1] + first.rect[3] <= visible.1 + 0.5,
             "first card visible {viewport:?} keyboard {keyboard}: {:?}",
             first.rect
         );
+        let dark_builtins: Vec<ThemePreset> = builtin_presets()
+            .into_iter()
+            .filter(|preset| preset.category == ThemeCategory::Dark)
+            .collect();
+        let last_dark_builtin = dark_builtins.last().expect("last dark builtin");
+        let last_dark_builtin_card = rt
+            .find_by_role("radio", &last_dark_builtin.name)
+            .expect("last dark builtin card");
+        let first_custom_dark = rt.find_by_role("radio", "星河").expect("first custom dark");
+        assert!(
+            last_dark_builtin_card.rect[1] + last_dark_builtin_card.rect[3]
+                <= first_custom_dark.rect[1] + 0.5,
+            "custom dark cards follow built-in dark cards"
+        );
+        // Every built-in card has geometry inside the selector width and is focusable/named.
+        for preset in builtin_presets() {
+            let card = rt
+                .find_by_role("radio", &preset.name)
+                .unwrap_or_else(|err| panic!("card {}: {err}", preset.name));
+            assert!(card.focusable, "{} focusable", preset.name);
+            assert_eq!(
+                card.accessible_name.as_deref(),
+                Some(preset.name.as_str()),
+                "{} accessible name",
+                preset.name
+            );
+            assert!(
+                card.rect[0] >= selector.rect[0] - 0.5
+                    && card.rect[0] + card.rect[2] <= selector.rect[0] + selector.rect[2] + 0.5,
+                "{} card fits selector width: {:?} in {:?}",
+                preset.name,
+                card.rect,
+                selector.rect
+            );
+        }
 
         // Scroll until the final dark card is reachable inside the visible selector area.
         let mut reached = false;
-        for _ in 0..14 {
+        for _ in 0..40 {
             let selector = rt.find_by_role("dialog", strings::THEME).unwrap();
             let card = rt.find_by_role("radio", &last.name).unwrap();
             let card_bottom = card.rect[1] + card.rect[3];
@@ -916,6 +1102,69 @@ fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard(
             "deferred dark selection keeps light palette",
         );
     }
+}
+
+#[test]
+fn upstream_builtin_cards_select_light_immediately_and_defer_dark_by_slot() {
+    let root = fixture();
+    let store = MemorySettings::new();
+    let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+
+    let light = builtin_preset("light").expect("GitBook Teal");
+    let dark = builtin_preset("violet-diary").expect("暮紫日记");
+    assert_eq!(light.name, strings::THEME_GITBOOK_TEAL);
+    assert_eq!(dark.name, strings::THEME_VIOLET_DIARY);
+    assert_eq!(light.category, ThemeCategory::Light);
+    assert_eq!(dark.category, ThemeCategory::Dark);
+
+    assert_theme_card(&rt, &light, false, "upstream light card before selection");
+    assert_theme_card(&rt, &dark, false, "upstream dark card before selection");
+    reveal_picker_card(&mut rt, &light.name, WINDOW);
+    tap_role(&mut rt, "radio", &light.name);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_entry_focused(&rt, "upstream light selection");
+    assert_settings_palette(
+        &rt,
+        &light.palette,
+        WINDOW,
+        "upstream light slot selection applies immediately",
+    );
+
+    open_picker(&mut rt);
+    assert_checked(&rt, &light.name, true);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Light).name, false);
+    assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, true);
+    assert_checked(&rt, &dark.name, false);
+    reveal_picker_card(&mut rt, &dark.name, WINDOW);
+    tap_role(&mut rt, "radio", &dark.name);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_entry_focused(&rt, "upstream dark deferred selection");
+    assert_settings_palette(
+        &rt,
+        &light.palette,
+        WINDOW,
+        "deferred upstream dark slot keeps the active light theme",
+    );
+    assert_eq!(
+        store.get(KEY_THEME_LIGHT).as_deref(),
+        Some(light.id.as_str())
+    );
+    assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(dark.id.as_str()));
+
+    rt.set_system_dark(true);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &dark.palette,
+        WINDOW,
+        "system dark activates the stored upstream dark slot",
+    );
 }
 
 #[test]

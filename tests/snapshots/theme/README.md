@@ -2,7 +2,9 @@
 
 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` 用真实 headless CLI
 （`amarkdown --snap … --tree … --theme light|dark --scale 1`）渲染下列基线，逐字节比对
-PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。
+PNG，并同时断言元素树颜色与渲染 PNG 的对比度审计。当前仓库保留 **8 张书房（Study）基线**；
+工单 04 已补齐 35 套上游内置主题（37 preset 目录）并对全部 preset 做程序化审计，但未重新生成
+任何 PNG；工单 05 再新增 35×4=140 张（共 148 张）全主题 golden 基线。
 
 | 基线 | 场景 | 视口 |
 |---|---|---|
@@ -42,8 +44,8 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
 - 元素树内所有非透明 `fill` / `color` / `borderColor` 必须是当前主题的 书房 色板 token。
 - 渲染后的 PNG 与树联合审计：每个可见文字元素按其 rect 内主导背景像素计算声明的 WCAG
   对比度（正文/链接/代码等 ≥ 4.5，次要文字与大字 ≥ 3.0；色板/代码 token 另由
-  `contrast_audit_meets_documented_thresholds_in_both_themes` 审计，syntax 颜色对两个代码
-  底色均 ≥ 4.5）；字形像素相对背景最高对比度 ≥ 3.0；每个边框相对其描边表面 ≥ 1.2。
+  `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 审计全部 37 preset，
+  syntax 颜色对每个 preset 的 `code_bg` ≥ 4.5）；字形像素相对背景最高对比度 ≥ 3.0；每个边框相对其描边表面 ≥ 1.2。
 - P1 阅读与导航落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
   `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
   编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
@@ -56,7 +58,7 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   `light/dark-library` 两张基线保持逐字节不变。当前 8 张基线共审计 **234 个文字区域**
   （27+37+33+20 每主题 ×2）、**86 个边框区域**（12+9+14+8 每主题 ×2），全部通过；新增格式工具栏、
   阅读按钮与阅读模式「退出阅读」按钮的明暗 token 与对比度审计由
-  `contrast_audit_meets_documented_thresholds_in_both_themes` 与
+  `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 与
   `format_toolbar_and_reading_mode_use_study_tokens_in_both_themes` 覆盖。
 - P2 评审修复后有意重新生成 `light-edit-palette.png` / `dark-edit-palette.png`：斜杠面板右侧语法
   提示从编造占位词（`list`/`olist`/`task`/`quote`/`table`/`rule`/`math`）改为真实 Markdown/上游标记
@@ -82,3 +84,14 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
 - P4 评审修复（底部 toast 提示、阅读模式清除提示、max-lines 切换字号缩放、仅代码块受换行开关影响、共享布局常量、隐藏齿轮/画布/快照测试断言等）未改变任何默认基线视觉：提示与 max-lines 切换不出现在 8 个基线场景中，代码换行关闭路径与默认基线无关，布局常量数值等价；8 张 PNG 逐字节保持不变，审计计数仍为 **234 个文字区域 / 118 个边框区域**，全部通过。
 
 - 工单 03（主题模型、主题槽与主题选择器）未改变默认书房视觉：设置面板新增「主题」入口与独立主题选择浮层不出现在 8 张基线场景中，`theme_snapshot_baselines_match_png_and_tree` 未使用 `AMARKDOWN_REGEN_SNAPSHOTS` 仍逐字节通过，8 张 PNG 保持不变，审计计数仍为 **234 个文字区域 / 118 个边框区域**。新增主题模型/槽/选择器验收见 `tests/headless_theme_picker.rs` 与扩展后的 `tests/headless_a11y.rs` / `tests/settings_protocol.rs`（`docs/amarkdown-audit.md` §18）。
+
+- 工单 04（35 套上游静态内置主题与全主题程序化审计）未改变默认书房视觉：新增主题只扩展
+  `builtin_presets()`/选择器目录与数据表，未重新生成任何基线；`theme_snapshot_baselines_match_png_and_tree`
+  未设 `AMARKDOWN_REGEN_SNAPSHOTS` 仍逐字节通过，8 张书房 PNG 保持不变，PNG 对比度审计仍为
+  **234 个文字区域 / 118 个边框区域**。全 37 preset 的令牌/对比度/语法色/全表面（含数学、代码、
+  自定义块、选择器、分享/大纲/提示、阅读、源码/斜杠）与无障碍程序化审计见
+  `tests/headless_theme.rs::contrast_audit_meets_documented_thresholds_for_all_builtin_themes`、
+  `builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette`、
+  `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit` 与
+  `tests/snapshots/theme/README.md` 所述快照说明；上游映射/偏差见
+  `docs/research/upstream-theme-palettes.md`（`docs/amarkdown-audit.md` §21）。

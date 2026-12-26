@@ -61,7 +61,7 @@
 - 当前 `StudyPalette` 有 **13 个语义色**（canvas、paper、ink、muted、border、accent、accent_surface、on_accent、code_bg、code_ink、code_muted、code_highlight、diff_removed）；`StudyTheme::for_theme` 目前只接受 `dark: bool`；`SettingsStore` 是键值字符串接口；主题 golden 为 4 屏 ×明/暗 = 8 张。
 - 当前应用 Manifest 无 `INTERNET`/存储 `<uses-permission>`，`tests/offline_audit.rs` 禁止网络客户端依赖及网络权限；当前没有 WebView/CSS 主题引擎依赖。
 - 当前 Rune 栈（rev `fe9b5cf`）提供只读 Markdown 渲染、`TextArea`/`TextEdit` 纯文本编辑、自定义 fence 与 `BlockView`；没有现成富文本 WYSIWYG 编辑器或 CSS/WebView 主题层。主题动效原型（`prototypes/theme-motion/`）条件通过：原生循环可驱动标题装饰/有界边缘粒子、30fps 调度与四保护均实测通过，但 Rune 循环只覆盖 opacity/scale/translate/rotate/easing 子集，无法直接执行上游 CSS mask/clip-path/offset-path/SVG dash/canvas；Android 真机仍 UNVERIFIED。
-- 当前单 headless app seam（`tests/common` + `app_spec`/`app_with_state`）与 148 张主题 golden 的测试方案可行但显著增加基线体积/CI 时长；既有主题对比度审计为 234 文字 / 118 边框区域。
+- 当前单 headless app seam（`tests/common` + `app_spec`/`app_with_state`）与 148 张主题 golden 的测试方案可行但显著增加基线体积/CI 时长；既有 8 张书房 golden PNG 对比度审计为 234 文字 / 118 边框区域（工单 04 已对全部 37 preset 做程序化令牌/对比度/全表面/无障碍审计；148 张全主题 golden 待工单 05）。
 
 ## Risks
 
@@ -71,7 +71,7 @@
 4. **148 张 golden PNG**：约 140 张新增基线会显著增加仓库体积与主题回归测试时间，且每个主题需在明/暗类别只渲染一次；需明确命名/压缩/CI 分层，避免评审噪声。
 5. **自定义主题安全与一致性**：本地 JSON 需严格 schema/大小/字段/颜色校验，防止坏数据/超大文件阻塞 UI；SAF 文件选择器与自定义主题存储/迁移在真机仍为 UNVERIFIED；自定义主题对比度只警告不阻断可能产生低可访问性主题。
 6. **离线约束与主题体系**：在线主题/CSS/AI 工坊已裁掉；若后续重新引入需新增网络权限、WebView/CSS 引擎与安全评估，不能绕过 `offline_audit` 静默加入。
-7. **模式复杂度**：默认即时预览 + Source editor + 阅读模式 + 共享对话框/查找替换/大纲/斜杠/格式工具栏，任何焦点/键盘 inset/自动保存/导航阻塞回归都会影响既有 234/118 审计与当前 337 项测试；所有新增 UI 必须走同一 headless seam 并保持无内部 key/无硬编码期望主题 hex（测试自定义主题 fixture 输入色值除外）。
+7. **模式复杂度**：默认即时预览 + Source editor + 阅读模式 + 共享对话框/查找替换/大纲/斜杠/格式工具栏，任何焦点/键盘 inset/自动保存/导航阻塞回归都会影响既有 234/118 审计与当前 341 项测试；所有新增 UI 必须走同一 headless seam 并保持无内部 key/无硬编码期望主题 hex（测试自定义主题 fixture 输入色值除外）。
 8. **主题槽分辨率与迁移**：旧安装没有主题槽/自定义主题键，需默认回退书房浅/深；删除当前自定义主题需回退对应类别书房；非法/缺失设置逐字段回退；主题动效设置非法值回退默认 Gentle/全开。
 
 ## Deferred

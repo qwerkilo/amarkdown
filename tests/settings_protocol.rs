@@ -173,9 +173,11 @@ use amarkdown::settings::{
     KEY_THEME_MOTION_RESPECT_REDUCED_MOTION, MOTION_LARGE_FILE_BYTES, MOTION_LARGE_FILE_CHARS,
     MOTION_TYPING_PAUSE_SECONDS, ThemeMotionIntensity, ThemeMotionSettings,
 };
+use amarkdown::strings;
 use amarkdown::theme::{
     CUSTOM_THEMES_VERSION, CustomTheme, STUDY_DARK_ID, STUDY_LIGHT_ID, StudyPalette, StudyTheme,
-    ThemeCategory, ThemeSyntaxPalette, custom_themes_from_json, custom_themes_to_json, study_kit,
+    ThemeCategory, ThemeSyntaxPalette, builtin_preset, builtin_presets, custom_themes_from_json,
+    custom_themes_to_json, presets_for_category, resolve_preset, slot_accepts, study_kit,
 };
 
 fn test_hex(value: &str) -> rune::Color {
@@ -578,4 +580,262 @@ fn study_theme_resolution_uses_effective_category_slot_and_font_size() {
     let legacy_dark = StudyTheme::for_theme(true);
     assert_eq!(dark_default.palette, legacy_dark.palette);
     assert_eq!(dark_default.syntax, legacy_dark.syntax);
+}
+
+const UPSTREAM_THEMES: [(&str, &str, ThemeCategory); 35] = [
+    ("ayu-light", strings::THEME_AYU_LIGHT, ThemeCategory::Light),
+    (
+        "catppuccin-latte",
+        strings::THEME_CATPPUCCIN_LATTE,
+        ThemeCategory::Light,
+    ),
+    (
+        "everforest-light",
+        strings::THEME_EVERFOREST_LIGHT,
+        ThemeCategory::Light,
+    ),
+    ("light", strings::THEME_GITBOOK_TEAL, ThemeCategory::Light),
+    (
+        "graphite",
+        strings::THEME_GRAPHITE_LIGHT,
+        ThemeCategory::Light,
+    ),
+    (
+        "gruvbox-light",
+        strings::THEME_GRUVBOX_LIGHT,
+        ThemeCategory::Light,
+    ),
+    ("pine-ink", strings::THEME_PINE_INK, ThemeCategory::Light),
+    (
+        "rose-pine-dawn",
+        strings::THEME_ROSE_PINE_DAWN,
+        ThemeCategory::Light,
+    ),
+    (
+        "solarized-light",
+        strings::THEME_SOLARIZED_LIGHT,
+        ThemeCategory::Light,
+    ),
+    (
+        "tokyo-night-light",
+        strings::THEME_TOKYO_NIGHT_LIGHT,
+        ThemeCategory::Light,
+    ),
+    (
+        "ulysses",
+        strings::THEME_ULYSSES_LIGHT,
+        ThemeCategory::Light,
+    ),
+    (
+        "violet-diary",
+        strings::THEME_VIOLET_DIARY,
+        ThemeCategory::Dark,
+    ),
+    ("ayu-dark", strings::THEME_AYU_DARK, ThemeCategory::Dark),
+    ("ayu-mirage", strings::THEME_AYU_MIRAGE, ThemeCategory::Dark),
+    ("dark", strings::THEME_CADMIUM_DARK, ThemeCategory::Dark),
+    (
+        "catppuccin-mocha",
+        strings::THEME_CATPPUCCIN_MOCHA,
+        ThemeCategory::Dark,
+    ),
+    ("cyberdream", strings::THEME_CYBERDREAM, ThemeCategory::Dark),
+    ("dracula", strings::THEME_DRACULA, ThemeCategory::Dark),
+    (
+        "everforest-dark",
+        strings::THEME_EVERFOREST_DARK,
+        ThemeCategory::Dark,
+    ),
+    (
+        "gruvbox-dark",
+        strings::THEME_GRUVBOX_DARK,
+        ThemeCategory::Dark,
+    ),
+    (
+        "horizon-dark",
+        strings::THEME_HORIZON_DARK,
+        ThemeCategory::Dark,
+    ),
+    ("kanagawa", strings::THEME_KANAGAWA, ThemeCategory::Dark),
+    (
+        "material-dark",
+        strings::THEME_MATERIAL_DARK,
+        ThemeCategory::Dark,
+    ),
+    (
+        "monokai-pro",
+        strings::THEME_MONOKAI_PRO,
+        ThemeCategory::Dark,
+    ),
+    ("nightfox", strings::THEME_NIGHTFOX, ThemeCategory::Dark),
+    ("nord", strings::THEME_NORD, ThemeCategory::Dark),
+    ("one-dark", strings::THEME_ONE_DARK, ThemeCategory::Dark),
+    (
+        "oxocarbon-dark",
+        strings::THEME_OXOCARBON_DARK,
+        ThemeCategory::Dark,
+    ),
+    ("palenight", strings::THEME_PALENIGHT, ThemeCategory::Dark),
+    ("rose-pine", strings::THEME_ROSE_PINE, ThemeCategory::Dark),
+    (
+        "rose-pine-moon",
+        strings::THEME_ROSE_PINE_MOON,
+        ThemeCategory::Dark,
+    ),
+    (
+        "solarized-dark",
+        strings::THEME_SOLARIZED_DARK,
+        ThemeCategory::Dark,
+    ),
+    (
+        "synthwave-84",
+        strings::THEME_SYNTHWAVE_84,
+        ThemeCategory::Dark,
+    ),
+    (
+        "tokyo-night",
+        strings::THEME_TOKYO_NIGHT,
+        ThemeCategory::Dark,
+    ),
+    (
+        "tokyo-night-storm",
+        strings::THEME_TOKYO_NIGHT_STORM,
+        ThemeCategory::Dark,
+    ),
+];
+
+#[test]
+fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
+    let all = builtin_presets();
+    assert_eq!(all.len(), 37, "Study x2 + 35 upstream presets");
+    let light_count = all
+        .iter()
+        .filter(|preset| preset.category == ThemeCategory::Light)
+        .count();
+    let dark_count = all
+        .iter()
+        .filter(|preset| preset.category == ThemeCategory::Dark)
+        .count();
+    assert_eq!((light_count, dark_count), (12, 25));
+
+    let mut expected: Vec<(String, String, ThemeCategory)> = Vec::new();
+    expected.push((
+        STUDY_LIGHT_ID.to_owned(),
+        strings::THEME_STUDY_LIGHT.to_owned(),
+        ThemeCategory::Light,
+    ));
+    for (id, name, category) in UPSTREAM_THEMES {
+        if category == ThemeCategory::Light {
+            expected.push((id.to_owned(), name.to_owned(), category));
+        }
+    }
+    expected.push((
+        STUDY_DARK_ID.to_owned(),
+        strings::THEME_STUDY_DARK.to_owned(),
+        ThemeCategory::Dark,
+    ));
+    for (id, name, category) in UPSTREAM_THEMES {
+        if category == ThemeCategory::Dark {
+            expected.push((id.to_owned(), name.to_owned(), category));
+        }
+    }
+    assert_eq!(
+        all.iter()
+            .map(|preset| (preset.id.clone(), preset.name.clone(), preset.category))
+            .collect::<Vec<_>>(),
+        expected,
+        "catalog follows documented light-then-dark order with Study first per category"
+    );
+    assert_eq!(
+        all.iter()
+            .map(|preset| &preset.id)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        37
+    );
+    assert_eq!(
+        all.iter()
+            .map(|preset| &preset.name)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        37
+    );
+    for (id, name, category) in &expected {
+        let preset = builtin_preset(id).unwrap_or_else(|| panic!("missing builtin {id}"));
+        assert_eq!(&preset.name, name);
+        assert_eq!(preset.category, *category);
+        assert!(
+            presets_for_category(*category, &[])
+                .iter()
+                .any(|p| p.id == *id)
+        );
+    }
+    assert!(builtin_preset("removed-upstream-theme").is_none());
+
+    let light_custom = custom_theme("custom:light", "晨雾", ThemeCategory::Light);
+    let dark_custom = custom_theme("custom:dark", "星河", ThemeCategory::Dark);
+    let light_list = presets_for_category(
+        ThemeCategory::Light,
+        &[light_custom.clone(), dark_custom.clone()],
+    );
+    assert_eq!(light_list.len(), 13);
+    assert_eq!(light_list[0].id, STUDY_LIGHT_ID);
+    assert_eq!(
+        light_list.last().map(|p| p.id.as_str()),
+        Some("custom:light")
+    );
+    let dark_list = presets_for_category(
+        ThemeCategory::Dark,
+        &[light_custom.clone(), dark_custom.clone()],
+    );
+    assert_eq!(dark_list.len(), 26);
+    assert_eq!(dark_list[0].id, STUDY_DARK_ID);
+    assert_eq!(dark_list.last().map(|p| p.id.as_str()), Some("custom:dark"));
+    for preset in all.iter().filter(|p| p.id != STUDY_LIGHT_ID) {
+        // category-scoped lookup: every built-in ID only fits its own category slot.
+        let other = if preset.category == ThemeCategory::Light {
+            ThemeCategory::Dark
+        } else {
+            ThemeCategory::Light
+        };
+        assert!(!slot_accepts(&preset.id, other, &[]));
+        assert_eq!(
+            resolve_preset(other, &preset.id, &[]),
+            resolve_preset(other, "missing-id", &[])
+        );
+    }
+    // Unknown and removed custom IDs resolve to Study in their requested category.
+    assert_eq!(
+        resolve_preset(
+            ThemeCategory::Light,
+            "custom:removed",
+            std::slice::from_ref(&light_custom)
+        ),
+        resolve_preset(ThemeCategory::Light, "unknown", &[])
+    );
+    assert_eq!(
+        resolve_preset(
+            ThemeCategory::Dark,
+            "custom:removed",
+            std::slice::from_ref(&dark_custom)
+        ),
+        resolve_preset(ThemeCategory::Dark, "unknown", &[])
+    );
+
+    // Every built-in stable ID (35 upstream + 2 Study) is reserved against custom theme IDs.
+    for (id, _, category) in &expected {
+        let forged = custom_theme(id, "冒名", *category);
+        assert_eq!(
+            custom_themes_from_json(&custom_themes_to_json(&[forged])),
+            None,
+            "custom theme ID {id} must be rejected because it is reserved by a built-in"
+        );
+    }
+    // Non-reserved custom IDs still parse.
+    let parsed =
+        custom_themes_from_json(&custom_themes_to_json(std::slice::from_ref(&light_custom)))
+            .expect("non-builtin custom ID accepted");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].id, light_custom.id);
+    assert_eq!(parsed[0].palette, light_custom.palette);
 }

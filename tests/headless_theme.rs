@@ -9,10 +9,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use amarkdown::root::{FolderState, NotesRoot};
+use amarkdown::settings::AppearanceMode;
 use amarkdown::{State, strings, theme};
 use rune::ElementInfo;
 use rune_json::Value as Json;
-use rune_kit::syntax::{Syntax, SyntaxTheme};
+use rune_kit::syntax::Syntax;
 
 #[test]
 fn dark_library_uses_dark_study_palette() {
@@ -553,6 +554,457 @@ fn image_error_banner_uses_alert_accent_border_and_theme_surfaces() {
             Some(amarkdown::strings::IMAGE_ERROR_INVALID)
         );
     }
+}
+
+const THEME_SURFACE_DOC: &str = r#"# 山间小记
+
+清晨出发，沿溪而行。行内 `code` 与[链接](https://example.com)。
+
+- 清单项
+
+> 引用
+
+$$q$$
+
+$$
+a^2 + b^2 = c^2
+$$
+
+```rust title="safety.rs" {2}
+fn check(seatbelt: bool) {
+    let ready = seatbelt && true;
+}
+```
+
+<!-- tabs -->
+# | 装备
+- 帐篷
+
+# | 食物
+- 面包
+<!-- /tabs -->
+
+<!-- fold -->
+## 营地规则
+
+- 头灯备用
+<!-- /fold -->
+"#;
+
+fn assert_canvas_fill(
+    rt: &rune::Runtime<State>,
+    palette: &theme::StudyPalette,
+    viewport: (f32, f32),
+    what: &str,
+) {
+    let found = rt.elements().into_iter().any(|element| {
+        !element.exiting
+            && element.role == "group"
+            && element.fill == palette.canvas
+            && (element.rect[0]).abs() < 0.01
+            && (element.rect[1]).abs() < 0.01
+            && (element.rect[2] - viewport.0).abs() < 0.01
+            && (element.rect[3] - viewport.1).abs() < 0.01
+    });
+    assert!(
+        found,
+        "{what}: app canvas group is not filled with the resolved palette canvas"
+    );
+}
+
+fn assert_elements_use_tokens(elements: &[ElementInfo], allowed: &[String], what: &str) {
+    for element in elements.iter().filter(|element| !element.exiting) {
+        for (field, value) in [
+            ("fill", Some(element.fill)),
+            ("textColor", element.text_color),
+            ("borderColor", element.border_color),
+        ] {
+            let Some(value) = value else { continue };
+            let hex = value.hex();
+            if hex.ends_with("00") {
+                continue;
+            }
+            let rgb = &hex[..7];
+            assert!(
+                allowed.iter().any(|token| token == rgb),
+                "{what}: {field} {hex} on role={} path={} name={:?} text={:?} is not derived from a resolved palette token",
+                element.role,
+                element.path,
+                element.accessible_name,
+                element.text
+            );
+        }
+    }
+}
+
+fn palette_rgb_tokens(palette: &theme::StudyPalette) -> Vec<String> {
+    palette
+        .token_colors()
+        .iter()
+        .map(|c| c.hex()[..7].to_owned())
+        .collect()
+}
+
+fn assert_elements_use_palette(
+    elements: &[ElementInfo],
+    palette: &theme::StudyPalette,
+    what: &str,
+) {
+    assert_elements_use_tokens(elements, &palette_rgb_tokens(palette), what);
+}
+
+fn assert_selector_elements_use_builtin_tokens(elements: &[ElementInfo], what: &str) {
+    // The selector intentionally renders a palette swatch preview for every built-in preset,
+    // so its elements must be derived from some resolved built-in palette token.
+    let mut allowed: Vec<String> = Vec::new();
+    for preset in theme::builtin_presets() {
+        for token in palette_rgb_tokens(&preset.palette) {
+            if !allowed.contains(&token) {
+                allowed.push(token);
+            }
+        }
+    }
+    assert_elements_use_tokens(elements, &allowed, what);
+}
+
+fn a11y_card_checked(rt: &rune::Runtime<State>, name: &str, checked: bool) -> bool {
+    let state = if checked { "checked" } else { "unchecked" };
+    a11y_states_for(rt, "radio-button", name)
+        .map(|states| states.iter().any(|value| value == state))
+        .unwrap_or(false)
+}
+
+fn apply_builtin_preset(rt: &mut rune::Runtime<State>, preset: &theme::ThemePreset) {
+    let id = preset.id.clone();
+    let category = preset.category;
+    let mode = if category == theme::ThemeCategory::Dark {
+        AppearanceMode::Dark
+    } else {
+        AppearanceMode::Light
+    };
+    rt.update(|state, _| {
+        state.set_appearance_mode(mode);
+        state.set_theme_slot(category, &id);
+    });
+    rt.frame(0.0);
+}
+
+#[test]
+fn all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit() {
+    let root = TempRoot::new("all-theme-surfaces");
+    root.file("山间小记.md", THEME_SURFACE_DOC);
+    let presets = theme::builtin_presets();
+    assert_eq!(presets.len(), 37);
+    let (mut rt, _clipboard) = launch_state_with_clipboard(State::new(root.path()), false, WINDOW);
+
+    // Library surface: canvas, title ink, primary accent, gear/paper border, palette-only.
+    for preset in &presets {
+        let label = format!("{} ({}) library", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        assert_canvas_fill(&rt, &p, WINDOW, &label);
+        let title = rt
+            .find_by_role("heading", strings::LIB_TITLE)
+            .unwrap_or_else(|err| panic!("{label} title: {err}"));
+        assert_eq!(title.text_color, Some(p.ink), "{label}: title ink");
+        let new = rt.find_by_role("button", strings::NEW).expect("new button");
+        assert_eq!(new.fill, p.accent, "{label}: new button accent");
+        let gear = rt
+            .find_by_role("button", strings::SETTINGS)
+            .expect("settings gear");
+        assert_eq!(gear.fill, p.paper, "{label}: gear paper");
+        assert_eq!(gear.border_color, Some(p.border), "{label}: gear border");
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+
+    // Settings dialog and full theme selector use the same resolved theme and checked state.
+    tap_button(&mut rt, strings::SETTINGS);
+    for preset in &presets {
+        let label = format!("{} ({}) settings", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        let settings = rt
+            .find_by_role("dialog", strings::SETTINGS)
+            .expect("settings dialog");
+        assert_eq!(settings.fill, p.paper, "{label}: paper");
+        assert_rect_inside_viewport(settings.rect, WINDOW, &label);
+        assert_eq!(
+            rt.find_by_role_in(&settings.path, "heading", strings::SETTINGS)
+                .expect("settings heading")
+                .text_color,
+            Some(p.ink),
+            "{label}: heading ink"
+        );
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+    tap_button(&mut rt, strings::THEME);
+    for preset in &presets {
+        let label = format!("{} ({}) selector", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        let selector = rt
+            .find_by_role("dialog", strings::THEME)
+            .expect("theme selector");
+        assert_eq!(selector.fill, p.paper, "{label}: paper");
+        assert_rect_inside_viewport(selector.rect, WINDOW, &label);
+        assert_eq!(
+            rt.find_by_role_in(&selector.path, "heading", strings::THEME)
+                .expect("selector heading")
+                .text_color,
+            Some(p.ink),
+            "{label}: heading ink"
+        );
+        assert!(
+            a11y_card_checked(&rt, &preset.name, true),
+            "{label}: active preset card checked"
+        );
+        assert_selector_elements_use_builtin_tokens(&rt.elements(), &label);
+        assert_a11y_clean(&rt, &label);
+    }
+    press_escape(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    tap_button(&mut rt, strings::CLOSE);
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
+
+    // Preview: document card tokens, code/tabs/fold custom blocks, math bitmap.
+    open_card(&mut rt, "山间小记.md");
+    for preset in &presets {
+        let label = format!("{} ({}) preview", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        pump_until_elements(&mut rt, &format!("{label} math"), |elements| {
+            elements.iter().any(|element| {
+                !element.exiting
+                    && element.role == "img"
+                    && accessible_name_of(element).is_some_and(|name| name.contains("a^2"))
+            })
+        });
+        assert_canvas_fill(&rt, &p, WINDOW, &label);
+        let elements = rt.elements();
+        assert_eq!(
+            text_exact(&elements, "山间小记").text_color,
+            Some(p.ink),
+            "{label}: heading ink"
+        );
+        assert_eq!(
+            text_containing(&elements, "清晨出发").text_color,
+            Some(p.ink),
+            "{label}: body ink"
+        );
+        assert_eq!(
+            text_exact(&elements, "引用").text_color,
+            Some(p.muted),
+            "{label}: quote muted"
+        );
+        let code_text = elements
+            .iter()
+            .find(|element| {
+                element
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("fn check(seatbelt: bool) {"))
+            })
+            .unwrap_or_else(|| panic!("{label}: code text missing"));
+        assert_eq!(code_text.text_color, Some(p.code_ink), "{label}: code ink");
+        let code_card = rt
+            .find_by_role(
+                "code",
+                &strings::code_block_label("rust", Some("safety.rs")),
+            )
+            .unwrap_or_else(|err| panic!("{label}: code card: {err}"));
+        assert_eq!(code_card.fill, p.code_bg, "{label}: code bg");
+        assert_eq!(
+            code_card.border_color,
+            Some(p.code_highlight),
+            "{label}: code border"
+        );
+        assert_eq!(
+            text_exact(&elements, "rust").text_color,
+            Some(p.code_muted),
+            "{label}: code tag muted"
+        );
+        let equip = rt
+            .find_by_role("tab", "装备")
+            .unwrap_or_else(|err| panic!("{label}: selected tab: {err}"));
+        assert_eq!(equip.fill, p.accent, "{label}: selected tab accent");
+        assert_eq!(
+            text_exact(&elements, "装备").text_color,
+            Some(p.on_accent),
+            "{label}: selected tab ink"
+        );
+        let food = rt
+            .find_by_role("tab", "食物")
+            .unwrap_or_else(|err| panic!("{label}: idle tab: {err}"));
+        assert_eq!(food.fill, p.accent_surface, "{label}: idle tab surface");
+        assert_eq!(
+            text_exact(&elements, "食物").text_color,
+            Some(p.accent),
+            "{label}: idle tab accent text"
+        );
+        assert_eq!(
+            text_exact(&elements, "营地规则").text_color,
+            Some(p.ink),
+            "{label}: fold summary ink"
+        );
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+
+    // Outline sheet.
+    tap_button(&mut rt, strings::OUTLINE);
+    for preset in &presets {
+        let label = format!("{} ({}) outline", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        let outline = rt
+            .find_by_role("dialog", strings::OUTLINE)
+            .expect("outline sheet");
+        assert_eq!(outline.fill, p.paper, "{label}: paper");
+        assert_rect_inside_viewport(outline.rect, WINDOW, &label);
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+    press_escape(&mut rt);
+
+    // Share sheet.
+    tap_button(&mut rt, strings::SHARE);
+    for preset in &presets {
+        let label = format!("{} ({}) share", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        let share = rt
+            .find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .expect("share sheet");
+        assert_eq!(share.fill, p.paper, "{label}: paper");
+        assert_rect_inside_viewport(share.rect, WINDOW, &label);
+        assert_eq!(
+            rt.find_by_role_in(&share.path, "heading", strings::SHARE_SHEET_TITLE)
+                .expect("share title")
+                .text_color,
+            Some(p.ink),
+            "{label}: title ink"
+        );
+        assert_eq!(
+            text_exact(&rt.elements(), "山间小记.md").text_color,
+            Some(p.muted),
+            "{label}: filename muted"
+        );
+        let copy = rt
+            .find_by_role("button", strings::COPY_MARKDOWN)
+            .expect("copy markdown");
+        assert_eq!(copy.fill, p.accent, "{label}: copy accent");
+        assert_eq!(
+            text_exact(&rt.elements(), strings::COPY_MARKDOWN).text_color,
+            Some(p.on_accent),
+            "{label}: copy label"
+        );
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+
+    // Copy success status notice keeps updating with every theme.
+    tap_button(&mut rt, strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.05);
+    for preset in &presets {
+        let label = format!("{} ({}) notice", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        let notice = rt
+            .find_by_role("status", strings::COPIED_MARKDOWN)
+            .expect("copy notice");
+        assert_eq!(notice.fill, p.accent_surface, "{label}: fill");
+        assert_eq!(notice.border_color, Some(p.accent), "{label}: border");
+        assert_eq!(
+            text_exact(&rt.elements(), strings::COPIED_MARKDOWN).text_color,
+            Some(p.ink),
+            "{label}: ink"
+        );
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+
+    // Share failure alert notice keeps updating with every theme.
+    tap_button(&mut rt, strings::SHARE);
+    tap_button(&mut rt, strings::SHARE_MARKDOWN);
+    advance(&mut rt, 0.05);
+    for preset in &presets {
+        let label = format!("{} ({}) alert", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        let alert = rt
+            .find_by_role("alert", strings::SHARE_FAILED)
+            .expect("share failure alert");
+        assert_eq!(alert.fill, p.accent_surface, "{label}: fill");
+        assert_eq!(alert.border_color, Some(p.accent), "{label}: border");
+        assert_eq!(
+            text_exact(&rt.elements(), strings::SHARE_FAILED).text_color,
+            Some(p.ink),
+            "{label}: ink"
+        );
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+
+    // Reading mode surface and exit action.
+    tap_button(&mut rt, strings::READING);
+    advance(&mut rt, 0.2);
+    for preset in &presets {
+        let label = format!("{} ({}) reading", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        assert_canvas_fill(&rt, &p, WINDOW, &label);
+        let exit = rt
+            .find_by_role("button", strings::READING_EXIT)
+            .expect("reading exit");
+        assert_eq!(exit.fill, p.accent, "{label}: exit accent");
+        assert_eq!(
+            text_exact(&rt.elements(), strings::READING_EXIT).text_color,
+            Some(p.on_accent),
+            "{label}: exit label"
+        );
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+    tap_button(&mut rt, strings::READING_EXIT);
+    advance(&mut rt, 0.2);
+
+    // Source editor and slash palette.
+    tap_button(&mut rt, strings::EDIT);
+    advance(&mut rt, 0.2);
+    for preset in &presets {
+        let label = format!("{} ({}) editor", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        assert_canvas_fill(&rt, &p, WINDOW, &label);
+        let editor = rt
+            .find_by_role("textbox", strings::EDITOR_LABEL)
+            .expect("source editor");
+        assert_eq!(editor.text_color, Some(p.ink), "{label}: ink");
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+    tap_button(&mut rt, strings::PALETTE_OPEN);
+    advance(&mut rt, 0.35);
+    for preset in &presets {
+        let label = format!("{} ({}) palette", preset.name, preset.id);
+        let p = preset.palette;
+        apply_builtin_preset(&mut rt, preset);
+        let palette = rt
+            .find_by_role("dialog", strings::PALETTE_TITLE)
+            .expect("slash palette");
+        assert_eq!(palette.fill, p.paper, "{label}: paper");
+        assert_rect_inside_viewport(palette.rect, WINDOW, &label);
+        assert_elements_use_palette(&rt.elements(), &p, &label);
+        assert_a11y_clean(&rt, &label);
+    }
+    press_escape(&mut rt);
+    tap_button(&mut rt, strings::BACK);
+    assert!(
+        rt.find_by_role("heading", strings::LIB_TITLE).is_ok(),
+        "back from editor returns to library"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1631,18 +2083,37 @@ fn study_kit_tokens_follow_the_study_palette_in_both_themes() {
 }
 
 #[test]
-fn contrast_audit_meets_documented_thresholds_in_both_themes() {
+fn contrast_audit_meets_documented_thresholds_for_all_builtin_themes() {
     // Documented thresholds (WCAG 2.x relative-luminance ratio):
-    // - body/heading ink and accent text on their surfaces: >= 4.5 (AA normal text)
-    // - secondary/muted text and code-muted text: >= 3.0 (ticket floor; muted clears 3.9+)
-    // - ink/accent on accent fills: >= 4.5
+    // - body/heading ink and accent text on paper/canvas/accent_surface: >= 4.5 (AA normal text)
+    // - secondary/muted text: >= 3.0 (ticket floor; muted clears 3.0)
+    // - on-accent ink on accent fills: >= 4.5
     // - code ink on code surfaces: >= 4.5; code highlight band vs code bg >= 1.2,
     //   removed-diff tint band vs code bg >= 1.1 (subtle row tint; its ink clears 4.5)
-    // - hairline palette border vs paper >= 1.2 (decorative separator; accent borders carry 4.5+)
-    // - every syntax token colour on both code backgrounds: >= 4.5
-    for dark in [false, true] {
-        let p = theme::StudyPalette::for_theme(dark);
-        let theme_name = if dark { "dark" } else { "light" };
+    // - hairline palette border vs paper >= 1.2
+    // - every syntax token colour on its theme's code background: >= 4.5
+    let syntax_kinds = [
+        Syntax::Keyword,
+        Syntax::String,
+        Syntax::Number,
+        Syntax::Comment,
+        Syntax::Type,
+        Syntax::Function,
+        Syntax::Property,
+        Syntax::Punctuation,
+        Syntax::Inserted,
+        Syntax::Deleted,
+        Syntax::Parameter,
+        Syntax::Heading,
+        Syntax::Link,
+        Syntax::Operator,
+        Syntax::Regex,
+        Syntax::Attribute,
+        Syntax::Variable,
+    ];
+    for preset in theme::builtin_presets() {
+        let p = preset.palette;
+        let theme_name = format!("{} ({})", preset.name, preset.id);
         for (surface_name, surface) in [
             ("paper", p.paper),
             ("canvas", p.canvas),
@@ -1668,16 +2139,16 @@ fn contrast_audit_meets_documented_thresholds_in_both_themes() {
             );
         }
         assert_contrast(
-            &format!("{theme_name} on_accent on accent"),
-            p.on_accent,
-            p.accent,
-            4.5,
-        );
-        assert_contrast(
             &format!("{theme_name} border on paper"),
             p.border,
             p.paper,
             1.2,
+        );
+        assert_contrast(
+            &format!("{theme_name} on_accent on accent"),
+            p.on_accent,
+            p.accent,
+            4.5,
         );
         assert_contrast(
             &format!("{theme_name} code ink on code bg"),
@@ -1715,43 +2186,79 @@ fn contrast_audit_meets_documented_thresholds_in_both_themes() {
             p.code_bg,
             1.1,
         );
+        let syntax = preset
+            .syntax
+            .to_syntax_theme(preset.category == theme::ThemeCategory::Dark);
+        for kind in syntax_kinds {
+            assert_contrast(
+                &format!("{theme_name} code panel syntax {kind:?}"),
+                syntax.color(kind),
+                p.code_bg,
+                4.5,
+            );
+        }
     }
+}
 
-    // The code panel is dark in both themes, so its syntax theme is the dark Study one.
-    let syntax = SyntaxTheme::from_kit(&theme::study_kit(true));
-    let light_code_bg = theme::StudyPalette::light().code_bg;
-    let dark_code_bg = theme::StudyPalette::dark().code_bg;
-    for kind in [
-        Syntax::Keyword,
-        Syntax::String,
-        Syntax::Number,
-        Syntax::Comment,
-        Syntax::Type,
-        Syntax::Function,
-        Syntax::Property,
-        Syntax::Punctuation,
-        Syntax::Inserted,
-        Syntax::Deleted,
-        Syntax::Parameter,
-        Syntax::Heading,
-        Syntax::Link,
-        Syntax::Operator,
-        Syntax::Regex,
-        Syntax::Attribute,
-        Syntax::Variable,
-    ] {
-        assert_contrast(
-            &format!("light code panel syntax {kind:?}"),
-            syntax.color(kind),
-            light_code_bg,
-            4.5,
+#[test]
+fn builtin_presets_resolve_kit_and_syntax_tokens_from_their_palette() {
+    for preset in theme::builtin_presets() {
+        let dark = preset.category == theme::ThemeCategory::Dark;
+        let p = preset.palette;
+        let resolved =
+            theme::StudyTheme::for_preset(&preset, amarkdown::settings::FontSize::Standard);
+        assert_eq!(resolved.palette, p, "{}: palette", preset.id);
+        assert_eq!(resolved.kit.dark, dark, "{}: kit dark flag", preset.id);
+        assert_eq!(
+            resolved.editor_kit.dark, dark,
+            "{}: editor kit dark",
+            preset.id
         );
-        assert_contrast(
-            &format!("dark code panel syntax {kind:?}"),
-            syntax.color(kind),
-            dark_code_bg,
-            4.5,
-        );
+        for (name, got, want) in [
+            ("page", resolved.kit.c.page, p.canvas),
+            ("bg_deep", resolved.kit.c.bg_deep, p.canvas),
+            ("bg_base", resolved.kit.c.bg_base, p.paper),
+            ("layer_01", resolved.kit.c.layer_01, p.paper),
+            ("layer_02", resolved.kit.c.layer_02, p.accent_surface),
+            ("layer_03", resolved.kit.c.layer_03, p.code_highlight),
+            ("text_base", resolved.kit.c.text_base, p.ink),
+            ("text_muted", resolved.kit.c.text_muted, p.muted),
+            ("border_base", resolved.kit.c.border_base, p.border),
+            ("bg_accent", resolved.kit.c.bg_accent, p.accent),
+            ("submit_fg", resolved.kit.c.submit_fg, p.on_accent),
+            ("border_focus", resolved.kit.c.border_focus, p.accent),
+        ] {
+            assert_eq!(got, want, "{}: kit token {name}", preset.id);
+        }
+        let expected = preset
+            .syntax
+            .to_syntax_theme(preset.category == theme::ThemeCategory::Dark);
+        for kind in [
+            Syntax::Keyword,
+            Syntax::String,
+            Syntax::Number,
+            Syntax::Comment,
+            Syntax::Type,
+            Syntax::Function,
+            Syntax::Property,
+            Syntax::Punctuation,
+            Syntax::Inserted,
+            Syntax::Deleted,
+            Syntax::Parameter,
+            Syntax::Heading,
+            Syntax::Link,
+            Syntax::Operator,
+            Syntax::Regex,
+            Syntax::Attribute,
+            Syntax::Variable,
+        ] {
+            assert_eq!(
+                resolved.syntax.color(kind),
+                expected.color(kind),
+                "{}: resolved syntax {kind:?}",
+                preset.id
+            );
+        }
     }
 }
 

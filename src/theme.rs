@@ -220,7 +220,7 @@ impl ThemeSyntaxPalette {
         }
     }
 
-    fn from_colors(colors: [Color; 17]) -> Self {
+    pub(crate) fn from_colors(colors: [Color; 17]) -> Self {
         Self {
             keyword: colors[0],
             string: colors[1],
@@ -362,12 +362,25 @@ impl CustomTheme {
     }
 }
 
-/// The built-in theme catalog (ticket 03 ships the two 书房 presets; ticket 04 extends it).
+/// The built-in theme catalog: the two 书房 presets plus all 35 upstream static presets
+/// (11 light + 24 dark), with 书房 first in each category.
 pub fn builtin_presets() -> Vec<ThemePreset> {
-    vec![
-        ThemePreset::study(ThemeCategory::Light),
-        ThemePreset::study(ThemeCategory::Dark),
-    ]
+    let upstream = crate::theme_builtin::upstream_presets();
+    let mut presets = Vec::with_capacity(37);
+    presets.push(ThemePreset::study(ThemeCategory::Light));
+    presets.extend(
+        upstream
+            .iter()
+            .filter(|preset| preset.category == ThemeCategory::Light)
+            .cloned(),
+    );
+    presets.push(ThemePreset::study(ThemeCategory::Dark));
+    presets.extend(
+        upstream
+            .into_iter()
+            .filter(|preset| preset.category == ThemeCategory::Dark),
+    );
+    presets
 }
 
 /// Looks up a built-in preset by its reserved stable ID.
@@ -375,7 +388,7 @@ pub fn builtin_preset(id: &str) -> Option<ThemePreset> {
     match id {
         STUDY_LIGHT_ID => Some(ThemePreset::study(ThemeCategory::Light)),
         STUDY_DARK_ID => Some(ThemePreset::study(ThemeCategory::Dark)),
-        _ => None,
+        _ => crate::theme_builtin::upstream_preset(id),
     }
 }
 
