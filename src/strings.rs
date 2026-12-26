@@ -312,6 +312,42 @@ pub const THEME_GROUP_DARK: &str = "深色";
 /// Built-in 书房 preset display names.
 pub const THEME_STUDY_LIGHT: &str = "书房浅色";
 pub const THEME_STUDY_DARK: &str = "书房深色";
+/// Upstream static theme display names (fixed snapshot, matching upstream Themes docs).
+pub const THEME_AYU_LIGHT: &str = "Ayu Light";
+pub const THEME_CATPPUCCIN_LATTE: &str = "Catppuccin Latte";
+pub const THEME_EVERFOREST_LIGHT: &str = "Everforest Light";
+pub const THEME_GITBOOK_TEAL: &str = "GitBook Teal";
+pub const THEME_GRAPHITE_LIGHT: &str = "Graphite Light";
+pub const THEME_GRUVBOX_LIGHT: &str = "Gruvbox Light";
+pub const THEME_PINE_INK: &str = "松风明月";
+pub const THEME_ROSE_PINE_DAWN: &str = "Rosé Pine Dawn";
+pub const THEME_SOLARIZED_LIGHT: &str = "Solarized Light";
+pub const THEME_TOKYO_NIGHT_LIGHT: &str = "Tokyo Night Light";
+pub const THEME_ULYSSES_LIGHT: &str = "Ulysses Light";
+pub const THEME_VIOLET_DIARY: &str = "暮紫日记";
+pub const THEME_AYU_DARK: &str = "Ayu Dark";
+pub const THEME_AYU_MIRAGE: &str = "Ayu Mirage";
+pub const THEME_CADMIUM_DARK: &str = "Cadmium Dark";
+pub const THEME_CATPPUCCIN_MOCHA: &str = "Catppuccin Mocha";
+pub const THEME_CYBERDREAM: &str = "cyberdream";
+pub const THEME_DRACULA: &str = "Dracula";
+pub const THEME_EVERFOREST_DARK: &str = "Everforest Dark";
+pub const THEME_GRUVBOX_DARK: &str = "Gruvbox Dark";
+pub const THEME_HORIZON_DARK: &str = "Horizon Dark";
+pub const THEME_KANAGAWA: &str = "Kanagawa";
+pub const THEME_MATERIAL_DARK: &str = "Material Dark";
+pub const THEME_MONOKAI_PRO: &str = "Monokai Pro";
+pub const THEME_NIGHTFOX: &str = "Nightfox";
+pub const THEME_NORD: &str = "Nord";
+pub const THEME_ONE_DARK: &str = "One Dark";
+pub const THEME_OXOCARBON_DARK: &str = "Oxocarbon Dark";
+pub const THEME_PALENIGHT: &str = "Palenight";
+pub const THEME_ROSE_PINE: &str = "Rosé Pine";
+pub const THEME_ROSE_PINE_MOON: &str = "Rosé Pine Moon";
+pub const THEME_SOLARIZED_DARK: &str = "Solarized Dark";
+pub const THEME_SYNTHWAVE_84: &str = "Synthwave '84";
+pub const THEME_TOKYO_NIGHT: &str = "Tokyo Night";
+pub const THEME_TOKYO_NIGHT_STORM: &str = "Tokyo Night Storm";
 /// Check-mark glyph on the theme card currently selected in its category slot.
 pub const THEME_CHECK: &str = "✓";
 /// Trailing affordance glyph on the settings 「主题」 entry row.

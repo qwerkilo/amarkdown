@@ -863,3 +863,129 @@ pub fn a11y_states_for(rt: &Runtime<State>, role: &str, name: &str) -> Option<Ve
             .unwrap_or_default(),
     )
 }
+
+/// Accessible name/label of an element, preferring a non-empty `accessible_name`.
+pub fn accessible_name_of(element: &ElementInfo) -> Option<&str> {
+    element
+        .accessible_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            element
+                .label
+                .as_deref()
+                .filter(|label| !label.trim().is_empty())
+        })
+}
+
+/// Audits the live element tree against the accessibility rules the ticket requires:
+/// - every interactive control has an appropriate role, a non-empty accessible name and focus;
+/// - every heading has a readable name and an outline level;
+/// - every landmark, tab strip, tab panel, dialog, alert and status is named;
+/// - every content image has alt text (diagram primitives inside a named figure are exempt).
+pub fn assert_a11y_clean(rt: &Runtime<State>, scene: &str) {
+    let elements = rt.elements();
+    let mut issues: Vec<String> = Vec::new();
+    let inside_named_figure = |idx: usize| -> bool {
+        let mut current = Some(idx);
+        while let Some(i) = current {
+            let element = &elements[i];
+            if element.role == "figure" && accessible_name_of(element).is_some() {
+                return true;
+            }
+            current = element.parent;
+        }
+        false
+    };
+    for (idx, element) in elements.iter().enumerate() {
+        if element.exiting {
+            continue;
+        }
+        let role = element.role;
+        let ident = element
+            .key
+            .clone()
+            .or_else(|| element.text.clone())
+            .unwrap_or_else(|| format!("path={}", element.path));
+        let named = accessible_name_of(element).is_some();
+        let interactive = matches!(
+            role,
+            "button"
+                | "tab"
+                | "link"
+                | "checkbox"
+                | "radio"
+                | "switch"
+                | "slider"
+                | "spinbutton"
+                | "combobox"
+                | "listbox"
+                | "option"
+                | "menuitem"
+                | "menuitemcheckbox"
+                | "menuitemradio"
+                | "treeitem"
+        );
+        if interactive && !named {
+            issues.push(format!(
+                "{scene}: interactive role={role} {ident} has no accessible name"
+            ));
+        }
+        // Inert (modal background) and disabled controls are exempt only from the focusability
+        // requirement; their role and accessible name are still audited above.
+        if matches!(role, "button" | "tab")
+            && !element.focusable
+            && !element.disabled
+            && !element.inert
+        {
+            issues.push(format!(
+                "{scene}: role={role} {ident} is not keyboard focusable"
+            ));
+        }
+        if element.focusable && !element.inert && !named {
+            issues.push(format!(
+                "{scene}: focusable role={role} {ident} has no accessible name"
+            ));
+        }
+        if role == "heading" {
+            if !named {
+                issues.push(format!("{scene}: heading {ident} has no accessible name"));
+            }
+            if element.level.is_none() {
+                issues.push(format!("{scene}: heading {ident} has no outline level"));
+            }
+        }
+        if matches!(
+            role,
+            "navigation"
+                | "main"
+                | "region"
+                | "dialog"
+                | "tablist"
+                | "tabpanel"
+                | "alert"
+                | "status"
+        ) && !named
+        {
+            issues.push(format!(
+                "{scene}: role={role} {ident} has no accessible name"
+            ));
+        }
+        if role == "image" && !inside_named_figure(idx) && !named {
+            issues.push(format!(
+                "{scene}: image {ident} has no alt text / accessible name"
+            ));
+        }
+    }
+    assert!(
+        issues.is_empty(),
+        "accessibility audit failed for {scene} ({} issue(s)):\n{}",
+        issues.len(),
+        issues.join("\n")
+    );
+    let json = rt.accessibility_json();
+    assert!(
+        json.to_string().len() > 2,
+        "{scene}: accessibility tree is not empty"
+    );
+}

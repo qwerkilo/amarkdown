@@ -14,6 +14,9 @@ future sessions do not have to re-derive the framework behaviour or lose it with
   `Markdown` component + `fence_renderer` findings and the info-string first-word limitation,
   `TextArea`/`TextEdit` editing APIs, shell widgets/Popover/accessibility, and Rune's
   Gradle-free Android build pipeline + JNI notes.
+- [`upstream-theme-palettes.md`](upstream-theme-palettes.md) — pinned AutumnMark 35-theme
+  palette/syntax extraction rules, MIT attribution, syntax fallbacks and the per-theme minimal
+  contrast deviation table for the built-in catalog (`src/theme_builtin.rs`, ticket 04).
 - [`examples/`](examples/) — the small probe crates / snippets referenced by the notes
   (`rune-kit-demo`, `rune-setup-demo`). They are reference-only; AMarkdown's real code lives in
   `src/` and `android/`.

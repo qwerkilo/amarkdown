@@ -29,6 +29,7 @@ pub mod stats;
 pub mod strings;
 pub mod surface;
 pub mod theme;
+mod theme_builtin;
 pub mod view;
 pub mod wire;
 
