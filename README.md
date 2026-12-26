@@ -5,7 +5,7 @@ plain `.md` files in a folder you own; images are embedded as data URLs so one f
 
 ## Status
 
-Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones are implemented:
+Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones and the test-quality/QA gates are implemented:
 
 - **Library & navigation**: full-screen 「我的笔记」 library grouped by folder into 书房 cards,
   virtualized list for large folders, current-file accent border + check dot, scroll restoration,
@@ -125,6 +125,16 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   wrapping is configurable; zh-CN copy centralized in `src/strings.rs`, accessibility
   labels/roles audited, no network permissions/dependencies/calls, empty/long/multi-block/malformed
   fixtures covered.
+- **Test quality & QA gates**: six-category test completion and layered gates (`docs/qa-process.md`):
+  SAF listing filters invalid entry names (`src/saf.rs` + `tests/saf_protocol.rs`), `LocalDir`
+  confines symlinks to its canonical root (`src/files.rs` + `tests/files_provider.rs`), Kotlin
+  literals/caps are checked against Rust (`tests/wire_protocol.rs`), pure-logic boundaries are
+  covered by module unit matrices, and headless acceptance covers permission revocation during
+  pending autosave, `TooLarge` banners and UTF-8 BOM/mixed line-ending autosave fidelity. Optional
+  quality commands: `scripts/coverage.sh` (11 core modules ≥80% lines; `wire.rs` has no executable
+  lines), `scripts/crap-gate.sh` + `quality/crap-baseline.json` and `scripts/mutants.sh` + manual
+  mutation workflow. `scripts/check.sh` now also runs the Android target type-check. GitHub
+  Actions workflows are **not executed locally**; real-device Android items remain **UNVERIFIED**.
 
 ## Layout
 
@@ -166,7 +176,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs` and P4 `headless_settings.rs`, `headless_document_actions.rs`. |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers, scriptable `TestBackend` wrapper). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport (including P3 create/rename/delete protocol and error mapping; listed in `docs/amarkdown-audit.md`). |
-| `tests/files_provider.rs` | Supplementary `LocalDir`/shared path/name/provider tests (edge errors, Unicode fold names, concurrent rename no-overwrite; listed in `docs/amarkdown-audit.md`). |
+| `tests/files_provider.rs` | Supplementary `LocalDir`/shared path/name/provider tests (edge errors, canonical-root symlink containment, Unicode fold names, concurrent rename no-overwrite; listed in `docs/amarkdown-audit.md`). |
+| `tests/wire_protocol.rs` | Supplementary source-consistency test: Rust wire literals/caps vs Kotlin `Wire.kt`/`SafBridge.kt`/`ImageBridge.kt` (listed in `docs/amarkdown-audit.md`). |
 | `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation, format-edit range validation and `close` cleanup (listed in `docs/amarkdown-audit.md`). |
 | `tests/settings_protocol.rs` | Supplementary P4 protocol tests for settings parse/serialize/defaults/fallback, shared `MemorySettings`, and settings/share wire-result mappings matching the Kotlin bridge literals (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
@@ -176,13 +187,20 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `docs/android-wire-protocol.md` | Rust ↔ Kotlin JNI wire contract (status/error literals, one-shot rules). |
 | `docs/android-saf-manual-verification.md` | Real-device manual checklist (all device items **unverified** here). |
 | `docs/android-build.md` | Android APK prerequisites, build outline and **NP Manager signing** (`np_sign_apk`). |
+| `docs/qa-process.md` | Six-category test matrix, layered gates (local/CI/quality/mutation/device), Given-When-Then scenarios, secret-scan decision and release checklist. |
+| `docs/test-quality-design.md` | Settled test-quality/QA gate decisions (coverage/CRAP/mutation thresholds, no secret scanning/Cucumber). |
 | `docs/research/` | Verified Rune framework notes (headless setup, kit/Markdown/TextArea/Android APIs) + probe examples. |
-| `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, draft-safe errors, non-truncating writes, wire sync). |
-| `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests + Kotlin shell type-check (`SKIP_KOTLIN_CHECK=1` skips it), per-worktree target dir. |
+| `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, failing regression test per bug fix, draft-safe errors, non-truncating writes, wire sync). |
+| `quality/crap-baseline.json` | Committed full-row CRAP baseline (661 entries; 29 CC ≥10 legacy functions tracked as debt) for `scripts/crap-gate.sh`. |
+| `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir. Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
+| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 11 core modules ≥80% (`wire.rs` N/A: no executable lines); skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold. |
+| `scripts/crap-gate.sh` | Optional CRAP gate: changed functions ≤10 vs base (`--fail-changed`) and baseline regression check (`--fail-regression`); `--update-baseline` refreshes `quality/crap-baseline.json`; skips missing tool/baseline locally, fails under `STRICT=1`/`CI=1`. |
+| `scripts/mutants.sh` | Optional `cargo-mutants` (27.1.0) report for five pure-logic modules; supports `--file`, `--shard M/N`, `--output-dir`, `--report`; ≥80% killed is report-only and non-blocking; skips loudly if tool missing unless `STRICT=1`/`CI=1`. |
 | `scripts/kotlin-check.sh` | Kotlin shell type-check against Rune Android host sources via `kotlinc` or Gradle's embedded compiler (skips loudly if prerequisites are missing). |
 | `scripts/clean-targets.sh` | Read-only target/worktree report by default; `--yes`/`--all` remove stale `/tmp/opencode/amarkdown-target-*` directories and prune worktrees. |
 | `scripts/android-doctor.sh` | Read-only Android build/device/NP-signing readiness report. |
-| `.github/workflows/ci.yml` | CI: fmt, clippy, `cargo test --locked` on pinned Rust 1.99.1 (workflow unrun locally). |
+| `.github/workflows/ci.yml` | CI `test` job (fmt, clippy, `cargo test --locked`, strict Kotlin check, Android target check) and blocking `quality` job (coverage + CRAP gates with report artifacts) on pinned Rust 1.99.1 (workflow unrun locally). |
+| `.github/workflows/mutation.yml` | Manual `workflow_dispatch` + optional Sunday schedule mutation workflow; uploads report artifacts, non-blocking PR (workflow unrun locally). |
 
 ### Architecture notes
 
@@ -236,8 +254,8 @@ bash scripts/check.sh
 ```
 
 It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber
-each other), runs the commands below, and finally calls `bash scripts/kotlin-check.sh` unless
-`SKIP_KOTLIN_CHECK=1`:
+each other), runs the commands below, checks the Android target, and calls
+`bash scripts/kotlin-check.sh` unless `SKIP_KOTLIN_CHECK=1`:
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target
@@ -248,13 +266,29 @@ cargo check --target aarch64-linux-android --offline
 bash scripts/kotlin-check.sh   # Kotlin shell vs Rune host sources; skips loudly if toolchain missing
 ```
 
-`scripts/kotlin-check.sh` prefers `kotlinc` and otherwise uses Gradle's embedded
+`scripts/check.sh` prints `[skip] android-check: …` if the `aarch64-linux-android` Rust target is
+not installed (set `STRICT=1` or `ANDROID_CHECK_STRICT=1` to fail instead; `SKIP_ANDROID_CHECK=1`
+skips it explicitly). `scripts/kotlin-check.sh` prefers `kotlinc` and otherwise uses Gradle's embedded
 `kotlin-compiler-embeddable-2.0.21.jar` with the Android platform jar and the pinned Rune Android
 host Kotlin sources. Missing prerequisites print `[skip] kotlin-check: …` (exit 0); set
 `KOTLIN_CHECK_STRICT=1` to fail instead. Stale per-worktree target directories (these can grow to
 tens of GB) are reported by `bash scripts/clean-targets.sh`; `--yes` removes all but the active
 target (`CARGO_TARGET_DIR`) and prunes vanished worktrees, while `--all` removes every
 `/tmp/opencode/amarkdown-target-*` directory including the current one.
+
+Optional quality gates (not part of the fast `scripts/check.sh` path; see `docs/qa-process.md`):
+
+```sh
+bash scripts/coverage.sh          # 11 core modules >=80% lines; wire.rs N/A; skips without tools unless STRICT=1/CI=1
+bash scripts/crap-gate.sh --lcov <lcov.info> --base main   # changed functions <=10 + baseline regression
+bash scripts/mutants.sh --file src/find.rs --shard 1/2 --output-dir /tmp/opencode/mutants
+```
+
+`coverage.sh` accepts `LLVM_COV`/`LLVM_PROFDATA` overrides (or `LLVM_TOOLS_DIR`) for matching LLVM 23
+tools and `--lcov-only` to skip the threshold; `crap-gate.sh` supports `--update-baseline` to refresh
+`quality/crap-baseline.json`; `mutants.sh` writes a JSON summary via `--report` and treats ≥80% killed as
+a report-only, non-blocking metric. Missing tools skip loudly locally (`STRICT=1`/`CI=1` fail). The current
+authoritative test/audit count is **321 tests, 234 text / 118 border regions** (see `docs/amarkdown-audit.md` §17).
 
 The integration suite launches the real app through the headless Rune seam:
 
@@ -266,15 +300,16 @@ The integration suite launches the real app through the headless Rune seam:
   Theme baselines compare PNG bytes and audit contrast/colour tokens; see
   `tests/snapshots/theme/README.md` for regeneration.
 - **Protocol/audit suites**: `tests/saf_protocol.rs` exercises the Rust SAF protocol against a
-  fake transport (including create/rename/delete, `AlreadyExists` mapping and path validation);
-  `tests/files_provider.rs` and the `src/files.rs` unit tests cover `LocalDir` edge errors, shared
-  path/name validation and deterministic external rename/write races; `tests/offline_audit.rs`
-  and `tests/zh_cn_strings_audit.rs` scan sources, manifest, direct dependencies (`libc` is already
-  locked as a transitive Rune dependency and used only for the `renameat2` syscall wrapper) and
-  lockfile. These are documented supplementary checks alongside the single headless feature seam
-  (see `docs/amarkdown-audit.md`); `tests/settings_protocol.rs` mirrors the Android
-  SettingsBridge/ShareBridge literals (device SharedPreferences persistence and the system share
-  chooser remain unverified).
+  fake transport (including create/rename/delete, `AlreadyExists` mapping, path validation and
+  invalid listing-entry name filtering); `tests/files_provider.rs` and the `src/files.rs` unit tests
+  cover `LocalDir` edge errors, canonical-root symlink containment, shared path/name validation and
+  deterministic external rename/write races; `tests/wire_protocol.rs` checks Rust wire literals/caps
+  against Kotlin; `tests/offline_audit.rs` and `tests/zh_cn_strings_audit.rs` scan sources, manifest,
+  direct dependencies (`libc` is already locked as a transitive Rune dependency and used only for the
+  `renameat2` syscall wrapper) and lockfile. These are documented supplementary checks alongside the
+  single headless feature seam (see `docs/amarkdown-audit.md`); `tests/settings_protocol.rs` mirrors
+  the Android SettingsBridge/ShareBridge literals (device SharedPreferences persistence and the system
+  share chooser remain unverified). Pure-logic unit matrices live in `src/{find,stats,settings,saf,images,blocks}.rs`.
 
 Manual headless run:
 

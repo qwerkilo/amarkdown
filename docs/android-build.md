@@ -52,15 +52,17 @@ It is read-only and installs nothing.
 ## Local verification
 
 ```sh
-bash scripts/check.sh              # fmt + clippy + offline tests + Kotlin shell type-check
+bash scripts/check.sh              # fmt + clippy + offline tests + Android target check + Kotlin shell type-check
 bash scripts/kotlin-check.sh       # Kotlin shell only (kotlinc or Gradle embedded compiler)
 bash scripts/clean-targets.sh      # inspect stale /tmp/opencode/amarkdown-target-* dirs
 bash scripts/clean-targets.sh --yes # remove non-active targets and prune vanished worktrees
 ```
 
-`check.sh` calls `kotlin-check.sh` at the end unless `SKIP_KOTLIN_CHECK=1`; a missing Kotlin/Android
-toolchain prints an explicit `[skip]` line (set `KOTLIN_CHECK_STRICT=1` to fail instead). Stale
-per-worktree cargo targets can grow to tens of GB: `clean-targets.sh` reports them read-only by
+`check.sh` runs `cargo check --target aarch64-linux-android --offline` (fixed by
+`rustup target add aarch64-linux-android --toolchain 1.99.1`) and calls `kotlin-check.sh` at the end
+unless `SKIP_KOTLIN_CHECK=1`. A missing Android target or Kotlin/Android toolchain prints an explicit
+`[skip]` line; set `STRICT=1` / `ANDROID_CHECK_STRICT=1` (or `KOTLIN_CHECK_STRICT=1`) to fail instead.
+Stale per-worktree cargo targets can grow to tens of GB: `clean-targets.sh` reports them read-only by
 default, honors `CARGO_TARGET_DIR` as the active target to keep with `--yes`, and `--all` removes
 every `amarkdown-target-*` directory including the active one. Restore any registered worktree
 still on disk with `git worktree remove <path>`.

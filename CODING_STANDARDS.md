@@ -12,6 +12,11 @@ diff.
   element tree/geometry, rendered PNGs, and file bytes actually written to a temporary
   directory. Avoid asserting internal keys, private state or view internals; supplementary
   protocol/audit unit tests are allowed only when listed in `docs/amarkdown-audit.md`.
+- **Bug fixes start with a failing regression test.** Every bug fix must add or strengthen a
+  test that fails on the pre-fix code and passes after the fix. Name or describe the red→green
+  link in the test or commit rationale; bug fixes do not ship test-less. Feature acceptance stays
+  on the single headless app seam, and any supplementary protocol/unit test added with the fix
+  must be listed in `docs/amarkdown-audit.md`.
 - **Error paths preserve the user's draft.** A failed save must keep the in-memory edits,
   show 「保存失败」 with a retry path, and block navigating away or opening another note until
   the draft is flushed or the user explicitly abandons it. Do not replace the buffer with disk
