@@ -626,10 +626,12 @@ pub fn unique_theme_name(
     category: ThemeCategory,
     custom_themes: &[CustomTheme],
 ) -> String {
-    let base = if base.trim().is_empty() {
+    let cleaned: String = base.chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim();
+    let base = if trimmed.is_empty() {
         strings::THEME_DEFAULT_NAME
     } else {
-        base
+        trimmed
     };
     if theme_name_available(base, category, custom_themes) {
         return base.to_owned();

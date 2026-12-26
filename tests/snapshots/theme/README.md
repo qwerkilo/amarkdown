@@ -143,4 +143,4 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   `tests/headless_a11y.rs::theme_editor_validation_warnings_and_delete_sheets_pass_accessibility_audit_in_both_themes`，
   补充名称/颜色/集合写入协议规则见
   `tests/settings_protocol.rs::theme_editor_validation_and_custom_collection_write_rules`
-  （`docs/amarkdown-audit.md` §24–§25）。
+  （`docs/amarkdown-audit.md` §25）。

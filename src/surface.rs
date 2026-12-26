@@ -1,6 +1,8 @@
 //! App surface: the active main screen together with the modal/transient overlays and document
 //! notice shown above it. Commands are silent no-ops on illegal screens or while reading.
 
+use crate::theme_editor::ThemeEditorSession;
+
 /// Seconds a document action notice stays visible before auto-dismissing.
 pub const NOTICE_SECONDS: f64 = 2.0;
 
@@ -54,6 +56,8 @@ pub struct AppSurface {
     theme_selector_open: bool,
     share_sheet_open: bool,
     document_notice: Option<DocumentNotice>,
+    theme_editor: ThemeEditorSession,
+    theme_notice: Option<&'static str>,
 }
 
 impl AppSurface {
@@ -97,12 +101,38 @@ impl AppSurface {
         self.document_notice.as_ref()
     }
 
+    /// Custom-theme editor draft / delete-confirmation state shown above the theme selector.
+    pub(crate) fn theme_editor(&self) -> &ThemeEditorSession {
+        &self.theme_editor
+    }
+
+    /// Mutable custom-theme editor state (only reachable while the selector is open).
+    pub(crate) fn theme_editor_mut(&mut self) -> &mut ThemeEditorSession {
+        &mut self.theme_editor
+    }
+
+    /// Non-blocking notice after a theme setting store write failed.
+    pub(crate) fn theme_notice(&self) -> Option<&'static str> {
+        self.theme_notice
+    }
+
+    /// Sets or clears the theme write-failure notice.
+    pub(crate) fn set_theme_notice(&mut self, notice: Option<&'static str>) {
+        self.theme_notice = notice;
+    }
+
+    fn clear_theme_transients(&mut self) {
+        self.theme_editor.clear();
+        self.theme_notice = None;
+    }
+
     fn close_all_overlays(&mut self) {
         self.outline_open = false;
         self.palette_open = false;
         self.settings_open = false;
         self.theme_selector_open = false;
         self.share_sheet_open = false;
+        self.clear_theme_transients();
     }
 
     fn clear_for_screen_change(&mut self) {
@@ -186,22 +216,27 @@ impl AppSurface {
         }
     }
 
-    /// Closes the settings dialog and any theme selector sheet opened above it.
+    /// Closes the settings dialog and any theme selector sheet opened above it, discarding any
+    /// in-progress theme editor/delete confirmation state and theme write notice.
     pub fn close_settings(&mut self) {
         self.settings_open = false;
         self.theme_selector_open = false;
+        self.clear_theme_transients();
     }
 
     /// Opens the theme selector sheet above the open settings dialog on the library.
     pub fn open_theme_selector(&mut self) {
         if self.screen == Screen::Library && self.settings_open && !self.reading_mode {
+            self.clear_theme_transients();
             self.theme_selector_open = true;
         }
     }
 
-    /// Closes the theme selector sheet back to the settings dialog.
+    /// Closes the theme selector sheet back to the settings dialog, discarding any in-progress
+    /// theme editor/delete confirmation state and theme write notice.
     pub fn close_theme_selector(&mut self) {
         self.theme_selector_open = false;
+        self.clear_theme_transients();
     }
 
     /// Opens the slash palette on the uncluttered edit screen, closing other overlays.

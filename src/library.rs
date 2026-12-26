@@ -1868,8 +1868,10 @@ fn theme_card(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key: Stri
         );
     }
     card.on_press(move |s: &mut State| {
-        s.set_theme_slot(category, &id);
+        // Close the selector first so its transient cleanup cannot discard a fresh slot-write
+        // failure notice shown in the settings dialog behind it.
         s.surface.close_theme_selector();
+        s.set_theme_slot(category, &id);
     })
 }
 

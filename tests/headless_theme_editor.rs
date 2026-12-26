@@ -159,6 +159,11 @@ fn open_new_blank_editor(rt: &mut Runtime<State>) {
     );
 }
 
+fn cancel_click(rt: &mut Runtime<State>, path: &str) {
+    rt.click(path);
+    pump(rt);
+}
+
 fn clear_text_input(rt: &mut Runtime<State>, label: &str) {
     focus_textbox(rt, label);
     select_all(rt);
@@ -937,10 +942,18 @@ fn live_contrast_warnings_are_non_blocking_and_blank_category_updates_palette() 
     open_settings(&mut rt);
     open_picker(&mut rt);
     open_new_blank_editor(&mut rt);
+    let typed_name = "未命名主题 用户命名";
+    replace_text_input(&mut rt, strings::NAME_LABEL, typed_name);
+    advance(&mut rt, 0.1);
     let dark_label = strings::theme_category_label(strings::THEME_GROUP_DARK);
     let light_label = strings::theme_category_label(strings::THEME_GROUP_LIGHT);
     tap_role(&mut rt, "radio", &dark_label);
     pump(&mut rt);
+    assert_eq!(
+        input_text(&rt, strings::NAME_LABEL),
+        typed_name,
+        "explicitly typed default-prefixed name survives a blank category switch"
+    );
     assert_checked(&rt, &dark_label, true);
     assert_checked(&rt, &light_label, false);
     assert_sample_card_colors(
@@ -954,6 +967,7 @@ fn live_contrast_warnings_are_non_blocking_and_blank_category_updates_palette() 
     let saved = custom_themes_from_json(&raw).expect("valid collection");
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].category, ThemeCategory::Dark);
+    assert_eq!(saved[0].name, typed_name);
     assert_eq!(saved[0].palette, StudyPalette::dark());
     let selector = rt.find_by_role("dialog", strings::THEME).expect("selector");
     let dark_heading = rt
@@ -1001,6 +1015,18 @@ fn edit_renames_and_updates_custom_theme_while_preserving_id_and_slot() {
         "existing custom theme category is fixed"
     );
     assert_sample_card_colors(&rt, &aurora.palette, &aurora.syntax, "edit existing custom");
+    let original_ink = input_text(&rt, strings::THEME_COLOR_INK);
+    replace_text_input(&mut rt, strings::THEME_COLOR_INK, "#010203");
+    advance(&mut rt, 0.1);
+    assert_ne!(input_text(&rt, strings::THEME_COLOR_INK), original_ink);
+    tap_button(&mut rt, strings::THEME_EDITOR_RESET);
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        input_text(&rt, strings::THEME_COLOR_INK),
+        original_ink,
+        "reset restores the opened base palette in edit mode"
+    );
+    assert_sample_card_colors(&rt, &aurora.palette, &aurora.syntax, "edit reset to base");
 
     // Cancelling leaves the saved theme and slot untouched and returns focus to the edit button.
     press_escape(&mut rt);
@@ -1340,6 +1366,33 @@ fn custom_theme_persists_across_restart_and_write_failure_keeps_memory_with_noti
     assert!(failing.find_by_role("dialog", strings::THEME).is_err());
     assert!(failing.find_by_role("dialog", strings::SETTINGS).is_ok());
     assert_eq!(backing.get(KEY_THEME_LIGHT), None);
+    assert!(
+        failing
+            .find_by_role("alert", strings::THEME_WRITE_FAILED)
+            .is_ok(),
+        "slot write failure notice remains visible in settings after selector closes"
+    );
+    let settings_dialog = failing
+        .find_by_role("dialog", strings::SETTINGS)
+        .expect("settings open after slot failure");
+    let close_settings = failing
+        .find_by_role_in(&settings_dialog.path, "button", strings::CLOSE)
+        .expect("settings close button");
+    failing.click(&close_settings.path);
+    pump(&mut failing);
+    assert!(
+        failing
+            .find_by_role("alert", strings::THEME_WRITE_FAILED)
+            .is_err(),
+        "closing settings clears the theme write notice"
+    );
+    open_settings(&mut failing);
+    assert!(
+        failing
+            .find_by_role("alert", strings::THEME_WRITE_FAILED)
+            .is_err(),
+        "cleared theme notice does not reappear on reopening settings"
+    );
     let paper = color("#f7faff");
     let canvas = color("#dbe7ff");
     let elements = failing.elements();
@@ -1410,6 +1463,61 @@ fn custom_theme_persists_across_restart_and_write_failure_keeps_memory_with_noti
         seeded.get(KEY_THEME_LIGHT).as_deref(),
         Some(aurora_light().id.as_str())
     );
+    let selector = failing_delete
+        .find_by_role("dialog", strings::THEME)
+        .expect("selector after delete failure");
+    let close_selector = failing_delete
+        .find_by_role_in(&selector.path, "button", strings::CLOSE)
+        .expect("selector close button");
+    failing_delete.click(&close_selector.path);
+    pump(&mut failing_delete);
+    assert!(
+        failing_delete
+            .find_by_role("dialog", strings::THEME)
+            .is_err()
+    );
+    assert!(
+        failing_delete
+            .find_by_role("dialog", strings::SETTINGS)
+            .is_ok()
+    );
+    assert!(
+        failing_delete
+            .find_by_role("alert", strings::THEME_WRITE_FAILED)
+            .is_err(),
+        "closing the selector clears its stale theme write notice"
+    );
+
+    // A screen change discards an open editor draft/delete state and its transient notice.
+    let transition_store = MemorySettings::new();
+    let mut transition = launch_with_store(&root, transition_store.clone(), false, WINDOW);
+    open_settings(&mut transition);
+    open_picker(&mut transition);
+    open_new_blank_editor(&mut transition);
+    replace_text_input(&mut transition, strings::NAME_LABEL, "残留草稿");
+    advance(&mut transition, 0.1);
+    assert!(transition.state.open_note("山间小记.md"));
+    transition.state.back_to_library();
+    advance(&mut transition, 0.2);
+    assert!(
+        transition
+            .find_by_role("dialog", strings::SETTINGS)
+            .is_err()
+    );
+    open_settings(&mut transition);
+    open_picker(&mut transition);
+    open_new_blank_editor(&mut transition);
+    assert_eq!(
+        input_text(&transition, strings::NAME_LABEL),
+        strings::THEME_DEFAULT_NAME,
+        "screen transition clears any stale theme editor draft"
+    );
+    tap_button(&mut transition, strings::SAVE);
+    let raw = transition_store
+        .get(KEY_CUSTOM_THEMES)
+        .expect("default-name theme saved");
+    let transition_saved = custom_themes_from_json(&raw).expect("valid collection");
+    assert_eq!(transition_saved[0].name, strings::THEME_DEFAULT_NAME);
 }
 
 #[test]
@@ -1556,6 +1664,65 @@ fn editor_fits_small_viewports_with_keyboard_scrolls_to_last_field_and_saves_by_
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].syntax.variable, color("#234567"));
     }
+
+    // At 360x640 with a 240pt keyboard, selector actions, custom-card actions and the delete
+    // confirmation sheet stay within the visible viewport; built-in upstream cards have no
+    // edit/delete affordances (only copy).
+    let root = fixture();
+    let store = seeded_themes(&[aurora_light()]);
+    let mut rt = launch_with_store(&root, store.clone(), false, (360.0, 640.0));
+    rt.set_keyboard_inset(240.0);
+    advance(&mut rt, 0.1);
+    let visible = (360.0, 400.0);
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    for action in [strings::THEME_COPY_CURRENT, strings::THEME_NEW_BLANK] {
+        let button = rt.find_by_role("button", action).expect("selector action");
+        assert!(button.focusable, "{action} focusable");
+        assert_rect_inside_viewport(button.rect, visible, &format!("selector action {action}"));
+    }
+    let delete_label = strings::theme_delete_label(&aurora_light().name);
+    let edit_label = strings::theme_edit_label(&aurora_light().name);
+    reveal_picker_element(&mut rt, "button", &edit_label, visible);
+    for label in [&edit_label, &delete_label] {
+        let button = rt
+            .find_by_role("button", label)
+            .unwrap_or_else(|_| panic!("custom action {label}"));
+        assert!(button.focusable, "{label} focusable");
+        assert_rect_inside_viewport(button.rect, visible, &format!("custom action {label}"));
+    }
+    tap_button(&mut rt, &delete_label);
+    let confirm = rt
+        .find_by_role("dialog", strings::THEME_DELETE_TITLE)
+        .expect("delete confirmation sheet");
+    assert_rect_inside_viewport(confirm.rect, visible, "delete confirmation sheet");
+    let cancel = rt
+        .find_by_role_in(&confirm.path, "button", strings::CANCEL)
+        .expect("delete confirm cancel");
+    assert_rect_inside_viewport(cancel.rect, visible, "delete confirm cancel");
+    cancel_click(&mut rt, &cancel.path);
+    // Reopen the selector at the top before checking an upstream built-in card (Ayu Light).
+    let selector = rt
+        .find_by_role("dialog", strings::THEME)
+        .expect("selector after delete cancel");
+    let close = rt
+        .find_by_role_in(&selector.path, "button", strings::CLOSE)
+        .expect("selector close");
+    rt.click(&close.path);
+    pump(&mut rt);
+    open_picker(&mut rt);
+    let upstream = amarkdown::theme::builtin_preset("ayu-light").expect("upstream built-in");
+    reveal_picker_card(&mut rt, &upstream.name, visible);
+    assert!(
+        rt.find_by_role("button", &strings::theme_edit_label(&upstream.name))
+            .is_err(),
+        "upstream built-in has no edit affordance"
+    );
+    assert!(
+        rt.find_by_role("button", &strings::theme_delete_label(&upstream.name))
+            .is_err(),
+        "upstream built-in has no delete affordance"
+    );
 }
 
 struct FailingWrites {

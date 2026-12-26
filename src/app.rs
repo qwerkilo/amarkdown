@@ -67,10 +67,6 @@ pub struct State {
     pub image_session: ImageSession,
     /// Current user settings (appearance, document font size, preview code wrapping).
     pub settings: AppSettings,
-    /// Custom-theme editor draft and delete-confirmation state shown above the theme selector.
-    pub(crate) theme_editor: crate::theme_editor::ThemeEditorSession,
-    /// Non-blocking notice after a theme setting store write failed.
-    theme_notice: Option<&'static str>,
     /// Narrow persistence store for [`State::settings`].
     settings_store: Box<dyn SettingsStore>,
     /// Platform share-sheet seam.
@@ -115,8 +111,6 @@ impl State {
             math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
             settings,
-            theme_editor: crate::theme_editor::ThemeEditorSession::default(),
-            theme_notice: None,
             settings_store: store,
             sharer,
         }
@@ -165,22 +159,23 @@ impl State {
     }
 
     fn record_theme_write(&mut self, result: Result<(), crate::settings::SettingsError>) {
-        self.theme_notice = match result {
+        let notice = match result {
             Ok(()) => None,
             Err(_) => Some(strings::THEME_WRITE_FAILED),
         };
+        self.surface.set_theme_notice(notice);
     }
 
     pub(crate) fn theme_notice_text(&self) -> Option<&'static str> {
-        self.theme_notice
+        self.surface.theme_notice()
     }
 
     pub(crate) fn theme_editor_draft(&self) -> Option<&crate::theme_editor::ThemeEditorDraft> {
-        self.theme_editor.draft()
+        self.surface.theme_editor().draft()
     }
 
     pub(crate) fn theme_editor_delete_confirm(&self) -> Option<&str> {
-        self.theme_editor.delete_confirm()
+        self.surface.theme_editor().delete_confirm()
     }
 
     pub(crate) fn open_theme_editor_blank(&mut self, category: crate::theme::ThemeCategory) {
@@ -192,7 +187,7 @@ impl State {
             &self.settings.custom_themes,
             "theme-new-blank".to_owned(),
         );
-        self.theme_editor.open(draft);
+        self.surface.theme_editor_mut().open(draft);
     }
 
     pub(crate) fn open_theme_editor_copy(&mut self, source: &crate::theme::ThemePreset) {
@@ -204,7 +199,7 @@ impl State {
             &self.settings.custom_themes,
             "theme-copy-current".to_owned(),
         );
-        self.theme_editor.open(draft);
+        self.surface.theme_editor_mut().open(draft);
     }
 
     pub(crate) fn open_theme_editor_edit(&mut self, id: &str) {
@@ -222,11 +217,11 @@ impl State {
         };
         let trigger = format!("theme-edit-{id}");
         let draft = crate::theme_editor::ThemeEditorDraft::edit(&theme, trigger);
-        self.theme_editor.open(draft);
+        self.surface.theme_editor_mut().open(draft);
     }
 
     pub(crate) fn close_theme_editor(&mut self) {
-        self.theme_editor.close_editor();
+        self.surface.theme_editor_mut().close_editor();
     }
 
     pub(crate) fn select_theme_editor_blank_category(
@@ -234,51 +229,57 @@ impl State {
         category: crate::theme::ThemeCategory,
     ) {
         let existing = &self.settings.custom_themes;
-        if let Some(draft) = self.theme_editor.draft_mut() {
+        if let Some(draft) = self.surface.theme_editor_mut().draft_mut() {
             draft.set_blank_category(category, existing);
         }
     }
 
     pub(crate) fn reset_theme_editor_colors(&mut self) {
-        if let Some(draft) = self.theme_editor.draft_mut() {
+        if let Some(draft) = self.surface.theme_editor_mut().draft_mut() {
             draft.reset_colors();
         }
     }
 
     pub(crate) fn theme_editor_name_mut(&mut self) -> &mut TextEdit {
-        self.theme_editor
+        self.surface
+            .theme_editor_mut()
             .draft_mut()
             .expect("theme editor is open")
             .name_mut()
     }
 
     pub(crate) fn theme_editor_palette_mut(&mut self, index: usize) -> &mut TextEdit {
-        self.theme_editor
+        self.surface
+            .theme_editor_mut()
             .draft_mut()
             .expect("theme editor is open")
             .palette_mut(index)
     }
 
     pub(crate) fn theme_editor_syntax_mut(&mut self, index: usize) -> &mut TextEdit {
-        self.theme_editor
+        self.surface
+            .theme_editor_mut()
             .draft_mut()
             .expect("theme editor is open")
             .syntax_mut(index)
     }
 
     pub(crate) fn save_theme_editor(&mut self) {
-        let Some(draft) = self.theme_editor.draft() else {
-            return;
+        let built = {
+            let Some(draft) = self.surface.theme_editor().draft() else {
+                return;
+            };
+            draft.build_theme(&self.settings.custom_themes)
         };
-        match draft.build_theme(&self.settings.custom_themes) {
+        match built {
             Some(theme) => {
                 let store = self.settings_store.as_ref();
                 let result = self.settings.upsert_custom_theme(theme, store);
                 self.record_theme_write(result);
-                self.theme_editor.close_editor();
+                self.surface.theme_editor_mut().close_editor();
             }
             None => {
-                if let Some(draft) = self.theme_editor.draft_mut() {
+                if let Some(draft) = self.surface.theme_editor_mut().draft_mut() {
                     draft.show_errors = true;
                 }
             }
@@ -295,15 +296,17 @@ impl State {
         {
             return;
         }
-        self.theme_editor.open_delete_confirm(id.to_owned());
+        self.surface
+            .theme_editor_mut()
+            .open_delete_confirm(id.to_owned());
     }
 
     pub(crate) fn cancel_theme_delete(&mut self) {
-        self.theme_editor.cancel_delete();
+        self.surface.theme_editor_mut().cancel_delete();
     }
 
     pub(crate) fn confirm_theme_delete(&mut self) {
-        let Some(id) = self.theme_editor.take_delete_confirm() else {
+        let Some(id) = self.surface.theme_editor_mut().take_delete_confirm() else {
             return;
         };
         let store = self.settings_store.as_ref();

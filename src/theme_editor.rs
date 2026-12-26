@@ -35,6 +35,8 @@ pub(crate) struct ThemeEditorDraft {
     syntax: [TextEdit; SYNTAX_FIELDS],
     base_palette: StudyPalette,
     base_syntax: ThemeSyntaxPalette,
+    /// Auto-generated blank name tracked for category switches; user edits stop automatic renaming.
+    auto_name: Option<String>,
     pub(crate) show_errors: bool,
 }
 
@@ -103,11 +105,12 @@ impl ThemeEditorDraft {
             trigger,
             mode: EditorMode::Blank,
             category,
-            name: text_edit(name),
+            name: text_edit(name.clone()),
             palette: palette_fields(base_palette),
             syntax: syntax_fields(base_syntax),
             base_palette,
             base_syntax,
+            auto_name: Some(name),
             show_errors: false,
         }
     }
@@ -123,6 +126,7 @@ impl ThemeEditorDraft {
             syntax: syntax_fields(source.syntax),
             base_palette: source.palette,
             base_syntax: source.syntax,
+            auto_name: None,
             show_errors: false,
         }
     }
@@ -139,6 +143,7 @@ impl ThemeEditorDraft {
             syntax: syntax_fields(theme.syntax),
             base_palette: theme.palette,
             base_syntax: theme.syntax,
+            auto_name: None,
             show_errors: false,
         }
     }
@@ -214,17 +219,15 @@ impl ThemeEditorDraft {
         if self.mode != EditorMode::Blank || self.category == category {
             return;
         }
-        let was_default = self.name_text() == strings::THEME_DEFAULT_NAME
-            || self
-                .name_text()
-                .starts_with(&format!("{} ", strings::THEME_DEFAULT_NAME));
+        let was_auto = self.auto_name.as_deref() == Some(self.name_text());
         self.category = category;
         self.base_palette = StudyPalette::for_theme(category == ThemeCategory::Dark);
         self.base_syntax = ThemePreset::study(category).syntax;
         self.reset_colors();
-        if was_default {
+        if was_auto {
             let name = theme::unique_theme_name(strings::THEME_DEFAULT_NAME, category, existing);
-            replace_edit(&mut self.name, name);
+            replace_edit(&mut self.name, name.clone());
+            self.auto_name = Some(name);
         }
     }
 
@@ -338,6 +341,15 @@ pub(crate) struct ThemeEditorSession {
     delete_confirm: Option<String>,
 }
 
+impl std::fmt::Debug for ThemeEditorSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThemeEditorSession")
+            .field("has_draft", &self.draft.is_some())
+            .field("delete_confirm", &self.delete_confirm)
+            .finish()
+    }
+}
+
 impl ThemeEditorSession {
     pub(crate) fn draft(&self) -> Option<&ThemeEditorDraft> {
         self.draft.as_ref()
@@ -357,7 +369,13 @@ impl ThemeEditorSession {
     }
 
     pub(crate) fn open_delete_confirm(&mut self, id: String) {
+        self.draft = None;
         self.delete_confirm = Some(id);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.draft = None;
+        self.delete_confirm = None;
     }
 
     pub(crate) fn delete_confirm(&self) -> Option<&str> {

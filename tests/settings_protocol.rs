@@ -842,7 +842,7 @@ fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
     assert_eq!(parsed[0].palette, light_custom.palette);
 }
 
-/// Ticket 06 supplementary protocol test (listed in docs/amarkdown-audit.md §23): shared custom
+/// Ticket 06 supplementary protocol test (listed in docs/amarkdown-audit.md §25): shared custom
 /// theme name/colour validation rules, unique copy naming, and collection persistence/fallback.
 #[test]
 fn theme_editor_validation_and_custom_collection_write_rules() {
@@ -958,6 +958,21 @@ fn theme_editor_validation_and_custom_collection_write_rules() {
         validate_custom_theme_name(&truncated, ThemeCategory::Light, &reserved, None),
         Ok(())
     );
+    let untrimmed = unique_theme_name("  极光  ", ThemeCategory::Light, &themes);
+    assert_eq!(
+        validate_custom_theme_name(&untrimmed, ThemeCategory::Light, &themes, None),
+        Ok(()),
+        "unique_theme_name trims leading/trailing whitespace before validating"
+    );
+    assert_eq!(untrimmed, "极光");
+    let controlled = unique_theme_name("Au\u{7}rora", ThemeCategory::Light, &themes);
+    assert!(
+        validate_custom_theme_name(&controlled, ThemeCategory::Light, &themes, None).is_ok(),
+        "unique_theme_name strips control characters instead of looping forever"
+    );
+    assert!(!controlled.chars().any(char::is_control));
+    let all_control = unique_theme_name(" \t\u{7} ", ThemeCategory::Light, &themes);
+    assert!(validate_custom_theme_name(&all_control, ThemeCategory::Light, &themes, None).is_ok());
     reserved.push(custom_theme("custom:c", &truncated, ThemeCategory::Light));
     let next_id = next_custom_theme_id(&reserved);
     assert!(next_id.starts_with("custom:"));

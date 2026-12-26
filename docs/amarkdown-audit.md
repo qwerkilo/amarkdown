@@ -5,7 +5,7 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§23–§25）与 `tests/snapshots/theme/README.md`：
+> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§23–§26）与 `tests/snapshots/theme/README.md`：
 > **353 项测试、148 张主题 golden PNG（8 张书房逐字节不变 + 140 张上游新增）、
 > 4,329 个文字区域 / 2,183 个边框区域**（§17 收尾时为 325 项；工单 03 新增 12 项至 337；
 > 工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；
@@ -615,3 +615,13 @@ cargo test --offline --test offline_audit
 - **无障碍与补充协议测试**：`tests/headless_a11y.rs::theme_editor_validation_warnings_and_delete_sheets_pass_accessibility_audit_in_both_themes` 在明暗两套主题审计选择器新动作、空白编辑器 dialog/heading/全部颜色 textbox/类别 radio/示例 region、名称空错误、文字+边框警告、带自定义卡片的悬停、删除确认 dialog/按钮、Esc 取消与关闭设置；`tests/settings_protocol.rs::theme_editor_validation_and_custom_collection_write_rules`（明确列为补充纯协议测试）覆盖名称形状/64 边界/对称 Fold 重名/内置保留/跨类别允许/颜色严格十六进制/唯一副本名与 ID/`upsert_custom_theme` 与 `delete_custom_theme` 的 JSON 往返与槽回退/失败 store 保留内存。
 - **快照与文档**：工单 06 未重新生成书房 PNG；合并工单 05 后全部 148 张主题 golden PNG 逐字节不变（`theme_snapshot_baselines_match_png_and_tree` 未设 `AMARKDOWN_REGEN_SNAPSHOTS` 通过；8 张书房根文件与 140 张上游基线均不变；全量审计 4,329 文字 / 2,183 边框区域，书房子集 234/118）；`tests/snapshots/theme/README.md` 追加说明自定义主题编辑器/选择器新控件不在 4 屏基线场景中。同步更新 `README.md`、`docs/amarkdown-design.md`、`docs/amarkdown-upstream-alignment.md`、`docs/qa-process.md`、`docs/amarkdown-theme-instant-preview-design.md` 计数、本审计与 `docs/android-saf-manual-verification.md` §13 真机 UNVERIFIED 清单；`GLOSSARY.md` 既有 Theme editor/Custom theme/Settings store/Study theme 定义已覆盖本实现（无新术语）；未改 `.scratch` 工单状态。
 - **范围边界与未验证项**：工单 06 只交付自定义主题创建/编辑/实时预览/警告/保存/重命名/删除/回退与本地集合持久化；工单 07 本地 `.json` 导入导出/SAF `ThemeFileIo` 桥与工单 08 主题动效运行时/控制未实现（仅复用现有版本化集合模型、副本命名/校验/ID 辅助）。无新增网络权限、依赖或主题专属布局/字体/背景/CSS；`tests/offline_audit.rs` 与 `tests/zh_cn_strings_audit.rs` 通过。Android 真机 SharedPreferences 持久化、软键盘/IME、TalkBack、触摸滚动与自定义低对比度主题视觉全部 **UNVERIFIED**。
+
+
+## 26. 工单 06 两轴评审修复与合并后复验
+
+- **评审报告**：`.scratch/theme-instant-preview/reviews/06-standards.md` 与 `06-spec.md`（固定点 `b693c09`，评审 `4f4893f` / merge `b7f1dfa`）。Spec 判 PASS（无阻塞/缺失）；Standards 为 Request changes：2 个 Medium（主题写失败提示不随关闭/切屏清理、审计引用不存在的 §26）与若干 Low（草稿/删除确认残留、`unique_theme_name` 边界、测试缺口与重复 helper）。
+- **主题瞬态状态归入 AppSurface**：`ThemeEditorSession` 与主题写失败 `theme_notice` 从 `State` 移入 `src/surface.rs` 的 `AppSurface`；`close_all_overlays`、`close_settings`、`close_theme_selector`、`open_theme_selector` 与所有屏幕/阅读切换统一清空草稿、删除确认与提示。主题卡片选择先关闭选择器再 `set_theme_slot`，使槽写入失败提示仍显示在背后的设置面板；删除/保存失败在关闭选择器或设置后不残留。`ThemeEditorSession::open_delete_confirm` 只保留单一主题弹层状态，并实现 `Debug`；`ThemeEditorSession::clear` 同时清空 draft 与 delete confirmation。`AppSurface` 文档/行为保持公开只读访问，无新增权限/依赖。
+- **名称边界修复**：`theme::unique_theme_name` 先剔除非首尾控制字符并 trim 再生成候选（含全空白/控制字符基名回退默认名），消除空白或控制字符导致的无限循环；`ThemeEditorDraft` 记录 `auto_name`，空白编辑类别切换只在该名称仍等于自动生成名称时重命名，不再覆盖用户输入的「未命名主题 …」名称（恢复默认仍重置颜色）。补充协议测试覆盖未 trim/控制字符/全控制字符基名。
+- **测试补齐（扩展既有用例，测试函数总数不变仍为 353）**：`headless_theme_editor` 扩展演示：槽写入失败提示在设置中显示、关闭设置后消失且重开不复现；选择器关闭清除主题失败提示；屏幕切换清除草稿（重新打开为默认名并可保存）；编辑态恢复默认颜色；小屏 360×640+240pt 键盘下选择器动作、自定义卡片编辑/删除按钮与删除确认/取消几何，以及上游 Ayu Light 内置卡片无编辑/删除入口。`settings_protocol` 增加未 trim/控制字符 `unique_theme_name` 断言；`headless_a11y` 保持明暗主题编辑器无障碍审计。
+- **文档与历史修正**：`docs/amarkdown-design.md` 将工单 03/04 历史验收行恢复为当时 341 项测试 / 8 张书房 PNG / 234 文字·118 边框，并另行说明工单 05/06 的 148 张 golden 与当前 353 项；`tests/settings_protocol.rs` 注释改引 §25，`tests/snapshots/theme/README.md` 改引 §25；本节补全此前缺失的 §26；其余当前计数保持 353 / 148 / 4,329 / 2,183。保留未改的 Low 判断项：`unique_theme_name`/Fold 比较与对比度阈值的小规模重复、系统外观复制与删除遮罩点击未单列测试（现有取消/焦点/明暗测试覆盖主路径）。
+- **合并后复验**：`cargo fmt --check`、`clippy --offline --all-targets -- -D warnings` 通过；全量离线测试 **353 项全部通过**（38 项单元 + 297 项其余集成 + 18 项 `headless_theme` 含 148 张 golden PNG 逐字节）；`cargo check --target aarch64-linux-android --offline` 与 Kotlin（6 应用 + 19 宿主源 → 109 classes）通过。原单次 `scripts/check.sh` 因本地工具调用 10 分钟上限被截断，按等价分片完成上述验证；148 张 PNG 与 8 张书房根基线未变，审计仍 4,329 文字 / 2,183 边框（书房子集 234/118）。真实 Android 设备 SharedPreferences、软键盘/IME、TalkBack、触摸滚动与低对比度视觉仍 **UNVERIFIED**。
