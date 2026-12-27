@@ -842,23 +842,33 @@ object SafBridge {
         return StreamRead.Ok(out.toByteArray())
     }
 
+    /**
+     * Writes a newly created SAF document without truncating pre-existing content: opens "rw",
+     * refuses a non-empty descriptor (statSize > 0), then writes from the start and flushes/syncs.
+     * Only fresh temp/create documents are passed here; callers clean up their own new document on
+     * failure while existing documents remain untouched.
+     */
     private fun writeAndSync(
         resolver: ContentResolver,
         uri: Uri,
         bytes: ByteArray,
     ): Boolean {
         val pfd = try {
-            resolver.openFileDescriptor(uri, "w")
+            resolver.openFileDescriptor(uri, "rw")
         } catch (_: Exception) {
             null
         } ?: return false
         return try {
-            FileOutputStream(pfd.fileDescriptor).use { out ->
-                out.write(bytes)
-                out.flush()
-                out.fd.sync()
+            if (pfd.statSize > 0L) {
+                false
+            } else {
+                FileOutputStream(pfd.fileDescriptor).use { out ->
+                    out.write(bytes)
+                    out.flush()
+                    out.fd.sync()
+                }
+                true
             }
-            true
         } catch (_: Exception) {
             false
         } finally {
@@ -944,15 +954,17 @@ object SafBridge {
 
     /** Handles the ACTION_OPEN_DOCUMENT result: reads bytes bounded to 64 KiB. */
     fun onThemeFileOpened(activity: Activity, resultCode: Int, data: Intent?) {
+        val token = synchronized(themeLock) { themeOpenToken }
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             synchronized(themeLock) {
-                themeOpenStatus = Wire.THEME_FILE_STATUS_CANCELLED
-                themeOpenBytes = null
+                if (themeOpenToken == token) {
+                    themeOpenStatus = Wire.THEME_FILE_STATUS_CANCELLED
+                    themeOpenBytes = null
+                }
             }
             return
         }
-        val token = synchronized(themeLock) { themeOpenToken }
         val outcome = readThemeFile(activity.applicationContext.contentResolver, uri)
         synchronized(themeLock) {
             if (themeOpenToken != token) return
@@ -1030,15 +1042,17 @@ object SafBridge {
 
     /** Handles the ACTION_CREATE_DOCUMENT result: writes bytes and gives one-shot status. */
     fun onThemeFileSaved(activity: Activity, resultCode: Int, data: Intent?) {
+        val token = synchronized(themeLock) { themeSaveToken }
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             synchronized(themeLock) {
-                themeSaveStatus = Wire.THEME_FILE_STATUS_CANCELLED
-                themeSaveBytes = null
+                if (themeSaveToken == token) {
+                    themeSaveStatus = Wire.THEME_FILE_STATUS_CANCELLED
+                    themeSaveBytes = null
+                }
             }
             return
         }
-        val token = synchronized(themeLock) { themeSaveToken }
         val bytes = synchronized(themeLock) {
             if (themeSaveToken != token) return
             themeSaveBytes

@@ -76,8 +76,29 @@ pub enum ThemeFileError {
     InvalidColor { field: String },
 }
 
+/// Sanitizes untrusted JSON-derived names before placing them in a readable zh-CN notice:
+/// control characters become spaces and the echoed fragment is trimmed/capped to 32 chars.
+fn safe_echo(raw: &str) -> String {
+    const MAX_CHARS: usize = 32;
+    let mut out = String::new();
+    let mut truncated = false;
+    for (count, ch) in raw.chars().enumerate() {
+        if count >= MAX_CHARS {
+            truncated = true;
+            break;
+        }
+        out.push(if ch.is_control() { ' ' } else { ch });
+    }
+    let mut out = out.trim().to_owned();
+    if truncated {
+        out.push('…');
+    }
+    out
+}
+
 impl ThemeFileError {
-    /// Readable zh-CN message for a non-blocking notice.
+    /// Readable zh-CN message for a non-blocking notice, with untrusted echoed fields
+    /// sanitized/truncated so hostile JSON cannot inject control characters or blow out layout.
     pub fn message(&self) -> String {
         match self {
             ThemeFileError::TooLarge => strings::THEME_FILE_TOO_LARGE.to_owned(),
@@ -86,18 +107,26 @@ impl ThemeFileError {
                 strings::theme_file_invalid_json(*line, *col)
             }
             ThemeFileError::NotObject => strings::THEME_FILE_NOT_OBJECT.to_owned(),
-            ThemeFileError::DuplicateField { field } => strings::theme_file_duplicate_field(field),
-            ThemeFileError::MissingField { field } => strings::theme_file_missing_field(field),
-            ThemeFileError::UnknownField { field } => strings::theme_file_unknown_field(field),
-            ThemeFileError::WrongType { field } => strings::theme_file_wrong_type(field),
+            ThemeFileError::DuplicateField { field } => {
+                strings::theme_file_duplicate_field(&safe_echo(field))
+            }
+            ThemeFileError::MissingField { field } => {
+                strings::theme_file_missing_field(&safe_echo(field))
+            }
+            ThemeFileError::UnknownField { field } => {
+                strings::theme_file_unknown_field(&safe_echo(field))
+            }
+            ThemeFileError::WrongType { field } => {
+                strings::theme_file_wrong_type(&safe_echo(field))
+            }
             ThemeFileError::UnsupportedSchema { value } => {
-                strings::theme_file_unsupported_schema(value)
+                strings::theme_file_unsupported_schema(&safe_echo(value))
             }
             ThemeFileError::UnsupportedVersion { version } => {
                 strings::theme_file_unsupported_version(*version)
             }
             ThemeFileError::InvalidCategory { value } => {
-                strings::theme_file_invalid_category(value)
+                strings::theme_file_invalid_category(&safe_echo(value))
             }
             ThemeFileError::InvalidId { kind } => match kind {
                 ThemeFileIdError::Empty => strings::THEME_FILE_ID_EMPTY.to_owned(),
@@ -116,8 +145,9 @@ impl ThemeFileError {
                 strings::theme_file_invalid_name(reason)
             }
             ThemeFileError::InvalidColor { field } => {
-                let label = color_label(field).unwrap_or(field);
-                strings::theme_file_invalid_color(field, label)
+                let field = safe_echo(field);
+                let label = color_label(&field).unwrap_or(&field);
+                strings::theme_file_invalid_color(&field, label)
             }
         }
     }
@@ -375,13 +405,15 @@ pub fn suggested_theme_filename(theme: &CustomTheme, all: &[CustomTheme]) -> Str
             } else {
                 format!("{base}-{ordinal}.json")
             };
-            let key = candidate.to_lowercase();
-            if !used.contains(&key) {
+            if !used
+                .iter()
+                .any(|other| theme::folded_names_equal(other, &candidate))
+            {
                 break candidate;
             }
             ordinal += 1;
         };
-        used.push(candidate.to_lowercase());
+        used.push(candidate.clone());
         if other.id == theme.id {
             return candidate;
         }

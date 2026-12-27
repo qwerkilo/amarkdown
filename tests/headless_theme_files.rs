@@ -420,6 +420,29 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     );
     assert!(rt.find_by_role("radio", &imported.name).is_err());
 
+    // Closing the selector cancels the in-flight pending op; a late platform result is ignored.
+    close_selector(&mut rt);
+    io.complete_open(ThemeFileOpenOutcome::Opened(
+        theme_file_to_json(&imported).into_bytes(),
+    ));
+    pump(&mut rt);
+    assert!(stored_themes_opt(&store).is_none());
+    open_picker(&mut rt);
+    pump(&mut rt);
+    assert!(
+        rt.find_by_role("radio", &imported.name).is_err(),
+        "stale completed result is not applied after the selector reopens"
+    );
+    assert!(
+        rt.find_by_role("status", &strings::theme_imported(&imported.name))
+            .is_err()
+    );
+
+    // A fresh import after reopening works normally.
+    io.queue_open_deferred();
+    tap_button(&mut rt, strings::THEME_IMPORT);
+    pump(&mut rt);
+    assert_eq!(io.open_calls(), 2);
     io.complete_open(ThemeFileOpenOutcome::Opened(
         theme_file_to_json(&imported).into_bytes(),
     ));
@@ -863,11 +886,12 @@ fn export_uses_current_colours_sanitized_unique_default_filenames_and_handles_fa
 
 #[test]
 fn import_export_keyboard_focus_geometry_and_notices_fit_small_viewports() {
-    for (viewport, keyboard) in [
-        ((390.0, 844.0), 0.0),
-        ((360.0, 640.0), 0.0),
-        ((390.0, 844.0), 300.0),
-        ((360.0, 640.0), 240.0),
+    for (viewport, keyboard, dark) in [
+        ((390.0, 844.0), 0.0, false),
+        ((360.0, 640.0), 0.0, false),
+        ((390.0, 844.0), 300.0, false),
+        ((360.0, 640.0), 240.0, false),
+        ((360.0, 640.0), 240.0, true),
     ] {
         let root = fixture();
         let store = MemorySettings::new();
@@ -879,7 +903,7 @@ fn import_export_keyboard_focus_geometry_and_notices_fit_small_viewports() {
             theme_file_to_json(&incoming).into_bytes(),
         ));
         io.queue_save(ThemeFileSaveOutcome::Saved);
-        let mut rt = launch_with(&root, store.clone(), &io, false, viewport);
+        let mut rt = launch_with(&root, store.clone(), &io, dark, viewport);
         if keyboard > 0.0 {
             rt.set_keyboard_inset(keyboard);
             advance(&mut rt, 0.1);
@@ -892,7 +916,7 @@ fn import_export_keyboard_focus_geometry_and_notices_fit_small_viewports() {
         assert_rect_inside(
             selector.rect,
             visible,
-            &format!("theme selector {viewport:?} keyboard {keyboard}"),
+            &format!("theme selector {viewport:?} keyboard {keyboard} dark {dark}"),
         );
         let import = rt
             .find_by_role("button", strings::THEME_IMPORT)

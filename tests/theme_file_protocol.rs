@@ -452,6 +452,40 @@ fn theme_file_rejects_schema_version_category_id_and_name_rules() {
         parse_theme_file_bytes(&with("name", Json::String(ok_name))).is_ok(),
         "64-character name is accepted"
     );
+
+    // Untrusted field/value echoes are control-free and bounded before reaching the notice row.
+    let mut control_field = parsed_json(&theme);
+    control_field
+        .as_object_mut()
+        .unwrap()
+        .push((format!("bad{}key", '\u{1}'), Json::Null));
+    let mut long_field = parsed_json(&theme);
+    long_field.as_object_mut().unwrap().push((
+        format!("junk{}", "x".repeat(2000)),
+        Json::String("x".repeat(2000)),
+    ));
+    for error in [
+        parse_err(&serialize(&control_field)),
+        parse_err(&serialize(&long_field)),
+        parse_err(&with(
+            "schema",
+            Json::String(format!("evil{}", "\n".repeat(500))),
+        )),
+        parse_err(&with(
+            "category",
+            Json::String(format!("cat{}", "\u{7}".repeat(500))),
+        )),
+    ] {
+        let message = error.message();
+        assert!(
+            message.chars().count() <= 96,
+            "notice error message stays bounded: {message:?}"
+        );
+        assert!(
+            !message.chars().any(char::is_control),
+            "notice error message strips control characters: {message:?}"
+        );
+    }
     assert!(
         parse_theme_file_bytes(&with(
             "name",
@@ -672,5 +706,20 @@ fn export_suggested_filename_is_sanitized_default_and_unique() {
         long_b_file.chars().count() <= 64,
         "long filename {:?}",
         long_b_file
+    );
+
+    // Filename dedupe uses the same full Unicode fold as theme names (Straße == STRASSE).
+    let fold_a = fixture_theme("custom:fold-a", "Straße", ThemeCategory::Light);
+    let fold_b = fixture_theme("custom:fold-b", "STRASSE", ThemeCategory::Light);
+    let fold_collection = vec![fold_a.clone(), fold_b.clone()];
+    let fold_a_file = suggested_theme_filename(&fold_a, &fold_collection);
+    let fold_b_file = suggested_theme_filename(&fold_b, &fold_collection);
+    assert_ne!(
+        fold_a_file, fold_b_file,
+        "Unicode-fold-equivalent names get distinct suggested filenames"
+    );
+    assert!(
+        fold_b_file.ends_with("-2.json"),
+        "second folded filename increments suffix: {fold_b_file:?}"
     );
 }

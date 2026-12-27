@@ -3,7 +3,7 @@
 本文档定义 AMarkdown 的六类测试、分层门禁、本地/CI 命令、Given/When/Then 场景映射与发布前检查。
 设计决策见 `docs/test-quality-design.md` 与 `.scratch/test-quality/spec.md`，工单见
 `.scratch/test-quality/issues/01–11`。测试数量与审计区域的最新权威计数见
-`docs/amarkdown-audit.md` §23–§27 与 `tests/snapshots/theme/README.md`（当前 **369 项测试、148 张主题
+`docs/amarkdown-audit.md` §23–§28 与 `tests/snapshots/theme/README.md`（当前 **369 项测试、148 张主题
 golden PNG**（37 preset × 4 屏；8 张书房逐字节不变 + 140 张上游新增）、**4,329 文字 / 2,183 边框区域**）。
 
 ## 1. 六类测试定义与本项目矩阵
@@ -15,7 +15,7 @@ golden PNG**（37 preset × 4 屏；8 张书房逐字节不变 + 140 张上游�
 | 异常（Error/Exception） | 非法输入、损坏数据、平台错误与保存失败 | 失败保存保留草稿+重试+阻止导航（`tests/headless_editor.rs::failed_save_*`）、`TooLarge` 横幅保持库可用、畸形围栏/增强代码元数据回退（`tests/headless_tabs.rs`/`headless_fold.rs`/`headless_code_blocks.rs`）、损坏图片/非 image data URL、无效 UTF-8、SAF 非法列表名/畸形 JSON/错误码、自定义主题名称/不透明颜色行内校验/零半保存/重名（`tests/headless_theme_editor.rs`、`tests/settings_protocol.rs`）、主题文件严格 schema/64 KiB/UTF-8/取消/读写失败整体拒绝且不改现有主题（`tests/headless_theme_files.rs`、`tests/theme_file_protocol.rs`）、`src/images.rs` base64/data-URL/`sanitize_alt` 单元矩阵 | 真实 OEM SAF 异常响应与主题文件选择器未在本机设备验证 |
 | 权限/授权（Permission/Authorization） | 文件夹授权 gate、撤销/恢复、越界路径与桥接权限边界 | `tests/headless_android_shell.rs`（未选/已授权/撤销、选文件夹失败一次性错误、生命周期同步）、`permission_revoked_during_pending_autosave_preserves_draft_and_recovers`（防抖前撤销、恢复后重试落盘）、`tests/saf_protocol.rs` 路径拒绝与 `revoked` 映射、`LocalDir` 越界 symlink 拒绝；`RootBackend`/`TestBackend` 脚本化授权 | Android `takePersistableUriPermission`、真实 SAF 权限与 SharedPreferences 持久化 **UNVERIFIED** |
 | 数据完整性（Data integrity） | 磁盘字节、源码不可变、原子写入、跨语言协议一致、离线/文案审计 | `LocalDir` 非截断原子写入/重命名/删除与 symlink containment（`tests/files_provider.rs`）、SAF 非截断写入协议与列表过滤（`tests/saf_protocol.rs`）、BOM/CRLF/LF/孤立 CR 保真、`tests/wire_protocol.rs::wire_constants_match_kotlin_sources_and_input_cap`、主题文件 JSON 往返/校验与 SAF 状态码映射（`tests/theme_file_protocol.rs`、`tests/saf_protocol.rs`）、`tests/offline_audit.rs`、`tests/zh_cn_strings_audit.rs`、图片 `MAX_IMAGE_BYTES`/32 MiB 上限 | 真机 SAF 写入交换与系统剪贴板/分享/文件选择器未验证 |
-| 回归（Regression） | 既有行为的可重复防退化门禁 | 全量 `cargo test --offline`（当前 369 项）、148 张全主题 golden PNG 逐字节基线（精确 148 张 PNG 树）、4,329 文字 / 2,183 边框对比度审计、`quality/crap-baseline.json` CRAP 回归门禁、`scripts/coverage.sh` 10 个可执行模块行覆盖门禁（`wire.rs` N/A）、`scripts/mutants.sh` 手动变异报告（非阻塞） | GitHub Actions 工作流本机未实际执行；变异测试真实分数未运行；真实 Android 设备项全为 **UNVERIFIED** |
+| 回归（Regression） | 既有行为的可重复防退化门禁 | 全量 `cargo test --offline`（当前 369 项）、148 张全主题 golden PNG 逐字节基线（精确 148 张 PNG 树）、4,329 文字 / 2,183 边框对比度审计、`quality/crap-baseline.json` CRAP 回归门禁、`scripts/coverage.sh` 11 个可执行模块行覆盖门禁（`wire.rs` N/A）、`scripts/mutants.sh` 手动变异报告（非阻塞） | GitHub Actions 工作流本机未实际执行；变异测试真实分数未运行；真实 Android 设备项全为 **UNVERIFIED** |
 
 ## 2. 分层门禁
 
@@ -23,14 +23,14 @@ golden PNG**（37 preset × 4 屏；8 张书房逐字节不变 + 140 张上游�
 | --- | --- | --- | --- |
 | 本地快速校验 | `scripts/check.sh` | `cargo fmt --check` → `cargo clippy --offline --all-targets -- -D warnings` → `cargo test --offline`（369 项）→ `cargo check --target aarch64-linux-android --offline` → `bash scripts/kotlin-check.sh`（6 应用 + 19 Rune 宿主 Kotlin 源 → 113 classes）；按 worktree 派生 `/tmp/opencode` target dir | Android target 缺失：打印 `[skip] android-check`，`STRICT=1`/`ANDROID_CHECK_STRICT=1` 失败（`SKIP_ANDROID_CHECK=1` 显式跳过，严格模式下也不失败）；Kotlin 缺失：打印 `[skip] kotlin-check`，`KOTLIN_CHECK_STRICT=1` 失败（`SKIP_KOTLIN_CHECK=1` 显式跳过） |
 | CI test | `.github/workflows/ci.yml` `test` 任务 | Rust 1.99.1（rustfmt/clippy + `aarch64-linux-android` target）、JDK 17、Kotlin 2.0.21、Android platform `android-34`；fmt、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`KOTLIN_CHECK_STRICT=1 bash scripts/kotlin-check.sh`、`cargo check --target aarch64-linux-android --locked` | 本机只验证了 YAML 语法与命令审阅，GitHub Actions **UNVERIFIED** |
-| CI quality（阻塞） | `.github/workflows/ci.yml` `quality` 任务 | 安装 Rust 1.99.1 + `llvm-tools-preview` 与固定版本预编译二进制 `cargo-llvm-cov 0.9.4`、`cargo-crap 0.13.0`（cargo-crap 用 `SHA256SUMS` 校验）；`STRICT=1 CI=1 bash scripts/coverage.sh`（10 个可执行核心模块行覆盖 ≥80%，`wire.rs` 显式 N/A；CI 模式联网获取依赖）；`STRICT=1 CI=1 bash scripts/crap-gate.sh --lcov ... --base "$CRAP_BASE"`（改动函数 CRAP ≤10 + 基线无回归；base 取 PR base SHA / push 前提交 / `origin/main`）；始终上传 `coverage-out/lcov.info`、`coverage-out/coverage-report.md` 与 CRAP Markdown/JSON 报告（`actions/upload-artifact@v4`） | 本机未执行 workflow；脚本本机实际运行通过 |
+| CI quality（阻塞） | `.github/workflows/ci.yml` `quality` 任务 | 安装 Rust 1.99.1 + `llvm-tools-preview` 与固定版本预编译二进制 `cargo-llvm-cov 0.9.4`、`cargo-crap 0.13.0`（cargo-crap 用 `SHA256SUMS` 校验）；`STRICT=1 CI=1 bash scripts/coverage.sh`（11 个可执行核心模块行覆盖 ≥80%，`wire.rs` 显式 N/A；CI 模式联网获取依赖）；`STRICT=1 CI=1 bash scripts/crap-gate.sh --lcov ... --base "$CRAP_BASE"`（改动函数 CRAP ≤10 + 基线无回归；base 取 PR base SHA / push 前提交 / `origin/main`）；始终上传 `coverage-out/lcov.info`、`coverage-out/coverage-report.md` 与 CRAP Markdown/JSON 报告（`actions/upload-artifact@v4`） | 本机未执行 workflow；脚本本机实际运行通过 |
 | 手动/定时 mutation | `.github/workflows/mutation.yml` + `scripts/mutants.sh` | `workflow_dispatch` 或每周日 03:00 UTC；安装固定版本预编译 `cargo-mutants 27.1.0`，覆盖 `src/{outline,find,format,stats,settings}.rs`；JSON 报告记录运行 commit、killed/total 与 survived 列表；≥80% killed 仅报告，不阻塞 PR | 缺失 `cargo-mutants`：打印 `[skip] mutants`，`STRICT=1`/`CI=1` 失败；本机无 aarch64 预编译二进制，真实变异分数 **UNVERIFIED** |
 | 设备手动清单 | `docs/android-saf-manual-verification.md` | SAF 选目录/授权持久化、读写/创建/重命名/删除、权限撤销、系统相册/剪贴板、设置/分享、IME/软键盘等 | 全部真机项 **UNVERIFIED**（本环境无 adb 设备） |
 
 覆盖率、CRAP 与变异测试都不在 `scripts/check.sh` 默认快速路径中；本地/CI 可用显式命令运行：
 
 ```sh
-# 覆盖率（10 个可执行核心模块 >=80% 行覆盖，wire.rs 显式 N/A；缺 cargo-llvm-cov 或 llvm-tools-preview 时 skip，STRICT=1/CI=1 失败）
+# 覆盖率（11 个可执行核心模块 >=80% 行覆盖，wire.rs 显式 N/A；缺 cargo-llvm-cov 或 llvm-tools-preview 时 skip，STRICT=1/CI=1 失败）
 bash scripts/coverage.sh
 # 仅生成 lcov，跳过阈值与可读报告（供其他门禁复用）
 bash scripts/coverage.sh --lcov-only
@@ -66,7 +66,7 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
 ### 本地已执行的质量门禁结果
 
 - **覆盖率**（本机 `cargo-llvm-cov 0.9.4` + 1.99.1 对应 LLVM 23 工具，`STRICT` 未触发 skip）：
-  `coverage.sh` 通过并生成 `coverage-report.md`；10 个可执行核心模块全部通过 ≥80% 行覆盖门槛：
+  `coverage.sh` 通过并生成 `coverage-report.md`；历史 10 个可执行核心模块快照（工单 07 评审已将新 `theme_file` 模块加入 `scripts/coverage.sh`，当前共 11 个可执行 + `wire.rs` N/A；本次评审未重跑完整 coverage 门禁，旧百分比仅作历史快照）：
   `blocks 96.07% (1172/1220)`、`outline 88.69% (392/442)`、`find 95.82% (321/335)`、
   `format 98.68% (447/453)`、`stats 93.10% (81/87)`、`settings 100.00% (209/209)`、
   `images 92.28% (251/272)`、`saf 98.48% (195/198)`、`files 91.76% (412/449)`、
@@ -113,12 +113,12 @@ LocalDir canonical-root symlink containment（含 dangling symlink 拒绝与 `co
 
 ## 5. 发布前检查清单
 
-- [ ] `bash scripts/check.sh` 通过（fmt、clippy `-D warnings`、全量离线测试、Android target 类型检查、Kotlin 类型检查；当前本环境已知既有数学沙箱 flake 见审计 §27）；严格模式或 CI 使用 `STRICT=1` / `KOTLIN_CHECK_STRICT=1`。
+- [ ] `bash scripts/check.sh` 通过（fmt、clippy `-D warnings`、全量离线测试 369 项、Android target 类型检查、Kotlin 类型检查；只保留一个 target，避免 `/tmp` tmpfs 双 target 引发 Rune 250ms 数学沙箱超时，见审计 §27）；严格模式或 CI 使用 `STRICT=1` / `KOTLIN_CHECK_STRICT=1`。
 - [ ] `bash scripts/quality-doctor.sh` 通过（或仅 `cargo-mutants` 警告）；按输出设置 `PATH`/`LLVM_TOOLS_DIR`。
-- [ ] `bash scripts/coverage.sh` 通过（10 个可执行核心模块 ≥80% 行覆盖，`wire.rs` 为文档化的 N/A；`LLVM_COV`/`LLVM_PROFDATA`/`LLVM_TOOLS_DIR` 或 `llvm-tools-preview` 可用；同时生成 `coverage-report.md`）。
+- [ ] `bash scripts/coverage.sh` 通过（11 个可执行核心模块 ≥80% 行覆盖，`wire.rs` 为文档化的 N/A；`LLVM_COV`/`LLVM_PROFDATA`/`LLVM_TOOLS_DIR` 或 `llvm-tools-preview` 可用；同时生成 `coverage-report.md`）。
 - [ ] `bash scripts/crap-gate.sh --lcov <lcov> --base <merge-base>` 通过（改动函数 ≤10，`quality/crap-baseline.json` 无回归；本地在 `main` 上用真实分支 merge-base，CI 取 PR base SHA / push 前提交；base==HEAD 在 `STRICT=1`/`CI=1` 下直接失败；如需刷新基线须单独审查 JSON diff）。
 - [ ] 如改动复杂逻辑，手动触发 `.github/workflows/mutation.yml` 或本地运行 `scripts/mutants.sh`；≥80% killed 仅作报告指标，不阻塞 PR。
-- [ ] 主题/布局改动：148 张 golden PNG（37 主题 × 4 屏）逐字节比对或说明有意更新理由，`tests/snapshots/theme/README.md` 计数与 `docs/amarkdown-audit.md` §23–§27 同步。
+- [ ] 主题/布局改动：148 张 golden PNG（37 主题 × 4 屏）逐字节比对或说明有意更新理由，`tests/snapshots/theme/README.md` 计数与 `docs/amarkdown-audit.md` §23–§28 同步。
 - [ ] 文档与注释同步：README、CODING_STANDARDS、docs/qa-process、audit、wire 协议/手动清单按 CODING_STANDARDS 的文档规则核对。
 - [ ] Android 真机项按 `docs/android-saf-manual-verification.md` 逐条执行并在发布记录标注结果；未执行前保持 **UNVERIFIED**，不要据本地模拟宣称已验证。
 - [ ] CI 工作流（test/quality/mutation）需在 GitHub Actions 实际跑过一次；本地仅能验证 YAML 语法与命令。

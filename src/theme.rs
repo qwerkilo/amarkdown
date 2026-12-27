@@ -574,7 +574,7 @@ pub(crate) fn validate_custom_name_shape(name: &str) -> Result<(), ThemeNameErro
 
 /// Case/width/accent-fold aware full-string comparison matching the library's shared rule
 /// (`library::same_name`): both directions must fold to the whole string.
-fn folded_names_equal(left: &str, right: &str) -> bool {
+pub(crate) fn folded_names_equal(left: &str, right: &str) -> bool {
     if left == right {
         return true;
     }
