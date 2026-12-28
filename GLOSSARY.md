@@ -104,6 +104,14 @@ _Avoid_: theme workshop, CSS editor, theme builder.
 Optional decorative animation bundled with a built-in featured upstream theme preset, governed by Gentle/Full/Off intensity and four protection switches; custom themes are static palettes only.
 _Avoid_: theme animation, particles mode, background effects.
 
+**Featured theme**:
+A built-in upstream theme preset with a `ThemeFeaturedMotion` descriptor and small self-authored ornament asset, eligible for native lightweight motion (ticket 08 wires 松风明月 / `pine-ink`; remaining featured presets arrive in ticket 09). Study, non-featured and custom themes stay static.
+_Avoid_: animated theme, motion pack, premium theme.
+
+**Theme motion runtime**:
+The renderer-driven motion layer (`src/theme_motion.rs`) that mounts static featured ornament artwork on rendered document surfaces and, when the computed plan allows, bounded 30 fps Rune loops for Gentle title decoration or Full document-edge particles. It caches document byte/character counts, freezes only the motion subtree while typing for 1.5 s after the last input, on focus loss/invisibility, keeps reduced-motion/large-file gates static, and performs no per-frame app layout work.
+_Avoid_: animation manager, effects engine, live wallpaper.
+
 **Theme file**:
 The versioned single-theme `.json` document (`schema` `amarkdown-theme`, `version` 1, id, name, category, 13 semantic colours and 17 syntax colours, all opaque `#rrggbb`) used for local export/import; strict whole-file validation rejects any error without partial changes, same-name same-category imports get numbered 副本 names, and imported themes never change the active slot automatically.
 _Avoid_: theme bundle, settings export, CSS theme file.

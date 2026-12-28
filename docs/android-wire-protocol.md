@@ -102,8 +102,9 @@ before delegating Rune's own codes. Settings keys/values are owned by `src/setti
 to `study-light`/`study-dark`), `custom_themes=<versioned JSON collection>`,
 `theme_motion_intensity=gentle|full|off`, and
 `theme_motion_respect_reduced_motion`/`theme_motion_pause_typing`/`theme_motion_pause_background`/
-`theme_motion_disable_large_files=true|false` (the motion UI keys are consumed in later tickets;
-the generic key/value bridge already persists them). The JNI ABI remains one generic key/value
+`theme_motion_disable_large_files=true|false` (the Settings sheet motion section in ticket 08 reads
+and writes these keys; the generic key/value bridge persists them and missing/invalid per-field
+values fall back on the Rust side to `gentle` and all four protections `true`). The JNI ABI remains one generic key/value
 pair; Rust maps `"ok"` to success and unknown/`"failed"`/`"unavailable"` to
 `SettingsError::{Failed,Unavailable}`. A write failure leaves the in-memory choice active and is
 non-blocking. No network, files, or permissions are involved. Real-device SharedPreferences

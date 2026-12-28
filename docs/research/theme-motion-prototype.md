@@ -376,3 +376,14 @@ The spec's locked fallback is available if the conditional scope is not accepted
 > Android 设备 FPS/CPU/内存/APK 体积与 shader 路径仍为 UNVERIFIED（本机无设备/`rune` CLI/APK
 > 工具链）；完整报告与复现命令见 `docs/research/theme-motion-prototype.md` 与
 > `prototypes/theme-motion/README.md`。
+
+**生产跟进（工单 08）**：生产运行时 `src/theme_motion.rs` 采用原型同款 `LoopSpec`/`Sequence`/
+`El::time_scale`/keyed `Tx::wake_at_key` 与大文件/输入阈值（65,536 UTF-8 字节、30,000 Unicode 字符、
+1.5 秒输入恢复、30 fps），并将原型自绘松枝 SVG 复制为 `assets/theme-motion/title-branch.svg`
+（1,228 字节，SHA-256 `2113ead3fa96430a76ff8038c105028fc0817eb020c7c9c2d3f3fad26ed2a377`，
+与 `prototypes/theme-motion/assets/title-branch.svg` 字节一致；**归属/许可**：AMarkdown 项目自创
+装饰素材，与原型同源、无第三方署名或外部许可/网络依赖，随项目一并分发；仅内嵌进二进制
+`include_bytes!`，不新增权限/依赖/资源格式；解码为 220 像素宽小位图缓存一次，静态 SVG 体积增量
+1.2 KiB、APK 运行时无外部文件）。工单 08 仅接入 1 套 featured 主题（松风明月 `pine-ink`），其余
+16 套与逐主题近似/未实现清单留给工单 09；完整实现/验收/静态降级见 `docs/amarkdown-audit.md` §29
+与 `docs/android-saf-manual-verification.md` §15（真机性能/视觉仍 UNVERIFIED）。

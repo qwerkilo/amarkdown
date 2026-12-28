@@ -62,16 +62,17 @@
 - 当前应用 Manifest 无 `INTERNET`/存储 `<uses-permission>`，`tests/offline_audit.rs` 禁止网络客户端依赖及网络权限；当前没有 WebView/CSS 主题引擎依赖。
 - 当前 Rune 栈（rev `fe9b5cf`）提供只读 Markdown 渲染、`TextArea`/`TextEdit` 纯文本编辑、自定义 fence 与 `BlockView`；没有现成富文本 WYSIWYG 编辑器或 CSS/WebView 主题层。主题动效原型（`prototypes/theme-motion/`）条件通过：原生循环可驱动标题装饰/有界边缘粒子、30fps 调度与四保护均实测通过，但 Rune 循环只覆盖 opacity/scale/translate/rotate/easing 子集，无法直接执行上游 CSS mask/clip-path/offset-path/SVG dash/canvas；Android 真机仍 UNVERIFIED。
 - 当前单 headless app seam（`tests/common` + `app_spec`/`app_with_state`）与 148 张主题 golden 的测试方案可行但显著增加基线体积/CI 时长；工单 04 已对全部 37 preset 做程序化令牌/对比度/全表面/无障碍审计；工单 05 已提交 148 张全主题 golden，联合 PNG 审计为 4,329 文字 / 2,183 边框区域（8 张书房子集仍为 234 文字 / 118 边框区域）。
+- 工单 08 已实现主题动效运行时与控制面：`src/theme_motion.rs` + `ThemeFeaturedMotion`/`ThemeOrnament`（当前仅 `pine-ink` 松风明月 wired），静态自绘 `assets/theme-motion/title-branch.svg`（1,228 字节）与渲染器 30 fps 有界 Rune 循环（Gentle 标题装饰 7 花瓣/2 雾斑/轨道；Full 追加 24 边缘粒子/4 边缘雾斑），设置面板新增「主题动效」强度 radio 与四保护 switch（默认 Gentle + 四开；`theme_motion_*` 键经既有设置桥、非法逐字段回退），输入暂停仅冻结动效子树、末次输入 1.5 s 重置恢复，减弱动效/失焦与后台/大文件（≥65,536 字节或 ≥30,000 字符）保护与静态降级全部在单一 headless 接缝验收（`tests/headless_theme_motion.rs` 8 项 + `tests/theme_motion_protocol.rs` 5 项）；当前全量 **383** 项测试通过，148 张主题 golden 中仅松风明月 `preview.png`/`blocks.png` 有意更新、其余 146 张逐字节不变；其余 16 套 featured 主题留给工单 09，Android 真机性能/视觉仍 UNVERIFIED。
 
 ## Risks
 
 1. **完整行内 WYSIWYG gate 已失败（已缓解）**：Q14 B 完整产品等价原型实测 FAIL；按 Q12 A 锁定退路改为**块级即时编辑**并已获用户重新确认。剩余风险转为块级实现的顶层块扫描/偏移映射、非活动块 memoization 与长文档性能，需按正式工单验收。
-2. **17 套 featured 主题动效范围（已缓解为轻量原生范围）**：按确认范围只做渲染器驱动的 Gentle 标题装饰 + 有界 Full 边缘粒子；上游 CSS mask/clip-path/SVG dash/canvas 效果仅近似或不做，需逐主题视觉评审并记录近似/归属；资产须控制体积、内存与解码耗时，只使用自绘/小型 SVG 或经许可素材；Android 真机 FPS/内存/生命周期/电池仍 UNVERIFIED，需设备烟测。
+2. **17 套 featured 主题动效范围（已缓解为轻量原生范围；工单 08 已落地运行时与首套松风明月，其余 16 套见工单 09）**：按确认范围只做渲染器驱动的 Gentle 标题装饰 + 有界 Full 边缘粒子；上游 CSS mask/clip-path/SVG dash/canvas 效果仅近似或不做，需逐主题视觉评审并记录近似/归属；资产须控制体积、内存与解码耗时，只使用自绘/小型 SVG 或经许可素材（工单 08 资产为 1,228 字节自绘 SVG，`docs/research/theme-motion-prototype.md` + 审计 §29 记录）；Android 真机 FPS/内存/生命周期/电池仍 UNVERIFIED，需设备烟测（`docs/android-saf-manual-verification.md` §15）。
 3. **35 套主题色板提取与对比度修正**：上游 CSS/桌面语义到 StudyPalette/语法色的映射可能存在无法直接映射的 token（阴影、渐变、装饰）；q11 最小修正会引入与上游的可见差异，需记录偏差表并提供验收预览。
 4. **148 张 golden PNG**：约 140 张新增基线会显著增加仓库体积与主题回归测试时间（当前已提交 148 张共约 11.7 MB，命名 `upstream/<category>/<preset-id>/<scene>.png`，快照测试约 3.5 分钟、`headless_theme` 套件约 4.7 分钟）；每个主题在明/暗类别只渲染一次，后续视觉改动仍需逐字节审查，避免评审噪声。
 5. **自定义主题安全与一致性**：本地 JSON 需严格 schema/大小/字段/颜色校验，防止坏数据/超大文件阻塞 UI；SAF 文件选择器与自定义主题存储/迁移在真机仍为 UNVERIFIED；自定义主题对比度只警告不阻断可能产生低可访问性主题。
 6. **离线约束与主题体系**：在线主题/CSS/AI 工坊已裁掉；若后续重新引入需新增网络权限、WebView/CSS 引擎与安全评估，不能绕过 `offline_audit` 静默加入。
-7. **模式复杂度**：默认即时预览 + Source editor + 阅读模式 + 共享对话框/查找替换/大纲/斜杠/格式工具栏，任何焦点/键盘 inset/自动保存/导航阻塞回归都会影响当前 4,329/2,183 审计与 369 项测试；所有新增 UI 必须走同一 headless seam 并保持无内部 key/无硬编码期望主题 hex（测试自定义主题 fixture 输入色值除外）。
+7. **模式复杂度**：默认即时预览 + Source editor + 阅读模式 + 共享对话框/查找替换/大纲/斜杠/格式工具栏，任何焦点/键盘 inset/自动保存/导航阻塞回归都会影响当前 4,329/2,183 审计与 383 项测试；所有新增 UI 必须走同一 headless seam 并保持无内部 key/无硬编码期望主题 hex（测试自定义主题 fixture 输入色值除外）。
 8. **主题槽分辨率与迁移**：旧安装没有主题槽/自定义主题键，需默认回退书房浅/深；删除当前自定义主题需回退对应类别书房；非法/缺失设置逐字段回退；主题动效设置非法值回退默认 Gentle/全开。
 
 ## Deferred
@@ -85,3 +86,4 @@
 
 - 技术可行性 gate 均已完成：Q14 B 完整行内 WYSIWYG 原型 **FAIL**（2026-12-26，`docs/research/wysiwyg-prototype.md`），用户已确认采用锁定退路**块级即时编辑**并更新规格/工单；Q20 A 主题动效原型**条件通过**（`docs/research/theme-motion-prototype.md`，提交 `8a5c90c`），用户已确认采用**原生轻量范围**（17 套 featured 主题 Gentle 标题装饰 + 有界 Full 边缘粒子，四保护与三档强度；不承诺上游 CSS/canvas 像素级完整还原）；Android 真机性能/视觉仍 UNVERIFIED。
 - 本 grill 的决策全部记录在本文与 `GLOSSARY.md`，含两项 gate 结果与重新确认；无未答复问题、无未写入的 ADR。
+- 工单 08 已交付原生轻量动效运行时/控制面/首套 `pine-ink` featured 主题（8 项 headless 验收 + 5 项补充协议，全量 383 项测试，146/148 golden PNG 逐字节不变 + 2 张松风明月有意更新）；剩余 16 套 featured 主题动效与素材清单（工单 09）及真机性能/生命周期/视觉验证仍待办，真机项保持 **UNVERIFIED**。
