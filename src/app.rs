@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rune::{AppSpec, Key, KeyEvent, Mods, TextEdit, Tx};
+use rune::{AppSpec, Ime, Key, KeyEvent, Mods, TextEdit, Tx, WakeKey};
 
 use crate::blocks::BlockView;
 use crate::files::LocalDir;
@@ -15,7 +15,7 @@ use crate::images::ImageStore;
 use crate::library_session::{LibraryEffect, LibraryOutcome, LibrarySession, MenuAction};
 use crate::palette::SlashCommand;
 use crate::root::{FolderState, NotesRoot};
-use crate::settings::{AppSettings, AppearanceMode, FontSize, SettingsStore};
+use crate::settings::{AppSettings, AppearanceMode, FontSize, SettingsStore, ThemeMotionIntensity};
 use crate::share::Sharer;
 use crate::stats::DocumentStats;
 use crate::strings;
@@ -24,6 +24,7 @@ use crate::theme_file::{
     ThemeFileIo, ThemeFileIoError, ThemeFileOpenOutcome, ThemeFileSaveOutcome,
     parse_theme_file_bytes, prepare_imported_theme, suggested_theme_filename, theme_file_to_json,
 };
+use crate::theme_motion::{ThemeMotionAssets, ThemeMotionRuntime};
 use crate::view;
 
 pub use crate::library_session::OpenError;
@@ -43,6 +44,8 @@ pub const OPEN_ENV: &str = "AMARKDOWN_OPEN";
 pub const THEME_PRESET_ENV: &str = "AMARKDOWN_THEME_PRESET";
 /// Default portrait phone viewport in points.
 pub const WINDOW_SIZE: (f32, f32) = (390.0, 844.0);
+/// Replaceable keyed wake that ends the pause-while-typing interval 1.5 s after the last input.
+const THEME_MOTION_TYPING_WAKE: WakeKey = WakeKey::new(0x7468_656d_6501);
 
 /// Everything the current screen derives from: the app surface, library session (notes root,
 /// loaded listing and its view state), the open document and the app's UI-local caches.
@@ -72,6 +75,10 @@ pub struct State {
     pub image_session: ImageSession,
     /// Current user settings (appearance, document font size, preview code wrapping).
     pub settings: AppSettings,
+    /// Theme motion lifecycle, typing-pause and cached document-size state.
+    pub(crate) theme_motion: ThemeMotionRuntime,
+    /// Lazily decoded featured-theme ornament assets.
+    pub(crate) theme_motion_assets: ThemeMotionAssets,
     /// Narrow persistence store for [`State::settings`].
     settings_store: Box<dyn SettingsStore>,
     /// Platform share-sheet seam.
@@ -118,6 +125,8 @@ impl State {
             math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
             settings,
+            theme_motion: ThemeMotionRuntime::default(),
+            theme_motion_assets: ThemeMotionAssets::default(),
             settings_store: store,
             sharer,
             theme_file_io: default_theme_file_io(),
@@ -159,6 +168,55 @@ impl State {
     pub fn set_wrap_code(&mut self, wrap_code: bool) {
         let store = self.settings_store.as_ref();
         self.settings.set_wrap_code(wrap_code, store);
+    }
+
+    /// Selects the theme motion intensity, applies it immediately and persists it.
+    pub fn set_theme_motion_intensity(&mut self, intensity: ThemeMotionIntensity) {
+        let store = self.settings_store.as_ref();
+        self.settings.set_theme_motion_intensity(intensity, store);
+    }
+
+    /// Enables or disables the reduced-motion protection, applies it immediately and persists it.
+    pub fn set_theme_motion_respect_reduced_motion(&mut self, on: bool) {
+        let store = self.settings_store.as_ref();
+        self.settings
+            .set_theme_motion_respect_reduced_motion(on, store);
+    }
+
+    /// Enables or disables the pause-while-typing protection, applies it immediately and
+    /// persists it.
+    pub fn set_theme_motion_pause_typing(&mut self, on: bool) {
+        {
+            let store = self.settings_store.as_ref();
+            self.settings.set_theme_motion_pause_typing(on, store);
+        }
+        if !on {
+            self.theme_motion.clear_typing_pause();
+        }
+    }
+
+    /// Enables or disables the pause-in-background protection, applies it immediately and
+    /// persists it.
+    pub fn set_theme_motion_pause_background(&mut self, on: bool) {
+        let store = self.settings_store.as_ref();
+        self.settings.set_theme_motion_pause_background(on, store);
+    }
+
+    /// Enables or disables the large-file protection, applies it immediately and persists it.
+    pub fn set_theme_motion_disable_large_files(&mut self, on: bool) {
+        let store = self.settings_store.as_ref();
+        self.settings
+            .set_theme_motion_disable_large_files(on, store);
+    }
+
+    /// Records user input for the pause-while-typing protection and arms the replaceable
+    /// 1.5 s resume wake.
+    fn note_theme_motion_input(&mut self, tx: &mut Tx) {
+        let now = tx.clock();
+        let protection = self.settings.theme_motion.pause_while_typing;
+        if let Some(due) = self.theme_motion.note_input(now, protection) {
+            tx.wake_at_key(THEME_MOTION_TYPING_WAKE, due);
+        }
     }
 
     /// Selects a light/dark slot theme preset, applies it immediately when that slot drives the
@@ -607,6 +665,7 @@ impl State {
         self.stats = DocumentStats::default();
         self.images = ImageStore::default();
         self.image_session.reset();
+        self.theme_motion.clear_document();
         self.surface.show_library();
     }
 
@@ -894,6 +953,7 @@ impl State {
     fn apply_find_effect(&mut self, effect: FindEffect, tx: &mut Tx) {
         if effect.source_changed {
             self.refresh_document_derived();
+            self.note_theme_motion_input(tx);
         }
         if let Some(due) = effect.due {
             tx.wake_at(due);
@@ -901,12 +961,13 @@ impl State {
     }
 
     /// Recomputes every state slice derived from the open document's source: block view,
-    /// document outline and statistics.
+    /// document outline, statistics and cached motion-gate counts.
     fn refresh_document_derived(&mut self) {
         let source = self.session.source();
         self.blocks.sync(source);
         self.outline = crate::outline::Outline::from_source(source);
         self.stats = DocumentStats::from_source(source);
+        self.theme_motion.sync_document(source);
     }
 
     /// True when the edit screen has an open document that image insertion can target.
@@ -1002,9 +1063,10 @@ impl State {
     }
 
     /// Applies a session edit outcome to State-owned UI state: syncs the block view (which clears
-    /// per-block UI state when the custom-block shape changed) and arms the debounce wake when a
-    /// write is pending.
+    /// per-block UI state when the custom-block shape changed), pauses theme motion on input and
+    /// arms the debounce wake when a write is pending.
     fn apply_edit_outcome(&mut self, outcome: EditOutcome, tx: &mut Tx) {
+        self.note_theme_motion_input(tx);
         if outcome.source_changed {
             self.refresh_document_derived();
             let _ = self.find.source_changed(self.session.source());
@@ -1119,17 +1181,30 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.poll_theme_file(tx);
     changed |= s.surface.poll_notice(t);
+    let pause_typing = s.settings.theme_motion.pause_while_typing;
+    changed |= s
+        .theme_motion
+        .poll_typing(t, pause_typing, tx, THEME_MOTION_TYPING_WAKE);
     changed
 }
 
-/// Unhandled-key hook: bare Escape leaves preview reading mode.
-fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+/// Unhandled-key hook: bare Escape leaves preview reading mode; text keys reset the motion
+/// typing pause even when no text control currently owns focus (for example the read-only
+/// preview surface before instant-preview inline editing lands).
+fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.surface.screen() == Screen::Preview
         && s.surface.is_reading()
         && ev.key == Key::Escape
         && ev.mods == Mods::default()
     {
         s.surface.exit_reading();
+        return true;
+    }
+    if matches!(
+        ev.key,
+        Key::Text(_) | Key::Backspace | Key::Enter | Key::Delete
+    ) {
+        s.note_theme_motion_input(tx);
         return true;
     }
     false
@@ -1157,6 +1232,7 @@ pub fn app_with_state(state: State) -> rune::App<State> {
     rune::App::new(app_spec())
         .with_state(state)
         .on_focus(|s: &mut State, focused, _tx| {
+            s.theme_motion.set_focused(focused);
             if focused {
                 // Returning from the system folder picker / another app is the only time folder
                 // authorization is re-checked on Android (no high-frequency SAF polling).
@@ -1166,11 +1242,16 @@ pub fn app_with_state(state: State) -> rune::App<State> {
             }
         })
         .on_visibility(|s: &mut State, visible, _tx| {
+            s.theme_motion.set_visible(visible);
             if visible {
                 s.sync_folder();
             } else if s.session.flush(&s.library).is_err() {
                 let _ = s.apply_library_failure();
             }
+        })
+        .on_ime(|s: &mut State, _ime: &Ime, tx: &mut Tx| {
+            s.note_theme_motion_input(tx);
+            false
         })
         .on_close(|s: &mut State, _tx| {
             if s.session.flush(&s.library).is_err() {

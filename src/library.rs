@@ -17,7 +17,7 @@ use crate::frame::{
 };
 use crate::library_session::{self, LibraryDialog, MenuAction, MenuKind};
 use crate::root::FolderState;
-use crate::settings::{AppearanceMode, FontSize};
+use crate::settings::{AppearanceMode, FontSize, ThemeMotionIntensity};
 use crate::strings;
 use crate::theme::{
     self, StudyPalette, StudyTheme, ThemeCategory, ThemePreset, ThemeSyntaxPalette,
@@ -1731,7 +1731,7 @@ fn settings_row_group(rows: impl IntoIterator<Item = El>) -> El {
     group
 }
 
-fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
+fn settings_switch_track(theme: &StudyTheme, on: bool) -> El {
     let p = theme.palette;
     let mut track = row()
         .size(44.0, 26.0)
@@ -1742,13 +1742,54 @@ fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
     if on {
         track = track.justify_end();
     }
-    track = track.child(
+    track.child(
         row()
             .size(20.0, 20.0)
             .radius(999.0)
             .fill(if on { p.on_accent } else { p.paper })
             .border(1.0, if on { p.accent } else { p.border }),
-    );
+    )
+}
+
+fn settings_switch_row(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    on: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let p = theme.palette;
+    row()
+        .key(key)
+        .role("switch")
+        .label(label)
+        .help(help)
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(12.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(
+            text(label)
+                .grow(1.0)
+                .min_w(0.0)
+                .font(TextStyle::new(13.0, 600.0).lh(18.0))
+                .color(p.ink),
+        )
+        .child(settings_switch_track(theme, on))
+        .on_press(move |s: &mut State| on_press(s))
+}
+
+fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
+    let p = theme.palette;
     row()
         .key("settings-wrap-code")
         .role("switch")
@@ -1772,7 +1813,7 @@ fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
                 .font(TextStyle::new(13.0, 600.0).lh(18.0))
                 .color(p.ink),
         )
-        .child(track)
+        .child(settings_switch_track(theme, on))
         .on_press(|s: &mut State| s.set_wrap_code(!s.settings.wrap_code))
 }
 
@@ -2791,6 +2832,70 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
             |s| s.set_font_size(FontSize::ExtraLarge),
         ),
     ]);
+    let motion = s.settings.theme_motion;
+    let motion_intensity = settings_row_group([
+        settings_radio_row(
+            theme,
+            "settings-motion-gentle",
+            strings::MOTION_GENTLE,
+            motion.intensity == ThemeMotionIntensity::Gentle,
+            |s| s.set_theme_motion_intensity(ThemeMotionIntensity::Gentle),
+        ),
+        settings_radio_row(
+            theme,
+            "settings-motion-full",
+            strings::MOTION_FULL,
+            motion.intensity == ThemeMotionIntensity::Full,
+            |s| s.set_theme_motion_intensity(ThemeMotionIntensity::Full),
+        ),
+        settings_radio_row(
+            theme,
+            "settings-motion-off",
+            strings::MOTION_OFF,
+            motion.intensity == ThemeMotionIntensity::Off,
+            |s| s.set_theme_motion_intensity(ThemeMotionIntensity::Off),
+        ),
+    ]);
+    let motion_protections = settings_row_group([
+        settings_switch_row(
+            theme,
+            "settings-motion-reduced",
+            strings::MOTION_RESPECT_REDUCED,
+            strings::MOTION_RESPECT_REDUCED_HELP,
+            motion.respect_reduced_motion,
+            |s| {
+                s.set_theme_motion_respect_reduced_motion(
+                    !s.settings.theme_motion.respect_reduced_motion,
+                )
+            },
+        ),
+        settings_switch_row(
+            theme,
+            "settings-motion-typing",
+            strings::MOTION_PAUSE_TYPING,
+            strings::MOTION_PAUSE_TYPING_HELP,
+            motion.pause_while_typing,
+            |s| s.set_theme_motion_pause_typing(!s.settings.theme_motion.pause_while_typing),
+        ),
+        settings_switch_row(
+            theme,
+            "settings-motion-background",
+            strings::MOTION_PAUSE_BACKGROUND,
+            strings::MOTION_PAUSE_BACKGROUND_HELP,
+            motion.pause_in_background,
+            |s| s.set_theme_motion_pause_background(!s.settings.theme_motion.pause_in_background),
+        ),
+        settings_switch_row(
+            theme,
+            "settings-motion-large",
+            strings::MOTION_DISABLE_LARGE_FILES,
+            strings::MOTION_DISABLE_LARGE_FILES_HELP,
+            motion.disable_large_files,
+            |s| {
+                s.set_theme_motion_disable_large_files(!s.settings.theme_motion.disable_large_files)
+            },
+        ),
+    ]);
     let mut scroll = col()
         .key("settings-scroll")
         .w_full()
@@ -2814,7 +2919,16 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
         ))
         .child(fonts)
         .child(settings_section_heading(theme, strings::SETTINGS_WRAP))
-        .child(settings_wrap_row(theme, s.settings.wrap_code));
+        .child(settings_wrap_row(theme, s.settings.wrap_code))
+        .child(settings_section_heading(theme, strings::SETTINGS_MOTION))
+        .child(
+            text(strings::SETTINGS_MOTION_NOTE)
+                .font(TextStyle::new(12.0, 400.0).lh(17.0))
+                .color(p.muted)
+                .wrap(),
+        )
+        .child(motion_intensity)
+        .child(motion_protections);
     let body = col()
         .key("settings-body")
         .w_full()

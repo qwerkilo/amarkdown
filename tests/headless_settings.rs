@@ -714,14 +714,30 @@ fn child_text<'a>(
 }
 
 fn scroll_settings_to_bottom(rt: &mut Runtime<State>) {
-    let dialog = rt
-        .find_by_role("dialog", strings::SETTINGS)
-        .expect("settings dialog for scroll")
-        .rect;
-    let x = dialog[0] + dialog[2] / 2.0;
-    let from = (x, dialog[1] + dialog[3] - 60.0);
-    let to = (x, dialog[1] + 70.0);
-    swipe(rt, from, to);
+    for _ in 0..24 {
+        let dialog = rt
+            .find_by_role("dialog", strings::SETTINGS)
+            .expect("settings dialog for scroll")
+            .rect;
+        let switch = rt
+            .find_by_role("switch", strings::WRAP_CODE_LABEL)
+            .expect("wrap switch for scroll");
+        if switch.visible[3] >= switch.rect[3] - 0.5 && switch.visible[2] >= switch.rect[2] - 0.5 {
+            return;
+        }
+        let x = dialog[0] + dialog[2] / 2.0;
+        let below = switch.rect[1] + switch.rect[3] / 2.0 > dialog[1] + dialog[3] / 2.0;
+        let (from, to) = if below {
+            (
+                (x, dialog[1] + dialog[3] - 80.0),
+                (x, dialog[1] + dialog[3] - 170.0),
+            )
+        } else {
+            ((x, dialog[1] + 80.0), (x, dialog[1] + 170.0))
+        };
+        swipe(rt, from, to);
+    }
+    panic!("could not scroll the code-wrap switch into view");
 }
 
 #[test]

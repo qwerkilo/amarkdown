@@ -1,0 +1,290 @@
+//! Supplementary pure-logic tests for ticket 08 (listed in docs/amarkdown-audit.md): the theme
+//! motion policy matrix, large-file boundaries, cached document counts, featured descriptor
+//! isolation and the self-authored ornament asset size.
+
+use amarkdown::settings::{
+    MOTION_LARGE_FILE_BYTES, MOTION_LARGE_FILE_CHARS, MOTION_TYPING_PAUSE_SECONDS,
+    ThemeMotionIntensity, ThemeMotionSettings,
+};
+use amarkdown::theme::{
+    CustomTheme, STUDY_DARK_ID, STUDY_LIGHT_ID, StudyPalette, ThemeCategory, ThemeFeaturedMotion,
+    ThemeOrnament, ThemeSyntaxPalette, builtin_preset, builtin_presets, study_kit,
+};
+use amarkdown::theme_motion::{
+    MotionContext, PINE_BRANCH_SVG, ThemeMotionPlan, ThemeMotionRuntime, is_large_document,
+    ornament_svg, plan,
+};
+
+fn featured() -> Option<ThemeFeaturedMotion> {
+    Some(ThemeFeaturedMotion {
+        ornament: ThemeOrnament::PineBranch,
+    })
+}
+
+fn active_context() -> MotionContext {
+    MotionContext {
+        rendered_surface: true,
+        system_reduced_motion: false,
+        large_document: false,
+        typing_paused: false,
+        focused: true,
+        visible: true,
+    }
+}
+
+#[test]
+fn large_document_thresholds_match_utf8_bytes_and_unicode_scalars() {
+    assert_eq!(MOTION_LARGE_FILE_BYTES, 65_536);
+    assert_eq!(MOTION_LARGE_FILE_CHARS, 30_000);
+    assert!(!is_large_document(0, 0));
+    assert!(!is_large_document(65_535, 29_999));
+    assert!(is_large_document(65_536, 1));
+    assert!(is_large_document(1, 30_000));
+    assert!(is_large_document(65_536, 30_000));
+
+    // UTF-8 bytes count multi-byte scalars by encoded length while chars count scalars.
+    let two_byte_under = "é".repeat(29_999);
+    assert_eq!(two_byte_under.len(), 59_998);
+    assert!(two_byte_under.len() < 65_536);
+    assert!(!is_large_document(
+        two_byte_under.len(),
+        two_byte_under.chars().count()
+    ));
+    let two_byte_over = "é".repeat(30_000);
+    assert_eq!(two_byte_over.len(), 60_000);
+    assert!(two_byte_over.len() < 65_536, "byte gate is not triggered");
+    assert!(is_large_document(
+        two_byte_over.len(),
+        two_byte_over.chars().count()
+    ));
+
+    let three_byte_under = format!("{}abc", "€".repeat(21_844));
+    assert_eq!(three_byte_under.len(), 65_536 - 1);
+    assert_eq!(three_byte_under.chars().count(), 21_847);
+    assert!(!is_large_document(
+        three_byte_under.len(),
+        three_byte_under.chars().count()
+    ));
+    let three_byte_over = format!("{}abcd", "€".repeat(21_844));
+    assert_eq!(three_byte_over.len(), 65_536);
+    assert!(three_byte_over.chars().count() < 30_000);
+    assert!(is_large_document(
+        three_byte_over.len(),
+        three_byte_over.chars().count()
+    ));
+}
+
+#[test]
+fn runtime_caches_document_counts_and_typing_deadline() {
+    let mut runtime = ThemeMotionRuntime::default();
+    assert!(runtime.focused());
+    assert!(runtime.visible());
+    assert!(!runtime.large_document());
+    assert!(!runtime.typing_paused());
+
+    runtime.sync_document(&"é".repeat(29_999));
+    assert!(!runtime.large_document());
+    runtime.sync_document(&"é".repeat(30_000));
+    assert!(runtime.large_document());
+    runtime.clear_document();
+    assert!(!runtime.large_document());
+
+    runtime.set_focused(false);
+    runtime.set_visible(false);
+    assert!(!runtime.focused());
+    assert!(!runtime.visible());
+
+    assert_eq!(
+        runtime.note_input(10.0, true),
+        Some(10.0 + MOTION_TYPING_PAUSE_SECONDS)
+    );
+    assert!(runtime.typing_paused());
+    assert_eq!(
+        runtime.note_input(11.0, true),
+        Some(11.0 + MOTION_TYPING_PAUSE_SECONDS),
+        "a new input resets the deadline"
+    );
+    assert_eq!(
+        runtime.note_input(12.0, false),
+        None,
+        "disabled protection does not arm the typing pause"
+    );
+    runtime.clear_typing_pause();
+    assert!(!runtime.typing_paused());
+}
+
+#[test]
+fn motion_plan_covers_intensity_protections_and_surfaces() {
+    let featured = featured();
+    let mut settings = ThemeMotionSettings::default();
+    let ctx = active_context();
+    assert_eq!(
+        plan(featured, &settings, ctx),
+        ThemeMotionPlan::Active { full: false }
+    );
+    assert!(plan(featured, &settings, ctx).mounted());
+    assert!(plan(featured, &settings, ctx).active());
+    assert!(!plan(featured, &settings, ctx).frozen());
+    assert!(!plan(featured, &settings, ctx).full());
+
+    settings.intensity = ThemeMotionIntensity::Full;
+    assert_eq!(
+        plan(featured, &settings, ctx),
+        ThemeMotionPlan::Active { full: true }
+    );
+    assert!(plan(featured, &settings, ctx).full());
+
+    settings.intensity = ThemeMotionIntensity::Off;
+    assert_eq!(plan(featured, &settings, ctx), ThemeMotionPlan::Static);
+    assert!(!plan(featured, &settings, ctx).mounted());
+    settings.intensity = ThemeMotionIntensity::Gentle;
+
+    // Only featured presets on rendered document surfaces mount motion.
+    assert_eq!(plan(None, &settings, ctx), ThemeMotionPlan::Static);
+    assert_eq!(
+        plan(
+            featured,
+            &settings,
+            MotionContext {
+                rendered_surface: false,
+                ..ctx
+            }
+        ),
+        ThemeMotionPlan::Static
+    );
+
+    // Large-file gate can be disabled independently.
+    let large_ctx = MotionContext {
+        large_document: true,
+        ..ctx
+    };
+    assert_eq!(
+        plan(featured, &settings, large_ctx),
+        ThemeMotionPlan::Static
+    );
+    settings.disable_large_files = false;
+    assert_eq!(
+        plan(featured, &settings, large_ctx),
+        ThemeMotionPlan::Active { full: false }
+    );
+    settings.disable_large_files = true;
+
+    // Reduced motion defaults to static; disabling the protection allows loops.
+    let reduced_ctx = MotionContext {
+        system_reduced_motion: true,
+        ..ctx
+    };
+    assert_eq!(
+        plan(featured, &settings, reduced_ctx),
+        ThemeMotionPlan::Static
+    );
+    settings.respect_reduced_motion = false;
+    assert_eq!(
+        plan(featured, &settings, reduced_ctx),
+        ThemeMotionPlan::Active { full: false }
+    );
+    settings.respect_reduced_motion = true;
+
+    // Background focus/visibility freezes mounted loops; disabling the protection runs them.
+    for background_ctx in [
+        MotionContext {
+            focused: false,
+            ..ctx
+        },
+        MotionContext {
+            visible: false,
+            ..ctx
+        },
+    ] {
+        assert_eq!(
+            plan(featured, &settings, background_ctx),
+            ThemeMotionPlan::Frozen { full: false }
+        );
+        settings.pause_in_background = false;
+        assert_eq!(
+            plan(featured, &settings, background_ctx),
+            ThemeMotionPlan::Active { full: false }
+        );
+        settings.pause_in_background = true;
+    }
+
+    // Typing pauses only the motion subtree; disabling the protection runs it.
+    let typing_ctx = MotionContext {
+        typing_paused: true,
+        ..ctx
+    };
+    assert_eq!(
+        plan(featured, &settings, typing_ctx),
+        ThemeMotionPlan::Frozen { full: false }
+    );
+    settings.pause_while_typing = false;
+    assert_eq!(
+        plan(featured, &settings, typing_ctx),
+        ThemeMotionPlan::Active { full: false }
+    );
+    settings.pause_while_typing = true;
+
+    // Full survives freeze/background states.
+    settings.intensity = ThemeMotionIntensity::Full;
+    assert_eq!(
+        plan(featured, &settings, typing_ctx),
+        ThemeMotionPlan::Frozen { full: true }
+    );
+    assert!(plan(featured, &settings, typing_ctx).full());
+    assert!(plan(featured, &settings, typing_ctx).mounted());
+    assert!(!plan(featured, &settings, typing_ctx).active());
+}
+
+#[test]
+fn only_featured_builtin_presets_carry_motion_and_study_custom_stay_static() {
+    let pine = builtin_preset("pine-ink").expect("pine-ink");
+    assert!(pine.has_featured_motion());
+    assert_eq!(
+        pine.featured_motion,
+        Some(ThemeFeaturedMotion {
+            ornament: ThemeOrnament::PineBranch
+        })
+    );
+    for id in [
+        STUDY_LIGHT_ID,
+        STUDY_DARK_ID,
+        "ayu-light",
+        "dracula",
+        "violet-diary",
+        "tokyo-night",
+    ] {
+        let preset = builtin_preset(id).unwrap_or_else(|| panic!("preset {id}"));
+        assert!(
+            !preset.has_featured_motion(),
+            "{id} stays static in ticket 08"
+        );
+        assert_eq!(preset.featured_motion, None);
+    }
+    assert_eq!(
+        builtin_presets()
+            .iter()
+            .filter(|preset| preset.has_featured_motion())
+            .count(),
+        1,
+        "ticket 08 wires exactly the first featured theme"
+    );
+
+    let custom = CustomTheme::new(
+        "custom:static",
+        "静态",
+        ThemeCategory::Light,
+        StudyPalette::light(),
+        ThemeSyntaxPalette::from_kit(&study_kit(false)),
+    );
+    assert!(!custom.preset().has_featured_motion());
+    assert_eq!(custom.preset().featured_motion, None);
+}
+
+#[test]
+fn self_authored_ornament_asset_is_tiny_and_embedded() {
+    assert_eq!(ornament_svg(ThemeOrnament::PineBranch), PINE_BRANCH_SVG);
+    assert_eq!(PINE_BRANCH_SVG.len(), 1_228);
+    assert!(PINE_BRANCH_SVG.len() <= 2_048);
+    assert!(PINE_BRANCH_SVG.starts_with(b"<svg "));
+    assert!(std::str::from_utf8(PINE_BRANCH_SVG).is_ok());
+}

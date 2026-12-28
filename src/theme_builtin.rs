@@ -9,7 +9,10 @@ use rune::Color;
 use rune::color::hex;
 
 use crate::strings;
-use crate::theme::{StudyPalette, ThemeCategory, ThemePreset, ThemeSyntaxPalette};
+use crate::theme::{
+    StudyPalette, ThemeCategory, ThemeFeaturedMotion, ThemeOrnament, ThemePreset,
+    ThemeSyntaxPalette,
+};
 
 fn c(value: &str) -> Color {
     hex(value).expect("built-in theme colour is valid hex")
@@ -21,6 +24,17 @@ struct BuiltinSpec {
     category: ThemeCategory,
     palette: [&'static str; 13],
     syntax: [&'static str; 17],
+}
+
+/// Featured built-in themes wired to the native motion runtime. Ticket 08 wires the first
+/// featured theme (松风明月); the remaining sixteen featured themes land in ticket 09.
+fn featured_motion(id: &str) -> Option<ThemeFeaturedMotion> {
+    match id {
+        "pine-ink" => Some(ThemeFeaturedMotion {
+            ornament: ThemeOrnament::PineBranch,
+        }),
+        _ => None,
+    }
 }
 
 fn preset(spec: &BuiltinSpec) -> ThemePreset {
@@ -38,6 +52,7 @@ fn preset(spec: &BuiltinSpec) -> ThemePreset {
         category: spec.category,
         palette: StudyPalette::from_token_colors(palette),
         syntax: ThemeSyntaxPalette::from_colors(syntax),
+        featured_motion: featured_motion(spec.id),
     }
 }
 

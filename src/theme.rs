@@ -289,6 +289,20 @@ impl ThemeSyntaxPalette {
     }
 }
 
+/// Self-authored decorative SVG ornaments available to featured built-in presets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeOrnament {
+    /// Pine branch with drifting blossoms (松风明月).
+    PineBranch,
+}
+
+/// Optional native motion descriptor bundled with a featured built-in theme preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemeFeaturedMotion {
+    /// Static ornament drawn on rendered document surfaces.
+    pub ornament: ThemeOrnament,
+}
+
 /// A named light- or dark-category colour scheme supplying palette and syntax colours.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemePreset {
@@ -302,6 +316,8 @@ pub struct ThemePreset {
     pub palette: StudyPalette,
     /// The syntax-highlighting colour group.
     pub syntax: ThemeSyntaxPalette,
+    /// Optional native motion descriptor; only featured built-in presets carry one.
+    pub featured_motion: Option<ThemeFeaturedMotion>,
 }
 
 impl ThemePreset {
@@ -319,7 +335,13 @@ impl ThemePreset {
             palette: StudyPalette::for_theme(dark),
             // Code panels stay dark in both themes, so the highlighter follows the dark Study kit.
             syntax: ThemeSyntaxPalette::from_kit(&study_kit(true)),
+            featured_motion: None,
         }
+    }
+
+    /// Whether this preset carries featured theme motion.
+    pub fn has_featured_motion(&self) -> bool {
+        self.featured_motion.is_some()
     }
 }
 
@@ -359,6 +381,7 @@ impl CustomTheme {
             category: self.category,
             palette: self.palette,
             syntax: self.syntax,
+            featured_motion: None,
         }
     }
 }
@@ -853,6 +876,8 @@ pub struct StudyTheme {
     pub syntax: SyntaxTheme,
     /// Document font scale (1.0 standard, 1.15 large, 1.30 extra large).
     pub font_scale: f32,
+    /// Optional featured theme motion descriptor for the resolved preset.
+    pub featured_motion: Option<ThemeFeaturedMotion>,
 }
 
 impl StudyTheme {
@@ -911,6 +936,7 @@ impl StudyTheme {
             markdown,
             syntax,
             font_scale: scale,
+            featured_motion: preset.featured_motion,
         }
     }
 

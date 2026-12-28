@@ -174,15 +174,34 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 ),
         );
 
-    let card = col()
+    let card_width = (frame.available_width() - 2.0 * 20.0).max(1.0);
+    let motion_plan = crate::theme_motion::plan(
+        theme.featured_motion,
+        &s.settings.theme_motion,
+        crate::theme_motion::MotionContext {
+            rendered_surface: true,
+            system_reduced_motion: cx.system_reduced_motion(),
+            large_document: s.theme_motion.large_document(),
+            typing_paused: s.theme_motion.typing_paused(),
+            focused: s.theme_motion.focused(),
+            visible: s.theme_motion.visible(),
+        },
+    );
+    let decor =
+        crate::theme_motion::preview_decor(theme, motion_plan, card_width, &s.theme_motion_assets);
+    let mut card = col()
         .key("preview-card")
         .w_full()
         .min_w(0.0)
         .fill(p.paper)
         .radius(18.0)
+        .clip_rounded(18.0)
         .border(1.0, p.border)
-        .padding(18.0)
-        .child(doc);
+        .padding(18.0);
+    if let Some(decor) = decor {
+        card = card.child(decor);
+    }
+    let card = card.child(doc);
 
     let (category, sub_info) = match s.session.doc() {
         Some(doc) => (

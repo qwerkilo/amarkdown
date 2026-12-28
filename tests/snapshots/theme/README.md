@@ -155,3 +155,17 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   `tests/headless_a11y.rs::theme_file_import_export_actions_and_notices_pass_accessibility_audit_in_both_themes`，
   补充协议/schema/wire 测试见 `tests/theme_file_protocol.rs`、`tests/saf_protocol.rs` 与
   `tests/wire_protocol.rs`（`docs/amarkdown-audit.md` §27）。
+
+- 工单 08（主题动效运行时与控制）有意仅重新生成 2 张基线：
+  `upstream/light/pine-ink/preview.png` 与 `upstream/light/pine-ink/blocks.png`。松风明月是工单 08
+  接入的首套 featured 主题，预览/块场景的渲染文档表面现在绘制静态松枝 SVG 装饰（1,228 字节
+  自绘资产 `assets/theme-motion/title-branch.svg`，`include_bytes!` 内嵌，生成时显示在卡片右上）
+  与 30 fps 受控 Gentle 标题装饰循环层（7 花瓣 + 2 雾斑 + 轨道旋转/光点；快照虚拟时钟不推进，
+  `--at` 默认 0 时呈现起始相位与静态装饰）；library/edit-palette 不含渲染文档表面，其余 146 张
+  基线逐字节保持不变（8 张书房根文件 + 138 张上游）。`theme_snapshot_baselines_match_png_and_tree`
+  未设 `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节验证全部 148 张、精确 148 张 PNG 树与 148 张字节唯一，
+  全量审计仍为 4,329 文字 / 2,183 边框区域（书房子集 234 / 118），松风明月预览/块场景的
+  色板 token 审计排除装饰位图（`role=presentation` + `a11y_hidden`，无文本），其余颜色均来自
+  当前 preset 的 `StudyPalette`。工单 08 验收见 `tests/headless_theme_motion.rs`（8 项）与
+  `tests/theme_motion_protocol.rs`（5 项，补充逻辑测试），设置协议扩展见 `tests/settings_protocol.rs`
+  （`docs/amarkdown-audit.md` §29）；真机 Android 性能/生命周期/视觉仍 **UNVERIFIED**。
