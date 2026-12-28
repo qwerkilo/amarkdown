@@ -162,10 +162,27 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   自绘资产 `assets/theme-motion/title-branch.svg`，`include_bytes!` 内嵌，生成时显示在卡片右上）
   与 30 fps 受控 Gentle 标题装饰循环层（7 花瓣 + 2 雾斑 + 轨道旋转/光点；快照虚拟时钟不推进，
   `--at` 默认 0 时呈现起始相位与静态装饰）；library/edit-palette 不含渲染文档表面，其余 146 张
-  基线逐字节保持不变（8 张书房根文件 + 138 张上游）。`theme_snapshot_baselines_match_png_and_tree`
-  未设 `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节验证全部 148 张、精确 148 张 PNG 树与 148 张字节唯一，
-  全量审计仍为 4,329 文字 / 2,183 边框区域（书房子集 234 / 118），松风明月预览/块场景的
-  色板 token 审计排除装饰位图（`role=presentation` + `a11y_hidden`，无文本），其余颜色均来自
-  当前 preset 的 `StudyPalette`。工单 08 验收见 `tests/headless_theme_motion.rs`（8 项）与
-  `tests/theme_motion_protocol.rs`（5 项，补充逻辑测试），设置协议扩展见 `tests/settings_protocol.rs`
-  （`docs/amarkdown-audit.md` §29）；真机 Android 性能/生命周期/视觉仍 **UNVERIFIED**。
+  基线逐字节保持不变（8 张书房根文件 + 138 张上游）。
+  - **精确像素差异（对照 `8bd29ff`）**：`blocks.png` 共 12,522 个变化像素，全部位于卡片顶部装饰
+    区域 y=93..202（x=173..368）；`preview.png` 共 12,039 个变化像素，其中 12,029 个位于
+    y=93..202，另有 10 个位于内嵌夹具 PNG 图像内部的 y=1225（x=41,42,43,113,114,115,118,119,120,121；
+    单通道 1 级取整差异，例如 (203,204,184)→(203,203,184)、(146,162,143)→(146,161,142)）。
+  - **10 像素差异的根因（已复验，非布局/裁剪回归）**：工单 08 评审曾尝试移除预览纸卡外层
+    `.clip_rounded(18.0)`；实测该裁剪的增删对输出无任何像素影响（`preview_decor` 装饰根自身已有
+    `.clip_rounded(17.0)`，外层裁剪属冗余并已移除）。10 像素差异来自 Rune headless 渲染器在同一个
+    预览纸卡内先绘制静态装饰 `Pixels` 图像元素、后绘制内嵌 fixture PNG 时的缩放取整顺序副作用：
+    CLI 单场景变体复验显示——禁用整个装饰、仅解码装饰但不绘制、或仅保留装饰根元素（不挂载图像/循环）
+    均与 `8bd29ff` 逐字节一致（0 差异）；仅挂载静态松枝图像即重现该 10 像素；把装饰移到 doc 之后
+    绘制也消除该 10 像素，但会改变装饰与正文的叠放层次（1027 像素在装饰区域与正文重叠处变化），
+    因此保留装饰在正文下方的原层次。元素树/布局/其余像素（包括 `preview.png` 的 y 除 1225 外的
+    全部非装饰区域）均与基线一致；该副作用为确定性的 10 像素、仅影响松风明月（唯一挂载装饰图像的
+    preset），其余 146 张 PNG 全部逐字节不变。
+  `theme_snapshot_baselines_match_png_and_tree` 未设 `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节验证全部
+  148 张、精确 148 张 PNG 树与 148 张字节唯一，全量审计仍为 4,329 文字 / 2,183 边框区域
+  （书房子集 234 / 118），松风明月预览/块场景的色板 token 审计排除装饰位图（`role=presentation` +
+  `a11y_hidden`，无文本），其余颜色均来自当前 preset 的 `StudyPalette`。工单 08 验收见
+  `tests/headless_theme_motion.rs`（8 项：设置 UI/键盘/无障碍/390×844 与 360×640 及 300/240pt
+  键盘 inset 几何/回退/持久化、四保护与静态降级、非 featured 浅深解析断言）与
+  `tests/theme_motion_protocol.rs`（5 项，补充逻辑测试：阈值/计数/截止状态转移/计划矩阵/featured
+  descriptor/资产字节），设置协议扩展见 `tests/settings_protocol.rs`（`docs/amarkdown-audit.md`
+  §29）；真机 Android 性能/生命周期/首次同步 SVG 解码/视觉仍 **UNVERIFIED**。

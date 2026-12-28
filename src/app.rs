@@ -77,6 +77,8 @@ pub struct State {
     pub settings: AppSettings,
     /// Theme motion lifecycle, typing-pause and cached document-size state.
     pub(crate) theme_motion: ThemeMotionRuntime,
+    /// Set when the declining key hook recorded motion input so the next poll commits a redraw.
+    theme_motion_input_pending: bool,
     /// Lazily decoded featured-theme ornament assets.
     pub(crate) theme_motion_assets: ThemeMotionAssets,
     /// Narrow persistence store for [`State::settings`].
@@ -126,6 +128,7 @@ impl State {
             image_session: ImageSession::new(default_image_picker()),
             settings,
             theme_motion: ThemeMotionRuntime::default(),
+            theme_motion_input_pending: false,
             theme_motion_assets: ThemeMotionAssets::default(),
             settings_store: store,
             sharer,
@@ -210,12 +213,15 @@ impl State {
     }
 
     /// Records user input for the pause-while-typing protection and arms the replaceable
-    /// 1.5 s resume wake.
-    fn note_theme_motion_input(&mut self, tx: &mut Tx) {
+    /// 1.5 s resume wake. Returns whether a pause deadline was armed.
+    fn note_theme_motion_input(&mut self, tx: &mut Tx) -> bool {
         let now = tx.clock();
         let protection = self.settings.theme_motion.pause_while_typing;
         if let Some(due) = self.theme_motion.note_input(now, protection) {
             tx.wake_at_key(THEME_MOTION_TYPING_WAKE, due);
+            true
+        } else {
+            false
         }
     }
 
@@ -765,6 +771,7 @@ impl State {
         match self.session.open(&self.library, rel_path) {
             Ok(()) => {
                 self.refresh_document_derived();
+                self.theme_motion.clear_typing_pause();
                 self.find.reset();
                 self.image_session.reset();
                 self.surface.open_document();
@@ -1170,6 +1177,7 @@ impl Default for State {
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let outcome = s.session.poll(t, &s.library);
     let mut changed = outcome.changed;
+    changed |= std::mem::take(&mut s.theme_motion_input_pending);
     changed |= s.math.changed();
     if outcome.error.is_some() {
         changed |= s.apply_library_failure();
@@ -1190,7 +1198,8 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 
 /// Unhandled-key hook: bare Escape leaves preview reading mode; text keys reset the motion
 /// typing pause even when no text control currently owns focus (for example the read-only
-/// preview surface before instant-preview inline editing lands).
+/// preview surface before instant-preview inline editing lands). Input keys are recorded but
+/// never consumed, so focused handlers, shortcuts and platform fall-through keep working.
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.surface.screen() == Screen::Preview
         && s.surface.is_reading()
@@ -1204,8 +1213,8 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         ev.key,
         Key::Text(_) | Key::Backspace | Key::Enter | Key::Delete
     ) {
-        s.note_theme_motion_input(tx);
-        return true;
+        let recorded = s.note_theme_motion_input(tx);
+        s.theme_motion_input_pending |= recorded;
     }
     false
 }

@@ -1,6 +1,7 @@
 //! Supplementary pure-logic tests for ticket 08 (listed in docs/amarkdown-audit.md): the theme
-//! motion policy matrix, large-file boundaries, cached document counts, featured descriptor
-//! isolation and the self-authored ornament asset size.
+//! motion policy matrix, large-file boundaries, cached document counts and typing-deadline
+//! reset/expiry/protection-off state transitions, featured descriptor isolation and the
+//! self-authored ornament asset size/UTF-8 bytes.
 
 use amarkdown::settings::{
     MOTION_LARGE_FILE_BYTES, MOTION_LARGE_FILE_CHARS, MOTION_TYPING_PAUSE_SECONDS,
@@ -11,8 +12,8 @@ use amarkdown::theme::{
     ThemeOrnament, ThemeSyntaxPalette, builtin_preset, builtin_presets, study_kit,
 };
 use amarkdown::theme_motion::{
-    MotionContext, PINE_BRANCH_SVG, ThemeMotionPlan, ThemeMotionRuntime, is_large_document,
-    ornament_svg, plan,
+    MotionContext, PINE_BRANCH_SVG, ThemeMotionPlan, ThemeMotionRuntime, TypingPoll,
+    is_large_document, ornament_svg, plan,
 };
 
 fn featured() -> Option<ThemeFeaturedMotion> {
@@ -100,17 +101,63 @@ fn runtime_caches_document_counts_and_typing_deadline() {
     );
     assert!(runtime.typing_paused());
     assert_eq!(
+        runtime.poll_typing_state(11.0, true),
+        TypingPoll::Pending(10.0 + MOTION_TYPING_PAUSE_SECONDS)
+    );
+    assert!(
+        runtime.typing_paused(),
+        "pending deadline keeps pause active"
+    );
+    assert_eq!(
         runtime.note_input(11.0, true),
         Some(11.0 + MOTION_TYPING_PAUSE_SECONDS),
         "a new input resets the deadline"
     );
     assert_eq!(
-        runtime.note_input(12.0, false),
+        runtime.poll_typing_state(12.499, true),
+        TypingPoll::Pending(11.0 + MOTION_TYPING_PAUSE_SECONDS)
+    );
+    assert_eq!(
+        runtime.poll_typing_state(11.0 + MOTION_TYPING_PAUSE_SECONDS, true),
+        TypingPoll::Cleared(true),
+        "poll clears the pause once the deadline expires"
+    );
+    assert!(!runtime.typing_paused());
+    assert_eq!(runtime.poll_typing_state(13.0, true), TypingPoll::Idle);
+
+    // Turning the protection off clears a pending pause before the deadline.
+    assert_eq!(
+        runtime.note_input(20.0, true),
+        Some(20.0 + MOTION_TYPING_PAUSE_SECONDS)
+    );
+    assert!(runtime.typing_paused());
+    assert_eq!(
+        runtime.poll_typing_state(20.1, false),
+        TypingPoll::Cleared(true),
+        "protection-off poll clears the pending pause"
+    );
+    assert!(!runtime.typing_paused());
+    assert_eq!(
+        runtime.note_input(21.0, false),
         None,
         "disabled protection does not arm the typing pause"
     );
-    runtime.clear_typing_pause();
     assert!(!runtime.typing_paused());
+    assert_eq!(runtime.poll_typing_state(21.0, true), TypingPoll::Idle);
+
+    // Closing the document clears both cached counts and any pending typing pause.
+    assert_eq!(
+        runtime.note_input(30.0, true),
+        Some(30.0 + MOTION_TYPING_PAUSE_SECONDS)
+    );
+    runtime.sync_document(&"é".repeat(30_000));
+    assert!(runtime.large_document());
+    runtime.clear_document();
+    assert!(!runtime.large_document());
+    assert!(
+        !runtime.typing_paused(),
+        "clear_document clears typing pause"
+    );
 }
 
 #[test]
