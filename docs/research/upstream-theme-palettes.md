@@ -1,25 +1,46 @@
-# 上游内置主题色板映射与偏差记录（工单 04）
+# 上游内置主题色板映射与偏差记录（工单 04 / 工单 09）
 
-本文件记录 AMarkdown 内置 35 套上游静态主题色板的固定来源、确定性映射规则、对比度最小修正、
-归属/许可说明与逐主题偏差清单。运行时实现位于 `src/theme_builtin.rs`（固定数据）与
-`src/theme.rs`（解析与 `StudyTheme` 路径）；本文与代码同提交固定。
+本文件记录 AMarkdown 内置 50 套上游主题色板的固定来源、确定性映射规则、对比度最小修正、
+归属/许可说明与逐主题偏差清单：工单 04 固定的 35 套静态主题（11 浅 + 24 深）加上用户
+2026-12-28 批准的范围补齐——工单 09 新增的 15 套 featured 主题（7 浅 + 8 深），其中全部
+17 套 featured 主题（2 套既有 + 15 套新增）接入同一原生轻量动效运行时。运行时实现位于
+`src/theme_builtin.rs`（固定数据）与 `src/theme.rs`（解析与 `StudyTheme` 路径）；本文与代码
+同提交固定。
 
 ## 来源与版本固定
 
 - 上游快照提交：`ec9524d7129e63b2e72bd43de3f031aa2a4ce85e`（AutumnMark）。
 - 主题清单、显示名称、类别与 ID：`packages/website/content/docs/end-user/THEMES.md` 与
-  `packages/desktop/src/common/theme.ts`（35 套静态内置主题 = 11 浅色 + 24 深色；默认浅色
+  `packages/desktop/src/common/theme.ts`。工单 04 固定 35 套上游静态内置主题（11 浅色 + 24
+  深色）；工单 09 按用户批准补齐其余 15 套 featured 上游主题（7 浅色 + 8 深色），合计
+  **50 套上游内置主题（18 浅 + 32 深）**，加书房浅/深共 **52 个类别作用域 preset**。默认浅色
   `pine-ink` 松风明月、默认深色 `violet-diary` 暮紫日记；`light` 显示为 GitBook Teal、`dark`
-  显示为 Cadmium Dark）。17 套 featured 动效/插画主题与在线主题不在本工单范围。
+  显示为 Cadmium Dark。上游 `featuredThemes` 共 40 套，除上述 17 套外其余 23 套带封面美术的
+  插画/动漫主题（`valley-rift` … `haku`）不纳入内置目录、不提取色板。
+- 17 套 featured 冻结清单（上游顺序）：`pine-ink`(松风明月, light)、`begonia-letter`(海棠花笺,
+  light)、`airmail`(晴空航邮, light)、`sakura-breeze`(落樱春信, light)、`moonlit-sakura`(月下樱笺,
+  light)、`planetary-atlas`(行星图志, light)、`konoha-dawn`(木叶初晴, light)、`konoha-scroll`(木叶忍卷,
+  light)、`violet-diary`(暮紫日记, dark)、`night-orbit`(星轨夜航, dark)、`grand-theatre`(鎏金剧场,
+  dark)、`celestial-planet`(赤曜行星, dark)、`spiral-galaxy`(星河旋臂, dark)、`akatsuki-night`(晓夜鸦影,
+  dark)、`spiral-night`(旋臂之夜, dark)、`zodiac-cosmos`(星辰十二宫, dark)、`akatsuki-moon`(晓月写轮,
+  dark)。其中 `pine-ink` 与 `violet-diary` 在工单 04 的 35 套静态目录中已存在；其余 15 套为
+  工单 09 新增。内置目录顺序保持既有 35 套相对顺序不变：浅色既有 11 套后追加 7 套新增浅色
+  （begonia-letter → airmail → sakura-breeze → moonlit-sakura → planetary-atlas → konoha-dawn →
+  konoha-scroll），深色既有 24 套后追加 8 套新增深色（night-orbit → grand-theatre →
+  celestial-planet → spiral-galaxy → akatsuki-night → spiral-night → zodiac-cosmos →
+  akatsuki-moon），每类书房 preset 仍排在首位。
 - 主题 CSS 变量：`packages/desktop/src/renderer/src/assets/themes/<id>.theme.css`
-  (`<id>` 为下表稳定 ID；`light.theme.css` 亦在快照中)。
+  (`<id>` 为下表稳定 ID；`light.theme.css` 亦在快照中；新增 15 套的 CSS 在
+  `/tmp/opencode/upstream-featured-themes/<id>.theme.css`)。
 - Prism 语法高亮：`packages/desktop/src/renderer/src/assets/themes/prismjs/<id>.theme.css`
-  （快照中共 31 套，无 `light`/`pine-ink`/`violet-diary`/`material-dark` 文件）。
-  `light`、`pine-ink`、`violet-diary`、`material-dark` 使用下文 fallback（其中 `light` 取同文件
-  CodeMirror 规则，其余按语义 fallback）。
-- 快照仅存在于本机分析临时目录（`/tmp/opencode/upstream-themes/` 与
-  `/tmp/opencode/autumnmark-docs/THEMES.md`）；仓库不新增 CSS、字体、背景素材或网络依赖，
-  只固化 35×30 个 `#rrggbb` 色值到 Rust 源，并通过既有 `ThemePreset`/`StudyTheme` 路径应用。
+  （快照中共 31 套，无 `light`/`pine-ink`/`violet-diary`/`material-dark` 文件，也无工单 09
+  新增 15 套 featured 主题的 prismjs 文件）。
+  `light`、`pine-ink`、`violet-diary`、`material-dark` 与新增 15 套使用下文 fallback（其中
+  `light` 取同文件 CodeMirror 规则，其余按语义 fallback）。
+- 快照仅存在于本机分析临时目录（`/tmp/opencode/upstream-themes/`、
+  `/tmp/opencode/upstream-featured-themes/` 与 `/tmp/opencode/autumnmark-docs/THEMES.md`）；
+  仓库不新增 CSS、字体、背景素材或网络依赖，只固化 50×30 = 1,500 个 `#rrggbb` 上游色值到
+  Rust 源，并通过既有 `ThemePreset`/`StudyTheme` 路径应用。
 
 ## 许可与归属
 
@@ -32,20 +53,35 @@ Tokyo Night、Gogh Themes 等）与各自许可证仍归其作者所有；MIT �
 
 CSS 自定义属性按文件从上到下解析（同名变量取首次出现，优先 `:root`；`var(--x[, fallback])`
 递归解析；`rgba()`/`rgb(r g b / a)` 为不透明 `#rrggbb` 时按指定底色 sRGB 合成；数值按 8-bit
-（最近偶数舍入，个别通道与半入相差 1–2/255））。所有最终色值都是不透明 `#rrggbb`。35 套主题均按同一规则生成，特殊分支仅限下方
+（最近偶数舍入，个别通道与半入相差 1–2/255））。所有最终色值都是不透明 `#rrggbb`。50 套主题均按同一规则生成，特殊分支仅限下方
 注明者。
+
+新增 15 套 featured 主题的 CSS 没有标准 `--floatBgColor`/`--buttonBgColor`/`--editorColor50/60`/
+`--tableBorderColor`/`--highlightColor` 等静态主题变量，而是使用 `--editorBgColor`、
+`--editorColor`、`--themeColor`、`--codeBgColor`、`--sideBarBgColor` 与主题专属 `--folio-*` 语义变量
+（`--folio-ink`/`--folio-soft`/`--folio-rule`/`--folio-print`/`--folio-second`/`--folio-tint`/
+`--folio-quote`/`--folio-inline`/`--folio-literal`/`--folio-mark`/`--folio-mark-ink`）。为尽量贴近
+上游语义，仅向现有候选链追加既有 35 套均未定义的变量（因此既有 35 套输出逐字节不变）：
+`paper` 在 `--buttonBgColor` 与通用回退之间追加 `--folio-quote`；`muted` 在既有
+`--editorColor50/60`、`--sideBarTextColor`、`--blockquoteTextColor` 缺失后取 `--folio-soft`；
+`border` 在既有边框/分隔变量缺失后取 `--folio-rule`；`accent_surface` 在
+`--themeColor10/20`、`--highlightColor` 缺失后取 `--folio-tint`。`moonlit-sakura` 额外定义
+`--codeBlockBgColor`/`--codeBlockColor`（深色代码面板），按既有 `code_bg` 首选规则命中；其余 14
+套新增主题沿用 `--codeBgColor`。新增 15 套均无 `--deleteColor`、`--themeColor10/20` 与
+`--highlightColor`，故 `code_highlight`/`diff_removed` 按既定 accent 18% / muted 20% 混合规则
+再经 A8/A9 最小修正。
 
 ### 13 个 `StudyPalette` 语义色
 
 | token | 映射规则（按顺序取第一个存在的变量） |
 |---|---|
 | `canvas` | `--editorBgColor` / `--editor-bg-color`；缺失时 `--itemBgColor`（仅 `light` 主题实际走此分支，取 `#ffffff`） |
-| `paper` | `--floatBgColor` / `--float-bg-color` → `--buttonBgColor` / `--button-bg-color` → `pine-ink` 用 `--paper-tint`、`light` 用 `--sideBarBgColor` → 其他回退 `--itemBgColor`/`--sideBarBgColor`/`canvas` |
+| `paper` | `--floatBgColor` / `--float-bg-color` → `--buttonBgColor` / `--button-bg-color` → `pine-ink` 用 `--paper-tint` → `--folio-quote`（仅新增 featured 主题定义）→ `light` 用 `--sideBarBgColor` → 其他回退 `--itemBgColor`/`--sideBarBgColor`/`canvas` |
 | `ink` | 首个非 `inherit` 的 `--editorColor`/`--editor-color` → `--strongColor`/`--strong-color` → `--headingColor` → `--sideBarTitleColor`，按 `paper` 合成透明色 |
-| `muted` | `--editorColor50` / `--editor-color-50` → `--editorColor60` / `--editor-color-60` → `--sideBarTextColor` → `--blockquoteTextColor`/`--blockquote-text-color`，按 `paper` 合成；均缺失时 `mix(ink, paper, 55%)` |
-| `border` | `--tableBorderColor`/`--table-border-color` → `--hrColor`/`--hr-color` → `--floatBorderColor`/`--float-border-color` → `--sideBarBorderColor`；均缺失时 `mix(ink, paper, 18%)` |
+| `muted` | `--editorColor50` / `--editor-color-50` → `--editorColor60` / `--editor-color-60` → `--sideBarTextColor` → `--blockquoteTextColor`/`--blockquote-text-color` → `--folio-soft`，按 `paper` 合成；均缺失时 `mix(ink, paper, 55%)` |
+| `border` | `--tableBorderColor`/`--table-border-color` → `--hrColor`/`--hr-color` → `--floatBorderColor`/`--float-border-color` → `--sideBarBorderColor` → `--folio-rule`；均缺失时 `mix(ink, paper, 18%)` |
 | `accent` | `--themeColor`/`--theme-color` → `--proseAccent` → `--linkColor`/`--link-color`，按 `paper` 合成透明色 |
-| `accent_surface` | `--themeColor10` 按 `paper` 合成 → `--themeColor20`/`--highlightColor`/`--highlight-color` 按 `paper` 合成 → `mix(accent, paper, 10%)` |
+| `accent_surface` | `--themeColor10` 按 `paper` 合成 → `--themeColor20`/`--highlightColor`/`--highlight-color` 按 `paper` 合成 → `--folio-tint`（仅新增 featured 主题定义）→ `mix(accent, paper, 10%)` |
 | `on_accent` | `--buttonPrimaryFontColor`/`--button-primary-font-color`；缺失时按最终 `accent` 与白/黑对比度较高者取 `#ffffff` 或 `#000000`（`light`/`pine-ink` 取白，`violet-diary` 取黑） |
 | `code_bg` | `--code-block-bg-color`/`--codeBlockBgColor` 按 `canvas` 合成（`light` 用 `--codeBgColor`）→ `--codeBgColor` 按 `canvas` 合成 → `mix(ink, canvas, 8%)` |
 | `code_ink` | `--code-block-color`/`--codeBlockColor` → `--editorColor`/`--editor-color` 按 `code_bg` 合成 → `ink` |
@@ -91,6 +127,11 @@ Prism token 缺失时按语义回退：`comment=adjusted muted`；`property`/`pu
   `link`/`inserted`→keyword、`property`/`operator`/`attribute`/`parameter`→number），再执行 S1 对比度修正。
 - `pine-ink`、`violet-diary`、`material-dark`：无语义语法变量，未解析其内联 token/CodeMirror 选择器，
   按上面的语义 fallback（`muted`/`ink`/`accent` 派生）后再执行 S1。
+- 工单 09 新增的 15 套 featured 主题：固定快照中没有对应 `prismjs/<id>.theme.css`（`prismjs/`
+  仍只有既有 31 套静态主题文件），未解析其内联 `--folio-*`/CodeMirror 选择器作为语法 token，
+  全部沿用上述语义 fallback（`comment` = adjusted `muted`；`property`/`punctuation`/`deleted`/
+  `parameter`/`attribute`/`variable` = adjusted `ink`；其余 = adjusted `accent`），再执行 S1。
+  逐主题来源/回退见下方「工单 09 新增主题来源与回退」。
 
 ### 对比度最小修正规则
 
@@ -110,11 +151,35 @@ Prism token 缺失时按语义回退：`comment=adjusted muted`；`property`/`pu
 - **A9 `diff_removed`**：按上文混合比规则；偏差表附最终 blend `f`
 - **S1 语法色**：每个语法 token 相对本主题 `code_bg` ≥ 4.5
 
-上述阈值在 `tests/headless_theme.rs` 的全部 37 个内置 preset（37 = 书房浅/深 + 35 上游）上由
+上述阈值在 `tests/headless_theme.rs` 的全部 52 个内置 preset（52 = 书房浅/深 + 50 上游）上由
 `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 断言（其中 border 仅断言
 `paper` 对比度）；残留偏差全部列于下表（颜色均为相对上游映射及语义 fallback 的最终修正值）。
 
-## 逐主题偏差清单（共 388 项 token 调整）
+### 工单 09 新增主题来源与回退
+
+| 主题 | 类别 | 固定来源 | 语法色来源/回退 | 偏差项 |
+|---|---|---|---|---:|
+| 海棠花笺 (`begonia-letter`) | light | `begonia-letter.theme.css`（`--editorBgColor`/`--editorColor`/`--themeColor`/`--codeBgColor`/`--sideBarBgColor`/`--folio-quote`/`--folio-soft`/`--folio-rule`/`--folio-tint`） | 无 prismjs → 语义 fallback | 0 |
+| 晴空航邮 (`airmail`) | light | `airmail.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 落樱春信 (`sakura-breeze`) | light | `sakura-breeze.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 11 |
+| 月下樱笺 (`moonlit-sakura`) | light | `moonlit-sakura.theme.css`（同列变量 + `--codeBlockBgColor`/`--codeBlockColor`） | 无 prismjs → 语义 fallback | 19 |
+| 行星图志 (`planetary-atlas`) | light | `planetary-atlas.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 木叶初晴 (`konoha-dawn`) | light | `konoha-dawn.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 木叶忍卷 (`konoha-scroll`) | light | `konoha-scroll.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 12 |
+| 星轨夜航 (`night-orbit`) | dark | `night-orbit.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 鎏金剧场 (`grand-theatre`) | dark | `grand-theatre.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 赤曜行星 (`celestial-planet`) | dark | `celestial-planet.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 星河旋臂 (`spiral-galaxy`) | dark | `spiral-galaxy.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 晓夜鸦影 (`akatsuki-night`) | dark | `akatsuki-night.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 旋臂之夜 (`spiral-night`) | dark | `spiral-night.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 星辰十二宫 (`zodiac-cosmos`) | dark | `zodiac-cosmos.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+| 晓月写轮 (`akatsuki-moon`) | dark | `akatsuki-moon.theme.css`（同列变量） | 无 prismjs → 语义 fallback | 0 |
+
+上表 15 套合计 **42 项** 新偏差（既有 35 套 388 项不变），全部由确定性映射脚本按同一规则生成并
+写入 `src/theme_builtin.rs`；新增主题全部通过 `contrast_audit_meets_documented_thresholds_for_all_builtin_themes`
+与 `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`。
+
+## 逐主题偏差清单（共 430 项 token 调整 = 既有 35 套 388 项 + 工单 09 新增 15 套 42 项）
 
 | 主题 | 偏差（token 上游/fallback 映射值 → 最终值 (规则)） |
 |---|---|
@@ -153,3 +218,18 @@ Prism token 缺失时按语义回退：`comment=adjusted muted`；`property`/`pu
 | Synthwave '84 (`synthwave-84`) | `border` #34294a → #4c425f (A5)<br>`code_highlight` #ae5ca1 → #aa5a9e (A8 f=0.582)<br>`code_ink` #f8f8f2 → #ffffff (A6)<br>`syntax.comment` #848bbd → #8c93c1 (S1) |
 | Tokyo Night (`tokyo-night`) | `muted` #727998 → #767d9b (A4)<br>`border` #24283b → #3d4151 (A5)<br>`code_ink` #a9b1d6 → #f7f8fb (A6)<br>`syntax.comment` #565f89 → #878eac (S1) |
 | Tokyo Night Storm (`tokyo-night-storm`) | `muted` #707695 → #727896 (A4)<br>`border` #1f2335 → #393d4c (A5)<br>`code_ink` #c0caf5 → #f1f4fd (A6)<br>`syntax.comment` #565f89 → #8289a8 (S1) |
+| 海棠花笺 (`begonia-letter`) | 无（上游映射颜色均达到阈值） |
+| 晴空航邮 (`airmail`) | 无（上游映射颜色均达到阈值） |
+| 落樱春信 (`sakura-breeze`) | `accent` #cf4e7b → #b8466e (A1)<br>`syntax.keyword` #b8466e → #b3446b (S1)<br>`syntax.string` #b8466e → #b3446b (S1)<br>`syntax.number` #b8466e → #b3446b (S1)<br>`syntax.type` #b8466e → #b3446b (S1)<br>`syntax.function` #b8466e → #b3446b (S1)<br>`syntax.inserted` #b8466e → #b3446b (S1)<br>`syntax.heading` #b8466e → #b3446b (S1)<br>`syntax.link` #b8466e → #b3446b (S1)<br>`syntax.operator` #b8466e → #b3446b (S1)<br>`syntax.regex` #b8466e → #b3446b (S1) |
+| 月下樱笺 (`moonlit-sakura`) | `code_highlight` #392c46 → #4f2d48 (A8 f=0.180)<br>`code_muted` #3c3941 → #767379 (A7)<br>`syntax.keyword` #9c3051 → #c27f93 (S1)<br>`syntax.string` #9c3051 → #c27f93 (S1)<br>`syntax.number` #9c3051 → #c27f93 (S1)<br>`syntax.comment` #76545d → #a38d93 (S1)<br>`syntax.type` #9c3051 → #c27f93 (S1)<br>`syntax.function` #9c3051 → #c27f93 (S1)<br>`syntax.property` #3c3941 → #939296 (S1)<br>`syntax.punctuation` #3c3941 → #939296 (S1)<br>`syntax.inserted` #9c3051 → #c27f93 (S1)<br>`syntax.deleted` #3c3941 → #939296 (S1)<br>`syntax.parameter` #3c3941 → #939296 (S1)<br>`syntax.heading` #9c3051 → #c27f93 (S1)<br>`syntax.link` #9c3051 → #c27f93 (S1)<br>`syntax.operator` #9c3051 → #c27f93 (S1)<br>`syntax.regex` #9c3051 → #c27f93 (S1)<br>`syntax.attribute` #3c3941 → #939296 (S1)<br>`syntax.variable` #3c3941 → #939296 (S1) |
+| 行星图志 (`planetary-atlas`) | 无（上游映射颜色均达到阈值） |
+| 木叶初晴 (`konoha-dawn`) | 无（上游映射颜色均达到阈值） |
+| 木叶忍卷 (`konoha-scroll`) | `accent` #d45517 → #b54814 (A1)<br>`syntax.keyword` #b54814 → #b14714 (S1)<br>`syntax.string` #b54814 → #b14714 (S1)<br>`syntax.number` #b54814 → #b14714 (S1)<br>`syntax.comment` #7f634c → #7e634c (S1)<br>`syntax.type` #b54814 → #b14714 (S1)<br>`syntax.function` #b54814 → #b14714 (S1)<br>`syntax.inserted` #b54814 → #b14714 (S1)<br>`syntax.heading` #b54814 → #b14714 (S1)<br>`syntax.link` #b54814 → #b14714 (S1)<br>`syntax.operator` #b54814 → #b14714 (S1)<br>`syntax.regex` #b54814 → #b14714 (S1) |
+| 星轨夜航 (`night-orbit`) | 无（上游映射颜色均达到阈值） |
+| 鎏金剧场 (`grand-theatre`) | 无（上游映射颜色均达到阈值） |
+| 赤曜行星 (`celestial-planet`) | 无（上游映射颜色均达到阈值） |
+| 星河旋臂 (`spiral-galaxy`) | 无（上游映射颜色均达到阈值） |
+| 晓夜鸦影 (`akatsuki-night`) | 无（上游映射颜色均达到阈值） |
+| 旋臂之夜 (`spiral-night`) | 无（上游映射颜色均达到阈值） |
+| 星辰十二宫 (`zodiac-cosmos`) | 无（上游映射颜色均达到阈值） |
+| 晓月写轮 (`akatsuki-moon`) | 无（上游映射颜色均达到阈值） |

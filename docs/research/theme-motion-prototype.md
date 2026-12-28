@@ -393,3 +393,61 @@ The spec's locked fallback is available if the conditional scope is not accepted
 1.2 KiB、APK 运行时无外部文件）。工单 08 仅接入 1 套 featured 主题（松风明月 `pine-ink`），其余
 16 套与逐主题近似/未实现清单留给工单 09；完整实现/验收/静态降级见 `docs/amarkdown-audit.md` §29
 与 `docs/android-saf-manual-verification.md` §15（真机性能/视觉仍 UNVERIFIED）。
+
+**生产跟进（工单 09，2026-12-28 用户批准范围）**：用户批准补齐缺失的 15 套 featured 上游主题
+（7 浅 + 8 深）并全部接入同一原生轻量动效，因此内置目录扩至 **52 preset = 50 上游（18 浅 + 32
+深）+ 书房浅/深**，冻结的 17 套 featured 主题为：`pine-ink`（松风明月，工单 08 已有）、
+`begonia-letter`（海棠花笺）、`airmail`（晴空航邮）、`sakura-breeze`（落樱春信）、`moonlit-sakura`
+（月下樱笺）、`planetary-atlas`（行星图志）、`konoha-dawn`（木叶初晴）、`konoha-scroll`（木叶忍卷）、
+`violet-diary`（暮紫日记，工单 04 已有、工单 09 接入动效）、`night-orbit`（星轨夜航）、
+`grand-theatre`（鎏金剧场）、`celestial-planet`（赤曜行星）、`spiral-galaxy`（星河旋臂）、
+`akatsuki-night`（晓夜鸦影）、`spiral-night`（旋臂之夜）、`zodiac-cosmos`（星辰十二宫）、
+`akatsuki-moon`（晓月写轮）。其余 23 套带封面美术的插画/动漫主题不在范围。
+
+- **素材与归属/许可**：`assets/theme-motion/` 共 17 个自绘 SVG（保留工单 08 `title-branch.svg`
+  1,228 字节；工单 09 新增 16 个，共 28,688 字节；17 个合计 **29,916 字节 ≈ 29.2 KiB**），全部为
+  AMarkdown 项目自创抽象几何（shape/stroke/fill/ellipse/circle/path/rect/rotate；统一
+  `260×64` viewBox，无渐变/mask/文字/脚本），随项目分发、无第三方署名/许可或网络依赖，经
+  `include_bytes!` 内嵌并按需解码缓存。逐文件字节：`violet-diary.svg` 1,760；`begonia-letter.svg`
+  1,730；`airmail.svg` 1,618；`sakura-breeze.svg` 2,275；`moonlit-sakura.svg` 2,142；
+  `planetary-atlas.svg` 1,836；`konoha-dawn.svg` 2,031；`konoha-scroll.svg` 1,710；`night-orbit.svg`
+  1,519；`grand-theatre.svg` 1,941；`celestial-planet.svg` 1,695；`spiral-galaxy.svg` 1,830；
+  `night-cloud.svg` 1,638；`spiral-night.svg` 1,666；`zodiac-cosmos.svg` 1,702；`crescent-moon.svg`
+  1,595。`night-cloud.svg`/`crescent-moon.svg` 是面向 `akatsuki-night`/`akatsuki-moon` 主题的原创造型
+  （夜云+红月 / 新月+花瓣盘），**未复制**上游 `akatsuki-night.svg`（6,501 字节）或任何动漫符号。
+  上游源码/主题 CSS/场景脚本仅作参考分析，未提交到仓库。
+- **运行时与通用编排**：17 套主题共用 `src/theme_motion.rs` 的同一渲染器驱动轻量运行时（30 fps、
+  `El::looping`/`Sequence`/rotation/opacity、`El::time_scale(0)` 冻结、主题 palette 派生颜色）：
+  Gentle 始终绘制静态装饰 SVG + 2 雾斑 + 1 轨道旋转/光点 + 7 标题花瓣；Full 追加 24 个文档左右
+  边缘粒子 + 4 边缘雾斑；Off/reduced-motion/大文件/非渲染表面保留静态装饰、不挂载循环；所有 17 套
+  遵循同一三档强度、四保护开关、输入 1.6s 内冻结并 1.5s 恢复、后台/失焦冻结、64 KiB/30,000 字符
+  大文件禁用与静态降级。每套主题的差异来自冻结的 17 套 ornament SVG 与主题色板；未声称逐主题
+  还原上游 CSS 编排。
+- **逐主题近似/未实现项（相对固定快照 `scene.ts`/`motion.css`/`akatsuki-night.css`）**：
+
+| 主题 | 上游主要效果（参考） | 原生轻量实现 | 近似 / 未实现 |
+|---|---|---|---|
+| `pine-ink` | 标题雾斑、全屏 landscape 滑动层、flecks、边缘雾带 | 静态松枝 SVG + 共用 Gentle/Full 循环 | 未还原多层 landscape SVG 滑动、径向渐变 mist、flecks 具体形状/分布 |
+| `begonia-letter` | blooms、butterflies、flecks、边缘雾 | 静态海棠+信笺 SVG + 共用循环 | 未还原花瓣 bloom 生长、蝴蝶拍翅/飞行轨迹、具体 flecks |
+| `airmail` | 纸飞机 offset-path 飞行、dash SVG 航线、mask 渐隐、雾云 | 静态纸飞机/信封/条纹 SVG + 共用循环 | 未还原 offset-path/offset-anchor、`stroke-dashoffset`、maskImage、独立航线 |
+| `sakura-breeze` | 落花瓣、角落 blooms、雾斑 | 静态樱枝+花瓣 SVG + 共用花瓣循环 | 未还原 blooms、花瓣翻转/随机旋转层级（仅共用错峰花瓣） |
+| `moonlit-sakura` | 月光 haze/breathe、金色 flecks、落花瓣、雾斑 | 静态月+樱枝 SVG + 共用循环 | 未还原呼吸光晕/径向渐变、金色粒点、花瓣具体轨迹 |
+| `planetary-atlas` | satellite 轨道、dial arc 旋转、网格 mask、星点 | 静态行星/星环 SVG + 轨道旋转循环 | 未还原虚线 dial 反转、径向网格 mask、按半径轨道缩放 |
+| `konoha-dawn` | 山坡 landscape 滑动、晨光 haze、落叶 | 静态朝阳/叶片 SVG + 共用循环 | 未还原 landscape 层滑动、落叶叶形/翻转 |
+| `konoha-scroll` | 上飘落叶、雾斑、arc dial | 静态卷轴/叶印 SVG + 共用循环 | 未还原上飘叶片路径/翻转、弧形 dial |
+| `violet-diary` | 新月、卫星、涟漪环、星点、模糊光球 (filter blur) | 静态紫瓣+丝带 SVG + 轨道/光点 + 共用循环 | 未还原涟漪 ripple 环、月亮形变、`filter: blur()` 光球 |
+| `night-orbit` | satellite 轨道、倾斜光束、双 arc、星点闪烁 | 静态星轨 SVG + 轨道旋转/光点 | 未还原 skew/倾斜光束、多 arc 刻度、星点 glimmer |
+| `grand-theatre` | conic-gradient 聚光灯光束 + mask、金色拱形、flecks、星点 | 静态剧场拱帘/面具 SVG + 共用循环 | 未还原 conic-gradient/maskImage、双侧光束摆动、金色座席弧线 |
+| `celestial-planet` | 巨大 rim arc、暖色 haze、余烬 flecks、星点 | 静态带环行星+耀斑 SVG + 共用循环 | 未还原巨型 rim 旋转、径向渐变辉光、余烬粒点轨迹 |
+| `spiral-galaxy` | 星云 haze、星点、流星 shooting | 静态旋臂+星点 SVG + 共用循环 | 未还原流星拖尾 shoot、星点 twinkle |
+| `akatsuki-night` | 上游 `akatsuki-night.svg` 人物剪影 + 路径形变 (`d: path()`)、乌鸦 offset-path/拍翅、landscape、羽毛、余烬 | 原创夜云+红月静态 SVG + 共用循环 | 完全未使用/未复制上游 SVG；未还原 path morph、offset-path 飞行、拍翅、landscape、羽毛/余烬 |
+| `spiral-night` | 星带 ribbon mask 滑动、星点、流星 | 静态旋臂+星芒 SVG（含星形多边形造型）+ 共用循环 | 未还原 mask-image 径向星带、双 band 滑动、流星 |
+| `zodiac-cosmos` | 星座折线 dash 动画、双 dial arc 旋转、雾斑、星点 | 静态黄道轮盘+星座 SVG + 共用循环 | 未还原 polyline `stroke-dashoffset` 轨迹、旋转刻度弧、星点 twinkle |
+| `akatsuki-moon` | 红色雾斑、倾斜 mist 条带、星点、flecks | 静态新月+花瓣盘 SVG + 共用循环 | 未还原倾斜 mist 条带、径向渐变红晕、flecks/星点闪烁 |
+
+- **未实现效果范围**：Rune `LoopSpec` 仅覆盖 opacity/scale/translate/rotate/easing；上游 CSS mask /
+  clip-path / offset-path / offset-distance / SVG dash（`stroke-dashoffset`）/ `filter: blur` /
+  渐变与 conic-gradient / 背景位移动画 / DOM 布局 / canvas 绘制 / Web Animations 重放均未还原。
+  快照/无头测试在 `--at 0` 虚拟时钟下只验证静态装饰与起始相位布局；Android 真机 FPS/视觉/首次
+  SVG 同步解码/生命周期仍为 **UNVERIFIED**（`docs/android-saf-manual-verification.md` §16，
+  审计 `docs/amarkdown-audit.md` §30）。

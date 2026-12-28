@@ -289,11 +289,68 @@ impl ThemeSyntaxPalette {
     }
 }
 
-/// Self-authored decorative SVG ornaments available to featured built-in presets.
+/// Self-authored decorative SVG ornaments available to the 17 featured built-in presets.
+/// Discriminants index the embedded asset table in [`crate::theme_motion`].
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeOrnament {
     /// Pine branch with drifting blossoms (松风明月).
-    PineBranch,
+    PineBranch = 0,
+    /// Violet petals and a diary ribbon (暮紫日记).
+    VioletDiary = 1,
+    /// Begonia blossoms and letter sprig (海棠花笺).
+    BegoniaLetter = 2,
+    /// Paper plane, envelope fold and airmail stripes (晴空航邮).
+    Airmail = 3,
+    /// Sakura branch with breeze petals (落樱春信).
+    SakuraBreeze = 4,
+    /// Crescent moon and night sakura petals (月下樱笺).
+    MoonlitSakura = 5,
+    /// Orbiting planets and atlas rings (行星图志).
+    PlanetaryAtlas = 6,
+    /// Dawn rays and drifting leaves (木叶初晴).
+    KonohaDawn = 7,
+    /// Rolled scroll and leaf seal (木叶忍卷).
+    KonohaScroll = 8,
+    /// Star orbit and comet trails (星轨夜航).
+    NightOrbit = 9,
+    /// Theatre arch, curtains and mask silhouettes (鎏金剧场).
+    GrandTheatre = 10,
+    /// Ringed planet with solar flares (赤曜行星).
+    CelestialPlanet = 11,
+    /// Spiral galaxy arms and stars (星河旋臂).
+    SpiralGalaxy = 12,
+    /// Night cloud bank and red moon (晓夜鸦影).
+    AkatsukiNight = 13,
+    /// Spiral arms over a night sky (旋臂之夜).
+    SpiralNight = 14,
+    /// Zodiac wheel and constellation stars (星辰十二宫).
+    ZodiacCosmos = 15,
+    /// Crescent moon and petal disc (晓月写轮).
+    AkatsukiMoon = 16,
+}
+
+impl ThemeOrnament {
+    /// All 17 ornaments in discriminant/asset-table order.
+    pub const ALL: [ThemeOrnament; 17] = [
+        ThemeOrnament::PineBranch,
+        ThemeOrnament::VioletDiary,
+        ThemeOrnament::BegoniaLetter,
+        ThemeOrnament::Airmail,
+        ThemeOrnament::SakuraBreeze,
+        ThemeOrnament::MoonlitSakura,
+        ThemeOrnament::PlanetaryAtlas,
+        ThemeOrnament::KonohaDawn,
+        ThemeOrnament::KonohaScroll,
+        ThemeOrnament::NightOrbit,
+        ThemeOrnament::GrandTheatre,
+        ThemeOrnament::CelestialPlanet,
+        ThemeOrnament::SpiralGalaxy,
+        ThemeOrnament::AkatsukiNight,
+        ThemeOrnament::SpiralNight,
+        ThemeOrnament::ZodiacCosmos,
+        ThemeOrnament::AkatsukiMoon,
+    ];
 }
 
 /// Optional native motion descriptor bundled with a featured built-in theme preset.
@@ -386,11 +443,12 @@ impl CustomTheme {
     }
 }
 
-/// The built-in theme catalog: the two 书房 presets plus all 35 upstream static presets
-/// (11 light + 24 dark), with 书房 first in each category.
+/// The built-in theme catalog: the two 书房 presets plus all 50 upstream presets
+/// (18 light + 32 dark: 35 prior static + 15 featured themes added in ticket 09), with 书房
+/// first in each category.
 pub fn builtin_presets() -> Vec<ThemePreset> {
     let upstream = crate::theme_builtin::upstream_presets();
-    let mut presets = Vec::with_capacity(37);
+    let mut presets = Vec::with_capacity(52);
     presets.push(ThemePreset::study(ThemeCategory::Light));
     presets.extend(
         upstream

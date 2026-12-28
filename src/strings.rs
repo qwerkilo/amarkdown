@@ -327,7 +327,7 @@ pub const THEME_GROUP_DARK: &str = "深色";
 /// Built-in 书房 preset display names.
 pub const THEME_STUDY_LIGHT: &str = "书房浅色";
 pub const THEME_STUDY_DARK: &str = "书房深色";
-/// Upstream static theme display names (fixed snapshot, matching upstream Themes docs).
+/// Upstream theme display names (fixed snapshot, matching upstream Themes docs).
 pub const THEME_AYU_LIGHT: &str = "Ayu Light";
 pub const THEME_CATPPUCCIN_LATTE: &str = "Catppuccin Latte";
 pub const THEME_EVERFOREST_LIGHT: &str = "Everforest Light";
@@ -339,6 +339,14 @@ pub const THEME_ROSE_PINE_DAWN: &str = "Rosé Pine Dawn";
 pub const THEME_SOLARIZED_LIGHT: &str = "Solarized Light";
 pub const THEME_TOKYO_NIGHT_LIGHT: &str = "Tokyo Night Light";
 pub const THEME_ULYSSES_LIGHT: &str = "Ulysses Light";
+/// Featured light themes added with the remaining 16 featured themes (ticket 09).
+pub const THEME_BEGONIA_LETTER: &str = "海棠花笺";
+pub const THEME_AIRMAIL: &str = "晴空航邮";
+pub const THEME_SAKURA_BREEZE: &str = "落樱春信";
+pub const THEME_MOONLIT_SAKURA: &str = "月下樱笺";
+pub const THEME_PLANETARY_ATLAS: &str = "行星图志";
+pub const THEME_KONOHA_DAWN: &str = "木叶初晴";
+pub const THEME_KONOHA_SCROLL: &str = "木叶忍卷";
 pub const THEME_VIOLET_DIARY: &str = "暮紫日记";
 pub const THEME_AYU_DARK: &str = "Ayu Dark";
 pub const THEME_AYU_MIRAGE: &str = "Ayu Mirage";
@@ -363,6 +371,15 @@ pub const THEME_SOLARIZED_DARK: &str = "Solarized Dark";
 pub const THEME_SYNTHWAVE_84: &str = "Synthwave '84";
 pub const THEME_TOKYO_NIGHT: &str = "Tokyo Night";
 pub const THEME_TOKYO_NIGHT_STORM: &str = "Tokyo Night Storm";
+/// Featured dark themes added with the remaining 16 featured themes (ticket 09).
+pub const THEME_NIGHT_ORBIT: &str = "星轨夜航";
+pub const THEME_GRAND_THEATRE: &str = "鎏金剧场";
+pub const THEME_CELESTIAL_PLANET: &str = "赤曜行星";
+pub const THEME_SPIRAL_GALAXY: &str = "星河旋臂";
+pub const THEME_AKATSUKI_NIGHT: &str = "晓夜鸦影";
+pub const THEME_SPIRAL_NIGHT: &str = "旋臂之夜";
+pub const THEME_ZODIAC_COSMOS: &str = "星辰十二宫";
+pub const THEME_AKATSUKI_MOON: &str = "晓月写轮";
 /// Check-mark glyph on the theme card currently selected in its category slot.
 pub const THEME_CHECK: &str = "✓";
 /// Trailing affordance glyph on the settings 「主题」 entry row.

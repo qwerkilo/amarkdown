@@ -1,33 +1,39 @@
-# 主题快照回归基线（TICKET 10；工单 05 扩展为 148 张全主题）
+# 主题快照回归基线（TICKET 10；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题）
 
 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` 用真实 headless CLI
 （`amarkdown --snap … --tree … --theme light|dark --scale 1`，经宿主/headless 专用
 `AMARKDOWN_THEME_PRESET=<preset-id>` 在启动时把该 preset 选入对应类别主题槽）渲染
-**37 个内置主题 preset × 4 屏 = 148 张 golden PNG**：37 = 书房浅/深 2 + 上游 35
-（11 浅 + 24 深），与 `theme::builtin_presets()`、`tests/headless_theme.rs` 的 37 preset
+**52 个内置主题 preset × 4 屏 = 208 张 golden PNG**：52 = 书房浅/深 2 + 上游 50
+（18 浅 + 32 深 = 工单 04 的 35 套既有静态主题 + 工单 09 按 2026-12-28 用户批准补齐的 15 套
+featured 主题），与 `theme::builtin_presets()`、`tests/headless_theme.rs` 的 52 preset
 程序化审计及 `docs/research/upstream-theme-palettes.md` 使用同一目录与稳定 ID。测试逐字节
-比对全部 148 张 PNG，同时断言精确 PNG 目录树、元素树颜色、实际渲染像素与对比度审计。
+比对全部 208 张 PNG，同时断言精确 PNG 目录树、元素树颜色、实际渲染像素与对比度审计。
 
 ## 命名规则与全量计数
 
 - **书房（Study）2 个 preset、8 张**：保留既有扁平文件名 `light-<scene>.png` /
-  `dark-<scene>.png`（位于本目录根），文件路径与内容与工单 05 之前逐字节一致（本轮未有意
+  `dark-<scene>.png`（位于本目录根），文件路径与内容与工单 05 之前逐字节一致（工单 09 未有意
   改变书房视觉）。
-- **上游 35 个 preset、140 张**：`upstream/<category>/<preset-id>/<scene>.png`，其中
-  `<category>` 为 `light`（11 preset × 4 = 44 张）或 `dark`（24 preset × 4 = 96 张），
+- **上游 50 个 preset、200 张**：`upstream/<category>/<preset-id>/<scene>.png`，其中
+  `<category>` 为 `light`（18 preset × 4 = 72 张）或 `dark`（32 preset × 4 = 128 张），
   `<preset-id>` 为内置目录的稳定上游 ID（如 `upstream/light/ayu-light/library.png`、
-  `upstream/dark/tokyo-night/blocks.png`），`<scene>` 为下表四屏之一。
-- 合计 `8 + 44 + 96 = 148` 张 PNG（37 × 4）；每个主题以其类别对应的 `--theme light|dark`
-  渲染，并在对应槽位选中该 preset，使 `StudyTheme::resolve` 解析到该主题色板。全部 148 张
+  `upstream/dark/tokyo-night/blocks.png`、`upstream/light/airmail/preview.png`、
+  `upstream/dark/zodiac-cosmos/blocks.png`），`<scene>` 为下表四屏之一。
+- 工单 09 新增 15 套 featured 主题（7 浅 + 8 深）各 4 张 = **60 张新 PNG**；既有 140 张上游
+  基线中 `upstream/dark/violet-diary/preview.png` 与 `blocks.png`（2 张）因该主题新接入
+  Gentle 装饰/动效有意刷新，其余 138 张与 8 张书房根文件（共 146 张）逐字节不变；工单 08 的
+  `pine-ink` 4 张（含已带装饰的 preview/blocks）本轮保持逐字节不变。
+- 合计 `8 + 72 + 128 = 208` 张 PNG（52 × 4）；每个主题以其类别对应的 `--theme light|dark`
+  渲染，并在对应槽位选中该 preset，使 `StudyTheme::resolve` 解析到该主题色板。全部 208 张
   均为有意的独立基线：测试断言渲染 PNG 的左上角画布像素等于该 preset 的 `canvas` 色、画面含
-  该 preset 的 `paper`/`accent` 像素且 148 张 PNG 字节互不重复，不是书房图片的复制。
+  该 preset 的 `paper`/`accent` 像素且 208 张 PNG 字节互不重复，不是书房图片的复制。
 
 | 场景（`<scene>`） | 覆盖基线 | 内容 | 视口 |
 |---|---|---|---|
-| `library` | 全部 37 主题（书房根文件 + 上游 `upstream/.../library.png`） | 文件库：顶栏「新建」+ 设置齿轮 + 路径行「已自动保存」+ 搜索栏 + 默认展开的文件夹行（展开/收起钮、直接计数、操作钮）+ 嵌套笔记卡 + 根目录组（固定 mtime 的 fixtures 副本） | 390×844 |
-| `preview` | 全部 37 主题 | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲/分享顶栏） | 390×1420 |
-| `edit-palette` | 全部 37 主题 | 编辑页（返回/文档信息/查找/大纲/分享顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
-| `blocks` | 全部 37 主题 | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/返回/阅读/大纲/分享顶栏） | 390×700 |
+| `library` | 全部 52 主题（书房根文件 + 上游 `upstream/.../library.png`） | 文件库：顶栏「新建」+ 设置齿轮 + 路径行「已自动保存」+ 搜索栏 + 默认展开的文件夹行（展开/收起钮、直接计数、操作钮）+ 嵌套笔记卡 + 根目录组（固定 mtime 的 fixtures 副本） | 390×844 |
+| `preview` | 全部 52 主题 | `fixtures/preview.md` 完整预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/阅读/大纲/分享顶栏） | 390×1420 |
+| `edit-palette` | 全部 52 主题 | 编辑页（返回/文档信息/查找/大纲/分享顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
+| `blocks` | 全部 52 主题 | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/返回/阅读/大纲/分享顶栏） | 390×700 |
 
 ## 如何重新生成基线
 
@@ -52,13 +58,13 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
 
 ## 确定性
 
-- 渲染使用 Rune headless CPU 光栅器、固定虚拟时钟、`--scale 1`；全部 37 主题共用固定场景、
+- 渲染使用 Rune headless CPU 光栅器、固定虚拟时钟、`--scale 1`；全部 52 主题共用固定场景、
   固定类别 `--theme` 与槽位选择，重复运行 PNG 字节一致。
 - 文件库快照使用 fixtures 的临时副本，并把每个文件的 mtime 固定为 `2026-01-15 00:00 UTC`
-  （`1768435200`），避免 checkout 时间改变卡片上的日期；全部 37 个 library 基线共用同一临时副本。
+  （`1768435200`），避免 checkout 时间改变卡片上的日期；全部 52 个 library 基线共用同一临时副本。
 - 其他场景界面不显示文件日期/时间。
-- 重新生成会写入全部 148 张（含 `upstream/` 嵌套目录），并在完成后校验 PNG 集合恰好等于预期
-  148 条（无缺失、无多余 PNG）；不带 `AMARKDOWN_REGEN_SNAPSHOTS` 时逐张逐字节比对。
+- 重新生成会写入全部 208 张（含 `upstream/` 嵌套目录），并在完成后校验 PNG 集合恰好等于预期
+  208 条（无缺失、无多余 PNG）；不带 `AMARKDOWN_REGEN_SNAPSHOTS` 时逐张逐字节比对。
 
 ## 自动审计（同一测试内）
 
@@ -67,15 +73,16 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
 - 渲染后的 PNG 与树联合审计：左上角像素必须是该 preset 的 `canvas` 色，画面必须含该 preset
   的 `paper` 与 `accent` 像素；每个可见文字元素按其 rect 内主导背景像素计算声明的 WCAG
   对比度（正文/链接/代码等 ≥ 4.5，次要文字与大字 ≥ 3.0；色板/代码 token 另由
-  `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 审计全部 37 preset，
+  `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 审计全部 52 preset，
   syntax 颜色对每个 preset 的 `code_bg` ≥ 4.5）；字形像素相对背景最高对比度：书房 8 张保持
-  ≥ 2.95:1（实测最差 3.63:1），上游 35 主题 ≥ 2.0:1（37 主题实测最差 2.23:1，容忍 3:1/4.5:1
-  边界主题的细字抗锯齿覆盖率）；每个边框相对其描边表面 ≥ 1.2；148 张 PNG 字节互不重复。
-- **当前全量审计计数（工单 05）**：每个主题 4 屏 = **117 个文字区域 / 59 个边框区域**
-  （`library` 27/25、`preview` 37/10、`edit-palette` 33/15、`blocks` 20/9）；37 个内置主题共
-  **4,329 个文字区域 / 2,183 个边框区域**，全部通过。8 张书房子集仍为 **234 文字 / 118 边框
-  区域**（每主题 117/59 ×2）。工单 04 的全 37 preset 程序化令牌/对比度/语法色/全表面/无障碍
-  审计继续由 `headless_theme` 覆盖；工单 05 新增全主题像素级 golden 基线，未改变生产视觉。
+  ≥ 2.95:1，上游 50 主题 ≥ 2.0:1（容忍 3:1/4.5:1 边界主题的细字抗锯齿覆盖率，实测最差值由
+  `AMARKDOWN_THEME_AUDIT_REPORT=1` 输出记录于 `docs/amarkdown-audit.md` §30）；每个边框相对其
+  描边表面 ≥ 1.2；208 张 PNG 字节互不重复。
+- **当前全量审计计数（工单 09）**：每个主题 4 屏 = **117 个文字区域 / 59 个边框区域**
+  （`library` 27/25、`preview` 37/10、`edit-palette` 33/15、`blocks` 20/9）；52 个内置主题共
+  **6,084 个文字区域 / 3,068 个边框区域**，全部通过。8 张书房子集仍为 **234 文字 / 118 边框
+  区域**（每主题 117/59 ×2）。工单 04/09 的全 52 preset 程序化令牌/对比度/语法色/全表面/无障碍
+  审计继续由 `headless_theme` 覆盖；工单 05 引入、工单 09 扩展了全主题像素级 golden 基线。
 - P1 阅读与导航落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
   `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
   编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
@@ -186,3 +193,34 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   `tests/theme_motion_protocol.rs`（5 项，补充逻辑测试：阈值/计数/截止状态转移/计划矩阵/featured
   descriptor/资产字节），设置协议扩展见 `tests/settings_protocol.rs`（`docs/amarkdown-audit.md`
   §29）；真机 Android 性能/生命周期/首次同步 SVG 解码/视觉仍 **UNVERIFIED**。
+
+- 工单 09（主题目录补齐至 52 preset、17 套 featured 动效，2026-12-28 用户批准范围）：新增 15 套
+  featured 主题（浅色 `begonia-letter`/`airmail`/`sakura-breeze`/`moonlit-sakura`/`planetary-atlas`/
+  `konoha-dawn`/`konoha-scroll`，深色 `night-orbit`/`grand-theatre`/`celestial-planet`/
+  `spiral-galaxy`/`akatsuki-night`/`spiral-night`/`zodiac-cosmos`/`akatsuki-moon`）各 4 张 = **60 张新
+  基线**（`upstream/light/<id>/{library,preview,edit-palette,blocks}.png` 28 张 + `upstream/dark/<id>/...`
+  32 张）；既有 `upstream/dark/violet-diary/preview.png` 与 `blocks.png`（2 张）因该主题新接入 Gentle
+  标题装饰（静态自绘紫瓣丝带 SVG + 30 fps 动效起始相位）有意重新生成；其余 **146 张先前基线逐字节
+  不变**（8 张书房根文件 + 138 张既有上游，含工单 08 已带装饰的 `pine-ink` 4 张）。15 套新主题的
+  `preview`/`blocks` 场景现在绘制各自 1 个自绘 SVG 装饰（`assets/theme-motion/` 共 17 个、合计 29,916
+  字节，`include_bytes!` 内嵌，项目自创无第三方许可/网络依赖，归属/字节/近似项见
+  `docs/research/theme-motion-prototype.md` 与 `docs/amarkdown-audit.md` §30）与同一 30 fps 受控 Gentle
+  循环层起始相位；`library`/`edit-palette` 不含渲染文档表面，仅体现新色板。工单 08 快照记载的 Rune
+  headless 渲染器顺序副作用（先绘制静态装饰 `Pixels` 再缩放内嵌夹具 PNG，在预览图内嵌夹具 y≈1225
+  产生至多 10 个单通道 1 级取整像素）同样适用于带装饰的 featured 预览场景；`violet-diary` 的 2 张
+  更新与 15 套新主题的 60 张新基线均使用同一机制生成（新主题无旧基线可做像素 diff，其像素唯一性/
+  色板/元素树/声明与渲染对比度审计全部通过）。`theme_snapshot_baselines_match_png_and_tree` 未设
+  `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节验证全部 **208 张**、精确 208 张 PNG 目录树与 208 张字节唯一，
+  联合审计 **6,084 文字 / 3,068 边框区域**（52 主题 × 117/59；8 张书房子集仍 234/118）；SHA-256 与
+  尺寸全部通过。当前 208 张总大小 **16,699,337 字节（约 15.9 MiB）**，每张 43,037–110,015 字节；
+  场景尺寸 library/edit-palette 390×844、preview 390×1420、blocks 390×700。`violet-diary` 2 张
+  有意变化的精确像素（对照工单 08 提交）：`preview.png` 共 2,032 个变化像素，其中 2,022 个位于卡片
+  顶部装饰区域 y=93..202，另有 10 个位于内嵌夹具 PNG 图像内部 y=1225（x=41,42,43,113,114,115,
+  118,119,120,121，单通道 1 级取整差异，与工单 08 松风明月记录相同）；`blocks.png` 共 2,028 个变化
+  像素全部位于装饰区域 y=93..202（x=174..368）。15 套新主题的 60 张为全新基线，无旧图可比但使用
+  同一装饰/渲染路径，因此同样适用该固件的 10 像素取整副作用说明。`AMARKDOWN_REGEN_SNAPSHOTS=1`
+  全量重生成在固定宿主环境下耗时约 244 秒（4.1 分钟）；208 张逐字节快照验证耗时 260.03 s（`headless_theme` 全套 18 项在覆盖率运行中为
+  339.89 s），完整验证见 `docs/amarkdown-audit.md` §30 最终验证。工单 09 验收见
+  `tests/headless_theme_motion.rs`（11 项，含 17 featured 双视口/三字号/全保护与 33 非 featured+书房+
+  自定义静态）与 `tests/theme_motion_protocol.rs`（5 项，冻结 17 清单与 17 资产字节）；真机 Android
+  52 主题与 17 featured 动效性能/视觉/解码仍 **UNVERIFIED**（`docs/android-saf-manual-verification.md` §16）。

@@ -1,7 +1,7 @@
-//! Supplementary pure-logic tests for ticket 08 (listed in docs/amarkdown-audit.md): the theme
-//! motion policy matrix, large-file boundaries, cached document counts and typing-deadline
-//! reset/expiry/protection-off state transitions, featured descriptor isolation and the
-//! self-authored ornament asset size/UTF-8 bytes.
+//! Supplementary pure-logic tests for tickets 08/09 (listed in docs/amarkdown-audit.md): the
+//! theme motion policy matrix, large-file boundaries, cached document counts and typing-deadline
+//! reset/expiry/protection-off state transitions, the frozen 17-theme featured descriptor list
+//! and the 17 self-authored ornament asset sizes/UTF-8/embedded bytes.
 
 use amarkdown::settings::{
     MOTION_LARGE_FILE_BYTES, MOTION_LARGE_FILE_CHARS, MOTION_TYPING_PAUSE_SECONDS,
@@ -282,39 +282,91 @@ fn motion_plan_covers_intensity_protections_and_surfaces() {
     assert!(!plan(featured, &settings, typing_ctx).active());
 }
 
+/// Frozen 17-theme featured list in upstream order, with each theme's ornament.
+const FEATURED_THEMES: [(&str, ThemeOrnament); 17] = [
+    ("pine-ink", ThemeOrnament::PineBranch),
+    ("begonia-letter", ThemeOrnament::BegoniaLetter),
+    ("airmail", ThemeOrnament::Airmail),
+    ("sakura-breeze", ThemeOrnament::SakuraBreeze),
+    ("moonlit-sakura", ThemeOrnament::MoonlitSakura),
+    ("planetary-atlas", ThemeOrnament::PlanetaryAtlas),
+    ("konoha-dawn", ThemeOrnament::KonohaDawn),
+    ("konoha-scroll", ThemeOrnament::KonohaScroll),
+    ("violet-diary", ThemeOrnament::VioletDiary),
+    ("night-orbit", ThemeOrnament::NightOrbit),
+    ("grand-theatre", ThemeOrnament::GrandTheatre),
+    ("celestial-planet", ThemeOrnament::CelestialPlanet),
+    ("spiral-galaxy", ThemeOrnament::SpiralGalaxy),
+    ("akatsuki-night", ThemeOrnament::AkatsukiNight),
+    ("spiral-night", ThemeOrnament::SpiralNight),
+    ("zodiac-cosmos", ThemeOrnament::ZodiacCosmos),
+    ("akatsuki-moon", ThemeOrnament::AkatsukiMoon),
+];
+
 #[test]
 fn only_featured_builtin_presets_carry_motion_and_study_custom_stay_static() {
-    let pine = builtin_preset("pine-ink").expect("pine-ink");
-    assert!(pine.has_featured_motion());
+    let presets = builtin_presets();
+    assert_eq!(presets.len(), 52, "Study x2 + 50 upstream presets");
+    let mut featured_count = 0usize;
+    let mut non_featured_upstream = 0usize;
+    for preset in &presets {
+        let expected =
+            FEATURED_THEMES
+                .iter()
+                .find(|(id, _)| *id == preset.id)
+                .map(|(_, ornament)| ThemeFeaturedMotion {
+                    ornament: *ornament,
+                });
+        assert_eq!(
+            preset.featured_motion, expected,
+            "{}: featured motion descriptor",
+            preset.id
+        );
+        assert_eq!(preset.has_featured_motion(), expected.is_some());
+        if expected.is_some() {
+            featured_count += 1;
+        } else if preset.id != STUDY_LIGHT_ID && preset.id != STUDY_DARK_ID {
+            non_featured_upstream += 1;
+        }
+    }
+    assert_eq!(featured_count, 17, "all 17 featured upstream themes");
+    assert_eq!(non_featured_upstream, 33, "33 non-featured upstream themes");
+    for (id, ornament) in FEATURED_THEMES {
+        let preset = builtin_preset(id).unwrap_or_else(|| panic!("featured preset {id}"));
+        assert_eq!(
+            preset.featured_motion,
+            Some(ThemeFeaturedMotion { ornament }),
+            "{id} maps to its ornament"
+        );
+    }
+    let mut ornaments: Vec<ThemeOrnament> = FEATURED_THEMES
+        .iter()
+        .map(|(_, ornament)| *ornament)
+        .collect();
+    ornaments.sort_by_key(|ornament| *ornament as u8);
+    ornaments.dedup();
     assert_eq!(
-        pine.featured_motion,
-        Some(ThemeFeaturedMotion {
-            ornament: ThemeOrnament::PineBranch
-        })
+        ornaments.len(),
+        17,
+        "each featured theme has a distinct ornament"
     );
+    assert_eq!(ThemeOrnament::ALL.to_vec(), ornaments);
+
     for id in [
         STUDY_LIGHT_ID,
         STUDY_DARK_ID,
         "ayu-light",
         "dracula",
-        "violet-diary",
+        "light",
         "tokyo-night",
     ] {
         let preset = builtin_preset(id).unwrap_or_else(|| panic!("preset {id}"));
         assert!(
             !preset.has_featured_motion(),
-            "{id} stays static in ticket 08"
+            "{id} stays static (non-featured or Study)"
         );
         assert_eq!(preset.featured_motion, None);
     }
-    assert_eq!(
-        builtin_presets()
-            .iter()
-            .filter(|preset| preset.has_featured_motion())
-            .count(),
-        1,
-        "ticket 08 wires exactly the first featured theme"
-    );
 
     let custom = CustomTheme::new(
         "custom:static",
@@ -328,10 +380,42 @@ fn only_featured_builtin_presets_carry_motion_and_study_custom_stay_static() {
 }
 
 #[test]
-fn self_authored_ornament_asset_is_tiny_and_embedded() {
+fn self_authored_ornament_assets_are_tiny_embedded_and_distinct() {
+    assert_eq!(ThemeOrnament::ALL.len(), 17);
     assert_eq!(ornament_svg(ThemeOrnament::PineBranch), PINE_BRANCH_SVG);
     assert_eq!(PINE_BRANCH_SVG.len(), 1_228);
-    assert!(PINE_BRANCH_SVG.len() <= 2_048);
-    assert!(PINE_BRANCH_SVG.starts_with(b"<svg "));
-    assert!(std::str::from_utf8(PINE_BRANCH_SVG).is_ok());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut total_bytes = 0usize;
+    for ornament in ThemeOrnament::ALL {
+        let svg = ornament_svg(ornament);
+        assert_eq!(
+            ornament as usize,
+            ThemeOrnament::ALL
+                .iter()
+                .position(|candidate| *candidate == ornament)
+                .expect("ornament in ALL"),
+            "{ornament:?}: discriminant matches asset-table index"
+        );
+        assert!(
+            (512..=2_560).contains(&svg.len()),
+            "{ornament:?}: asset is within ~0.5-2.5 KiB, got {} bytes",
+            svg.len()
+        );
+        assert!(svg.starts_with(b"<svg "), "{ornament:?}: SVG root");
+        let text = std::str::from_utf8(svg).expect("ornament asset is UTF-8");
+        assert!(
+            text.contains("viewBox=\"0 0 260 64\""),
+            "{ornament:?}: shared ornament viewBox"
+        );
+        assert!(
+            seen.insert(svg.to_vec()),
+            "{ornament:?}: asset bytes are distinct"
+        );
+        total_bytes += svg.len();
+    }
+    assert_eq!(seen.len(), 17);
+    assert!(
+        total_bytes <= 17 * 2_560,
+        "total ornament bytes stay bounded: {total_bytes}"
+    );
 }

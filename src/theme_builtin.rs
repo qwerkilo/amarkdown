@@ -1,6 +1,7 @@
-//! Upstream static built-in theme presets (35 themes fixed from AutumnMark commit
-//! `ec9524d7129e63b2e72bd43de3f031aa2a4ce85e`). The deterministic derivation rules,
-//! minimal contrast adjustments and attribution are documented in
+//! Upstream built-in theme presets (50 themes fixed from AutumnMark commit
+//! `ec9524d7129e63b2e72bd43de3f031aa2a4ce85e`: 35 prior themes plus the 15 featured themes
+//! added in ticket 09; 17 of the 50 are featured themes with native motion). The deterministic
+//! derivation rules, minimal contrast adjustments and attribution are documented in
 //! `docs/research/upstream-theme-palettes.md`.
 
 use std::sync::LazyLock;
@@ -22,19 +23,9 @@ struct BuiltinSpec {
     id: &'static str,
     name: &'static str,
     category: ThemeCategory,
+    ornament: Option<ThemeOrnament>,
     palette: [&'static str; 13],
     syntax: [&'static str; 17],
-}
-
-/// Featured built-in themes wired to the native motion runtime. Ticket 08 wires the first
-/// featured theme (松风明月); the remaining sixteen featured themes land in ticket 09.
-fn featured_motion(id: &str) -> Option<ThemeFeaturedMotion> {
-    match id {
-        "pine-ink" => Some(ThemeFeaturedMotion {
-            ornament: ThemeOrnament::PineBranch,
-        }),
-        _ => None,
-    }
 }
 
 fn preset(spec: &BuiltinSpec) -> ThemePreset {
@@ -52,15 +43,18 @@ fn preset(spec: &BuiltinSpec) -> ThemePreset {
         category: spec.category,
         palette: StudyPalette::from_token_colors(palette),
         syntax: ThemeSyntaxPalette::from_colors(syntax),
-        featured_motion: featured_motion(spec.id),
+        featured_motion: spec
+            .ornament
+            .map(|ornament| ThemeFeaturedMotion { ornament }),
     }
 }
 
-static SPECS: [BuiltinSpec; 35] = [
+static SPECS: [BuiltinSpec; 50] = [
     BuiltinSpec {
         id: "ayu-light",
         name: strings::THEME_AYU_LIGHT,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#fafafa", "#f0f0f0", "#575f66", "#818487", "#d3d3d3", "#276c9e", "#dee8ef", "#ffffff",
             "#f0f0f0", "#555c63", "#878b8f", "#b9d7ed", "#f0d7d7",
@@ -75,6 +69,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "catppuccin-latte",
         name: strings::THEME_CATPPUCCIN_LATTE,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#eff1f5", "#e6e9ef", "#4c4f69", "#7a7c89", "#c6c9d3", "#1a58d3", "#d2dcf0", "#ffffff",
             "#e6e9ef", "#4c4e68", "#828596", "#aac2f1", "#e2bdcb",
@@ -89,6 +84,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "everforest-light",
         name: strings::THEME_EVERFOREST_LIGHT,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#fdf6e3", "#f4f0d9", "#5c6971", "#818580", "#d8d3bd", "#616e01", "#eae8c3", "#ffffff",
             "#f4f0d9", "#515d65", "#858c87", "#d5d898", "#f5d1be",
@@ -103,6 +99,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "light",
         name: strings::THEME_GITBOOK_TEAL,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#ffffff", "#f5f7f9", "#3b454e", "#74818d", "#d4d9de", "#0f7964", "#dff0ee", "#ffffff",
             "#e6ecf1", "#3b454e", "#74818d", "#badfdc", "#cfd7dd",
@@ -117,6 +114,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "graphite",
         name: strings::THEME_GRAPHITE_LIGHT,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#f7f7f7", "#ededee", "#626667", "#808183", "#cfcfcf", "#506783", "#e0e3e7", "#ffffff",
             "#f0f1f3", "#4e5356", "#7a7d7f", "#bac6d6", "#f3d6d7",
@@ -131,6 +129,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "gruvbox-light",
         name: strings::THEME_GRUVBOX_LIGHT,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#fbf1c7", "#ebdbb2", "#3c3836", "#7d7562", "#d0be95", "#336164", "#dad2ae", "#fbf1c7",
             "#ebdbb2", "#3c3836", "#827968", "#b9c1a5", "#e5b694",
@@ -145,6 +144,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "pine-ink",
         name: strings::THEME_PINE_INK,
         category: ThemeCategory::Light,
+        ornament: Some(ThemeOrnament::PineBranch),
         palette: [
             "#faf7ef", "#e3ecdf", "#303c35", "#6f8078", "#c1ccc0", "#396953", "#d2dfd1", "#ffffff",
             "#1b352f", "#f3efdd", "#a7c2b5", "#374839", "#37514a",
@@ -159,6 +159,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "rose-pine-dawn",
         name: strings::THEME_ROSE_PINE_DAWN,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#faf4ed", "#f2e9e1", "#575279", "#827e8a", "#d5cbc3", "#6d5d81", "#e8dedb", "#ffffff",
             "#f2e9e1", "#575279", "#8a8498", "#d5c8d0", "#e6cecc",
@@ -173,6 +174,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "solarized-light",
         name: strings::THEME_SOLARIZED_LIGHT,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#fdf6e3", "#eee8d5", "#53656b", "#7a7f7b", "#d0cab9", "#1c669b", "#dadfd5", "#fdf6e3",
             "#eee8d5", "#47565c", "#7f8785", "#b2ccd4", "#eac4b4",
@@ -187,6 +189,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "tokyo-night-light",
         name: strings::THEME_TOKYO_NIGHT_LIGHT,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#d5d6db", "#c8c9ce", "#343b58", "#636674", "#acacb2", "#2f4c7e", "#b9bdc7", "#ffffff",
             "#c8c9ce", "#343a57", "#6b6f82", "#9ca6ba", "#bcaeb5",
@@ -201,6 +204,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "ulysses",
         name: strings::THEME_ULYSSES_LIGHT,
         category: ThemeCategory::Light,
+        ornament: None,
         palette: [
             "#f3f3f3", "#ffffff", "#6e6e6e", "#8b8b8b", "#dddddd", "#0a769f", "#e7f3f8", "#ffffff",
             "#e7eef0", "#4d4d4d", "#86898a", "#8fc6da", "#ecd3d5",
@@ -212,9 +216,115 @@ static SPECS: [BuiltinSpec; 35] = [
         ],
     },
     BuiltinSpec {
+        id: "begonia-letter",
+        name: strings::THEME_BEGONIA_LETTER,
+        category: ThemeCategory::Light,
+        ornament: Some(ThemeOrnament::BegoniaLetter),
+        palette: [
+            "#fffbf5", "#fdf3eb", "#473935", "#835651", "#e8cdc1", "#a2353e", "#f9eee6", "#ffffff",
+            "#f6e8d6", "#473935", "#473935", "#e7c8bb", "#dfcbbb",
+        ],
+        syntax: [
+            "#a2353e", "#a2353e", "#a2353e", "#835651", "#a2353e", "#a2353e", "#473935", "#473935",
+            "#a2353e", "#473935", "#473935", "#a2353e", "#a2353e", "#a2353e", "#a2353e", "#473935",
+            "#473935",
+        ],
+    },
+    BuiltinSpec {
+        id: "airmail",
+        name: strings::THEME_AIRMAIL,
+        category: ThemeCategory::Light,
+        ornament: Some(ThemeOrnament::Airmail),
+        palette: [
+            "#fafcff", "#eff5ff", "#314662", "#52698b", "#cadbf4", "#1953ba", "#e9f1fc", "#ffffff",
+            "#e6effe", "#314662", "#314662", "#c1d3f2", "#c8d4e7",
+        ],
+        syntax: [
+            "#1953ba", "#1953ba", "#1953ba", "#52698b", "#1953ba", "#1953ba", "#314662", "#314662",
+            "#1953ba", "#314662", "#314662", "#1953ba", "#1953ba", "#1953ba", "#1953ba", "#314662",
+            "#314662",
+        ],
+    },
+    BuiltinSpec {
+        id: "sakura-breeze",
+        name: strings::THEME_SAKURA_BREEZE,
+        category: ThemeCategory::Light,
+        ornament: Some(ThemeOrnament::SakuraBreeze),
+        palette: [
+            "#fff9fb", "#fef4f7", "#44343c", "#885d70", "#f0d5e0", "#b8466e", "#fdeef3", "#ffffff",
+            "#fbe8ef", "#44343c", "#44343c", "#f3ccda", "#e4ccd6",
+        ],
+        syntax: [
+            "#b3446b", "#b3446b", "#b3446b", "#885d70", "#b3446b", "#b3446b", "#44343c", "#44343c",
+            "#b3446b", "#44343c", "#44343c", "#b3446b", "#b3446b", "#b3446b", "#b3446b", "#44343c",
+            "#44343c",
+        ],
+    },
+    BuiltinSpec {
+        id: "moonlit-sakura",
+        name: strings::THEME_MOONLIT_SAKURA,
+        category: ThemeCategory::Light,
+        ornament: Some(ThemeOrnament::MoonlitSakura),
+        palette: [
+            "#fffcf7", "#fcf0ed", "#3c3941", "#76545d", "#e8d5c8", "#9c3051", "#f7e9e6", "#ffffff",
+            "#232b43", "#fff4e0", "#767379", "#4f2d48", "#343348",
+        ],
+        syntax: [
+            "#c27f93", "#c27f93", "#c27f93", "#a38d93", "#c27f93", "#c27f93", "#939296", "#939296",
+            "#c27f93", "#939296", "#939296", "#c27f93", "#c27f93", "#c27f93", "#c27f93", "#939296",
+            "#939296",
+        ],
+    },
+    BuiltinSpec {
+        id: "planetary-atlas",
+        name: strings::THEME_PLANETARY_ATLAS,
+        category: ThemeCategory::Light,
+        ornament: Some(ThemeOrnament::PlanetaryAtlas),
+        palette: [
+            "#fbfaf4", "#f0f3eb", "#33474c", "#526568", "#ccd7cd", "#006763", "#e8f0e9", "#ffffff",
+            "#ecece0", "#33474c", "#33474c", "#c2d4ca", "#cdd1c8",
+        ],
+        syntax: [
+            "#006763", "#006763", "#006763", "#526568", "#006763", "#006763", "#33474c", "#33474c",
+            "#006763", "#33474c", "#33474c", "#006763", "#006763", "#006763", "#006763", "#33474c",
+            "#33474c",
+        ],
+    },
+    BuiltinSpec {
+        id: "konoha-dawn",
+        name: strings::THEME_KONOHA_DAWN,
+        category: ThemeCategory::Light,
+        ornament: Some(ThemeOrnament::KonohaDawn),
+        palette: [
+            "#fffcf4", "#f5efe3", "#383937", "#71614a", "#e6d7bd", "#ae4013", "#f7ecda", "#ffffff",
+            "#efece5", "#383937", "#383937", "#e3cdbf", "#d6d0c6",
+        ],
+        syntax: [
+            "#ae4013", "#ae4013", "#ae4013", "#71614a", "#ae4013", "#ae4013", "#383937", "#383937",
+            "#ae4013", "#383937", "#383937", "#ae4013", "#ae4013", "#ae4013", "#ae4013", "#383937",
+            "#383937",
+        ],
+    },
+    BuiltinSpec {
+        id: "konoha-scroll",
+        name: strings::THEME_KONOHA_SCROLL,
+        category: ThemeCategory::Light,
+        ornament: Some(ThemeOrnament::KonohaScroll),
+        palette: [
+            "#fdf8ee", "#faf1e0", "#3b2f26", "#7f634c", "#e6d4b8", "#b54814", "#f6ead4", "#ffffff",
+            "#f4e6ce", "#3b2f26", "#3b2f26", "#eeccad", "#ddccb4",
+        ],
+        syntax: [
+            "#b14714", "#b14714", "#b14714", "#7e634c", "#b14714", "#b14714", "#3b2f26", "#3b2f26",
+            "#b14714", "#3b2f26", "#3b2f26", "#b14714", "#b14714", "#b14714", "#b14714", "#3b2f26",
+            "#3b2f26",
+        ],
+    },
+    BuiltinSpec {
         id: "violet-diary",
         name: strings::THEME_VIOLET_DIARY,
         category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::VioletDiary),
         palette: [
             "#221e2e", "#2a2337", "#e5dbea", "#c8b8d2", "#50435c", "#efabc8", "#322739", "#000000",
             "#2a2337", "#e5dbea", "#c8b8d2", "#59405d", "#4a4156",
@@ -229,6 +339,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "ayu-dark",
         name: strings::THEME_AYU_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#0a0e14", "#131721", "#b3b1ad", "#6e6f71", "#2f333b", "#39bae6", "#172735", "#0a0e14",
             "#131721", "#f6f5f4", "#737375", "#2a7997", "#3f2932",
@@ -243,6 +354,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "ayu-mirage",
         name: strings::THEME_AYU_MIRAGE,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#1f2430", "#272d38", "#cbccc6", "#848789", "#444952", "#ffcc66", "#3d3d3d", "#1f2430",
             "#272d38", "#fefffe", "#898c8d", "#88744d", "#503f45",
@@ -257,6 +369,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "dark",
         name: strings::THEME_CADMIUM_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#282828", "#3f3f3f", "#c5c5c5", "#9f9f9f", "#515354", "#76baff", "#3f4852", "#474747",
             "#424344", "#fefefe", "#b3b4b4", "#5479a1", "#425569",
@@ -271,6 +384,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "catppuccin-mocha",
         name: strings::THEME_CATPPUCCIN_MOCHA,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#1e1e2e", "#313244", "#cdd6f4", "#8589a0", "#4a4b5a", "#89b4fa", "#3a3f56", "#1e1e2e",
             "#313244", "#ffffff", "#8f94ae", "#5f77a4", "#584458",
@@ -285,6 +399,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "cyberdream",
         name: strings::THEME_CYBERDREAM,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#16181a", "#1e2124", "#ffffff", "#8e9092", "#373a3c", "#5ea1ff", "#242e3a", "#16181a",
             "#1e2124", "#ffffff", "#a5a6a7", "#446ea7", "#4b3030",
@@ -299,6 +414,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "dracula",
         name: strings::THEME_DRACULA,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#282a36", "#44475a", "#f8f8f2", "#9ea0a6", "#5a5d6d", "#d3b8fb", "#504f6a", "#515151",
             "#44475a", "#fffffe", "#b0b1b5", "#806ca8", "#694a59",
@@ -313,6 +429,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "everforest-dark",
         name: strings::THEME_EVERFOREST_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#2d353b", "#343f44", "#d3c6aa", "#97968c", "#4d575b", "#a8c181", "#404c4a", "#2d353b",
             "#343f44", "#ffffff", "#939081", "#6a7c60", "#584c50",
@@ -327,6 +444,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "gruvbox-dark",
         name: strings::THEME_GRUVBOX_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#282828", "#3c3836", "#ebdbb2", "#968d77", "#514e4c", "#98b5aa", "#434340", "#282828",
             "#3c3836", "#fffffe", "#a59a80", "#907233", "#623b36",
@@ -341,6 +459,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "horizon-dark",
         name: strings::THEME_HORIZON_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#1c1e26", "#232530", "#d5d8da", "#7c7e85", "#393a44", "#ec6a88", "#372a37", "#2e2e2e",
             "#232530", "#d7dadb", "#8e9096", "#9a425b", "#4b2f3e",
@@ -355,6 +474,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "kanagawa",
         name: strings::THEME_KANAGAWA,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#1f1f28", "#2a2a37", "#dcd7ba", "#838078", "#41414c", "#819ed9", "#323547", "#1f1f28",
             "#2a2a37", "#f3f2e8", "#959286", "#5c6e98", "#492e39",
@@ -369,6 +489,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "material-dark",
         name: strings::THEME_MATERIAL_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#34393f", "#3c4650", "#b8bdc5", "#a0a7b4", "#515a5f", "#f8ac79", "#4e4c4e", "#4c4c4c",
             "#3f454c", "#f8f8f2", "#a0a7b4", "#875d44", "#654c52",
@@ -383,6 +504,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "monokai-pro",
         name: strings::THEME_MONOKAI_PRO,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#2d2a2e", "#403e41", "#fcfcfa", "#9e9d9e", "#5b595b", "#ffd866", "#534d45", "#2d2a2e",
             "#403e41", "#fffffe", "#b1b0b0", "#85754e", "#66454f",
@@ -397,6 +519,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "nightfox",
         name: strings::THEME_NIGHTFOX,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#192330", "#212e3f", "#cdcecf", "#7b828a", "#394554", "#7aa3d9", "#29394e", "#192330",
             "#212e3f", "#f1f1f2", "#888e95", "#51709a", "#433548",
@@ -411,6 +534,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "nord",
         name: strings::THEME_NORD,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#2e3440", "#3b4252", "#d8dee9", "#9398a5", "#515866", "#a7bed4", "#424c5d", "#2e3440",
             "#3b4252", "#feffff", "#99a0ad", "#637892", "#554857",
@@ -425,6 +549,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "one-dark",
         name: strings::THEME_ONE_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#282c34", "#21252b", "#9da5b4", "#70767f", "#383a3a", "#7093d6", "#252d3b", "#2c2c2c",
             "#3a3f4b", "#babfca", "#838996", "#464b56", "#614751",
@@ -439,6 +564,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "oxocarbon-dark",
         name: strings::THEME_OXOCARBON_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#161616", "#262626", "#f2f4f8", "#8c8d8f", "#3f3f3f", "#78a9ff", "#2e333c", "#161616",
             "#262626", "#fbfbfd", "#a0a2a4", "#5775a8", "#4e2f3c",
@@ -453,6 +579,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "palenight",
         name: strings::THEME_PALENIGHT,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#292d3e", "#32374d", "#a8aece", "#888da2", "#4a4e61", "#89aeff", "#3a425f", "#292d3e",
             "#32374d", "#fefefe", "#7b809c", "#5d75ae", "#5b3d54",
@@ -467,6 +594,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "rose-pine",
         name: strings::THEME_ROSE_PINE,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#191724", "#1f1d2e", "#e0def4", "#807e91", "#3a3947", "#c4a7e7", "#302b40", "#191724",
             "#1f1d2e", "#ffffff", "#9391a5", "#806f9b", "#482d42",
@@ -481,6 +609,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "rose-pine-moon",
         name: strings::THEME_ROSE_PINE_MOON,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#232136", "#2a273f", "#e0def4", "#85829a", "#444157", "#c4a7e7", "#393450", "#232136",
             "#2a273f", "#fffeff", "#9795ac", "#806e9d", "#513550",
@@ -495,6 +624,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "solarized-dark",
         name: strings::THEME_SOLARIZED_DARK,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#002b36", "#073642", "#96a5a6", "#6d878c", "#204b55", "#5da9dd", "#0a3e50", "#002b36",
             "#073642", "#dce1e1", "#647e83", "#1a6998", "#3e353d",
@@ -509,6 +639,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "synthwave-84",
         name: strings::THEME_SYNTHWAVE_84,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#262335", "#34294a", "#ffffff", "#9a94a4", "#4c425f", "#ff7edb", "#483259", "#262335",
             "#34294a", "#ffffff", "#aea9b7", "#aa5a9e", "#5c2e4b",
@@ -523,6 +654,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "tokyo-night",
         name: strings::THEME_TOKYO_NIGHT,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#1a1b26", "#24283b", "#c0caf5", "#767d9b", "#3d4151", "#7aa2f7", "#2d344e", "#1a1b26",
             "#24283b", "#f7f8fb", "#8289ab", "#5871ac", "#4e384c",
@@ -537,6 +669,7 @@ static SPECS: [BuiltinSpec; 35] = [
         id: "tokyo-night-storm",
         name: strings::THEME_TOKYO_NIGHT_STORM,
         category: ThemeCategory::Dark,
+        ornament: None,
         palette: [
             "#24283b", "#1f2335", "#c0caf5", "#727896", "#393d4c", "#7aa2f7", "#283048", "#1a1b26",
             "#1f2335", "#f1f4fd", "#8087a8", "#566fa9", "#4a3447",
@@ -547,12 +680,132 @@ static SPECS: [BuiltinSpec; 35] = [
             "#e0af68",
         ],
     },
+    BuiltinSpec {
+        id: "night-orbit",
+        name: strings::THEME_NIGHT_ORBIT,
+        category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::NightOrbit),
+        palette: [
+            "#0b1326", "#111e37", "#c4d3eb", "#98add1", "#2a4162", "#70e5ef", "#142441", "#000000",
+            "#192e4b", "#c4d3eb", "#c4d3eb", "#294f69", "#324766",
+        ],
+        syntax: [
+            "#70e5ef", "#70e5ef", "#70e5ef", "#98add1", "#70e5ef", "#70e5ef", "#c4d3eb", "#c4d3eb",
+            "#70e5ef", "#c4d3eb", "#c4d3eb", "#70e5ef", "#70e5ef", "#70e5ef", "#70e5ef", "#c4d3eb",
+            "#c4d3eb",
+        ],
+    },
+    BuiltinSpec {
+        id: "grand-theatre",
+        name: strings::THEME_GRAND_THEATRE,
+        category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::GrandTheatre),
+        palette: [
+            "#1b1416", "#291b1f", "#e4d2c1", "#c7aa93", "#543739", "#eac585", "#322125", "#000000",
+            "#3b2628", "#e4d2c1", "#e4d2c1", "#5a4339", "#57403d",
+        ],
+        syntax: [
+            "#eac585", "#eac585", "#eac585", "#c7aa93", "#eac585", "#eac585", "#e4d2c1", "#e4d2c1",
+            "#eac585", "#e4d2c1", "#e4d2c1", "#eac585", "#eac585", "#eac585", "#eac585", "#e4d2c1",
+            "#e4d2c1",
+        ],
+    },
+    BuiltinSpec {
+        id: "celestial-planet",
+        name: strings::THEME_CELESTIAL_PLANET,
+        category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::CelestialPlanet),
+        palette: [
+            "#10151c", "#151d29", "#cbd4e0", "#95a4b8", "#283547", "#e8a862", "#192230", "#000000",
+            "#1d2736", "#cbd4e0", "#cbd4e0", "#423e3e", "#354050",
+        ],
+        syntax: [
+            "#e8a862", "#e8a862", "#e8a862", "#95a4b8", "#e8a862", "#e8a862", "#cbd4e0", "#cbd4e0",
+            "#e8a862", "#cbd4e0", "#cbd4e0", "#e8a862", "#e8a862", "#e8a862", "#e8a862", "#cbd4e0",
+            "#cbd4e0",
+        ],
+    },
+    BuiltinSpec {
+        id: "spiral-galaxy",
+        name: strings::THEME_SPIRAL_GALAXY,
+        category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::SpiralGalaxy),
+        palette: [
+            "#0b0a17", "#131026", "#d1cfe9", "#9c98c2", "#2c264a", "#c996ff", "#181430", "#000000",
+            "#1c1738", "#d1cfe9", "#d1cfe9", "#3b2e5c", "#363154",
+        ],
+        syntax: [
+            "#c996ff", "#c996ff", "#c996ff", "#9c98c2", "#c996ff", "#c996ff", "#d1cfe9", "#d1cfe9",
+            "#c996ff", "#d1cfe9", "#d1cfe9", "#c996ff", "#c996ff", "#c996ff", "#c996ff", "#d1cfe9",
+            "#d1cfe9",
+        ],
+    },
+    BuiltinSpec {
+        id: "akatsuki-night",
+        name: strings::THEME_AKATSUKI_NIGHT,
+        category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::AkatsukiNight),
+        palette: [
+            "#15151e", "#201e2b", "#d7d4db", "#b7abba", "#413442", "#ff7d80", "#2a202b", "#000000",
+            "#25242d", "#d7d4db", "#d7d4db", "#4c343c", "#423f49",
+        ],
+        syntax: [
+            "#ff7d80", "#ff7d80", "#ff7d80", "#b7abba", "#ff7d80", "#ff7d80", "#d7d4db", "#d7d4db",
+            "#ff7d80", "#d7d4db", "#d7d4db", "#ff7d80", "#ff7d80", "#ff7d80", "#ff7d80", "#d7d4db",
+            "#d7d4db",
+        ],
+    },
+    BuiltinSpec {
+        id: "spiral-night",
+        name: strings::THEME_SPIRAL_NIGHT,
+        category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::SpiralNight),
+        palette: [
+            "#111122", "#1b1b36", "#cdcce3", "#a9a7ca", "#393859", "#c1b2ff", "#232441", "#000000",
+            "#2b2849", "#cdcce3", "#cdcce3", "#46416a", "#444163",
+        ],
+        syntax: [
+            "#c1b2ff", "#c1b2ff", "#c1b2ff", "#a9a7ca", "#c1b2ff", "#c1b2ff", "#cdcce3", "#cdcce3",
+            "#c1b2ff", "#cdcce3", "#cdcce3", "#c1b2ff", "#c1b2ff", "#c1b2ff", "#c1b2ff", "#cdcce3",
+            "#cdcce3",
+        ],
+    },
+    BuiltinSpec {
+        id: "zodiac-cosmos",
+        name: strings::THEME_ZODIAC_COSMOS,
+        category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::ZodiacCosmos),
+        palette: [
+            "#101218", "#161720", "#ddd6c8", "#9e9688", "#2e2c32", "#eab85f", "#1b1c24", "#000000",
+            "#1e1f29", "#ddd6c8", "#ddd6c8", "#433b33", "#38373c",
+        ],
+        syntax: [
+            "#eab85f", "#eab85f", "#eab85f", "#9e9688", "#eab85f", "#eab85f", "#ddd6c8", "#ddd6c8",
+            "#eab85f", "#ddd6c8", "#ddd6c8", "#eab85f", "#eab85f", "#eab85f", "#eab85f", "#ddd6c8",
+            "#ddd6c8",
+        ],
+    },
+    BuiltinSpec {
+        id: "akatsuki-moon",
+        name: strings::THEME_AKATSUKI_MOON,
+        category: ThemeCategory::Dark,
+        ornament: Some(ThemeOrnament::AkatsukiMoon),
+        palette: [
+            "#0d0f16", "#14121e", "#ced5e3", "#8f9bb3", "#2a2436", "#f0525c", "#191524", "#000000",
+            "#181a28", "#ced5e3", "#ced5e3", "#3f2431", "#303444",
+        ],
+        syntax: [
+            "#f0525c", "#f0525c", "#f0525c", "#8f9bb3", "#f0525c", "#f0525c", "#ced5e3", "#ced5e3",
+            "#f0525c", "#ced5e3", "#ced5e3", "#f0525c", "#f0525c", "#f0525c", "#f0525c", "#ced5e3",
+            "#ced5e3",
+        ],
+    },
 ];
 
-static PRESETS: LazyLock<[ThemePreset; 35]> =
+static PRESETS: LazyLock<[ThemePreset; 50]> =
     LazyLock::new(|| std::array::from_fn(|index| preset(&SPECS[index])));
 
-/// Returns all 35 upstream presets in the documented light-then-dark order.
+/// Returns all 50 upstream presets in the documented light-then-dark order.
 pub(crate) fn upstream_presets() -> Vec<ThemePreset> {
     PRESETS.to_vec()
 }

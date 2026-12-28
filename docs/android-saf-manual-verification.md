@@ -373,7 +373,7 @@ adb push fixtures /sdcard/Download/我的笔记
 > `tests/theme_motion_protocol.rs` 5 项、`tests/settings_protocol.rs` 扩展项与全量离线测试）只用
 > 虚拟时钟、`MemorySettings` 与 headless CPU 光栅器验证 Rust 侧设置/回退/策略/保护/几何/无障碍。
 > 真机 FPS/内存/电量/后台生命周期/系统减弱动效信号/首次同步解码耗时/视觉观感均**未验证**；其余 16 套
-> featured 主题留给工单 09，后续即时预览表面不在工单 08。
+> featured 主题留给工单 09（后续 17 套全量与 15 套新增主题见 §16），后续即时预览表面不在工单 08。
 
 - [ ] 打开「设置」滚动到「主题动效」：说明行、强度三档「轻柔（Gentle）」「完整（Full）」「关闭（Off）」
       与四个开关「尊重系统减弱动态效果」「输入时暂停动效」「后台时暂停动效」「大文件禁用动效」均可见；
@@ -407,6 +407,56 @@ adb push fixtures /sdcard/Download/我的笔记
 - [ ] 素材核对：`assets/theme-motion/title-branch.svg`（1,228 字节自绘项目资产，`include_bytes!` 内嵌）
       归属/许可与近似/未实现项记录在 `docs/research/theme-motion-prototype.md` 与 `docs/amarkdown-audit.md`
       §29；确认安装包无外部下载/网络请求。
+
+### 16. 52 主题目录补齐与 17 套 featured 主题动效/素材（工单 09）（UNVERIFIED）
+
+> 本机无 Android 设备；宿主 headless 验收（`tests/headless_theme_motion.rs` 11 项、
+> `tests/theme_motion_protocol.rs` 5 项、`tests/headless_theme.rs` 52 preset 全量与 208 张 golden PNG、
+> `tests/headless_theme_picker.rs`、`tests/settings_protocol.rs`、`tests/theme_file_protocol.rs`、
+> `tests/headless_a11y.rs` 等）只用虚拟时钟、`MemorySettings` 与 headless CPU 光栅器验证 Rust 侧
+> 目录/色板/设置/保护/几何/无障碍。真机 FPS/内存/电量/后台生命周期/系统减弱动效信号/首次同步解码
+> 耗时/视觉观感/软键盘/IME/TalkBack 均**未验证**；其余 23 套插画/动漫封面主题与上游 CSS/canvas 动效
+> 未实现（见 `docs/research/theme-motion-prototype.md` 与 `docs/amarkdown-audit.md` §30）。
+
+- [ ] 打开「设置」→「主题」：浅色分组列出 19 张（书房浅色 + 18 上游）、深色分组列出 33 张（书房深色 +
+      32 上游），共 52 张内置卡片；新增 15 套 featured 中文名称可读（海棠花笺、晴空航邮、落樱春信、
+      月下樱笺、行星图志、木叶初晴、木叶忍卷、星轨夜航、鎏金剧场、赤曜行星、星河旋臂、晓夜鸦影、
+      旋臂之夜、星辰十二宫、晓月写轮），卡片 13 色板缩略/勾选/名称/焦点/滚动在 390×844、360×640
+      与软键盘 inset 下可到达末卡片；TalkBack 读出卡片 radio 名称与 checked 状态、关闭/遮罩/Esc 归焦。
+- [ ] 逐一选择 17 套 featured 主题（pine-ink、begonia-letter、airmail、sakura-breeze、moonlit-sakura、
+      planetary-atlas、konoha-dawn、konoha-scroll、violet-diary、night-orbit、grand-theatre、
+      celestial-planet、spiral-galaxy、akatsuki-night、spiral-night、zodiac-cosmos、akatsuki-moon；
+      注意 `pine-ink`/`violet-diary` 为先前已有、`violet-diary` 本轮新接入动效）：在预览/blocks/阅读模式
+      观察各自自绘静态装饰 SVG 与 Gentle 标题花瓣/雾斑/轨道；切换 Full 增加左右边缘粒子/边缘雾斑；
+      切换 Off 仅保留静态装饰无循环；每套主题的装饰图形不同且可辨认（17 个自绘 SVG 合计 29,916 字节，
+      无上游 `akatsuki-night.svg` 或动漫符号）。
+- [ ] 逐一检查 33 套非 featured 上游主题 + 书房浅/深 + 自定义浅/深：在预览/blocks/阅读模式完全静态，
+      不出现装饰/粒子和多余循环；文件库、源码编辑器、设置面板、主题选择器/缩略图、分享/大纲/提示等
+      非渲染表面在所有主题下均保持静态、无残留动画。
+- [ ] 三档强度与四项保护在全部 17 套 featured 主题上手工抽查（至少覆盖浅色与深色各一套及新增主题）：
+      系统「移除动画/减弱动态效果」默认静态且保留静态装饰；关闭「尊重系统减弱动态效果」后恢复循环；
+      输入法组合输入/粘贴/按键时动效子树冻结但输入/滚动/按钮/自动保存正常，停止输入约 1.5 秒后从原相位
+      恢复且持续输入重置计时；切后台/Home/锁屏/失焦暂停且不持续请求帧，回前台恢复；打开
+      ≥65,536 字节或 ≥30,000 Unicode 字符笔记时仅静态装饰，略低阈值（65,535 字节/29,999 字符）仍运行，
+      关闭大文件保护后大文件恢复。
+- [ ] 17 套主题在标准/大/特大文档字号（1.0/1.15/1.30）与 390×844、360×640 及软键盘弹出时：静态装饰、
+      标题花瓣、Full 边缘粒子均留在预览/阅读卡片内，不遮挡标题/正文、不被裁剪/溢出，不压住顶栏按钮、
+      底部 FAB 或退出阅读按钮；长 blocks 文档滚动与字体缩放后仍保持可读与可交互。
+- [ ] 分别首次冷启动进入每个 featured 主题的预览/阅读：记录 17 个自绘 SVG 首次同步解码/首帧耗时与是否
+      出现可感知卡顿，切换主题后按 ornament 缓存复用的行为；观察 30 fps 循环在真机上的实际帧率、CPU/
+      内存/电量、连续滚动与切前后台唤醒情况（宿主测得约 1 ms/解码与低 CPU 仅作参考，真机结果为准）。
+- [ ] 逐一目视 15 套新增主题的色板（library/preview/edit-palette/blocks、数学/代码/自定义块、设置/
+      选择器/分享/大纲/提示/阅读）：新增 `moonlit-sakura` 深色代码面板与其余浅/深主题的正文/次级文字/
+      语法高亮/边框可读性；无残留旧配色或对比度不足导致不可读区域；`violet-diary` 新装饰观感与既有
+      基线兼容；若有任何新增最小对比度偏差诉求，需按 `docs/research/upstream-theme-palettes.md`
+      规则记录（当前 430 项偏差）。
+- [ ] 内置保留 ID：在自定义主题编辑器/JSON 导入中尝试使用 52 个内置 ID（尤其新增 15 个如
+      `begonia-letter`、`akatsuki-moon`）均被拒绝并显示可读原因；同名导入生成可读「副本」名称；
+      主题文件导入/导出往返新主题色板正常；52 张内置卡片 + 多张自定义卡片可滚动选择与持久化。
+- [ ] 无障碍/输入法/键盘：主题选择器 52 卡片与自定义卡片动作、主题编辑器、主题动效区在 TalkBack 下
+      可导航、名称/角色/checked 状态/焦点归还正确；软键盘弹出/收起与 IME 组合输入不遮挡控件、不冻结
+      非动效子树、不触发崩溃；无新增网络/存储权限或运行时下载；确认 APK 体积只增加自绘 SVG 29,916
+      字节（加上代码/常量）且无外部字体/CSS/WebView。
 
 ## 本机已完成的验证（2026-12-25 P4 评审修复后复验，非真机）
 
