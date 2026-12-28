@@ -2032,12 +2032,13 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
         .find_by_role("switch", strings::WRAP_CODE_LABEL)
         .expect("wrap switch");
     assert!(switch.focusable);
+    // One code-wrap switch plus the four theme-motion protection switches (ticket 08).
     assert_eq!(
         settings
             .iter()
             .filter(|e| !e.exiting && e.role == "switch")
             .count(),
-        1
+        5
     );
     tap_button(&mut rt, strings::CLOSE);
     assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());

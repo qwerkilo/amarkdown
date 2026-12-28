@@ -302,6 +302,21 @@ pub const FONT_LARGE: &str = "大";
 pub const FONT_EXTRA_LARGE: &str = "特大";
 pub const SETTINGS_WRAP: &str = "换行";
 pub const WRAP_CODE_LABEL: &str = "代码块自动换行";
+/// Theme motion settings section, intensity radios and the four protection switches.
+pub const SETTINGS_MOTION: &str = "主题动效";
+pub const SETTINGS_MOTION_NOTE: &str =
+    "仅 featured 内置主题在预览与阅读中显示装饰动效；编辑器、设置与缩略图保持静态。";
+pub const MOTION_GENTLE: &str = "轻柔（Gentle）";
+pub const MOTION_FULL: &str = "完整（Full）";
+pub const MOTION_OFF: &str = "关闭（Off）";
+pub const MOTION_RESPECT_REDUCED: &str = "尊重系统减弱动态效果";
+pub const MOTION_RESPECT_REDUCED_HELP: &str = "系统开启减弱动态效果时保持主题装饰静止";
+pub const MOTION_PAUSE_TYPING: &str = "输入时暂停动效";
+pub const MOTION_PAUSE_TYPING_HELP: &str = "停止输入 1.5 秒后恢复主题动效";
+pub const MOTION_PAUSE_BACKGROUND: &str = "后台时暂停动效";
+pub const MOTION_PAUSE_BACKGROUND_HELP: &str = "窗口失去焦点或进入后台时暂停主题动效";
+pub const MOTION_DISABLE_LARGE_FILES: &str = "大文件禁用动效";
+pub const MOTION_DISABLE_LARGE_FILES_HELP: &str = "文档达到 64 KiB 或 30,000 字符时保持静态";
 
 /// Settings entry that opens the theme selector sheet, and the theme selector sheet title.
 pub const THEME: &str = "主题";

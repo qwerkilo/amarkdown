@@ -403,6 +403,60 @@ fn set_theme_slot_persists_valid_choice_and_keeps_memory_on_write_failure() {
 }
 
 #[test]
+fn theme_motion_setters_persist_each_key_and_keep_memory_on_write_failure() {
+    let store = MemorySettings::new();
+    let mut settings = AppSettings::default();
+    settings.set_theme_motion_intensity(ThemeMotionIntensity::Full, &store);
+    settings.set_theme_motion_respect_reduced_motion(false, &store);
+    settings.set_theme_motion_pause_typing(false, &store);
+    settings.set_theme_motion_pause_background(false, &store);
+    settings.set_theme_motion_disable_large_files(false, &store);
+    assert_eq!(
+        store.get(KEY_THEME_MOTION_INTENSITY).as_deref(),
+        Some("full")
+    );
+    assert_eq!(
+        store
+            .get(KEY_THEME_MOTION_RESPECT_REDUCED_MOTION)
+            .as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        store.get(KEY_THEME_MOTION_PAUSE_TYPING).as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        store.get(KEY_THEME_MOTION_PAUSE_BACKGROUND).as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        store.get(KEY_THEME_MOTION_DISABLE_LARGE_FILES).as_deref(),
+        Some("false")
+    );
+    let loaded = AppSettings::load(&store);
+    assert_eq!(loaded.theme_motion.intensity, ThemeMotionIntensity::Full);
+    assert!(!loaded.theme_motion.respect_reduced_motion);
+    assert!(!loaded.theme_motion.pause_while_typing);
+    assert!(!loaded.theme_motion.pause_in_background);
+    assert!(!loaded.theme_motion.disable_large_files);
+
+    settings.set_theme_motion_intensity(ThemeMotionIntensity::Off, &FailingStore);
+    settings.set_theme_motion_respect_reduced_motion(true, &FailingStore);
+    settings.set_theme_motion_pause_typing(true, &FailingStore);
+    settings.set_theme_motion_pause_background(true, &FailingStore);
+    settings.set_theme_motion_disable_large_files(true, &FailingStore);
+    assert_eq!(settings.theme_motion.intensity, ThemeMotionIntensity::Off);
+    assert!(settings.theme_motion.respect_reduced_motion);
+    assert!(settings.theme_motion.pause_while_typing);
+    assert!(settings.theme_motion.pause_in_background);
+    assert!(settings.theme_motion.disable_large_files);
+    assert_eq!(
+        AppSettings::load(&FailingStore).theme_motion,
+        ThemeMotionSettings::default()
+    );
+}
+
+#[test]
 fn custom_theme_collection_json_roundtrips_and_rejects_invalid_data() {
     let light = custom_theme("custom:aurora", "极光", ThemeCategory::Light);
     let dark = custom_theme("custom:midnight", "夜岚", ThemeCategory::Dark);

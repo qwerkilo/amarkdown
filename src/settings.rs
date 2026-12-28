@@ -419,6 +419,45 @@ impl AppSettings {
         self.wrap_code = wrap_code;
         let _ = store.set(KEY_WRAP_CODE, self.wrap_code_value());
     }
+
+    /// Selects the theme motion intensity in memory and persists it; store failures keep the
+    /// in-memory choice and never block the UI.
+    pub fn set_theme_motion_intensity(
+        &mut self,
+        intensity: ThemeMotionIntensity,
+        store: &dyn SettingsStore,
+    ) {
+        self.theme_motion.intensity = intensity;
+        let _ = store.set(KEY_THEME_MOTION_INTENSITY, intensity.as_str());
+    }
+
+    /// Enables or disables the reduced-motion protection in memory and persists it.
+    pub fn set_theme_motion_respect_reduced_motion(&mut self, on: bool, store: &dyn SettingsStore) {
+        self.theme_motion.respect_reduced_motion = on;
+        let _ = store.set(KEY_THEME_MOTION_RESPECT_REDUCED_MOTION, bool_str(on));
+    }
+
+    /// Enables or disables the pause-while-typing protection in memory and persists it.
+    pub fn set_theme_motion_pause_typing(&mut self, on: bool, store: &dyn SettingsStore) {
+        self.theme_motion.pause_while_typing = on;
+        let _ = store.set(KEY_THEME_MOTION_PAUSE_TYPING, bool_str(on));
+    }
+
+    /// Enables or disables the pause-in-background protection in memory and persists it.
+    pub fn set_theme_motion_pause_background(&mut self, on: bool, store: &dyn SettingsStore) {
+        self.theme_motion.pause_in_background = on;
+        let _ = store.set(KEY_THEME_MOTION_PAUSE_BACKGROUND, bool_str(on));
+    }
+
+    /// Enables or disables the large-file motion protection in memory and persists it.
+    pub fn set_theme_motion_disable_large_files(&mut self, on: bool, store: &dyn SettingsStore) {
+        self.theme_motion.disable_large_files = on;
+        let _ = store.set(KEY_THEME_MOTION_DISABLE_LARGE_FILES, bool_str(on));
+    }
+}
+
+fn bool_str(value: bool) -> &'static str {
+    if value { "true" } else { "false" }
 }
 
 fn parse_bool(value: &str) -> Option<bool> {
