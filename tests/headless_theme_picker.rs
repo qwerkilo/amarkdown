@@ -416,7 +416,7 @@ fn settings_theme_entry_opens_grouped_study_picker_and_closes_with_focus_return(
     let light = ThemePreset::study(ThemeCategory::Light);
     let dark = ThemePreset::study(ThemeCategory::Dark);
     let presets = builtin_presets();
-    assert_eq!(presets.len(), 37, "Study x2 + 35 upstream built-ins");
+    assert_eq!(presets.len(), 52, "Study x2 + 50 upstream built-ins");
     for preset in &presets {
         let checked = preset.id == STUDY_LIGHT_ID || preset.id == STUDY_DARK_ID;
         assert_theme_card(&rt, preset, checked, "default full built-in catalog");
@@ -433,8 +433,8 @@ fn settings_theme_entry_opens_grouped_study_picker_and_closes_with_focus_return(
         .collect();
     assert_eq!(
         cards.len(),
-        37,
-        "default picker lists all 37 built-in presets in the selector"
+        52,
+        "default picker lists all 52 built-in presets in the selector"
     );
     let light_cards: Vec<&ThemePreset> = presets
         .iter()
@@ -444,7 +444,7 @@ fn settings_theme_entry_opens_grouped_study_picker_and_closes_with_focus_return(
         .iter()
         .filter(|preset| preset.category == ThemeCategory::Dark)
         .collect();
-    assert_eq!((light_cards.len(), dark_cards.len()), (12, 25));
+    assert_eq!((light_cards.len(), dark_cards.len()), (19, 33));
     let mut ordered = cards;
     ordered.sort_by(|a, b| {
         a.rect[1]
@@ -822,8 +822,8 @@ fn invalid_missing_and_removed_theme_slots_fall_back_to_study() {
                 !element.exiting && element.role == "radio" && element.path.starts_with(&prefix)
             })
             .count(),
-        37,
-        "corrupt collection exposes the 37 built-in presets"
+        52,
+        "corrupt collection exposes the 52 built-in presets"
     );
     assert_checked(&rt, &ThemePreset::study(ThemeCategory::Light).name, true);
     assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, true);
@@ -1100,6 +1100,37 @@ fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard(
             &StudyPalette::light(),
             viewport,
             "deferred dark selection keeps light palette",
+        );
+
+        // Ticket 09 cards: both a new light and a new dark featured theme are reachable by
+        // scrolling at this viewport, and keyboard Return selects the new dark card.
+        open_picker(&mut rt);
+        let new_light = builtin_preset("konoha-scroll").expect("new featured light preset");
+        let new_dark = builtin_preset("akatsuki-moon").expect("new featured dark preset");
+        for card in [&new_light, &new_dark] {
+            reveal_picker_card(&mut rt, &card.name, viewport);
+            let element = rt
+                .find_by_role("radio", &card.name)
+                .unwrap_or_else(|err| panic!("new card {}: {err}", card.name));
+            assert!(
+                element.rect[1] >= 0.0 && element.rect[1] + element.rect[3] <= visible.1 + 0.5,
+                "new featured card {} is inside the visible viewport {viewport:?} keyboard {keyboard}: {:?}",
+                card.name,
+                element.rect
+            );
+        }
+        rt.focus_by_role("radio", &new_dark.name);
+        rt.frame(0.0);
+        press_key(&mut rt, Key::Enter);
+        advance(&mut rt, 0.35);
+        assert!(
+            rt.find_by_role("dialog", strings::THEME).is_err(),
+            "new featured dark keyboard selection closes selector {viewport:?} keyboard {keyboard}"
+        );
+        assert_entry_focused(&rt, "new featured dark keyboard selection");
+        assert_eq!(
+            store.get(KEY_THEME_DARK).as_deref(),
+            Some(new_dark.id.as_str())
         );
     }
 }

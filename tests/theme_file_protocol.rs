@@ -8,7 +8,8 @@ use rune_json::Value as Json;
 
 use amarkdown::strings;
 use amarkdown::theme::{
-    CustomTheme, StudyPalette, ThemeCategory, ThemeNameError, ThemeSyntaxPalette, study_kit,
+    CustomTheme, StudyPalette, ThemeCategory, ThemeNameError, ThemeSyntaxPalette, builtin_presets,
+    study_kit,
 };
 use amarkdown::theme_file::{
     DEFAULT_EXPORT_FILENAME, MAX_THEME_FILE_BYTES, THEME_FILE_SCHEMA, THEME_FILE_VERSION,
@@ -422,6 +423,8 @@ fn theme_file_rejects_schema_version_category_id_and_name_rules() {
         (long_id.as_str(), ThemeFileIdError::TooLong),
         ("study-light", ThemeFileIdError::Reserved),
         ("nord", ThemeFileIdError::Reserved),
+        ("begonia-letter", ThemeFileIdError::Reserved),
+        ("akatsuki-moon", ThemeFileIdError::Reserved),
     ] {
         let error = parse_err(&with("id", Json::String(id.to_owned())));
         assert_eq!(
@@ -430,6 +433,18 @@ fn theme_file_rejects_schema_version_category_id_and_name_rules() {
             "id {id:?}"
         );
         assert!(!error.message().is_empty());
+    }
+    // Every built-in stable ID (all 52 presets) is reserved against theme files.
+    for preset in builtin_presets() {
+        let error = parse_err(&with("id", Json::String(preset.id.clone())));
+        assert_eq!(
+            error,
+            ThemeFileError::InvalidId {
+                kind: ThemeFileIdError::Reserved
+            },
+            "built-in id {}",
+            preset.id
+        );
     }
     assert!(parse_theme_file_bytes(&with("id", Json::String("custom:ok".to_owned()))).is_ok());
 

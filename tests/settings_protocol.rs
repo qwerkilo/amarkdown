@@ -638,7 +638,7 @@ fn study_theme_resolution_uses_effective_category_slot_and_font_size() {
     assert_eq!(dark_default.syntax, legacy_dark.syntax);
 }
 
-const UPSTREAM_THEMES: [(&str, &str, ThemeCategory); 35] = [
+const UPSTREAM_THEMES: [(&str, &str, ThemeCategory); 50] = [
     ("ayu-light", strings::THEME_AYU_LIGHT, ThemeCategory::Light),
     (
         "catppuccin-latte",
@@ -680,6 +680,37 @@ const UPSTREAM_THEMES: [(&str, &str, ThemeCategory); 35] = [
     (
         "ulysses",
         strings::THEME_ULYSSES_LIGHT,
+        ThemeCategory::Light,
+    ),
+    (
+        "begonia-letter",
+        strings::THEME_BEGONIA_LETTER,
+        ThemeCategory::Light,
+    ),
+    ("airmail", strings::THEME_AIRMAIL, ThemeCategory::Light),
+    (
+        "sakura-breeze",
+        strings::THEME_SAKURA_BREEZE,
+        ThemeCategory::Light,
+    ),
+    (
+        "moonlit-sakura",
+        strings::THEME_MOONLIT_SAKURA,
+        ThemeCategory::Light,
+    ),
+    (
+        "planetary-atlas",
+        strings::THEME_PLANETARY_ATLAS,
+        ThemeCategory::Light,
+    ),
+    (
+        "konoha-dawn",
+        strings::THEME_KONOHA_DAWN,
+        ThemeCategory::Light,
+    ),
+    (
+        "konoha-scroll",
+        strings::THEME_KONOHA_SCROLL,
         ThemeCategory::Light,
     ),
     (
@@ -758,12 +789,52 @@ const UPSTREAM_THEMES: [(&str, &str, ThemeCategory); 35] = [
         strings::THEME_TOKYO_NIGHT_STORM,
         ThemeCategory::Dark,
     ),
+    (
+        "night-orbit",
+        strings::THEME_NIGHT_ORBIT,
+        ThemeCategory::Dark,
+    ),
+    (
+        "grand-theatre",
+        strings::THEME_GRAND_THEATRE,
+        ThemeCategory::Dark,
+    ),
+    (
+        "celestial-planet",
+        strings::THEME_CELESTIAL_PLANET,
+        ThemeCategory::Dark,
+    ),
+    (
+        "spiral-galaxy",
+        strings::THEME_SPIRAL_GALAXY,
+        ThemeCategory::Dark,
+    ),
+    (
+        "akatsuki-night",
+        strings::THEME_AKATSUKI_NIGHT,
+        ThemeCategory::Dark,
+    ),
+    (
+        "spiral-night",
+        strings::THEME_SPIRAL_NIGHT,
+        ThemeCategory::Dark,
+    ),
+    (
+        "zodiac-cosmos",
+        strings::THEME_ZODIAC_COSMOS,
+        ThemeCategory::Dark,
+    ),
+    (
+        "akatsuki-moon",
+        strings::THEME_AKATSUKI_MOON,
+        ThemeCategory::Dark,
+    ),
 ];
 
 #[test]
-fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
+fn builtin_catalog_has_52_presets_ordered_by_category_and_reserves_all_ids() {
     let all = builtin_presets();
-    assert_eq!(all.len(), 37, "Study x2 + 35 upstream presets");
+    assert_eq!(all.len(), 52, "Study x2 + 50 upstream presets");
     let light_count = all
         .iter()
         .filter(|preset| preset.category == ThemeCategory::Light)
@@ -772,7 +843,7 @@ fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
         .iter()
         .filter(|preset| preset.category == ThemeCategory::Dark)
         .count();
-    assert_eq!((light_count, dark_count), (12, 25));
+    assert_eq!((light_count, dark_count), (19, 33));
 
     let mut expected: Vec<(String, String, ThemeCategory)> = Vec::new();
     expected.push((
@@ -807,14 +878,14 @@ fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
             .map(|preset| &preset.id)
             .collect::<std::collections::HashSet<_>>()
             .len(),
-        37
+        52
     );
     assert_eq!(
         all.iter()
             .map(|preset| &preset.name)
             .collect::<std::collections::HashSet<_>>()
             .len(),
-        37
+        52
     );
     for (id, name, category) in &expected {
         let preset = builtin_preset(id).unwrap_or_else(|| panic!("missing builtin {id}"));
@@ -834,7 +905,7 @@ fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
         ThemeCategory::Light,
         &[light_custom.clone(), dark_custom.clone()],
     );
-    assert_eq!(light_list.len(), 13);
+    assert_eq!(light_list.len(), 20);
     assert_eq!(light_list[0].id, STUDY_LIGHT_ID);
     assert_eq!(
         light_list.last().map(|p| p.id.as_str()),
@@ -844,7 +915,7 @@ fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
         ThemeCategory::Dark,
         &[light_custom.clone(), dark_custom.clone()],
     );
-    assert_eq!(dark_list.len(), 26);
+    assert_eq!(dark_list.len(), 34);
     assert_eq!(dark_list[0].id, STUDY_DARK_ID);
     assert_eq!(dark_list.last().map(|p| p.id.as_str()), Some("custom:dark"));
     for preset in &all {
@@ -878,7 +949,7 @@ fn builtin_catalog_has_37_presets_ordered_by_category_and_reserves_all_ids() {
         resolve_preset(ThemeCategory::Dark, "unknown", &[])
     );
 
-    // Every built-in stable ID (35 upstream + 2 Study) is reserved against custom theme IDs.
+    // Every built-in stable ID (50 upstream + 2 Study) is reserved against custom theme IDs.
     for (id, _, category) in &expected {
         let forged = custom_theme(id, "冒名", *category);
         assert_eq!(

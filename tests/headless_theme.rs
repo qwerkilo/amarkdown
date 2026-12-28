@@ -716,7 +716,7 @@ fn verify_all_builtin_surfaces(viewport_name: &str, viewport: (f32, f32)) {
     let root = TempRoot::new("all-theme-surfaces");
     root.file("山间小记.md", THEME_SURFACE_DOC);
     let presets = theme::builtin_presets();
-    assert_eq!(presets.len(), 37);
+    assert_eq!(presets.len(), 52);
     let (mut rt, _clipboard) =
         launch_state_with_clipboard(State::new(root.path()), false, viewport);
 
@@ -1153,8 +1153,8 @@ fn assert_palette_only(elements: &[Json], p: &theme::StudyPalette, label: &str) 
 /// declared ink must contrast with the dominant background pixels inside its rendered rect, every
 /// border must contrast >= 1.2:1 with the surface it outlines, and rendered glyph pixels must
 /// reach 2.95:1 for the Study baselines (or 2.0:1 for upstream themes whose thin anti-aliased
-/// glyphs sit at the 3:1/4.5:1 declared floor; measured worst case across all 37 presets is
-/// 2.23:1). Returns `(texts, borders, minimum rendered glyph contrast)` so the snapshot report
+/// glyphs sit at the 3:1/4.5:1 declared floor; the worst case is reported for every run).
+/// Returns `(texts, borders, minimum rendered glyph contrast)` so the snapshot report
 /// can record the measured worst case.
 fn audit_rendered_png_and_tree(
     png_path: &Path,
@@ -1279,8 +1279,7 @@ fn audit_rendered_png_and_tree(
                 .fold(0.0f64, f64::max);
             // Study keeps the original strict rendered-glyph floor. For upstream themes,
             // anti-aliased thin glyphs at the 3:1/4.5:1 declared floor cannot reach full ink
-            // coverage; measured worst case across all 37 presets is 2.23:1, so require 2.0:1
-            // and record the measured worst case in the audit report.
+            // coverage; require 2.0:1 and record the measured worst case in the audit report.
             let required = if study_theme { 2.95 } else { 2.0 };
             assert!(
                 rendered >= required,
@@ -1645,7 +1644,7 @@ fn theme_snapshot_baselines_match_png_and_tree() {
     let edit_script = r#"[{"t": 0.15, "type": "tap", "key": "edit-fab", "hold": 0.03}, {"t": 0.5, "type": "tap", "key": "slash-button", "hold": 0.03}]"#;
 
     let presets = theme::builtin_presets();
-    assert_eq!(presets.len(), 37, "built-in theme preset catalog");
+    assert_eq!(presets.len(), 52, "built-in theme preset catalog");
     let mut expected_paths = BTreeSet::new();
     for preset in &presets {
         for scene in SNAPSHOT_SCENES {
@@ -1657,7 +1656,7 @@ fn theme_snapshot_baselines_match_png_and_tree() {
             );
         }
     }
-    assert_eq!(expected_paths.len(), 148, "37 presets x 4 scenes");
+    assert_eq!(expected_paths.len(), 208, "52 presets x 4 scenes");
     if !regen {
         assert_snapshot_tree(&baseline_dir, &expected_paths);
     }

@@ -1163,7 +1163,7 @@ fn settings_share_sheets_and_notices_pass_accessibility_audit_in_both_themes() {
             assert_eq!(heading.level, Some(3));
         }
         let presets = theme::builtin_presets();
-        assert_eq!(presets.len(), 37);
+        assert_eq!(presets.len(), 52);
         for preset in &presets {
             let card = rt
                 .find_by_role_in(&selector.path, "radio", &preset.name)

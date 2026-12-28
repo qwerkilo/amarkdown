@@ -1,8 +1,9 @@
-//! Ticket 08 acceptance tests through the single headless app seam: theme motion settings UI,
+//! Tickets 08/09 acceptance tests through the single headless app seam: theme motion settings UI,
 //! keyboard/focus/accessibility and viewport geometry, persistence/fallback, the native Gentle
-//! title decoration and bounded Full edge particles on the first featured built-in theme
-//! (松风明月), all four protections, and static behaviour on non-rendered surfaces, Study,
-//! non-featured and custom themes.
+//! title decoration and bounded Full edge particles on all 17 featured built-in themes, all four
+//! protections, ornament decoding/geometry across font sizes and both 390×844 / 360×640
+//! viewports, and static behaviour on non-rendered surfaces, Study, non-featured and custom
+//! themes.
 
 mod common;
 
@@ -14,20 +15,58 @@ use amarkdown::State;
 use amarkdown::files::LocalDir;
 use amarkdown::root::NotesRoot;
 use amarkdown::settings::{
-    KEY_CUSTOM_THEMES, KEY_THEME_DARK, KEY_THEME_LIGHT, KEY_THEME_MOTION_DISABLE_LARGE_FILES,
-    KEY_THEME_MOTION_INTENSITY, KEY_THEME_MOTION_PAUSE_BACKGROUND, KEY_THEME_MOTION_PAUSE_TYPING,
+    FontSize, KEY_CUSTOM_THEMES, KEY_THEME_DARK, KEY_THEME_LIGHT,
+    KEY_THEME_MOTION_DISABLE_LARGE_FILES, KEY_THEME_MOTION_INTENSITY,
+    KEY_THEME_MOTION_PAUSE_BACKGROUND, KEY_THEME_MOTION_PAUSE_TYPING,
     KEY_THEME_MOTION_RESPECT_REDUCED_MOTION, MemorySettings, SettingsError, SettingsStore,
+    ThemeMotionIntensity,
 };
 use amarkdown::strings;
 use amarkdown::theme::{
-    self, CustomTheme, StudyPalette, ThemeCategory, ThemeSyntaxPalette, builtin_preset, study_kit,
+    self, CustomTheme, StudyPalette, ThemeCategory, ThemeOrnament, ThemeSyntaxPalette,
+    builtin_preset, builtin_presets, study_kit,
 };
-use amarkdown::theme_motion::{EDGE_PARTICLES, TITLE_PETALS};
+use amarkdown::theme_motion::{EDGE_PARTICLES, TITLE_PETALS, ThemeMotionAssets};
 use rune::{ElementInfo, Key, KeyEvent, Runtime};
+
+const BLOCKS_DOC: &str = r#"# 山间小记
+
+行内 `code`、[链接](https://example.com) 与**粗体**。
+
+<!-- tabs -->
+# | 装备
+- 帐篷
+- 头灯
+
+# | 食物
+- 面包
+<!-- /tabs -->
+
+<!-- fold -->
+## 营地夜里只有 8℃，多带一件抓绒；营地 17:30 后停止入场。
+
+- 头灯备用电池
+<!-- /fold -->
+
+```rust title="safety.rs" {2}
+fn check(seatbelt: bool) {
+    let ready = seatbelt && true;
+    println!("{}", ready);
+}
+```
+
+> 夜里好读。
+"#;
 
 fn fixture(tag: &str) -> TempRoot {
     let root = TempRoot::new(tag);
     root.file("山间小记.md", "# 山间小记\n\n清晨出发，沿溪而行。\n");
+    root
+}
+
+fn blocks_fixture(tag: &str) -> TempRoot {
+    let root = TempRoot::new(tag);
+    root.file("山间小记.md", BLOCKS_DOC);
     root
 }
 
@@ -66,6 +105,81 @@ fn loop_elements(rt: &Runtime<State>) -> Vec<ElementInfo> {
 
 fn loop_count(rt: &Runtime<State>) -> usize {
     loop_elements(rt).len()
+}
+
+fn preview_card_rect(rt: &Runtime<State>, palette: &StudyPalette) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .filter(|element| {
+            !element.exiting
+                && element.fill == palette.paper
+                && element.rect[2] > 200.0
+                && element.rect[3] > 120.0
+        })
+        .max_by(|a, b| {
+            (a.rect[2] * a.rect[3])
+                .partial_cmp(&(b.rect[2] * b.rect[3]))
+                .expect("finite element rect")
+        })
+        .map(|element| element.rect)
+        .expect("preview paper card")
+}
+
+fn assert_decor_within_preview_card(
+    rt: &Runtime<State>,
+    palette: &StudyPalette,
+    viewport: (f32, f32),
+    what: &str,
+) {
+    let card = preview_card_rect(rt, palette);
+    let decor: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.role == "presentation")
+        .collect();
+    assert!(
+        decor.len() >= 2,
+        "{what}: static ornament and decor layer are mounted"
+    );
+    for element in decor {
+        let r = element.rect;
+        assert!(
+            r[0] >= -0.5
+                && r[1] >= -0.5
+                && r[0] + r[2] <= viewport.0 + 0.5
+                && r[1] + r[3] <= viewport.1 + 0.5,
+            "{what}: presentation element {r:?} stays inside viewport {viewport:?}"
+        );
+        assert!(
+            r[0] >= card[0] - 1.0
+                && r[1] >= card[1] - 1.0
+                && r[0] + r[2] <= card[0] + card[2] + 1.0
+                && r[1] + r[3] <= card[1] + card[3] + 1.0,
+            "{what}: presentation element {r:?} stays inside preview card {card:?}"
+        );
+    }
+}
+
+fn custom_dark_store() -> MemorySettings {
+    let preset = builtin_preset(theme::STUDY_DARK_ID).expect("study dark preset");
+    let theme = CustomTheme::new(
+        "custom:dark",
+        "我的深色主题",
+        ThemeCategory::Dark,
+        preset.palette,
+        ThemeSyntaxPalette::from_kit(&study_kit(true)),
+    );
+    let store = MemorySettings::new();
+    store
+        .set(
+            KEY_CUSTOM_THEMES,
+            &theme::custom_themes_to_json(std::slice::from_ref(&theme)),
+        )
+        .expect("seed dark custom themes");
+    store
+        .set(KEY_THEME_DARK, "custom:dark")
+        .expect("seed dark custom slot");
+    store
 }
 
 fn presentation_count(rt: &Runtime<State>) -> usize {
@@ -1105,4 +1219,337 @@ fn large_files_disable_motion_at_byte_and_character_thresholds_and_below_run() {
         loop_count(&rt) > 0 && rt.animating(),
         "large-file protection off permits motion on a 64 KiB document"
     );
+}
+
+#[test]
+fn all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes() {
+    let assets = ThemeMotionAssets::default();
+    for ornament in ThemeOrnament::ALL {
+        assert!(
+            assets.pixels(ornament).is_some(),
+            "{ornament:?}: ornament SVG decodes on host"
+        );
+    }
+    let featured: Vec<_> = builtin_presets()
+        .into_iter()
+        .filter(|preset| preset.has_featured_motion())
+        .collect();
+    assert_eq!(featured.len(), 17, "frozen 17 featured built-in themes");
+    let root = blocks_fixture("motion-all-featured");
+    for preset in &featured {
+        let dark = preset.category == ThemeCategory::Dark;
+        for viewport in [(390.0, 844.0), (360.0, 640.0)] {
+            let mut rt = launch_motion(
+                &root,
+                MemorySettings::new(),
+                Some(&preset.id),
+                dark,
+                viewport,
+            );
+            open_preview(&mut rt);
+            advance(&mut rt, 0.1);
+            assert!(
+                canvas_matches(&rt, &preset.palette, viewport),
+                "{} at {viewport:?}: preview resolves its palette",
+                preset.id
+            );
+            assert!(
+                rt.find_by_role("tab", "装备").is_ok(),
+                "{} at {viewport:?}: blocks content renders in preview",
+                preset.id
+            );
+            assert!(
+                rt.find_by_role(
+                    "code",
+                    &strings::code_block_label("rust", Some("safety.rs"))
+                )
+                .is_ok(),
+                "{} at {viewport:?}: enhanced code block renders in preview",
+                preset.id
+            );
+            assert!(
+                rt.animating(),
+                "{} at {viewport:?}: Gentle motion runs on the blocks preview",
+                preset.id
+            );
+            for (font_size, font_name) in [
+                (FontSize::Standard, "standard"),
+                (FontSize::Large, "large"),
+                (FontSize::ExtraLarge, "extra-large"),
+            ] {
+                rt.update(|state, _| state.set_font_size(font_size));
+                advance(&mut rt, 0.08);
+                assert!(
+                    loop_count(&rt) >= TITLE_PETALS,
+                    "{} at {viewport:?} {font_name}: Gentle title loops mounted",
+                    preset.id
+                );
+                assert!(
+                    rt.animating(),
+                    "{} at {viewport:?} {font_name}: motion stays active",
+                    preset.id
+                );
+                assert_decor_within_preview_card(
+                    &rt,
+                    &preset.palette,
+                    viewport,
+                    &format!("{} {viewport:?} {font_name}", preset.id),
+                );
+            }
+            let wake = rt.next_wake().expect("30 fps motion schedules a wake");
+            assert!(
+                wake <= Duration::from_millis(60),
+                "{} at {viewport:?}: 30 fps wake bounded, got {wake:?}",
+                preset.id
+            );
+            let before = pose_signature(&rt);
+            advance(&mut rt, 0.4);
+            assert!(
+                poses_differ(&before, &pose_signature(&rt)),
+                "{} at {viewport:?}: loops advance poses",
+                preset.id
+            );
+            tap_button(&mut rt, strings::READING);
+            advance(&mut rt, 0.15);
+            assert!(rt.state.surface.is_reading());
+            assert!(
+                loop_count(&rt) >= TITLE_PETALS && rt.animating(),
+                "{} at {viewport:?}: reading mode keeps motion active",
+                preset.id
+            );
+            assert_decor_within_preview_card(
+                &rt,
+                &preset.palette,
+                viewport,
+                &format!("{} {viewport:?} reading", preset.id),
+            );
+            tap_button(&mut rt, strings::READING_EXIT);
+            advance(&mut rt, 0.1);
+            assert!(!rt.state.surface.is_reading());
+        }
+    }
+}
+
+#[test]
+fn all_non_featured_upstream_study_and_custom_themes_stay_static_at_both_viewports() {
+    let root = blocks_fixture("motion-all-static");
+    let presets = builtin_presets();
+    let non_featured: Vec<_> = presets
+        .iter()
+        .filter(|preset| !preset.has_featured_motion())
+        .collect();
+    let upstream_non_featured = non_featured
+        .iter()
+        .filter(|preset| preset.id != theme::STUDY_LIGHT_ID && preset.id != theme::STUDY_DARK_ID)
+        .count();
+    assert_eq!(non_featured.len(), 35, "33 non-featured upstream + 2 Study");
+    assert_eq!(upstream_non_featured, 33);
+    for viewport in [(390.0, 844.0), (360.0, 640.0)] {
+        for preset in &non_featured {
+            let dark = preset.category == ThemeCategory::Dark;
+            let mut rt = launch_motion(
+                &root,
+                MemorySettings::new(),
+                Some(&preset.id),
+                dark,
+                viewport,
+            );
+            open_preview(&mut rt);
+            advance(&mut rt, 0.08);
+            assert!(
+                canvas_matches(&rt, &preset.palette, viewport),
+                "{} at {viewport:?}: resolves its own palette",
+                preset.id
+            );
+            assert_eq!(
+                loop_count(&rt),
+                0,
+                "{} at {viewport:?}: stays loop-free",
+                preset.id
+            );
+            assert!(
+                !rt.animating(),
+                "{} at {viewport:?}: stays static",
+                preset.id
+            );
+            assert_eq!(
+                presentation_count(&rt),
+                0,
+                "{} at {viewport:?}: mounts no ornament or motion layer",
+                preset.id
+            );
+            tap_button(&mut rt, strings::READING);
+            advance(&mut rt, 0.8);
+            assert!(rt.state.surface.is_reading());
+            assert_eq!(
+                loop_count(&rt),
+                0,
+                "{} at {viewport:?}: reading mode stays loop-free",
+                preset.id
+            );
+            assert!(
+                !rt.animating(),
+                "{} at {viewport:?}: reading mode stays non-animating (next_wake={:?})",
+                preset.id,
+                rt.next_wake()
+            );
+            assert_eq!(
+                presentation_count(&rt),
+                0,
+                "{} at {viewport:?}: reading mode mounts no ornament",
+                preset.id
+            );
+            tap_button(&mut rt, strings::READING_EXIT);
+            advance(&mut rt, 0.05);
+            assert!(!rt.state.surface.is_reading());
+        }
+        for (dark, palette, store) in [
+            (false, StudyPalette::light(), custom_light_store()),
+            (true, StudyPalette::dark(), custom_dark_store()),
+        ] {
+            let mut rt = launch_motion(&root, store, None, dark, viewport);
+            open_preview(&mut rt);
+            advance(&mut rt, 0.08);
+            assert!(canvas_matches(&rt, &palette, viewport));
+            assert_eq!(
+                loop_count(&rt),
+                0,
+                "custom theme at {viewport:?} stays loop-free"
+            );
+            assert!(!rt.animating());
+            assert_eq!(presentation_count(&rt), 0);
+            tap_button(&mut rt, strings::READING);
+            advance(&mut rt, 0.8);
+            assert!(rt.state.surface.is_reading());
+            assert_eq!(loop_count(&rt), 0);
+            assert!(!rt.animating());
+            assert_eq!(presentation_count(&rt), 0);
+            tap_button(&mut rt, strings::READING_EXIT);
+            advance(&mut rt, 0.05);
+            assert!(!rt.state.surface.is_reading());
+        }
+    }
+}
+
+#[test]
+fn all_featured_themes_share_intensity_and_four_protection_rules() {
+    let root = blocks_fixture("motion-all-protections");
+    let over_bytes = format!("# 大文件\n\n{}{}", "€".repeat(21_840), "abc");
+    assert!(over_bytes.len() >= 65_536, "large fixture trips byte gate");
+    root.file("大文件.md", &over_bytes);
+    let featured: Vec<_> = builtin_presets()
+        .into_iter()
+        .filter(|preset| preset.has_featured_motion())
+        .collect();
+    assert_eq!(featured.len(), 17);
+    for preset in &featured {
+        let dark = preset.category == ThemeCategory::Dark;
+        let mut rt = launch_motion(
+            &root,
+            MemorySettings::new(),
+            Some(&preset.id),
+            dark,
+            (390.0, 844.0),
+        );
+        open_preview(&mut rt);
+        advance(&mut rt, 0.1);
+        assert!(canvas_matches(&rt, &preset.palette, (390.0, 844.0)));
+        assert!(rt.animating(), "{}: Gentle active", preset.id);
+        let gentle = loop_count(&rt);
+        assert!(gentle >= TITLE_PETALS, "{}: Gentle loops", preset.id);
+
+        rt.update(|state, _| state.set_theme_motion_intensity(ThemeMotionIntensity::Full));
+        advance(&mut rt, 0.1);
+        let full = loop_count(&rt);
+        assert!(rt.animating(), "{}: Full active", preset.id);
+        assert!(
+            full >= gentle + EDGE_PARTICLES && full <= gentle + EDGE_PARTICLES + 8,
+            "{}: Full adds bounded edge particles (gentle={gentle}, full={full})",
+            preset.id
+        );
+
+        rt.update(|state, _| state.set_theme_motion_intensity(ThemeMotionIntensity::Off));
+        advance(&mut rt, 0.1);
+        assert_eq!(loop_count(&rt), 0, "{}: Off unmounts loops", preset.id);
+        assert!(!rt.animating(), "{}: Off is static", preset.id);
+        assert!(
+            presentation_count(&rt) >= 2,
+            "{}: Off keeps the static ornament",
+            preset.id
+        );
+
+        rt.update(|state, _| state.set_theme_motion_intensity(ThemeMotionIntensity::Gentle));
+        advance(&mut rt, 0.1);
+        assert!(rt.animating(), "{}: Gentle resumes", preset.id);
+
+        send_text_key(&mut rt, "a");
+        advance(&mut rt, 0.05);
+        assert!(
+            loop_count(&rt) > 0 && !rt.animating(),
+            "{}: typing freezes mounted loops",
+            preset.id
+        );
+        advance(&mut rt, 1.62);
+        assert!(rt.animating(), "{}: typing resumes after 1.5 s", preset.id);
+
+        rt.window_focus(false);
+        advance(&mut rt, 0.1);
+        assert!(
+            loop_count(&rt) > 0 && !rt.animating(),
+            "{}: focus loss freezes loops",
+            preset.id
+        );
+        rt.window_focus(true);
+        advance(&mut rt, 0.1);
+        assert!(rt.animating(), "{}: focus restore resumes", preset.id);
+
+        rt.set_live_visible(false);
+        advance(&mut rt, 0.1);
+        assert!(
+            loop_count(&rt) > 0 && !rt.animating(),
+            "{}: visibility loss freezes loops",
+            preset.id
+        );
+        rt.set_live_visible(true);
+        advance(&mut rt, 0.1);
+        assert!(rt.animating(), "{}: visibility restore resumes", preset.id);
+
+        rt.set_system_reduced_motion(true);
+        advance(&mut rt, 0.1);
+        assert_eq!(
+            loop_count(&rt),
+            0,
+            "{}: reduced motion unmounts loops",
+            preset.id
+        );
+        assert!(!rt.animating(), "{}: reduced motion static", preset.id);
+        assert!(
+            presentation_count(&rt) >= 2,
+            "{}: reduced motion keeps static ornament",
+            preset.id
+        );
+        rt.set_system_reduced_motion(false);
+        advance(&mut rt, 0.1);
+        assert!(
+            rt.animating(),
+            "{}: motion resumes without reduced flag",
+            preset.id
+        );
+
+        back_to_library(&mut rt);
+        open_card(&mut rt, "大文件.md");
+        advance(&mut rt, 0.1);
+        assert_eq!(
+            loop_count(&rt),
+            0,
+            "{}: large file disables loops by default",
+            preset.id
+        );
+        assert!(!rt.animating(), "{}: large file static", preset.id);
+        assert!(
+            presentation_count(&rt) >= 2,
+            "{}: large file keeps static ornament",
+            preset.id
+        );
+    }
 }

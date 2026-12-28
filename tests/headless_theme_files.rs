@@ -651,6 +651,17 @@ fn invalid_unreadable_cancelled_and_oversized_imports_leave_existing_themes_unto
             ),
         ),
         (
+            ThemeFileOpenOutcome::Opened(toggle_json(&valid, |value| {
+                *value.get_mut("id").unwrap() = Json::String("akatsuki-moon".to_owned());
+            })),
+            Some(
+                ThemeFileError::InvalidId {
+                    kind: amarkdown::theme_file::ThemeFileIdError::Reserved,
+                }
+                .message(),
+            ),
+        ),
+        (
             ThemeFileOpenOutcome::Opened(b"{not json".to_vec()),
             Some(parse_theme_file_bytes(b"{not json").unwrap_err().message()),
         ),

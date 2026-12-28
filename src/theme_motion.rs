@@ -29,6 +29,27 @@ pub const EDGE_PARTICLES: usize = 24;
 /// Self-authored pine-branch ornament (1,228 bytes, ticket 01 prototype asset).
 pub const PINE_BRANCH_SVG: &[u8] = include_bytes!("../assets/theme-motion/title-branch.svg");
 
+/// Embedded self-authored SVG ornaments in [`ThemeOrnament`] discriminant order.
+const ORNAMENT_SVGS: [&[u8]; 17] = [
+    PINE_BRANCH_SVG,
+    include_bytes!("../assets/theme-motion/violet-diary.svg"),
+    include_bytes!("../assets/theme-motion/begonia-letter.svg"),
+    include_bytes!("../assets/theme-motion/airmail.svg"),
+    include_bytes!("../assets/theme-motion/sakura-breeze.svg"),
+    include_bytes!("../assets/theme-motion/moonlit-sakura.svg"),
+    include_bytes!("../assets/theme-motion/planetary-atlas.svg"),
+    include_bytes!("../assets/theme-motion/konoha-dawn.svg"),
+    include_bytes!("../assets/theme-motion/konoha-scroll.svg"),
+    include_bytes!("../assets/theme-motion/night-orbit.svg"),
+    include_bytes!("../assets/theme-motion/grand-theatre.svg"),
+    include_bytes!("../assets/theme-motion/celestial-planet.svg"),
+    include_bytes!("../assets/theme-motion/spiral-galaxy.svg"),
+    include_bytes!("../assets/theme-motion/night-cloud.svg"),
+    include_bytes!("../assets/theme-motion/spiral-night.svg"),
+    include_bytes!("../assets/theme-motion/zodiac-cosmos.svg"),
+    include_bytes!("../assets/theme-motion/crescent-moon.svg"),
+];
+
 /// Whether a document is large enough to disable theme motion when that protection is on:
 /// at least 64 KiB of UTF-8 source bytes or at least 30,000 Unicode scalar values.
 pub fn is_large_document(source_bytes: usize, source_chars: usize) -> bool {
@@ -266,9 +287,7 @@ impl ThemeMotionRuntime {
 
 /// SVG bytes for one self-authored featured ornament.
 pub fn ornament_svg(ornament: ThemeOrnament) -> &'static [u8] {
-    match ornament {
-        ThemeOrnament::PineBranch => PINE_BRANCH_SVG,
-    }
+    ORNAMENT_SVGS[ornament as usize]
 }
 
 struct DecodedOrnament {

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="64" viewBox="0 0 260 64">
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 52 C 56 46, 102 44, 148 46 C 190 48, 224 46, 248 40"
+          stroke="#b48a52" stroke-width="1.3"/>
+    <path d="M150 18 C 164 10, 180 8, 196 12" stroke="#d9a55e" stroke-width="1.1"/>
+    <path d="M154 30 C 172 24, 192 24, 210 30" stroke="#e5b976" stroke-width="1.0"/>
+    <path d="M160 40 C 178 36, 198 36, 216 42" stroke="#f1cf9a" stroke-width="1.0"/>
+    <path d="M164 8 C 178 14, 192 16, 208 14" stroke="#e8c07e" stroke-width="0.9"/>
+  </g>
+  <path d="M186 46 A 22 22 0 0 1 228 46 Z" fill="#f3b35a"/>
+  <path d="M192 42 A 16 16 0 0 1 222 42" fill="none" stroke="#fbe1b3" stroke-width="1.2"/>
+  <g fill="#ae4013">
+    <ellipse cx="38" cy="22" rx="7.2" ry="3.4" transform="rotate(-26 38 22)"/>
+    <ellipse cx="70" cy="14" rx="6.8" ry="3.2" transform="rotate(18 70 14)"/>
+    <ellipse cx="104" cy="24" rx="7.4" ry="3.5" transform="rotate(-12 104 24)"/>
+    <ellipse cx="136" cy="18" rx="6.4" ry="3.0" transform="rotate(24 136 18)"/>
+  </g>
+  <g fill="#d9a55e">
+    <ellipse cx="22" cy="38" rx="6.0" ry="2.9" transform="rotate(16 22 38)"/>
+    <ellipse cx="84" cy="38" rx="6.2" ry="3.0" transform="rotate(-18 84 38)"/>
+    <ellipse cx="118" cy="42" rx="5.8" ry="2.8" transform="rotate(12 118 42)"/>
+    <ellipse cx="150" cy="34" rx="5.4" ry="2.6" transform="rotate(-9 150 34)"/>
+  </g>
+  <g fill="#7b5a34">
+    <ellipse cx="56" cy="30" rx="5.0" ry="2.4" transform="rotate(-14 56 30)"/>
+    <ellipse cx="96" cy="12" rx="4.8" ry="2.3" transform="rotate(20 96 12)"/>
+    <ellipse cx="128" cy="28" rx="4.6" ry="2.2" transform="rotate(-20 128 28)"/>
+    <ellipse cx="166" cy="50" rx="4.4" ry="2.1" transform="rotate(10 166 50)"/>
+  </g>
+  <g fill="#fff1cf">
+    <circle cx="48" cy="10" r="1.7"/>
+    <circle cx="112" cy="10" r="1.6"/>
+    <circle cx="142" cy="48" r="1.5"/>
+    <circle cx="240" cy="28" r="1.8"/>
+    <circle cx="236" cy="12" r="1.4"/>
+  </g>
+</svg>
