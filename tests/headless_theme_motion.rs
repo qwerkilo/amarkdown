@@ -14,13 +14,13 @@ use amarkdown::State;
 use amarkdown::files::LocalDir;
 use amarkdown::root::NotesRoot;
 use amarkdown::settings::{
-    KEY_CUSTOM_THEMES, KEY_THEME_LIGHT, KEY_THEME_MOTION_DISABLE_LARGE_FILES,
+    KEY_CUSTOM_THEMES, KEY_THEME_DARK, KEY_THEME_LIGHT, KEY_THEME_MOTION_DISABLE_LARGE_FILES,
     KEY_THEME_MOTION_INTENSITY, KEY_THEME_MOTION_PAUSE_BACKGROUND, KEY_THEME_MOTION_PAUSE_TYPING,
     KEY_THEME_MOTION_RESPECT_REDUCED_MOTION, MemorySettings, SettingsError, SettingsStore,
 };
 use amarkdown::strings;
 use amarkdown::theme::{
-    self, CustomTheme, ThemeCategory, ThemeSyntaxPalette, builtin_preset, study_kit,
+    self, CustomTheme, StudyPalette, ThemeCategory, ThemeSyntaxPalette, builtin_preset, study_kit,
 };
 use amarkdown::theme_motion::{EDGE_PARTICLES, TITLE_PETALS};
 use rune::{ElementInfo, Key, KeyEvent, Runtime};
@@ -75,6 +75,18 @@ fn presentation_count(rt: &Runtime<State>) -> usize {
         .count()
 }
 
+fn canvas_matches(rt: &Runtime<State>, palette: &StudyPalette, viewport: (f32, f32)) -> bool {
+    rt.elements().into_iter().any(|element| {
+        !element.exiting
+            && element.role == "group"
+            && element.fill == palette.canvas
+            && near(element.rect[0], 0.0)
+            && near(element.rect[1], 0.0)
+            && near(element.rect[2], viewport.0)
+            && near(element.rect[3], viewport.1)
+    })
+}
+
 fn pose_signature(rt: &Runtime<State>) -> Vec<(f32, f32, [f32; 4])> {
     loop_elements(rt)
         .into_iter()
@@ -115,13 +127,15 @@ fn open_settings(rt: &mut Runtime<State>) {
     advance(rt, 0.5);
 }
 
-/// Scrolls the settings sheet until the named control is fully inside the dialog viewport.
+/// Scrolls the settings sheet (in either direction) until the named control is fully inside the
+/// dialog viewport.
 fn reveal_in_settings(rt: &mut Runtime<State>, role: &str, name: &str) -> ElementInfo {
-    for _ in 0..12 {
+    for _ in 0..24 {
         let dialog = rt
             .find_by_role("dialog", strings::SETTINGS)
             .expect("settings dialog for scroll")
             .rect;
+        let mut below = true;
         if let Ok(element) = rt.find_by_role(role, name) {
             let rect = element.rect;
             let inside = rect[1] >= dialog[1] + 8.0
@@ -131,11 +145,24 @@ fn reveal_in_settings(rt: &mut Runtime<State>, role: &str, name: &str) -> Elemen
             if inside {
                 return element;
             }
+            below = rect[1] + rect[3] / 2.0 > dialog[1] + dialog[3] / 2.0;
         }
         let x = dialog[0] + dialog[2] / 2.0;
-        swipe(rt, (x, dialog[1] + dialog[3] - 50.0), (x, dialog[1] + 45.0));
+        let (from, to) = if below {
+            (
+                (x, dialog[1] + dialog[3] - 80.0),
+                (x, dialog[1] + dialog[3] - 170.0),
+            )
+        } else {
+            ((x, dialog[1] + 80.0), (x, dialog[1] + 170.0))
+        };
+        swipe(rt, from, to);
     }
-    panic!("could not reveal settings control {role} {name:?}");
+    panic!(
+        "could not reveal settings control {role} {name:?} dialog={:?} element={:?}",
+        rt.find_by_role("dialog", strings::SETTINGS).map(|e| e.rect),
+        rt.find_by_role(role, name).map(|e| (e.rect, e.visible))
+    );
 }
 
 fn reveal_radio(rt: &mut Runtime<State>, name: &str) -> ElementInfo {
@@ -178,19 +205,26 @@ fn settings_seed(pairs: &[(&str, &str)]) -> MemorySettings {
 
 #[test]
 fn settings_motion_controls_defaults_a11y_keyboard_and_viewport_geometry() {
-    for (size_name, size, dark) in [
-        ("390x844-light", (390.0, 844.0), false),
-        ("390x844-dark", (390.0, 844.0), true),
-        ("360x640-light", (360.0, 640.0), false),
+    for (size_name, size, dark, keyboard) in [
+        ("390x844-light", (390.0, 844.0), false, 0.0),
+        ("390x844-dark", (390.0, 844.0), true, 0.0),
+        ("360x640-light", (360.0, 640.0), false, 0.0),
+        ("390x844-light-keyboard-300", (390.0, 844.0), false, 300.0),
+        ("360x640-light-keyboard-240", (360.0, 640.0), false, 240.0),
     ] {
         let root = fixture(&format!("motion-settings-{size_name}"));
         let store = MemorySettings::new();
         let mut rt = launch_motion(&root, store.clone(), Some("pine-ink"), dark, size);
+        if keyboard > 0.0 {
+            rt.set_keyboard_inset(keyboard);
+            advance(&mut rt, 0.1);
+        }
+        let visible = (size.0, size.1 - keyboard);
         open_settings(&mut rt);
         let dialog = rt
             .find_by_role("dialog", strings::SETTINGS)
             .expect("named settings dialog");
-        assert_rect_inside_viewport(dialog.rect, size, "settings dialog");
+        assert_rect_inside_viewport(dialog.rect, visible, "settings dialog");
 
         // Intensity radios: default Gentle, all focusable and named.
         for (label, expected_checked) in [
@@ -215,7 +249,7 @@ fn settings_motion_controls_defaults_a11y_keyboard_and_viewport_geometry() {
                 ),
                 "{size_name}: {label} checked state"
             );
-            assert_rect_inside_viewport(radio.rect, size, &format!("{size_name}: {label}"));
+            assert_rect_inside_viewport(radio.rect, visible, &format!("{size_name}: {label}"));
         }
 
         // Four protection switches: default on, named, with readable help and checked state.
@@ -250,7 +284,7 @@ fn settings_motion_controls_defaults_a11y_keyboard_and_viewport_geometry() {
                 states_has(&rt, "switch", label, "checked"),
                 "{size_name}: {label} default on and a11y checked"
             );
-            assert_rect_inside_viewport(switch.rect, size, &format!("{size_name}: {label}"));
+            assert_rect_inside_viewport(switch.rect, visible, &format!("{size_name}: {label}"));
         }
 
         // Section heading and note are present in the accessibility tree.
@@ -682,29 +716,71 @@ fn motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces() {
         assert_eq!(presentation_count(&rt), 0, "{preset_id} draws no ornament");
     }
 
-    // Non-featured built-in presets stay static.
-    for preset_id in ["ayu-light", "dracula"] {
+    // Non-featured built-in presets stay static under matching appearance; assert the canvas
+    // actually resolves the selected preset rather than silently rendering Study light.
+    for (dark, preset_id) in [(false, "ayu-light"), (true, "dracula")] {
         let store = MemorySettings::new();
-        let mut rt = launch_motion(&root, store, Some(preset_id), false, (390.0, 844.0));
+        let mut rt = launch_motion(&root, store, Some(preset_id), dark, (390.0, 844.0));
+        let preset = builtin_preset(preset_id).expect("non-featured preset");
+        let study_id = if dark {
+            theme::STUDY_DARK_ID
+        } else {
+            theme::STUDY_LIGHT_ID
+        };
+        let study = builtin_preset(study_id).expect("study preset");
+        assert_ne!(
+            preset.palette.canvas, study.palette.canvas,
+            "{preset_id} must resolve a palette distinct from {study_id}"
+        );
         open_preview(&mut rt);
         advance(&mut rt, 0.2);
+        assert!(
+            canvas_matches(&rt, &preset.palette, (390.0, 844.0)),
+            "{preset_id} preview resolves its own palette, not {study_id}"
+        );
         assert_eq!(loop_count(&rt), 0, "{preset_id} stays static");
         assert!(!rt.animating());
         assert_eq!(presentation_count(&rt), 0);
     }
 
-    // Custom themes are static palettes.
+    // Custom themes are static palettes in both categories.
     let custom = custom_light_store();
     let mut rt = launch_motion(&root, custom, None, false, (390.0, 844.0));
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert_eq!(loop_count(&rt), 0, "custom theme stays static");
+    assert_eq!(loop_count(&rt), 0, "custom light theme stays static");
+    assert!(!rt.animating());
+    assert_eq!(presentation_count(&rt), 0);
+
+    let preset = builtin_preset(theme::STUDY_DARK_ID).expect("study dark preset");
+    let custom_dark = CustomTheme::new(
+        "custom:dark",
+        "我的深色主题",
+        ThemeCategory::Dark,
+        preset.palette,
+        ThemeSyntaxPalette::from_kit(&study_kit(true)),
+    );
+    let store = MemorySettings::new();
+    store
+        .set(
+            KEY_CUSTOM_THEMES,
+            &theme::custom_themes_to_json(std::slice::from_ref(&custom_dark)),
+        )
+        .expect("seed dark custom themes");
+    store
+        .set(KEY_THEME_DARK, "custom:dark")
+        .expect("seed dark custom slot");
+    let mut rt = launch_motion(&root, store, None, true, (390.0, 844.0));
+    open_preview(&mut rt);
+    advance(&mut rt, 0.2);
+    assert_eq!(loop_count(&rt), 0, "custom dark theme stays static");
     assert!(!rt.animating());
     assert_eq!(presentation_count(&rt), 0);
 
     // Featured descriptor isolation is also checked on the model itself.
     assert!(builtin_preset("pine-ink").unwrap().has_featured_motion());
     assert!(!builtin_preset("ayu-light").unwrap().has_featured_motion());
+    assert!(!builtin_preset("dracula").unwrap().has_featured_motion());
     assert!(
         !builtin_preset(theme::STUDY_LIGHT_ID)
             .unwrap()
@@ -778,11 +854,49 @@ fn reduced_motion_defaults_static_and_disabling_protection_resumes_loops() {
     let before = pose_signature(&rt);
     advance(&mut rt, 0.45);
     assert!(poses_differ(&before, &pose_signature(&rt)));
+
+    // Re-enabling the protection returns to static while reduced motion is still requested.
+    back_to_library(&mut rt);
+    open_settings(&mut rt);
+    reveal_switch(&mut rt, strings::MOTION_RESPECT_REDUCED);
+    assert!(states_has(
+        &rt,
+        "switch",
+        strings::MOTION_RESPECT_REDUCED,
+        "unchecked"
+    ));
+    tap_role(&mut rt, "switch", strings::MOTION_RESPECT_REDUCED);
+    assert_eq!(
+        store
+            .get(KEY_THEME_MOTION_RESPECT_REDUCED_MOTION)
+            .as_deref(),
+        Some("true")
+    );
+    assert!(states_has(
+        &rt,
+        "switch",
+        strings::MOTION_RESPECT_REDUCED,
+        "checked"
+    ));
+    press_escape(&mut rt);
+    open_preview(&mut rt);
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        loop_count(&rt),
+        0,
+        "re-enabling reduced-motion protection returns to static"
+    );
+    assert!(!rt.animating());
+    assert!(
+        presentation_count(&rt) >= 2,
+        "re-enabled reduced motion keeps the static featured ornament"
+    );
 }
 
 #[test]
 fn typing_pauses_only_motion_resumes_after_1_5s_and_resets_deadline() {
     let root = fixture("motion-typing");
+    root.file("另一篇.md", "# 另一篇\n\n内容。\n");
     let store = MemorySettings::new();
     let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
     open_preview(&mut rt);
@@ -804,11 +918,13 @@ fn typing_pauses_only_motion_resumes_after_1_5s_and_resets_deadline() {
     );
     assert!(!rt.animating());
 
-    // The rest of the UI/input remains live while only the motion subtree is frozen.
+    // Unhandled keys are not consumed (the hook returns false) and UI buttons stay usable while
+    // only the motion subtree is frozen; the read-only preview has no text editor, while the
+    // source editor stays static (covered by the static-surfaces test above).
     tap_button(&mut rt, strings::OUTLINE);
     assert!(
         rt.find_by_role("dialog", strings::OUTLINE).is_ok(),
-        "input stays interactive while motion is frozen"
+        "buttons stay interactive while motion is frozen"
     );
     assert!(loop_count(&rt) > 0);
     press_escape(&mut rt);
@@ -847,6 +963,23 @@ fn typing_pauses_only_motion_resumes_after_1_5s_and_resets_deadline() {
         "pause-while-typing off keeps motion running on input"
     );
     assert!(poses_differ(&before, &pose_signature(&rt)));
+
+    // Switching to another document clears the typing pause so the new note is not frozen by
+    // the previous document's input deadline.
+    let store = MemorySettings::new();
+    let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
+    open_preview(&mut rt);
+    advance(&mut rt, 0.2);
+    send_text_key(&mut rt, "x");
+    advance(&mut rt, 0.05);
+    assert!(!rt.animating(), "typing pauses before switching notes");
+    back_to_library(&mut rt);
+    open_card(&mut rt, "另一篇.md");
+    advance(&mut rt, 0.2);
+    assert!(
+        loop_count(&rt) > 0 && rt.animating(),
+        "switching documents clears the typing pause"
+    );
 }
 
 #[test]

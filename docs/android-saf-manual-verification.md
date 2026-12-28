@@ -275,8 +275,8 @@ adb push fixtures /sdcard/Download/我的笔记
       切换系统外观或外观模式后再生效。
 - [ ] 重启应用（或强杀后重进）后浅色/深色槽选择保持；`adb shell run-as dev.amarkdown cat
       shared_prefs/amarkdown_settings.xml` 可看到 `theme_light`/`theme_dark`（以及既有
-      `appearance`/`font_size`/`wrap_code`）；后续工单启用自定义主题集合/动效控制 UI 后，对应
-      `custom_themes`/`theme_motion_*` 键也应可读回。
+      `appearance`/`font_size`/`wrap_code`）；自定义主题集合与主题动效控制已分别见 §13 与 §15，
+      对应 `custom_themes`/`theme_motion_*` 键也应可读回。
 - [ ] 写入失败/只读存储异常时应用不崩溃，当前内存槽选择继续生效并可正常关闭，重启后未落盘键回退书房
       浅/深；缺失、非法或跨类别槽 ID/损坏自定义主题集合回退对应类别书房主题。
 
@@ -293,8 +293,7 @@ adb push fixtures /sdcard/Download/我的笔记
       分享/大纲浮层、提示、数学、代码块与 tabs/fold/增强代码块：画布/纸卡/正文/次级文字/强调/边框/
       代码与语法色均随主题更新，无残留书房色或默认蓝紫色；文字与边框在真机屏幕可读，切换后无闪烁/错位。
 - [ ] 上游 35 主题选择在浅/深槽与当前生效外观下立即或延迟重绘、重启后保持、缺失/非法/删除回退
-      对应类别书房；未知/已移除 ID 不崩溃；37 个内置 ID 不可被自定义主题占用（导入/编辑器在后续工单
-      真机验证）。
+      对应类别书房；未知/已移除 ID 不崩溃；37 个内置 ID 不可被自定义主题占用（导入/编辑器真机验证见 §13 与 §14）。
 - [ ] 全部 37 场景的屏幕截图/视觉抽查与程序化 388 处对比度最小修正一致；无主题专属字体/布局/
       背景图/CSS/WebView/网络请求，APK 体积不因主题新增明显增长；TalkBack 可读名称/状态与
       系统状态栏/导航栏/输入法对比度正常。
@@ -304,7 +303,7 @@ adb push fixtures /sdcard/Download/我的笔记
 > 本机无 Android 设备；宿主 headless 测试（`tests/headless_theme_editor.rs`、
 > `tests/headless_a11y.rs`、`tests/settings_protocol.rs`）只用 `MemorySettings`、真实设置字节与
 > headless 布局验证同一 Rust 侧逻辑。真机 SharedPreferences 持久化、软键盘/IME、TalkBack 与触摸滚动
-> 均未验证；工单 07 本地 JSON 导入导出/SAF 文件选择器见 §14；工单 08 动效控制不在本工单。
+> 均未验证；工单 07 本地 JSON 导入导出/SAF 文件选择器见 §14；工单 08 动效控制见 §15。
 
 - [ ] 打开「设置」→「主题」，浮层顶部可聚焦「从当前主题复制」「新建空白」；自定义卡片追加
       「编辑主题：{名称}」「删除主题：{名称}」按钮，37 个内置主题卡片无编辑/删除入口（只能经复制创建）。
@@ -338,7 +337,7 @@ adb push fixtures /sdcard/Download/我的笔记
 > `tests/theme_file_protocol.rs`、`tests/saf_protocol.rs`、`tests/wire_protocol.rs`）只用
 > `FakeThemeFileIo`、真实字节、`MemorySettings` 与 headless 布局验证 Rust 侧逻辑及 Kotlin 源字面量同步。
 > 真机系统文件选择器/新建文档、SAF URI 授权、实际写入、软键盘/IME、TalkBack 与 SharedPreferences
-> 持久化均未验证；工单 08 动效运行时与后续即时预览不在本工单。
+> 持久化均未验证；工单 08 动效运行时见 §15，后续即时预览不在本工单。
 
 - [ ] 打开「设置」→「主题」：选择浮层顶部固定显示可聚焦「导入主题」按钮（帮助文案「从本地 JSON 文件导入自定义主题」），
       自定义主题卡片动作行显示「编辑/导出/删除」，内置主题卡片不显示导出入口；390×844 与 360×640（含
@@ -373,13 +372,13 @@ adb push fixtures /sdcard/Download/我的笔记
 > 本机无 Android 设备；宿主 headless 验收（`tests/headless_theme_motion.rs` 8 项、
 > `tests/theme_motion_protocol.rs` 5 项、`tests/settings_protocol.rs` 扩展项与全量离线测试）只用
 > 虚拟时钟、`MemorySettings` 与 headless CPU 光栅器验证 Rust 侧设置/回退/策略/保护/几何/无障碍。
-> 真机 FPS/内存/电量/后台生命周期/系统减弱动效信号/视觉观感均**未验证**；其余 16 套 featured 主题
-> 留给工单 09，后续即时预览表面不在工单 08。
+> 真机 FPS/内存/电量/后台生命周期/系统减弱动效信号/首次同步解码耗时/视觉观感均**未验证**；其余 16 套
+> featured 主题留给工单 09，后续即时预览表面不在工单 08。
 
-- [ ] 打开「设置」滚动到「主题动效」：说明行、强度三档（轻柔默认 / 完整 / 关闭）与四个开关（尊重系统
-      减弱动态效果、输入时暂停、后台/失焦时暂停、大文件禁用）均可见；390×844 与 360×640（含软键盘
-      inset）可滚动到达并点击，TalkBack 读出 radio/switch 名称、checked 状态与帮助文本，开关状态切换
-      有可读反馈。
+- [ ] 打开「设置」滚动到「主题动效」：说明行、强度三档「轻柔（Gentle）」「完整（Full）」「关闭（Off）」
+      与四个开关「尊重系统减弱动态效果」「输入时暂停动效」「后台时暂停动效」「大文件禁用动效」均可见；
+      radio 无额外帮助文案，switch 带帮助文本；390×844 与 360×640（含 300/240pt 软键盘 inset）可滚动
+      到达并点击，TalkBack 读出 radio/switch 名称、checked 状态与 switch 帮助文本，开关状态切换有可读反馈。
 - [ ] 选择松风明月（浅色）并在渲染文档表面（预览；后续即时预览）观察：Gentle 有静态松枝装饰与标题
       附近花瓣/雾斑/轨道光点动效；切换「完整」增加文档左右边缘粒子与边缘雾斑；切换「关闭」仅保留
       静态装饰且无持续动画/无额外耗电；切换书房、非 featured 上游主题或自定义主题、打开文件库、源码
@@ -396,8 +395,12 @@ adb push fixtures /sdcard/Download/我的笔记
       略低于阈值（65,535 字节与 29,999 字符）的笔记仍按所选强度运行动效；关闭「大文件禁用」后大文件
       恢复循环。
 - [ ] 强度与四开关在杀进程/重启后保持（`adb shell run-as dev.amarkdown cat shared_prefs/amarkdown_settings.xml`
-      可见 `theme_motion_*` 键）；只读/写失败时内存选择仍生效并显示既有非阻塞设置失败提示；手工写入
-      非法/缺失值重启后逐字段回退（非法强度→轻柔，缺失/非法保护→开启），未触碰保护键不被无谓重写。
+      可见 `theme_motion_*` 键）；只读/写失败时内存选择仍生效、不弹出单独失败提示（与换行/外观等普通设置
+      一致；主题槽/主题文件写入失败才显示既有非阻塞主题提示），重启后回退已落盘值；手工写入非法/缺失值
+      重启后逐字段回退（非法强度→轻柔，缺失/非法保护→开启），未触碰保护键不被无谓重写。
+- [ ] 首次打开松风明月（浅色）预览/阅读时的同步 SVG 装饰解码与首帧：宿主原型测得约 1 ms（release），
+      记录真机上首次进入是否出现可感知解码延迟/首帧卡顿（**UNVERIFIED**，见
+      `docs/research/theme-motion-prototype.md`）。
 - [ ] 真机性能与视觉：连续滚动/输入/切主题/切前后台时无卡顿或明显掉帧，日志/电量无异常持续唤醒；
       浅/深类别 featured 主题与标准/大/特大文档字号下静态装饰与粒子不遮挡标题/正文、不越界裁剪、
       对比度可读（本工单仅松风明月浅色主题）；不新增网络/存储权限或依赖。

@@ -89,6 +89,33 @@ pub struct MotionContext {
     pub visible: bool,
 }
 
+/// Static gates: non-featured preset, non-rendered surface, Off intensity, large-file protection
+/// or respected system reduced motion unmount the motion layer.
+fn static_gate(
+    featured: Option<ThemeFeaturedMotion>,
+    settings: &ThemeMotionSettings,
+    ctx: MotionContext,
+) -> bool {
+    if featured.is_none() || !ctx.rendered_surface {
+        return true;
+    }
+    if settings.intensity == ThemeMotionIntensity::Off {
+        return true;
+    }
+    if settings.disable_large_files && ctx.large_document {
+        return true;
+    }
+    settings.respect_reduced_motion && ctx.system_reduced_motion
+}
+
+/// Freeze gates: background focus/visibility loss and typing pause hold mounted loops at their
+/// current phase when their protection is enabled.
+fn should_freeze(settings: &ThemeMotionSettings, ctx: MotionContext) -> bool {
+    let background_paused = settings.pause_in_background && (!ctx.focused || !ctx.visible);
+    let typing_paused = settings.pause_while_typing && ctx.typing_paused;
+    background_paused || typing_paused
+}
+
 /// Computes the plan for one frame. Static gates run first (non-featured, non-rendered surface,
 /// Off, large file, respected system reduced motion); background focus/visibility and typing
 /// freezes then hold the mounted subtree at its current phase.
@@ -97,26 +124,26 @@ pub fn plan(
     settings: &ThemeMotionSettings,
     ctx: MotionContext,
 ) -> ThemeMotionPlan {
-    if featured.is_none() || !ctx.rendered_surface {
-        return ThemeMotionPlan::Static;
-    }
-    if settings.intensity == ThemeMotionIntensity::Off {
-        return ThemeMotionPlan::Static;
-    }
-    if settings.disable_large_files && ctx.large_document {
-        return ThemeMotionPlan::Static;
-    }
-    if settings.respect_reduced_motion && ctx.system_reduced_motion {
+    if static_gate(featured, settings, ctx) {
         return ThemeMotionPlan::Static;
     }
     let full = settings.intensity == ThemeMotionIntensity::Full;
-    if settings.pause_in_background && (!ctx.focused || !ctx.visible) {
-        return ThemeMotionPlan::Frozen { full };
-    }
-    if settings.pause_while_typing && ctx.typing_paused {
+    if should_freeze(settings, ctx) {
         return ThemeMotionPlan::Frozen { full };
     }
     ThemeMotionPlan::Active { full }
+}
+
+/// Result of advancing the typing-pause state without a wake handle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TypingPoll {
+    /// No typing-pause deadline is pending.
+    Idle,
+    /// The pause is still active; the keyed wake should be armed for this deadline.
+    Pending(f64),
+    /// The pause was cleared (deadline reached or protection off); the flag reports whether the
+    /// visible pause state changed.
+    Cleared(bool),
 }
 
 /// Per-app motion runtime state: lifecycle flags, the replaceable typing-pause deadline and the
@@ -171,10 +198,11 @@ impl ThemeMotionRuntime {
         self.doc_chars = source.chars().count();
     }
 
-    /// Clears cached document counts when no document is open.
+    /// Clears cached document counts and any pending typing pause when no document is open.
     pub fn clear_document(&mut self) {
         self.doc_bytes = 0;
         self.doc_chars = 0;
+        self.clear_typing_pause();
     }
 
     /// Whether the cached open document trips the large-file motion gate.
@@ -206,20 +234,32 @@ impl ThemeMotionRuntime {
         self.typing_deadline = None;
     }
 
+    /// Advances the typing-pause state without a wake handle: returns
+    /// [`TypingPoll::Cleared`] once the deadline passed or the protection is off,
+    /// [`TypingPoll::Pending`] with the deadline while still active, or [`TypingPoll::Idle`]
+    /// when no pause was armed.
+    pub fn poll_typing_state(&mut self, now: f64, protection: bool) -> TypingPoll {
+        let Some(due) = self.typing_deadline else {
+            return TypingPoll::Idle;
+        };
+        if protection && now + 1e-9 < due {
+            return TypingPoll::Pending(due);
+        }
+        let changed = self.typing_paused;
+        self.clear_typing_pause();
+        TypingPoll::Cleared(changed)
+    }
+
     /// Polls the typing-pause deadline: clears the pause and returns `true` once it expires or
     /// the protection is off, otherwise keeps the keyed wake armed and returns `false`.
     pub fn poll_typing(&mut self, now: f64, protection: bool, tx: &mut Tx, wake: WakeKey) -> bool {
-        let Some(due) = self.typing_deadline else {
-            return false;
-        };
-        if !protection || now + 1e-9 >= due {
-            let changed = self.typing_paused;
-            self.typing_paused = false;
-            self.typing_deadline = None;
-            changed
-        } else {
-            tx.wake_at_key(wake, due);
-            false
+        match self.poll_typing_state(now, protection) {
+            TypingPoll::Idle => false,
+            TypingPoll::Pending(due) => {
+                tx.wake_at_key(wake, due);
+                false
+            }
+            TypingPoll::Cleared(changed) => changed,
         }
     }
 }
@@ -419,15 +459,29 @@ pub fn preview_decor(
 /// subtree uses `El::time_scale(0.0)`: loops hold their exact phase and schedule no frames.
 fn build_motion_layer(p: StudyPalette, full: bool, paused: bool, width: f32) -> El {
     let fps = MOTION_FPS;
-    let mut layer = el()
-        .key("theme-motion-layer")
+    let layer = motion_layer_shell(width, paused);
+    let layer = add_haze_blobs(layer, p, width, fps);
+    let layer = add_orbit(layer, p, width, fps);
+    let layer = add_title_petals(layer, p, width, fps);
+    if full {
+        let layer = add_full_edge_particles(layer, p, width, fps);
+        add_full_edge_haze(layer, p, width, fps)
+    } else {
+        layer
+    }
+}
+
+fn motion_layer_shell(width: f32, paused: bool) -> El {
+    el().key("theme-motion-layer")
         .role("presentation")
         .a11y_hidden()
         .absolute(0.0, 0.0)
         .size(width, DECOR_HEIGHT)
-        .time_scale(if paused { 0.0 } else { 1.0 });
+        .time_scale(if paused { 0.0 } else { 1.0 })
+}
 
-    // Soft haze blobs behind the title decoration.
+/// Soft haze blobs behind the title decoration.
+fn add_haze_blobs(mut layer: El, p: StudyPalette, width: f32, fps: f32) -> El {
     for i in 0..2 {
         let x = (width - 160.0 + i as f32 * 64.0).clamp(16.0, (width - 104.0).max(16.0));
         let y = 8.0 + i as f32 * 26.0;
@@ -441,9 +495,12 @@ fn build_motion_layer(p: StudyPalette, full: bool, paused: bool, width: f32) -> 
                 .looping(haze_spec(i, fps)),
         );
     }
+    layer
+}
 
-    // Orbiting satellite: rotation loop on the parent, pulsing child dot.
-    layer = layer.child(
+/// Orbiting satellite: rotation loop on the parent, pulsing child dot.
+fn add_orbit(layer: El, p: StudyPalette, width: f32, fps: f32) -> El {
+    layer.child(
         el().key("theme-motion-orbit")
             .absolute((width - 148.0).max(16.0), 2.0)
             .size(104.0, 104.0)
@@ -458,9 +515,11 @@ fn build_motion_layer(p: StudyPalette, full: bool, paused: bool, width: f32) -> 
                     .opacity(0.85)
                     .looping(haze_spec(0, fps)),
             ),
-    );
+    )
+}
 
-    // Gentle title decoration: bounded drifting petals around the ornament.
+/// Gentle title decoration: bounded drifting petals around the ornament.
+fn add_title_petals(mut layer: El, p: StudyPalette, width: f32, fps: f32) -> El {
     let span = (width - 246.0).max(18.0);
     for i in 0..TITLE_PETALS {
         let x = (span + (i as f32 * 33.0) % 190.0).min((width - 16.0).max(18.0));
@@ -477,52 +536,57 @@ fn build_motion_layer(p: StudyPalette, full: bool, paused: bool, width: f32) -> 
                 .looping(petal_spec(i, fps)),
         );
     }
+    layer
+}
 
-    if full {
-        // Full adds bounded document-edge particles hugging the card's left/right padding.
-        for i in 0..EDGE_PARTICLES {
-            let left_side = i % 2 == 0;
-            let offset = (i % 3) as f32 * 3.0;
-            let x = if left_side {
-                3.0 + offset
-            } else {
-                (width - 12.0 - offset).max(3.0)
-            };
-            let y = 68.0 + ((i as f32 * 27.0) % 280.0);
-            let fill = match i % 3 {
-                0 => p.accent,
-                1 => p.muted,
-                _ => p.accent_surface,
-            };
-            layer = layer.child(
-                el().key(format!("theme-motion-edge-{i}"))
-                    .absolute(x, y)
-                    .size(6.0, 10.0)
-                    .radius(4.5)
-                    .fill(fill)
-                    .opacity(0.66)
-                    .origin(0.5, 0.5)
-                    .looping(petal_spec(i + 1, fps)),
-            );
-        }
-        for i in 0..4 {
-            let y = 86.0 + i as f32 * 56.0;
-            let x = if i % 2 == 0 {
-                0.0
-            } else {
-                (width - 56.0).max(0.0)
-            };
-            layer = layer.child(
-                el().key(format!("theme-motion-edge-haze-{i}"))
-                    .absolute(x, y)
-                    .size(56.0, 96.0)
-                    .radius(28.0)
-                    .fill(p.accent_surface)
-                    .opacity(0.16)
-                    .looping(haze_spec(i + 2, fps)),
-            );
-        }
+/// Full adds bounded document-edge particles hugging the card's left/right padding.
+fn add_full_edge_particles(mut layer: El, p: StudyPalette, width: f32, fps: f32) -> El {
+    for i in 0..EDGE_PARTICLES {
+        let left_side = i % 2 == 0;
+        let offset = (i % 3) as f32 * 3.0;
+        let x = if left_side {
+            3.0 + offset
+        } else {
+            (width - 12.0 - offset).max(3.0)
+        };
+        let y = 68.0 + ((i as f32 * 27.0) % 280.0);
+        let fill = match i % 3 {
+            0 => p.accent,
+            1 => p.muted,
+            _ => p.accent_surface,
+        };
+        layer = layer.child(
+            el().key(format!("theme-motion-edge-{i}"))
+                .absolute(x, y)
+                .size(6.0, 10.0)
+                .radius(4.5)
+                .fill(fill)
+                .opacity(0.66)
+                .origin(0.5, 0.5)
+                .looping(petal_spec(i + 1, fps)),
+        );
     }
+    layer
+}
 
+/// Full edge haze alternating between the card's left and right edges.
+fn add_full_edge_haze(mut layer: El, p: StudyPalette, width: f32, fps: f32) -> El {
+    for i in 0..4 {
+        let y = 86.0 + i as f32 * 56.0;
+        let x = if i % 2 == 0 {
+            0.0
+        } else {
+            (width - 56.0).max(0.0)
+        };
+        layer = layer.child(
+            el().key(format!("theme-motion-edge-haze-{i}"))
+                .absolute(x, y)
+                .size(56.0, 96.0)
+                .radius(28.0)
+                .fill(p.accent_surface)
+                .opacity(0.16)
+                .looping(haze_spec(i + 2, fps)),
+        );
+    }
     layer
 }

@@ -195,7 +195,6 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .min_w(0.0)
         .fill(p.paper)
         .radius(18.0)
-        .clip_rounded(18.0)
         .border(1.0, p.border)
         .padding(18.0);
     if let Some(decor) = decor {
@@ -203,6 +202,52 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     }
     let card = card.child(doc);
 
+    let meta_row = preview_meta_row(s, theme);
+
+    let mut content = col()
+        .key("preview-scroll")
+        .role("main")
+        .label(strings::PREVIEW_MAIN)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .px(20.0)
+        .pt(8.0)
+        .pb(if reading { 24.0 } else { FAB_CLEARANCE });
+    if !reading {
+        content = content.child(meta_row);
+    }
+    let content = content.child(card);
+
+    let floating = preview_floating(theme, bottom_inset, reading);
+
+    let mut body = col()
+        .key("app")
+        .lang(strings::LANG)
+        .w_full()
+        .h_full()
+        .fill(p.canvas)
+        .pt(top)
+        .pr(right)
+        .pb(bottom_inset)
+        .pl(left);
+    if !reading {
+        body = body.child(topbar);
+    }
+    body = body.child(content).child(floating);
+    if !reading && let Some(notice) = document_notice(s, theme, &frame) {
+        body = body.child(notice);
+    }
+
+    crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
+        outline_sheet(s, theme, cx, layer);
+        share_sheet(s, theme, cx, layer);
+    })
+}
+
+fn preview_meta_row(s: &State, theme: &StudyTheme) -> El {
+    let p = theme.palette;
     let (category, sub_info) = match s.session.doc() {
         Some(doc) => (
             library::folder_group(&doc.rel_path),
@@ -210,7 +255,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         ),
         None => (strings::ROOT_GROUP.to_owned(), String::new()),
     };
-    let meta_row = row()
+    row()
         .key("preview-meta")
         .w_full()
         .items_center()
@@ -239,25 +284,11 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .color(p.muted)
                 .truncate(),
         )
-        .child(save_status(s, theme));
+        .child(save_status(s, theme))
+}
 
-    let mut content = col()
-        .key("preview-scroll")
-        .role("main")
-        .label(strings::PREVIEW_MAIN)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .px(20.0)
-        .pt(8.0)
-        .pb(if reading { 24.0 } else { FAB_CLEARANCE });
-    if !reading {
-        content = content.child(meta_row);
-    }
-    let content = content.child(card);
-
-    let floating = if reading {
+fn preview_floating(theme: &StudyTheme, bottom_inset: f32, reading: bool) -> El {
+    if reading {
         row()
             .key("reading-exit-slot")
             .pin(
@@ -287,30 +318,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                     },
                 ),
             )
-    };
-
-    let mut body = col()
-        .key("app")
-        .lang(strings::LANG)
-        .w_full()
-        .h_full()
-        .fill(p.canvas)
-        .pt(top)
-        .pr(right)
-        .pb(bottom_inset)
-        .pl(left);
-    if !reading {
-        body = body.child(topbar);
     }
-    body = body.child(content).child(floating);
-    if !reading && let Some(notice) = document_notice(s, theme, &frame) {
-        body = body.child(notice);
-    }
-
-    crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
-        outline_sheet(s, theme, cx, layer);
-        share_sheet(s, theme, cx, layer);
-    })
 }
 
 /// The 书房 primary FAB: accent pill with a line icon and text, pinned bottom-right above the

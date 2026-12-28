@@ -107,8 +107,10 @@ and writes these keys; the generic key/value bridge persists them and missing/in
 values fall back on the Rust side to `gentle` and all four protections `true`). The JNI ABI remains one generic key/value
 pair; Rust maps `"ok"` to success and unknown/`"failed"`/`"unavailable"` to
 `SettingsError::{Failed,Unavailable}`. A write failure leaves the in-memory choice active and is
-non-blocking. No network, files, or permissions are involved. Real-device SharedPreferences
-persistence remains manually verified only; see `docs/android-saf-manual-verification.md`.
+non-blocking (motion toggles show no separate notice, consistent with wrap/appearance; theme-slot
+and theme-file writes surface the existing theme notice). No network, files, or permissions are
+involved. Real-device SharedPreferences persistence remains manually verified only; see
+`docs/android-saf-manual-verification.md`.
 
 ## ShareBridge
 

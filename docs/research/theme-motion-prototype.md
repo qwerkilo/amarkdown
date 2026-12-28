@@ -262,6 +262,12 @@ Notes:
   down for decorative headers; worker decode is off the UI thread in native hosts (the
   prototype calls `Image::wait()` at startup for deterministic headless measurement; production
   should let the async cache decode and draw nothing/static until ready).
+- Ticket 08 production (`ThemeMotionAssets::pixels`) still decodes the pine-branch ornament
+  synchronously on first use (UI thread `ImageCache::load_scaled(...).wait()`, then cached per
+  ornament); host measurement is ~1 ms, while Android first-decode/first-frame timing remains
+  **UNVERIFIED**. This is documented as a host-only measurement in audit §29 and tracked as a
+  device checklist item in `docs/android-saf-manual-verification.md` §15; async worker decode
+  with a static/empty fallback remains a future optimization if device timing shows jank.
 - WebP decode latency/decoded memory for large art (e.g. 441,568 B → 6.29 MB RGBA, 84 ms)
   shows why full-scene bitmap motion clips need an explicit memory budget; the procedural
   17-theme path avoids most of this (only a 6.5 KB SVG, 960 KB RGBA at default 2× rasterization).

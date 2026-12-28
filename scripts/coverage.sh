@@ -2,9 +2,9 @@
 # Coverage gate for AMarkdown core logic modules.
 #
 # Generates an LCOV profile with cargo-llvm-cov (using the pinned Rust 1.99.1 toolchain and its
-# matching llvm-tools-preview LLVM 23 tools) and requires >=80% line coverage for 12 core modules
-# (11 executable modules; wire.rs is explicitly N/A: constants only):
-#   blocks outline find format stats settings images wire saf files session theme_file
+# matching llvm-tools-preview LLVM 23 tools) and requires >=80% line coverage for 13 core modules
+# (12 executable modules; wire.rs is explicitly N/A: constants only):
+#   blocks outline find format stats settings images wire saf files session theme_file theme_motion
 #
 # Missing cargo-llvm-cov or llvm-tools-preview is reported as an explicit [skip] (exit 0) locally,
 # but fails with STRICT=1 or CI=1. Use --lcov-only to generate/reuse LCOV without the threshold.
@@ -101,7 +101,7 @@ import sys
 lcov_path, report_path = sys.argv[1], sys.argv[2]
 targets = [
     "blocks", "outline", "find", "format", "stats", "settings",
-    "images", "wire", "saf", "files", "session", "theme_file",
+    "images", "wire", "saf", "files", "session", "theme_file", "theme_motion",
 ]
 threshold = 80.0
 allowed_no_code = {"wire"}
