@@ -10,7 +10,7 @@ golden PNG**（37 preset × 4 屏；8 张书房逐字节不变 + 140 张上游�
 
 | 类别 | 定义 | 本项目覆盖与代表测试 | 已知边界/未验证 |
 | --- | --- | --- | --- |
-| 正常（Normal） | 用户主流程与核心合同按预期完成的端到端路径 | 全部 `tests/headless_*.rs` 经单一 headless 应用接缝（`tests/common` + `app_spec`/`app_with_state`）验证库、预览、编辑、自动保存、查找/大纲/统计、格式工具栏、斜杠面板、阅读模式、文件管理、设置/主题选择/自定义主题编辑/主题 JSON 导入导出/分享；`tests/snapshots/theme/` 148 张全主题 golden PNG（37 preset × 4 屏）；`cargo test --offline` 369 项（本环境 368 项通过，既有数学沙箱 flake 见审计 §27） | 真机 Android 键盘/IME/SAF 交互未验证 |
+| 正常（Normal） | 用户主流程与核心合同按预期完成的端到端路径 | 全部 `tests/headless_*.rs` 经单一 headless 应用接缝（`tests/common` + `app_spec`/`app_with_state`）验证库、预览、编辑、自动保存、查找/大纲/统计、格式工具栏、斜杠面板、阅读模式、文件管理、设置/主题选择/自定义主题编辑/主题 JSON 导入导出/分享；`tests/snapshots/theme/` 148 张全主题 golden PNG（37 preset × 4 屏）；`cargo test --offline` 369 项全部通过（数学沙箱 250ms 超时根因已在 `Cargo.toml` 用 `[profile.dev.package.wasmi] opt-level = 3` 修复，见审计 §27/§28） | 真机 Android 键盘/IME/SAF 交互未验证 |
 | 边界（Boundary） | 输入/状态的极端但合法取值：空值、超长、BOM/混合换行、权限临界、大小上限、深嵌套 | `tests/headless_editor.rs::autosave_preserves_utf8_bom_and_mixed_line_endings_byte_for_byte`、`tests/headless_editor.rs::permission_revoked_during_pending_autosave_preserves_draft_and_recovers`、`tests/headless_library_actions.rs::too_large_read_shows_readable_banner_and_library_stays_usable`、`tests/saf_protocol.rs::filters_invalid_saf_listing_entry_names`、`tests/files_provider.rs::local_dir_symlinks_stay_within_the_canonical_root`；纯逻辑单元矩阵 `src/{find,stats,settings,saf,images,blocks}.rs`；既有长文档/3000 文件虚拟化/空文档/键盘 inset 几何测试 | `src/wire.rs` 只有常量，行覆盖率为 `N/A`（无可执行行） |
 | 异常（Error/Exception） | 非法输入、损坏数据、平台错误与保存失败 | 失败保存保留草稿+重试+阻止导航（`tests/headless_editor.rs::failed_save_*`）、`TooLarge` 横幅保持库可用、畸形围栏/增强代码元数据回退（`tests/headless_tabs.rs`/`headless_fold.rs`/`headless_code_blocks.rs`）、损坏图片/非 image data URL、无效 UTF-8、SAF 非法列表名/畸形 JSON/错误码、自定义主题名称/不透明颜色行内校验/零半保存/重名（`tests/headless_theme_editor.rs`、`tests/settings_protocol.rs`）、主题文件严格 schema/64 KiB/UTF-8/取消/读写失败整体拒绝且不改现有主题（`tests/headless_theme_files.rs`、`tests/theme_file_protocol.rs`）、`src/images.rs` base64/data-URL/`sanitize_alt` 单元矩阵 | 真实 OEM SAF 异常响应与主题文件选择器未在本机设备验证 |
 | 权限/授权（Permission/Authorization） | 文件夹授权 gate、撤销/恢复、越界路径与桥接权限边界 | `tests/headless_android_shell.rs`（未选/已授权/撤销、选文件夹失败一次性错误、生命周期同步）、`permission_revoked_during_pending_autosave_preserves_draft_and_recovers`（防抖前撤销、恢复后重试落盘）、`tests/saf_protocol.rs` 路径拒绝与 `revoked` 映射、`LocalDir` 越界 symlink 拒绝；`RootBackend`/`TestBackend` 脚本化授权 | Android `takePersistableUriPermission`、真实 SAF 权限与 SharedPreferences 持久化 **UNVERIFIED** |
@@ -113,7 +113,7 @@ LocalDir canonical-root symlink containment（含 dangling symlink 拒绝与 `co
 
 ## 5. 发布前检查清单
 
-- [ ] `bash scripts/check.sh` 通过（fmt、clippy `-D warnings`、全量离线测试 369 项、Android target 类型检查、Kotlin 类型检查；只保留一个 target，避免 `/tmp` tmpfs 双 target 引发 Rune 250ms 数学沙箱超时，见审计 §27）；严格模式或 CI 使用 `STRICT=1` / `KOTLIN_CHECK_STRICT=1`。
+- [ ] `bash scripts/check.sh` 通过（fmt、clippy `-D warnings`、全量离线测试 369 项、Android target 类型检查、Kotlin 类型检查；dev/test `wasmi` 已优化以稳定满足 Rune 250ms 数学沙箱时限，见审计 §27/§28）；严格模式或 CI 使用 `STRICT=1` / `KOTLIN_CHECK_STRICT=1`。
 - [ ] `bash scripts/quality-doctor.sh` 通过（或仅 `cargo-mutants` 警告）；按输出设置 `PATH`/`LLVM_TOOLS_DIR`。
 - [ ] `bash scripts/coverage.sh` 通过（11 个可执行核心模块 ≥80% 行覆盖，`wire.rs` 为文档化的 N/A；`LLVM_COV`/`LLVM_PROFDATA`/`LLVM_TOOLS_DIR` 或 `llvm-tools-preview` 可用；同时生成 `coverage-report.md`）。
 - [ ] `bash scripts/crap-gate.sh --lcov <lcov> --base <merge-base>` 通过（改动函数 ≤10，`quality/crap-baseline.json` 无回归；本地在 `main` 上用真实分支 merge-base，CI 取 PR base SHA / push 前提交；base==HEAD 在 `STRICT=1`/`CI=1` 下直接失败；如需刷新基线须单独审查 JSON diff）。

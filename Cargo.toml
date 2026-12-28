@@ -24,3 +24,8 @@ incremental = false
 # embedding (and the headless compression tests) stay responsive.
 [profile.dev.package.rune-image]
 opt-level = 2
+
+# The Rune math typesetter runs inside wasmi with a 250 ms wall-clock deadline; interpreted
+# debug builds of wasmi can breach it on slower hosts, so optimize it in dev/test builds too.
+[profile.dev.package.wasmi]
+opt-level = 3
