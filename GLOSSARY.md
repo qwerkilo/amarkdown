@@ -85,7 +85,7 @@ The live filter over note filenames or `/` root-relative paths using Unicode cas
 _Avoid_: global search, search index, find controller.
 
 **Theme preset**:
-A named light- or dark-category color scheme (one of the 35 upstream themes, the brand 书房 light/dark, or a custom theme) supplying StudyPalette colors and syntax colors for one theme slot.
+A named light- or dark-category color scheme (one of the 50 upstream themes — 18 light + 32 dark, including the 17 featured themes — the brand 书房 light/dark, or a custom theme) supplying StudyPalette colors and syntax colors for one theme slot.
 _Avoid_: skin, color scheme, theme bundle, CSS theme.
 
 **Theme slot**:
@@ -105,11 +105,11 @@ Optional decorative animation bundled with a built-in featured upstream theme pr
 _Avoid_: theme animation, particles mode, background effects.
 
 **Featured theme**:
-A built-in upstream theme preset with a `ThemeFeaturedMotion` descriptor and small self-authored ornament asset, eligible for native lightweight motion (ticket 08 wires 松风明月 / `pine-ink`; remaining featured presets arrive in ticket 09). Study, non-featured and custom themes stay static.
+One of the frozen 17 built-in upstream theme presets with a `ThemeFeaturedMotion` descriptor and small self-authored ornament asset, eligible for native lightweight motion: `pine-ink`, `begonia-letter`, `airmail`, `sakura-breeze`, `moonlit-sakura`, `planetary-atlas`, `konoha-dawn`, `konoha-scroll`, `violet-diary`, `night-orbit`, `grand-theatre`, `celestial-planet`, `spiral-galaxy`, `akatsuki-night`, `spiral-night`, `zodiac-cosmos`, `akatsuki-moon`. The other 33 upstream themes, Study and custom themes stay static.
 _Avoid_: animated theme, motion pack, premium theme.
 
 **Theme motion runtime**:
-The renderer-driven motion layer (`src/theme_motion.rs`) that mounts static featured ornament artwork on rendered document surfaces and, when the computed plan allows, bounded 30 fps Rune loops for Gentle title decoration or Full document-edge particles. It caches document byte/character counts, freezes only the motion subtree while typing for 1.5 s after the last input, on focus loss/invisibility, keeps reduced-motion/large-file gates static, and performs no per-frame app layout work.
+The renderer-driven motion layer (`src/theme_motion.rs`) that mounts one of 17 self-authored featured ornament SVGs on rendered document surfaces and, when the computed plan allows, bounded 30 fps Rune loops in palette-derived colours for Gentle title decoration or Full document-edge particles. All 17 featured themes share the same generic loop runtime; it caches document byte/character counts, freezes only the motion subtree while typing for 1.5 s after the last input, on focus loss/invisibility, keeps reduced-motion/large-file gates static, and performs no per-frame app layout work.
 _Avoid_: animation manager, effects engine, live wallpaper.
 
 **Theme file**:

@@ -96,8 +96,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   write failures; host default is `MemorySettings`, Android persists to private
   `amarkdown_settings` SharedPreferences via `SettingsBridge` (identity-checked
   `bind`/`unbind`). The settings panel also has a 「主题」 entry opening an independent 书房
-  `StudySheet` theme selector grouped by light/dark categories: cards list all 37 built-in
-  presets (11 light + 24 dark upstream plus the two 书房 defaults; custom presets after built-ins)
+  `StudySheet` theme selector grouped by light/dark categories: cards list all 52 built-in
+  presets (18 light + 32 dark upstream plus the two 书房 defaults; custom presets after built-ins)
   and each shows the preset name, a 13-colour palette swatch strip and a check mark for the
   current slot selection; clicking a card writes that category's slot (defaults 书房浅色 /
   书房深色), redraws immediately only when
@@ -117,7 +117,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   a custom card writes its category slot; renaming keeps the stable id; deleting confirms first
   and falls back the affected selected slot(s) to the matching 书房 preset. Persisted theme
   slots, the versioned custom-theme JSON collection and theme motion settings (Gentle default
-  plus four protections enabled; runtime/editor UI lands in later tickets) live beside the
+  plus four protections enabled) live beside the
   existing settings with per-field fallback to 书房 light/dark, an empty custom collection and
   default motion; unknown/wrong-category/missing/removed upstream or custom slots fall back to
   the matching 书房 preset; failed theme writes keep the in-memory collection/slot and show a
@@ -151,28 +151,34 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 - **Theme, language, offline**: the theme preset model (`ThemeCategory` / `ThemePreset`,
   `ThemeSyntaxPalette`, `CustomTheme` collection) resolves one per-frame `StudyTheme` from the
   active light/dark theme slot, effective appearance and document font size; every surface reads
-  that same theme. The built-in catalog now ships **37 category-scoped presets**: the two 书房
+  that same theme. The built-in catalog now ships **52 category-scoped presets**: the two 书房
   presets (浅色 / 深色, still the defaults for follow-system / forced light / forced dark) plus
-  all 35 upstream static themes (11 light + 24 dark, exact upstream IDs and display names such as
-  GitBook Teal / 松风明月 / 暮紫日记 / Cadmium Dark / Synthwave '84, names centralized in
-  `src/strings.rs`). `src/theme_builtin.rs` fixes each preset's 13 semantic `StudyPalette` and
-  17 `ThemeSyntaxPalette` colours from the pinned AutumnMark commit
+  all 50 upstream themes (18 light + 32 dark: the 35 original static themes plus the 15 featured
+  themes added under the user-approved 2026-12-28 scope; exact upstream IDs and display names
+  such as GitBook Teal / 松风明月 / 暮紫日记 / 海棠花笺 / Cadmium Dark / Synthwave '84 / 晓月写轮,
+  names centralized in `src/strings.rs`). `src/theme_builtin.rs` fixes each preset's 13 semantic
+  `StudyPalette` and 17 `ThemeSyntaxPalette` colours from the pinned AutumnMark commit
   `ec9524d7129e63b2e72bd43de3f031aa2a4ce85e`; the deterministic mapping, MIT attribution and
   every minimal contrast deviation are recorded in
-  `docs/research/upstream-theme-palettes.md`. 书房 stays first in each category, custom themes
-  follow built-ins, and all 37 built-in IDs (35 upstream + 2 书房 IDs) are reserved against custom IDs. Missing, malformed,
-  unknown, removed or wrong-category slot/custom data falls back to the matching 书房 preset.
-  All 37 presets are audited for palette/syntax contrast, palette-only element tokens, a11y and
-  surfaces (library, preview/blocks/math/code/custom blocks, source editor, settings, theme
-  selector, slash palette, share/outline sheets, notices, reading) at 390×844 and 360×640 picker
-  geometry; appearance defaults to the system light/dark 书房 palette and can be forced light or
-  dark in Settings; document font size (`标准` / `大` / `特大`) scales preview content and source
-  editor text while UI chrome stays fixed, and preview code-block wrapping is configurable; all
-  37 presets × 4 screens ship **148 theme golden PNGs** (`tests/snapshots/theme/`): the 8 default
-  书房 baselines stay byte-identical and 140 new upstream baselines live under
-  `upstream/<category>/<preset-id>/<scene>.png`; rendered-tree/PNG audits cover 4,329 text /
-  2,183 border regions and verify rendered preset pixels (host/headless
-  `AMARKDOWN_THEME_PRESET` selects a built-in preset for the snapshot harness only). Custom themes
+  `docs/research/upstream-theme-palettes.md` (50×30 upstream colours; 430 total recorded token
+  adjustments = 388 for the original 35 + 42 for the 15 new featured themes). 书房 stays first in
+  each category, custom themes follow built-ins, and all 52 built-in IDs (50 upstream + 2 书房 IDs)
+  are reserved against custom IDs and theme files. Missing, malformed, unknown, removed or
+  wrong-category slot/custom data falls back to the matching 书房 preset. All 52 presets are
+  audited for palette/syntax contrast, palette-only element tokens, a11y and surfaces (library,
+  preview/blocks/math/code/custom blocks, source editor, settings, theme selector, slash palette,
+  share/outline sheets, notices, reading) at 390×844 and 360×640 picker geometry; appearance
+  defaults to the system light/dark 书房 palette and can be forced light or dark in Settings;
+  document font size (`标准` / `大` / `特大`) scales preview content and source editor text while
+  UI chrome stays fixed, and preview code-block wrapping is configurable; all 52 presets × 4
+  screens ship **208 theme golden PNGs** (`tests/snapshots/theme/`): the 8 default 书房 baselines
+  stay byte-identical, the 140 prior upstream baselines remain at their paths (of which 2
+  `violet-diary` rendered surfaces are intentionally updated for its new featured motion), and
+  60 new upstream baselines (15 new featured themes × 4) live under
+  `upstream/<category>/<preset-id>/<scene>.png`; rendered-tree/PNG audits cover 6,084 text /
+  3,068 border regions (Study subset still 234 / 118) and verify rendered preset pixels
+  (host/headless `AMARKDOWN_THEME_PRESET` selects a built-in preset for the snapshot harness
+  only). Custom themes
   can be created/copied/edited/deleted in the theme selector/editor and imported/exported as
   versioned single-theme JSON files (`schema: "amarkdown-theme"`, `version: 1`, id, name,
   category, 13 semantic + 17 syntax opaque `#rrggbb` colours) through the single injected
@@ -184,20 +190,27 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   without overwriting, imported themes join their category without changing the slot; export
   uses the current saved colours and a sanitized/unique/default `.json` suggested filename;
   success/failure notices are named `status`/`alert` rows cleared on selector/settings/screen
-  lifecycle. Theme motion (`src/theme_motion.rs`, ticket 08) wires the first featured built-in
-  theme 松风明月 (`pine-ink`): rendered document surfaces (preview/reading, future instant
-  preview) show a static self-authored pine-branch SVG ornament (1,228 bytes,
-  `assets/theme-motion/title-branch.svg`, self-authored project asset with no third-party
-  attribution/licence requirement) plus, when
-  the active plan allows, bounded 30 fps Rune loops for Gentle title decoration or Full
-  document-edge particles (7 title petals + 2 haze + orbit; Full adds 24 edge particles + 4 edge
-  haze); the Settings sheet adds a motion section with Gentle/Full/Off radios and four default-on
-  switches (respect system reduced motion, pause while typing 1.5 s after last input, pause when
+  lifecycle. Theme motion (`src/theme_motion.rs`, tickets 08/09) wires all **17 featured built-in
+  themes** (`pine-ink`, `begonia-letter`, `airmail`, `sakura-breeze`, `moonlit-sakura`,
+  `planetary-atlas`, `konoha-dawn`, `konoha-scroll`, `violet-diary`, `night-orbit`,
+  `grand-theatre`, `celestial-planet`, `spiral-galaxy`, `akatsuki-night`, `spiral-night`,
+  `zodiac-cosmos`, `akatsuki-moon`): rendered document surfaces (preview/blocks/reading, future
+  instant preview) show one of 17 self-authored static SVG ornaments under
+  `assets/theme-motion/` (16 new in ticket 09 + `title-branch.svg`; 260×64 viewBox, 1,519–2,275
+  bytes each, 29,916 bytes total; project-original assets with no third-party attribution/licence
+  or network dependency, upstream SVG not copied) plus, when the active plan allows, bounded
+  30 fps Rune loops for Gentle title decoration or Full document-edge particles (2 haze + orbit +
+  7 title petals; Full adds 24 edge particles + 4 edge haze) in palette-derived colours. The
+  Settings sheet adds a motion section with Gentle/Full/Off radios and four default-on switches
+  (respect system reduced motion, pause while typing 1.5 s after last input, pause when
   unfocused/background, disable for large files ≥64 KiB or ≥30,000 Unicode chars). Motion is
   renderer-driven with no app per-frame layout work and never mounts on library, source editor,
   settings, theme selector/thumbnails, reading chrome, study/non-featured/custom themes or
-  other non-rendered surfaces; missing/invalid per-field settings fall back to Gentle with all
-  protections on; keys persist through the existing `SettingsBridge`. zh-CN copy centralized in
+  other non-rendered surfaces; all 17 featured themes share the same generic loop runtime and
+  per-theme ornament/palette (upstream CSS mask/clip-path/offset-path/SVG dash/canvas effects are
+  approximated or omitted, recorded per theme in `docs/research/theme-motion-prototype.md` and
+  audit §30). Missing/invalid per-field settings fall back to Gentle with all protections on;
+  keys persist through the existing `SettingsBridge`. zh-CN copy centralized in
   `src/strings.rs`, accessibility labels/roles audited, no new network
   permissions/dependencies/calls, empty/long/multi-block/malformed fixtures covered.
 - **Test quality & QA gates**: six-category test completion and layered gates (`docs/qa-process.md`):
@@ -236,12 +249,12 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/palette.rs` | Twelve slash commands in two groups (上游块 four + 标准 Markdown eight) with one metadata table per command, icons and vertically scrollable bubble view. |
 | `src/settings.rs` | Settings model (`AppSettings`, `AppearanceMode`, `FontSize`, code wrapping, light/dark theme slots, custom-theme collection, `ThemeMotionSettings`/`ThemeMotionIntensity` keys and motion thresholds `MOTION_LARGE_FILE_BYTES=65,536` / `MOTION_LARGE_FILE_CHARS=30,000` / `MOTION_TYPING_PAUSE_SECONDS=1.5`), per-field parse/serialize fallback, `SettingsStore` seam with `MemorySettings`, and wire result mapping. |
 | `src/share.rs` | Platform sharing seam (`Sharer`/`ShareError`, host `UnavailableSharer`) and wire result mapping. |
-| `src/theme.rs` | `ThemeCategory`, `ThemePreset`/`ThemeSyntaxPalette`, `CustomTheme` + versioned custom-theme JSON collection, fixed 37-preset order (书房 first per category, 35 upstream after), slot resolution, `StudyPalette`/`study_kit`, opaque `#rrggbb` parsing/formatting, shared custom-theme name shape/Unicode-Fold uniqueness (`validate_custom_theme_name`), unique `副本` copy naming and custom id allocation, and `StudyTheme` (resolved palette, surface/editor Rune kit tokens, font-size-scaled editor/markdown tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by every screen). |
-| `src/theme_builtin.rs` | Fixed data table for the 35 upstream static presets (exact upstream IDs/categories, 13 semantic + 17 syntax `#rrggbb` colours, display names from `src/strings.rs`) derived from pinned AutumnMark snapshots; parsing/adjustment provenance lives in `docs/research/upstream-theme-palettes.md`. |
+| `src/theme.rs` | `ThemeCategory`, `ThemePreset`/`ThemeSyntaxPalette`, `CustomTheme` + versioned custom-theme JSON collection, `ThemeOrnament` (17 featured ornament variants) / `ThemeFeaturedMotion`, fixed 52-preset order (书房 first per category, 50 upstream after = 18 light + 32 dark), slot resolution, `StudyPalette`/`study_kit`, opaque `#rrggbb` parsing/formatting, shared custom-theme name shape/Unicode-Fold uniqueness (`validate_custom_theme_name`), unique `副本` copy naming and custom id allocation, and `StudyTheme` (resolved palette, surface/editor Rune kit tokens, font-size-scaled editor/markdown tokens, `MarkdownStyle` and syntax theme built once per frame and consumed by every screen). |
+| `src/theme_builtin.rs` | Fixed data table for the 50 upstream presets (35 original + 15 featured themes added in ticket 09; 17 carry `ornament: Some(ThemeOrnament)` motion descriptors; exact upstream IDs/categories, 13 semantic + 17 syntax `#rrggbb` colours, display names from `src/strings.rs`) derived from pinned AutumnMark snapshots; parsing/adjustment provenance lives in `docs/research/upstream-theme-palettes.md`. |
 | `src/theme_editor.rs` | `ThemeEditorSession`/`ThemeEditorDraft`: blank/copy/edit name, 13 semantic + 17 syntax `TextEdit` buffers, category switch, base reset, validation errors, effective palette/syntax for the live sample card, and threshold-based text/border `ContrastWarnings` consumed by `library.rs`. |
 | `src/theme_file.rs` | Versioned single-theme JSON file schema (`theme_file_to_json`/`parse_theme_file_bytes`, strict whole-file validation/errors, 64 KiB cap, duplicate/missing/unknown/type/colour/category/id/name checks), deterministic import preparation (unique `副本` name + free-ID allocation), sanitized/default/unique suggested export filename, injectable `ThemeFileIo` seam + host `UnavailableThemeFileIo`, SAF wire status mapping. |
 | `src/theme_motion.rs` | Native lightweight theme motion runtime: pure plan (`Static`/`Frozen`/`Active` from intensity, four protections, surface, focus/visibility, cached large-file gate), `ThemeMotionRuntime` lifecycle/typing-deadline (1.5 s keyed wake resets on new input) and document byte/char cache, self-authored ornament SVG cache (`ImageCache`/`Pixels`), and renderer-driven preview decoration (static ornament + bounded 30 fps Rune `LoopSpec` petals/haze/orbit with `El::time_scale` freeze on the motion subtree only). |
-| `assets/theme-motion/` | Self-authored decorative SVG asset (`title-branch.svg`, 1,228 bytes) used for the featured 松风明月 ornament; provenance/size recorded in `docs/research/theme-motion-prototype.md` and `docs/amarkdown-audit.md` §29, no external network/licence dependency. |
+| `assets/theme-motion/` | 17 self-authored decorative SVG ornaments (1,228 bytes `title-branch.svg` + 16 new ticket-09 files, 29,916 bytes total; 260×64 viewBox) used by the 17 featured built-in themes; provenance/sizes recorded in `docs/research/theme-motion-prototype.md` and `docs/amarkdown-audit.md` §30, no external network/licence dependency. |
 | `src/files.rs` | `FileProvider` seam (list/read/replace-only write, exclusive `create_file`/`create_dir`, non-overwriting `rename`, recursive `delete`) + atomic `LocalDir` implementation (missing-target write refusal, host test-only `set_writable`). |
 | `src/root.rs` | `NotesRoot`, folder authorization state and platform backend seam (`RootBackend`). |
 | `src/saf.rs` | `SafBridge` protocol provider (`SafProvider`/`SafTransport`) with wire status/error mapping including `AlreadyExists` and create/rename/delete operations. |
@@ -253,24 +266,24 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `res/` | Android resources: adaptive launcher icon (`mipmap-anydpi-v26`, `drawable/ic_launcher_foreground.png`, `mipmap-xxxhdpi` legacy PNG, `values/colors.xml`). |
 | `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt` (SharedPreferences settings), `ShareBridge.kt` (system share chooser), `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
-| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`, P4 `headless_settings.rs`, `headless_document_actions.rs`, theme model/slot/picker `headless_theme_picker.rs` (8 tests, full 37-card catalog), custom theme editor `headless_theme_editor.rs` (10 tests: blank/copy, live preview/reset, validation/no partial save, contrast warnings, edit/rename, delete/fallback, persistence/write failure, geometry/keyboard/focus), theme JSON import/export `headless_theme_files.rs` (7 tests: round-trip/notices/slots, pending results, same-name copies, invalid/cancel/read-failure rejection, import write failure, current-colour export/filenames/failures, keyboard/focus/small-viewport geometry), theme motion `headless_theme_motion.rs` (8 tests: settings UI/keyboard/a11y/geometry incl. 300/240pt keyboard insets, fallback/persistence, all four protections, reduced-motion re-enable returns static, typing freeze/resume/deadline and document-switch clear, focus/background, large-file thresholds, featured preview/reading only vs static study/non-featured light+dark/custom light+dark themes with resolved palette assertions), and `headless_theme.rs` (all-37 preset token/contrast/a11y/surface matrix; 148 theme golden PNGs: 8 书房 + 140 upstream). |
+| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`, P4 `headless_settings.rs`, `headless_document_actions.rs`, theme model/slot/picker `headless_theme_picker.rs` (8 tests, full 52-card catalog), custom theme editor `headless_theme_editor.rs` (10 tests: blank/copy, live preview/reset, validation/no partial save, contrast warnings, edit/rename, delete/fallback, persistence/write failure, geometry/keyboard/focus), theme JSON import/export `headless_theme_files.rs` (7 tests: round-trip/notices/slots, pending results, same-name copies, invalid/cancel/read-failure rejection, import write failure, current-colour export/filenames/failures, keyboard/focus/small-viewport geometry), theme motion `headless_theme_motion.rs` (11 tests: settings UI/keyboard/a11y/geometry incl. 300/240pt keyboard insets, fallback/persistence, all four protections, reduced-motion re-enable returns static, typing freeze/resume/deadline and document-switch clear, focus/background, large-file thresholds, all 17 featured themes decode/run on blocks preview/reading across three font sizes and both viewports with ornament bounds, all 33 non-featured + Study + custom themes static at both viewports, all 17 featured themes share Gentle/Full/Off and typing/focus/visibility/reduced/large protections, plus detailed pine-ink/surface-static cases), and `headless_theme.rs` (all-52 preset token/contrast/a11y/surface matrix; 208 theme golden PNGs: 8 书房 + 200 upstream = 50 × 4). |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers, scriptable `TestBackend`, `FakeSharer` and `FakeThemeFileIo` seams). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport (including P3 create/rename/delete protocol and error mapping, plus ticket-07 theme-file wire launch/status mapping; listed in `docs/amarkdown-audit.md`). |
 | `tests/theme_file_protocol.rs` | Supplementary ticket-07 protocol tests for the versioned single-theme JSON schema round-trip, exhaustive missing/unknown/duplicate/type/colour/name/id/category/schema/version validation, 64 KiB/UTF-8/JSON errors, copy-name/ID-collision preparation and sanitized/default/unique export filenames (listed in `docs/amarkdown-audit.md`). |
-| `tests/theme_motion_protocol.rs` | Supplementary ticket-08 protocol tests for 64 KiB/30,000-char large-file boundaries (incl. multi-byte UTF-8), cached document counts, typing-pause deadline reset/pending/expiry/protection-off and `clear_document` state transitions, plan matrix (surface/static gates/freeze priorities), featured descriptor isolation, and embedded ornament byte size/UTF-8 (`<svg` prefix) (listed in `docs/amarkdown-audit.md`). Settings defaults/parse/fallback live in `tests/settings_protocol.rs` and the headless suites; runtime loop behavior is verified in `tests/headless_theme_motion.rs`. |
+| `tests/theme_motion_protocol.rs` | Supplementary ticket-08/09 protocol tests for 64 KiB/30,000-char large-file boundaries (incl. multi-byte UTF-8), cached document counts, typing-pause deadline reset/pending/expiry/protection-off and `clear_document` state transitions, plan matrix (surface/static gates/freeze priorities), frozen 17-theme featured descriptor isolation (all 52 presets checked; 33 non-featured + Study/custom static), and all 17 embedded ornament assets' ~0.5–2.5 KiB size/UTF-8/`<svg` prefix/shared viewBox/unique bytes (listed in `docs/amarkdown-audit.md`). Settings defaults/parse/fallback live in `tests/settings_protocol.rs` and the headless suites; runtime loop behavior is verified in `tests/headless_theme_motion.rs`. |
 | `tests/files_provider.rs` | Supplementary `LocalDir`/shared path/name/provider tests (edge errors, canonical-root symlink containment, Unicode fold names, concurrent rename no-overwrite; listed in `docs/amarkdown-audit.md`). |
 | `tests/wire_protocol.rs` | Supplementary source-consistency test: Rust wire literals/caps vs Kotlin `Wire.kt`/`SafBridge.kt`/`ImageBridge.kt`, plus SAF request-code uniqueness/outside-Rune-range and theme-file cap checks (listed in `docs/amarkdown-audit.md`). |
 | `tests/session_protocol.rs` | Supplementary protocol tests for `EditingSession` char-boundary clamping, replace-range validation, format-edit range validation and `close` cleanup (listed in `docs/amarkdown-audit.md`). |
-| `tests/settings_protocol.rs` | Supplementary protocol tests for settings parse/serialize/defaults/fallback (appearance, font, wrapping, theme slots/categories, versioned custom-theme collection, theme motion settings), the 37-preset built-in catalog order/names/ID reservation, `StudyTheme::resolve` slot/category/font resolution, shared custom-theme name/colour validation, unique copy names, custom collection write/fallback rules, shared `MemorySettings`, and settings/share wire-result mappings matching the Kotlin bridge literals (listed in `docs/amarkdown-audit.md`). |
+| `tests/settings_protocol.rs` | Supplementary protocol tests for settings parse/serialize/defaults/fallback (appearance, font, wrapping, theme slots/categories, versioned custom-theme collection, theme motion settings), the 52-preset built-in catalog order/names/ID reservation, `StudyTheme::resolve` slot/category/font resolution, shared custom-theme name/colour validation, unique copy names, custom collection write/fallback rules, shared `MemorySettings`, and settings/share wire-result mappings matching the Kotlin bridge literals (listed in `docs/amarkdown-audit.md`). |
 | `tests/offline_audit.rs`, `tests/zh_cn_strings_audit.rs` | Offline/no-telemetry and zh-CN copy/centralization audits. |
-| `tests/snapshots/theme/` | 148 theme golden PNG baselines (8 light/dark 书房 root files byte-identical relative to pre-ticket-05 `59008eb` + 140 upstream per-preset folders under `upstream/<category>/<preset-id>/<scene>.png`) + snapshot README. |
+| `tests/snapshots/theme/` | 208 theme golden PNG baselines (8 light/dark 书房 root files byte-identical relative to pre-ticket-05 `59008eb` + 200 upstream per-preset folders under `upstream/<category>/<preset-id>/<scene>.png`; 146 prior PNGs byte-identical, 2 `violet-diary` preview/blocks refreshed, 60 new from 15 new featured themes) + snapshot README. |
 | `docs/amarkdown-design.md` | Product design, Q1–Q20 locked decisions, theme-selection/custom-editor/theme-file milestones (tickets 03–07), terms. |
 | `docs/amarkdown-audit.md` | Edge/a11y/copy/offline audit; post-review changes and known limitations. |
 | `docs/android-wire-protocol.md` | Rust ↔ Kotlin JNI wire contract (status/error literals, one-shot rules). |
 | `docs/android-saf-manual-verification.md` | Real-device manual checklist (all device items **unverified** here). |
 | `docs/android-build.md` | Android APK prerequisites, build outline and **NP Manager signing** (`np_sign_apk`). |
 | `docs/qa-process.md` | Six-category test matrix, layered gates (local/CI/quality/mutation/device), Given-When-Then scenarios, secret-scan decision and release checklist. |
-| `docs/research/upstream-theme-palettes.md` | Upstream 35-theme palette/syntax mapping rules, MIT attribution, syntax fallbacks and per-theme minimal contrast deviation table (ticket 04). |
+| `docs/research/upstream-theme-palettes.md` | Upstream 50-theme palette/syntax mapping rules, MIT attribution, syntax fallbacks and per-theme minimal contrast deviation table (430 adjustments: 388 ticket 04 + 42 ticket 09). |
 | `docs/test-quality-design.md` | Settled test-quality/QA gate decisions (coverage/CRAP/mutation thresholds, no secret scanning/Cucumber). |
 | `docs/research/` | Verified Rune framework notes (headless setup, kit/Markdown/TextArea/Android APIs) + probe examples. |
 | `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, failing regression test per bug fix, draft-safe errors, non-truncating writes, wire sync). |
@@ -385,13 +398,12 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **383 tests,
-148 theme golden PNGs, 4,329 text / 2,183 border regions** (see `docs/amarkdown-audit.md` §23–§29).
-Of the 148 golden PNGs, 146 remain byte-identical; only the 2 松风明月 (`pine-ink`) rendered
-surfaces (`preview.png` and `blocks.png`) were intentionally regenerated for ticket 08 static
-ornament + motion layer (pixel diffs are the decoration region y=93..202 plus 10 single-channel
-rounding pixels at y=1225 inside the embedded fixture image, root-caused in
-`tests/snapshots/theme/README.md`).
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **386 tests,
+208 theme golden PNGs, 6,084 text / 3,068 border regions** (see `docs/amarkdown-audit.md` §23–§30).
+Of the 208 golden PNGs, 146 prior baselines remain byte-identical (8 书房 + 138 other upstream);
+the 2 暮紫日记 (`violet-diary`) rendered surfaces (`preview.png` and `blocks.png`) were
+intentionally refreshed for its new featured ornament/motion layer, and 60 new baselines were
+added for the 15 new featured themes (4 scenes each; see `tests/snapshots/theme/README.md`).
 
 The integration suite launches the real app through the headless Rune seam:
 
