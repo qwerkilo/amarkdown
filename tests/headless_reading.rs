@@ -28,7 +28,7 @@ fn assert_normal_chrome(rt: &mut rune::Runtime<amarkdown::State>, scene: &str) {
         strings::BACK,
         strings::READING,
         strings::OUTLINE,
-        strings::EDIT,
+        strings::SOURCE,
     ] {
         assert!(
             rt.find_by_role("button", name).is_ok(),
@@ -90,7 +90,7 @@ fn reading_button_hides_chrome_keeps_content_interactive_and_exit_restores_it() 
         strings::BACK,
         strings::READING,
         strings::OUTLINE,
-        strings::EDIT,
+        strings::SOURCE,
     ] {
         assert!(
             rt.find_by_role("button", name).is_err(),
@@ -191,7 +191,7 @@ fn reading_button_hides_chrome_keeps_content_interactive_and_exit_restores_it() 
     let a11y = rt.accessibility_json().to_string();
     assert!(a11y.contains(strings::READING_EXIT));
     assert!(!a11y.contains(strings::DOC_NAV));
-    assert!(!a11y.contains(strings::EDIT));
+    assert!(!a11y.contains(strings::SOURCE));
 
     // Clicking the exit button restores all chrome without touching source or disk.
     tap_button(&mut rt, strings::READING_EXIT);

@@ -5,7 +5,7 @@ plain `.md` files in a folder you own; images are embedded as data URLs so one f
 
 ## Status
 
-Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones and the test-quality/QA gates are implemented:
+Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones, the theme-selection/motion tickets 03–09 and the ticket 10 block-level instant preview slice are implemented (ticket 10 is awaiting review; later instant-preview slices 11–15 remain open):
 
 - **Library & navigation**: full-screen 「我的笔记」 library grouped by folder into 书房 cards,
   virtualized list for large folders, current-file accent border + check dot, scroll restoration,
@@ -23,7 +23,31 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   fences with `title="…"`, `{N-M,...}` line ranges (clamped/merged) and `max-lines=N|none`
   (clipped preview with 展开/收起 toggle). Old `tabs`/`fold` fences, unrecognised/malformed
   metadata and unclosed groups degrade to ordinary fenced code or Markdown.
-- **Editor & autosave**: preview ↔ edit FABs, monospace `TextArea` (Enter inserts newline),
+- **Instant preview editor (ticket 10, awaiting review)**: the preview screen is the default
+  block-level instant preview editor (`src/instant.rs`). Top-level standard Markdown blocks
+  (heading, paragraph, list/task list, quote, fenced/indented code, plus table/math/image/
+  thematic-break/HTML scanner handling and safe fallback for unknown content) stay rendered as
+  clickable focused `article` blocks with no source markers; clicking one opens an inline source
+  card in that block's place showing only that block's Markdown (`块 Markdown 源码`) with a live
+  re-render, 完成, and selection/delete/copy/paste/IME composition/undo/redo backed by the shared
+  `EditingSession` buffer, undo history, debounced autosave, failed-save draft retention/retry and
+  navigation blocking. Non-active blocks stay rendered without source markers; custom
+  tabs/fold/enhanced-code blocks keep their existing interactive rendering and are not inline
+  editable in this slice (ticket 14 adds whole-block 源码 entries; ticket 12 adds TOC/core-block
+  depth; ticket 11 adds structure/format/slash tools; ticket 13 adds instant-preview find/replace).
+  The preview top bar is `返回 / 源码 / 阅读 / 大纲 / 分享`; 源码 opens the existing full-page
+  Source editor preserving the active block selection or block offset and scrolling the same block
+  on return (clamped to the nearest block at either end); 阅读 remains read-only and hides all
+  editing entry points/overlays. New notes open in instant preview with an empty inline block
+  editor focused; appearance/theme switches keep the active block, focus, inline text and pending
+  draft. The preview top bar is pinned above the scrolling content in the retained tree with
+  explicit `tab_index` values so Tab order remains visual (avoiding a Rune retained-drop bug with
+  five top-bar controls over custom blocks). Tests: `tests/headless_instant_preview.rs` (14) and
+  `src/instant.rs` unit tests (9); 104 baselines refreshed for ticket 10 (see below) and 104
+  library/edit-palette baselines stayed byte-identical; Android touch/IME/performance remain
+  UNVERIFIED (manual checklist §17).
+- **Editor & autosave**: instant-preview inline block editing ↔ full-page Source editor (preview
+  top bar 「源码」; edit screen 「预览」 FAB), monospace `TextArea` (Enter inserts newline),
   ~600 ms debounced writes, background/focus/close flush, serialized latest-wins writes,
   non-truncating temp+fsync+rename local writer, 「保存失败」 + retry, and failed saves block
   navigation so in-memory edits are never discarded.
@@ -55,8 +79,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   headings, the group divider is a separator, and right-hand hints show real Markdown/upstream
   tokens such as `- `, `1. `, `- [ ] `, `> `, `| --- |`, `---`, `$$`, `mermaid`); and preview
   **reading mode** from the new 「阅读」 top-bar button that hides the top bar, preview meta row and
-  edit FAB (closing any open overlay and notice) while keeping document content, links, task
-  checkboxes and images interactive, exits via the floating 「退出阅读」 button (click or focused
+  editing entry points (including the inline block editor; closing any open overlay and notice)
+  while keeping document content, links, task checkboxes and images interactive, exits via the floating 「退出阅读」 button (click or focused
   Return) or Escape, and resets on opening a note, returning to the library or entering edit.
 - **File management (P3)**: recursive 书房 folder tree with default-expanded top-level folders,
   on-demand nested folder loading with inline error/retry, direct `N 个文件` counts, empty-folder
@@ -69,7 +93,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   `N 个匹配` / `没有匹配的笔记` status, a hidden non-interactive search layer off the library,
   persistence across open/back and clearing on authorization changes; header primary `新建` button
   plus per-row `操作：{name}` menus opening `Dialog` menus/form dialogs for creating 0-byte notes
-  (opens Edit focused), creating folders, renaming notes/folders and recursive delete with
+  (opens the default instant preview with an empty inline block editor focused since ticket 10),
+  creating folders, renaming notes/folders and recursive delete with
   confirmation (button Return works) and inline validation/conflict/permission errors (`Straße` and
   `STRASSE` conflict through the shared Unicode fold, provider `AlreadyExists` remains
   authoritative; dialogs stay above the soft-keyboard inset); current open document follows rename
@@ -122,7 +147,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   default motion; unknown/wrong-category/missing/removed upstream or custom slots fall back to
   the matching 书房 preset; failed theme writes keep the in-memory collection/slot and show a
   non-blocking 《设置写入失败，主题已在当前会话中生效。》 alert.
-  Preview (`返回 / 阅读 / 大纲 / 分享`) and edit
+  Preview (`返回 / 源码 / 阅读 / 大纲 / 分享`) and edit
   (`返回 / 查找 / 大纲 / 分享`) top bars open a `分享文档` sheet naming the file with
   `复制 Markdown` (real clipboard via Rune `Tx::copy_then`, latest in-memory source including
   unsaved edits, 2s `已复制 Markdown` / `无法复制 Markdown` bottom-anchored non-blocking toasts)
@@ -175,8 +200,9 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   stay byte-identical, the 140 prior upstream baselines remain at their paths (of which 2
   `violet-diary` rendered surfaces are intentionally updated for its new featured motion), and
   60 new upstream baselines (15 new featured themes × 4) live under
-  `upstream/<category>/<preset-id>/<scene>.png`; rendered-tree/PNG audits cover 6,084 text /
-  3,068 border regions (Study subset still 234 / 118) and verify rendered preset pixels
+  `upstream/<category>/<preset-id>/<scene>.png`; rendered-tree/PNG audits cover 5,980 text /
+  3,172 border regions (Study subset 230 / 122; ticket 09 historical counts 6,084 / 3,068 / 234 / 118)
+  and verify rendered preset pixels
   (host/headless `AMARKDOWN_THEME_PRESET` selects a built-in preset for the snapshot harness
   only). Custom themes
   can be created/copied/edited/deleted in the theme selector/editor and imported/exported as
@@ -219,7 +245,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   literals/caps are checked against Rust (`tests/wire_protocol.rs`), pure-logic boundaries are
   covered by module unit matrices, and headless acceptance covers permission revocation during
   pending autosave, `TooLarge` banners and UTF-8 BOM/mixed line-ending autosave fidelity. Optional
-  quality commands: `scripts/coverage.sh` (12 executable core modules ≥80% lines; `wire.rs` has no executable
+  quality commands: `scripts/coverage.sh` (13 executable core modules ≥80% lines; `wire.rs` has no executable
   lines), `scripts/crap-gate.sh` + `quality/crap-baseline.json` and `scripts/mutants.sh` + manual
   mutation workflow. `scripts/check.sh` now also runs the Android target type-check. GitHub
   Actions workflows are **not executed locally**; real-device Android items remain **UNVERIFIED**.
@@ -230,7 +256,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | --- | --- |
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
-| `src/app.rs` | `State`: orchestrates `state.surface` with the library/editing/find/image/theme-editor sessions, app settings/sharer seams and Rune math client; high-level navigation (open/back/edit/preview/reading/outline entries), find/replace and selection formatting, image-session effects, library-session outcome/effect application (relocating or clearing the open document, opening created notes in Edit, returning to the library gate when authorization is not ready), custom theme draft open/save/delete/fallback + non-blocking write-failure notice, theme JSON import/export + pending platform result polling + status/alert notices, launchers, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. Re-exports `Screen` from `surface`. |
+| `src/app.rs` | `State`: orchestrates `state.surface` and `state.instant` with the library/editing/find/image/theme-editor sessions, app settings/sharer seams and Rune math client; high-level navigation (open/back/edit/preview/reading/outline entries), block-level instant preview activation/commit/undo/redo and mode-switch selection/scroll restoration, find/replace and selection formatting, image-session effects, library-session outcome/effect application (relocating or clearing the open document, opening created notes in the default instant preview with an empty active block, returning to the library gate when authorization is not ready), custom theme draft open/save/delete/fallback + non-blocking write-failure notice, theme JSON import/export + pending platform result polling + status/alert notices, launchers, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. Re-exports `Screen` from `surface`. |
 | `src/surface.rs` | `AppSurface` (`Screen`, mutually exclusive outline/share/settings/palette overlays, the theme selector sheet above settings, reading mode, `DocumentNotice`/`DocumentNoticeKind`/`NOTICE_SECONDS`, theme selector/editor transient notices and pending theme-file operation): narrow read API plus silent no-op screen-gated transitions (`show_library`/`open_document`/`enter_edit`/`show_preview`/`enter_reading`/`exit_reading`/`open_*`/`close_*`), notice deadline and `poll_notice`. |
 | `src/sheet.rs` | `StudySheet` 书房 dialog layer shared by the outline, share, settings, theme selector/editor/delete confirmation and library forms (fit/fixed/max height clamped to available space, scrim, safe-area and keyboard padding, dismissal/focus return) and `app_root` composition mounting the persistent search field + settings gear base layers under every screen root. |
 | `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text (literal `_`/`*`, links/references/autolinks), source offsets and stable content-derived preview anchor keys. |
@@ -240,12 +266,13 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/frame.rs` | `ScreenFrame` (window size, safe-area insets, keyboard-adjusted bottom inset, usable width/height) plus named fixed 书房 chrome metrics shared by screen builders and height budgets: top bars, FAB/notice slots and clearance, editor bars/hint/find-palette reserve, library header/search/gear placement. |
 | `src/stats.rs` | `DocumentStats`: pure CJK-aware word, character (with/without whitespace) and paragraph statistics. |
 | `src/library_session.rs` | `LibrarySession`: notes-root authorization, recursive tree with expansion/lazy-load cache, flattened rows, scroll/search/dialog state and error banners; pick/sync/reload/reconcile commands returning `LibraryOutcome`, tree/search/dialog commands returning `LibraryEffect` (created note, rename/delete effects), and `FileProvider` forwarding to the root. |
-| `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only, plus narrow `relocate` / `close` methods for library rename/delete reconciliation. |
+| `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only, shared `undo`/`redo`/`set_selection` and narrow `relocate` / `close` methods for library rename/delete and mode-switch positioning. |
 | `src/image_session.rs` | `ImageSession`: image picker seam, background encode job with latest-wins replacement, pending state, zh-CN error copy and `ImageEffect` for app wiring. |
 | `src/library.rs` | Recursive library tree model (`Library`, `Folder`, `Note`, `LibraryRow`), pure name/search helpers, shared header/state panels, virtualized tree/search lists, row menus, form/delete, settings dialog (「主题」 entry + Gentle/Full/Off motion radios and four protection switches), grouped light/dark theme selector with copy/new-blank, import and custom edit/export/delete affordances, fixed success/error notice row, theme editor sheet (live sample card, contrast warnings, inline validation, reset/save) and delete confirmation built on `StudySheet`, folder gate. |
-| `src/view.rs` | Surface dispatch and preview screen: meta row (category pill + path/size/字 count + autosave status), paper card, reading mode chrome/exit FAB, tabs/fold/code blocks (preamble, scaled max-lines toggle, code-only wrap scroll frame off-mode), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline and share sheets built on `StudySheet`, bottom-anchored document notice toast, image frame hook. |
+| `src/view.rs` | Surface dispatch and default instant-preview screen: clickable `article` standard blocks, inline block editor card (source `TextArea` + live re-render + 完成) with shared undo/redo key routing, pinned top bar (`返回 / 源码 / 阅读 / 大纲 / 分享`) with explicit Tab order, meta row (category pill + path/size/字 count + autosave status), paper card, reading mode read-only whole-chunk rendering/chrome/exit FAB, tabs/fold/code blocks (preamble, scaled max-lines toggle, code-only wrap scroll frame off-mode), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline and share sheets built on `StudySheet`, bottom-anchored document notice toast, image frame hook. |
 | `src/editor.rs` | Edit screen: top bar (返回/查找/大纲/分享), horizontally scrollable 11-action format toolbar, inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, scrollable slash popover, image error banner, `app_root` layer composition with share sheet and bottom toast hooks. |
-| `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`. |
+| `src/blocks.rs` | `BlockView` (parsed blocks + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`; new `instant_*` forwarding helpers let the instant-preview scanner reuse line classification without changing the parser. |
+| `src/instant.rs` | Block-level instant preview state and scanner: `EditableBlock`/`InstantBlockKind`/`ActiveBlock`/`InstantPreview`, exact top-level standard Markdown block byte-range scanning (headings, paragraphs, lists/task lists, blockquotes, fenced/indented code, tables, math, images, rules, HTML comments, safe fallbacks), active-block inline `TextEdit` field model that commits minimal replacements into `EditingSession`, shared undo/redo resync helpers and mode-switch offset clamping. |
 | `src/palette.rs` | Twelve slash commands in two groups (上游块 four + 标准 Markdown eight) with one metadata table per command, icons and vertically scrollable bubble view. |
 | `src/settings.rs` | Settings model (`AppSettings`, `AppearanceMode`, `FontSize`, code wrapping, light/dark theme slots, custom-theme collection, `ThemeMotionSettings`/`ThemeMotionIntensity` keys and motion thresholds `MOTION_LARGE_FILE_BYTES=65,536` / `MOTION_LARGE_FILE_CHARS=30,000` / `MOTION_TYPING_PAUSE_SECONDS=1.5`), per-field parse/serialize fallback, `SettingsStore` seam with `MemorySettings`, and wire result mapping. |
 | `src/share.rs` | Platform sharing seam (`Sharer`/`ShareError`, host `UnavailableSharer`) and wire result mapping. |
@@ -289,7 +316,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, failing regression test per bug fix, draft-safe errors, non-truncating writes, wire sync). |
 | `quality/crap-baseline.json` | Committed full-row CRAP baseline (1011 entries; 38 CC ≥10 legacy functions tracked as debt) for `scripts/crap-gate.sh`. |
 | `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir. Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
-| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 12 executable core modules ≥80% (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report. |
+| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 13 executable core modules ≥80% (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report. |
 | `scripts/crap-gate.sh` | Optional CRAP gate: changed functions ≤10 vs base (`--fail-changed`) and baseline regression check (`--fail-regression`); `--update-baseline` refreshes `quality/crap-baseline.json`; a base resolving to HEAD skips the changed-function gate locally (baseline regression still runs, no OK claim) and fails under `STRICT=1`/`CI=1`; missing tool/baseline skips locally unless strict. |
 | `scripts/mutants.sh` | Optional `cargo-mutants` (27.1.0) report for five pure-logic modules; supports `--file`, `--shard M/N`, `--output-dir`, `--report`; JSON summary records commit, killed/total and survived list; ≥80% killed is report-only and non-blocking; skips loudly if tool missing unless `STRICT=1`/`CI=1`. |
 | `scripts/kotlin-check.sh` | Kotlin shell type-check against Rune Android host sources via `kotlinc` or Gradle's embedded compiler (skips loudly if prerequisites are missing). |
@@ -325,7 +352,7 @@ gear placement).
 ## Toolchain and build
 
 `rust-toolchain.toml` pins Rust 1.99.1 (Rune's manifest needs Cargo ≥ 1.99). Rune and Rune kit are
-pinned to `anomalyco/rune` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`; `Cargo.lock` is committed.
+pinned to `anomalyco/rune` rev `fe9b5cfd5410a32d66958d3ecad4645197ae2c75`; `Cargo.lock` is committed.
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target   # /mnt/sdcard is noexec on this host
@@ -380,7 +407,7 @@ Optional quality gates (not part of the fast `scripts/check.sh` path; see `docs/
 
 ```sh
 bash scripts/quality-doctor.sh    # read-only readiness report + local PATH/LLVM_TOOLS_DIR hints
-bash scripts/coverage.sh          # 12 executable core modules >=80% lines (wire.rs N/A); writes coverage-report.md; skips without tools unless STRICT=1/CI=1
+bash scripts/coverage.sh          # 13 executable core modules >=80% lines (wire.rs N/A); writes coverage-report.md; skips without tools unless STRICT=1/CI=1
 bash scripts/crap-gate.sh --lcov <lcov.info> --base <merge-base>   # changed functions <=10 + baseline regression
 bash scripts/mutants.sh --file src/find.rs --shard 1/2 --output-dir /tmp/opencode/mutants
 ```
@@ -398,12 +425,15 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **387 tests,
-208 theme golden PNGs, 6,084 text / 3,068 border regions** (see `docs/amarkdown-audit.md` §23–§30).
-Of the 208 golden PNGs, 146 prior baselines remain byte-identical (8 书房 + 138 other upstream);
-the 2 暮紫日记 (`violet-diary`) rendered surfaces (`preview.png` and `blocks.png`) were
-intentionally refreshed for its new featured ornament/motion layer, and 60 new baselines were
-added for the 15 new featured themes (4 scenes each; see `tests/snapshots/theme/README.md`).
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **410 tests,
+208 theme golden PNGs, 5,980 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§32);
+ticket 09 historical counts were 387 tests / 6,084 / 3,068. Of the 208 golden PNGs, ticket 10
+intentionally refreshed 104 baselines (all 52 `preview.png` + 52 `blocks.png` for the new 源码 top-bar
+button and block-level clickable standard-block layout/spacing); the remaining 104 baselines (all 52
+`library.png` + 52 `edit-palette.png`) stayed byte-identical. Ticket 09's prior changes (2 暮紫日记
+`preview.png`/`blocks.png` refreshed for its new featured ornament/motion layer and 60 new baselines
+for the 15 new featured themes) are recorded in `tests/snapshots/theme/README.md`; ticket 15's final
+full refresh remains pending.
 
 The integration suite launches the real app through the headless Rune seam:
 
@@ -419,7 +449,7 @@ The integration suite launches the real app through the headless Rune seam:
   invalid listing-entry name filtering); `tests/files_provider.rs` and the `src/files.rs` unit tests
   cover `LocalDir` edge errors, canonical-root symlink containment (including dangling symlinks),
   shared path/name validation and deterministic external rename/write races; `tests/wire_protocol.rs`
-  checks Rust wire literals/caps against Kotlin; `tests/offline_audit.rs` (including scripts/workflows
+  checks Rust wire literals/caps against Kotlin; `tests/headless_instant_preview.rs` (14 tests: default instant preview, clickable standard blocks, inline live editing, clipboard/IME, shared undo/redo and mode switching, autosave failure/retry/navigation blocking, appearance/theme switch, small viewport/keyboard/long-document geometry, reading mode/custom degradation, both-theme a11y, new empty note, unwrapped code-block tap vs horizontal swipe); `tests/offline_audit.rs` (including scripts/workflows
   no-secret-scanning + gate wiring checks) and `tests/zh_cn_strings_audit.rs` (including scripts/workflows
   no-CJK-copy scan) scan sources, manifest, direct dependencies (`libc` is already locked as a transitive
   Rune dependency and used only for the `renameat2` syscall wrapper) and lockfile. These are documented

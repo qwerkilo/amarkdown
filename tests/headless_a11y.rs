@@ -355,18 +355,17 @@ fn preview_blocks_images_and_missing_images_pass_accessibility_audit_in_both_the
         let theme = if dark { "dark" } else { "light" };
 
         // Default preview fixture: headings, list, quote, table, link, code, diagram, embedded,
-        // missing and corrupt images, save status and the edit FAB.
+        // missing and corrupt images, save status and the 源码 top bar button.
         let mut rt = launch_local(&fixtures, dark);
         open_card(&mut rt, "preview.md");
         assert_a11y_clean(&rt, &format!("preview-{theme}"));
         assert_eq!(rt.state.surface.screen(), Screen::Preview);
         assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
         assert!(rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok());
-        let edit_fab = rt
-            .find_by_role("button", strings::EDIT)
-            .expect("edit FAB button");
-        assert_eq!(edit_fab.key.as_deref(), Some("edit-fab"));
-        assert!(edit_fab.focusable);
+        let source_button = rt
+            .find_by_role("button", strings::SOURCE)
+            .expect("源码 top bar button");
+        assert!(source_button.focusable);
         let elements = rt.elements();
         let status = by_key(&elements, "save-status");
         assert_eq!(status.role, "status");
@@ -384,7 +383,7 @@ fn preview_blocks_images_and_missing_images_pass_accessibility_audit_in_both_the
             "营地示意",
             "丢失的风景",
             "损坏的图片",
-            strings::EDIT,
+            strings::SOURCE,
             strings::SAVED,
         ] {
             assert!(
@@ -578,7 +577,7 @@ fn edit_palette_status_failure_and_image_error_pass_accessibility_audit() {
         let mut rt = launch_state(state, dark);
         writable.set_writable(true);
         open_card(&mut rt, "note.md");
-        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::SOURCE);
 
         // Edit surface: named top bar, format toolbar, main region, TextArea, status and FABs.
         assert_a11y_clean(&rt, &format!("edit-{theme}"));
@@ -865,7 +864,7 @@ fn outline_sheet_and_toc_pass_accessibility_audit_in_both_themes() {
         assert_a11y_clean(&rt, &format!("outline-closed-{theme}"));
 
         // Edit screen: 查找 + 大纲 buttons and the outline sheet over the editor.
-        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::SOURCE);
         assert_a11y_clean(&rt, &format!("edit-outline-{theme}"));
         let find = rt
             .find_by_role("button", strings::FIND)
@@ -918,7 +917,7 @@ fn find_panel_passes_accessibility_audit_in_both_themes() {
         root.file("note.md", "# 标题\n\nAlpha alpha ALPHA\n");
         let mut rt = launch_local(root.path(), dark);
         open_card(&mut rt, "note.md");
-        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::SOURCE);
         tap_button(&mut rt, strings::FIND);
 
         // Empty query panel: named search landmark, labelled inputs, disabled actions named.
@@ -1035,7 +1034,7 @@ fn reading_mode_passes_accessibility_audit_in_both_themes() {
         assert_eq!(exit.fill, p.accent);
         assert!(rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok());
         assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_err());
-        assert!(rt.find_by_role("button", strings::EDIT).is_err());
+        assert!(rt.find_by_role("button", strings::SOURCE).is_err());
         assert!(a11y_has(&rt, strings::READING_EXIT));
         assert!(a11y_has(&rt, strings::PREVIEW_MAIN));
 
@@ -1222,7 +1221,7 @@ fn settings_share_sheets_and_notices_pass_accessibility_audit_in_both_themes() {
         assert_a11y_clean(&rt, &format!("share-sheet-closed-{theme}"));
 
         // Edit share sheet + copy status notice.
-        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::SOURCE);
         let share = rt
             .find_by_role("button", strings::SHARE)
             .unwrap_or_else(|err| panic!("{theme}: edit share: {err}"));

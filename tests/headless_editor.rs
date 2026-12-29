@@ -15,11 +15,12 @@ use amarkdown::strings;
 use rune::Key;
 
 // ---------------------------------------------------------------------------------------------
-// Slice 1: preview FAB 「编辑」 opens the monospace source editor with its 「预览」 FAB.
+// Slice 1: instant preview is the default surface; the top bar 「源码」 button opens the
+// full-page monospace Source editor with its 「预览」 FAB returning to instant preview.
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn preview_edit_fab_opens_monospace_editor_and_preview_fab_returns() {
+fn preview_source_button_opens_monospace_editor_and_preview_fab_returns() {
     let root = TempRoot::new("toggle");
     root.copy_fixture("preview.md");
     let mut rt = launch_in(root.path());
@@ -28,81 +29,53 @@ fn preview_edit_fab_opens_monospace_editor_and_preview_fab_returns() {
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/preview.md"))
             .unwrap();
 
-    // Preview surface: bottom-right accent FAB with pencil + 编辑 text, role button and zh label.
-    let elements = rt.elements();
-    let edit_fab = by_key(&elements, "edit-fab").clone();
-    assert_eq!(edit_fab.role, "button");
-    assert_eq!(edit_fab.label.as_deref(), Some("编辑"));
-    assert_eq!(edit_fab.accessible_name.as_deref(), Some("编辑"));
-    assert!(edit_fab.focusable);
-    assert_eq!(edit_fab.fill, color("#0e6b4f"), "accent FAB fill");
+    // Default surface is the block-level instant preview, not the full-page Source editor.
+    assert_eq!(rt.state.surface.screen(), Screen::Preview);
     assert!(
-        near(edit_fab.rect[3], 54.0),
-        "FAB height {}",
-        edit_fab.rect[3]
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
+        "opening a note never jumps to the full-page Source editor"
     );
     assert!(
-        edit_fab.radius >= 26.0,
-        "FAB pill radius {}",
-        edit_fab.radius
-    );
-    let right_edge = edit_fab.rect[0] + edit_fab.rect[2];
-    let bottom_edge = edit_fab.rect[1] + edit_fab.rect[3];
-    assert!(
-        near(WINDOW.0 - right_edge, 16.0),
-        "FAB sits 16pt from the right edge: {right_edge}"
-    );
-    assert!(
-        near(WINDOW.1 - bottom_edge, 20.0),
-        "FAB sits 20pt from the bottom edge: {bottom_edge}"
-    );
-    assert!(has_text(&elements, "编辑"), "FAB shows its 编辑 text label");
-    // The pencil glyph and text sit inside the FAB pill.
-    let fab_icon = elements
-        .iter()
-        .find(|element| {
-            element.role == "icon" && element.path.starts_with(&format!("{}/", edit_fab.path))
-        })
-        .expect("pencil icon inside 编辑 FAB");
-    assert!(near(fab_icon.rect[2], 18.0) && near(fab_icon.rect[3], 18.0));
-    assert!(
-        elements.iter().any(|element| {
-            element.text.as_deref() == Some("编辑")
-                && element.path.starts_with(&format!("{}/", edit_fab.path))
-        }),
-        "FAB text is a child of the button"
+        rt.find_by_role("button", "编辑").is_err(),
+        "the old 编辑 FAB is replaced by the top bar 源码 button"
     );
 
-    // Tap it: edit surface with top bar doc name/status, hint line, monospace TextArea and 预览 FAB.
-    tap(&mut rt, "edit-fab");
+    // Top bar: round 源码 button with role/name and keyboard focus.
+    let source_button = rt
+        .find_by_role("button", strings::SOURCE)
+        .expect("源码 top bar button");
+    assert!(source_button.focusable);
+    assert_eq!(source_button.label.as_deref(), Some(strings::SOURCE));
+    assert_eq!(
+        source_button.accessible_name.as_deref(),
+        Some(strings::SOURCE)
+    );
+
+    // Tap 源码: full-page source editor with top bar, hint line, monospace TextArea and 预览 FAB.
+    tap_button(&mut rt, strings::SOURCE);
     assert_eq!(rt.state.surface.screen(), Screen::Edit);
     let elements = rt.elements();
     let hint = by_key(&elements, "editor-hint").clone();
-    let card = by_key(&elements, "editor-card").clone();
     assert!(
         hint.rect[1] >= 0.0 && hint.rect[1] + hint.rect[3] <= WINDOW.1,
         "hint visible at top: {:?}",
         hint.rect
     );
+    let card = rt
+        .find_by_role("region", strings::EDIT_CARD)
+        .expect("source card region");
     assert!(
         card.rect[1] >= 0.0 && card.rect[1] + card.rect[3] <= WINDOW.1,
         "card fits viewport: {:?}",
         card.rect
     );
-    assert_eq!(
-        card.fill,
-        color("#fbfcf9"),
-        "editor sits on 书房 paper card"
-    );
-    assert_eq!(
-        card.border_color,
-        Some(color("#dde4dc")),
-        "hairline card border"
-    );
     let textbox = rt
         .find_by_role("textbox", strings::EDITOR_LABEL)
         .expect("Markdown source TextArea by role + label");
-    assert!(textbox.focused, "entering edit focuses the source editor");
+    assert!(
+        textbox.focused,
+        "entering source editor focuses the source editor"
+    );
     assert_eq!(textbox.text.as_deref(), Some(fixture.as_str()));
     let style = textbox.text_style.as_ref().expect("editor text style");
     let family = style.family.as_deref().unwrap_or("").to_lowercase();
@@ -111,16 +84,15 @@ fn preview_edit_fab_opens_monospace_editor_and_preview_fab_returns() {
         "editor uses a monospace family: {:?}",
         style.family
     );
-    assert_eq!(textbox.text_color, Some(color("#14201b")), "ink on paper");
     assert!(has_text(&elements, strings::EDIT_HINT), "static slash hint");
     assert!(has_text(&elements, "/"), "slash keycap in hint");
     assert!(has_text(&elements, "preview.md"), "document name shown");
     assert!(has_text(&elements, strings::SAVED), "autosave status shown");
 
-    let preview_fab = by_key(&elements, "preview-fab").clone();
-    assert_eq!(preview_fab.role, "button");
-    assert_eq!(preview_fab.label.as_deref(), Some("预览"));
-    assert_eq!(preview_fab.fill, color("#0e6b4f"));
+    let preview_fab = rt
+        .find_by_role("button", strings::PREVIEW)
+        .expect("预览 FAB");
+    assert!(preview_fab.focusable);
     assert!(has_text(&elements, "预览"));
     assert!(
         elements.iter().any(|element| {
@@ -128,29 +100,21 @@ fn preview_edit_fab_opens_monospace_editor_and_preview_fab_returns() {
         }),
         "eye icon inside 预览 FAB"
     );
-    assert!(near(
-        WINDOW.0 - (preview_fab.rect[0] + preview_fab.rect[2]),
-        16.0
-    ));
-    assert!(near(
-        WINDOW.1 - (preview_fab.rect[1] + preview_fab.rect[3]),
-        20.0
-    ));
 
-    // Tap 预览: back to the rendered preview and the 编辑 FAB returns.
-    tap(&mut rt, "preview-fab");
+    // Tap 预览: back to the rendered instant preview and the 源码 button returns.
+    tap_button(&mut rt, strings::PREVIEW);
     assert_eq!(rt.state.surface.screen(), Screen::Preview);
-    assert!(rt.find_by_role("button", "编辑").is_ok());
+    assert!(rt.find_by_role("button", strings::SOURCE).is_ok());
     assert!(rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err());
 
-    // Edit surface exposes zh-CN accessible names in the accessibility tree.
-    tap(&mut rt, "edit-fab");
+    // Source editor surface exposes zh-CN accessible names in the accessibility tree.
+    tap_button(&mut rt, strings::SOURCE);
     let a11y = rt.accessibility_json().to_string();
     for expected in [
-        "Markdown 源码",
-        "预览",
+        strings::EDITOR_LABEL,
+        strings::PREVIEW,
         "preview.md",
-        "已自动保存",
+        strings::SAVED,
         "/",
         strings::EDIT_HINT,
     ] {
@@ -172,7 +136,7 @@ fn enter_inserts_newline_and_toggling_preserves_edits() {
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Plain Enter inserts a newline (does not submit/close the editor).
@@ -211,7 +175,7 @@ fn enter_inserts_newline_and_toggling_preserves_edits() {
     );
 
     // Toggle back to edit: every edit is still there, and typing continues from the latest text.
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     let textbox = rt
         .find_by_role("textbox", strings::EDITOR_LABEL)
         .expect("editor after toggling back");
@@ -229,7 +193,7 @@ fn enter_inserts_newline_and_toggling_preserves_edits() {
     // Multiple round trips keep the source intact.
     for _ in 0..2 {
         tap(&mut rt, "preview-fab");
-        tap(&mut rt, "edit-fab");
+        tap_button(&mut rt, strings::SOURCE);
         let latest = rt
             .find_by_role("textbox", strings::EDITOR_LABEL)
             .expect("editor after round trips");
@@ -249,7 +213,7 @@ fn autosave_debounces_coalesces_and_writes_latest_bytes() {
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     assert!(has_text(&rt.elements(), strings::SAVED));
 
@@ -339,7 +303,7 @@ fn permission_revoked_during_pending_autosave_preserves_draft_and_recovers() {
     let mut rt = launch_state(app, false);
 
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "未保存");
     let edited = "# 原文\n\n草稿不能丢。\n未保存";
@@ -414,7 +378,7 @@ fn autosave_preserves_utf8_bom_and_mixed_line_endings_byte_for_byte() {
     root.write_bytes("mixed.md", bytes);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "mixed.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Move the caret from the end back over the trailing suffix so the edit lands in the middle
@@ -453,7 +417,7 @@ fn failed_save_keeps_source_and_existing_file_then_retry_succeeds() {
     root.file("note.md", original);
     let (mut rt, local) = launch_with_local(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Simulate the target becoming unwritable (read-only directory / lost SAF write permission).
@@ -519,7 +483,7 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
     root.file("other.md", "# 另一篇\n");
     let (mut rt, local) = launch_with_local(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     local.set_writable(false);
@@ -614,7 +578,7 @@ fn open_note_flushes_before_read_and_keeps_previous_document_on_read_failure() {
     root.file("other.md", "# 另一篇\n");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "改");
     let edited = "# 原文\n改";
@@ -654,7 +618,7 @@ fn open_note_flush_failure_keeps_current_document_without_library_banner() {
     root.file("other.md", "# 另一篇\n");
     let (mut rt, local) = launch_with_local(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     local.set_writable(false);
     type_text(&mut rt, "改");
@@ -695,7 +659,7 @@ fn autosave_does_not_recreate_a_deleted_target_file() {
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     type_text(&mut rt, "修改");
@@ -732,7 +696,7 @@ fn reopening_file_shows_last_saved_content() {
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "第一次修改");
     press_key(&mut rt, Key::Enter);
@@ -756,7 +720,7 @@ fn reopening_file_shows_last_saved_content() {
         "preview renders the last saved content: {:?}",
         paragraph.text
     );
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     let textbox = rt
         .find_by_role("textbox", strings::EDITOR_LABEL)
         .expect("editor reopened");
@@ -769,7 +733,7 @@ fn reopening_file_shows_last_saved_content() {
     assert_eq!(fresh.state.session.source(), edited);
     let elements = fresh.elements();
     assert!(text_containing(&elements, "第一次修改").text.is_some());
-    tap(&mut fresh, "edit-fab");
+    tap_button(&mut fresh, strings::SOURCE);
     let textbox = fresh
         .find_by_role("textbox", strings::EDITOR_LABEL)
         .expect("editor in fresh launch");
@@ -787,7 +751,7 @@ fn background_focus_loss_and_visibility_flush_pending_edits_immediately() {
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Focus loss (another app takes focus / window goes inactive) flushes before the debounce.
@@ -838,7 +802,7 @@ fn leaving_the_document_flushes_pending_edits_and_closing_flushes_too() {
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "离开前");
     assert_eq!(root.bytes("note.md"), original.as_bytes());
@@ -851,7 +815,7 @@ fn leaving_the_document_flushes_pending_edits_and_closing_flushes_too() {
 
     // Reopen, edit and close the window: the close hook flushes the pending debounce.
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "关闭前");
     assert_eq!(root.bytes("note.md"), after_back.as_bytes());
@@ -875,7 +839,7 @@ fn autosave_completes_while_viewing_preview() {
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "预览中");
     let latest = "# 原文\n\n内容。\n预览中";

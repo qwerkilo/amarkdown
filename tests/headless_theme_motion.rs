@@ -794,7 +794,7 @@ fn motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces() {
     // Source editor stays static and still accepts input; preview returns to motion.
     open_preview(&mut rt);
     assert!(loop_count(&rt) > 0);
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     advance(&mut rt, 0.2);
     assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
     assert_eq!(loop_count(&rt), 0, "source editor stays static");

@@ -311,7 +311,7 @@ fn outline_sheet_empty_state_and_jumps_from_preview_and_edit() {
 
     // Edit screen: top bar exposes named 查找 + 大纲 buttons; choosing an entry closes the
     // sheet, focuses the source editor and places the caret at the heading's source offset.
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
     let find_button = button_by_name(&rt, strings::FIND);
     assert!(find_button.focusable);
@@ -491,7 +491,7 @@ fn toc_renders_nested_clickable_lists_and_source_marker_stays_literal_in_edit() 
     );
 
     // Edit mode keeps the literal [TOC] markers in the visible source buffer.
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
     assert_eq!(
         textbox_text(&rt),
@@ -750,7 +750,7 @@ fn toc_and_outline_jump_to_duplicate_headings_and_survive_inserted_heading() {
     stable.file("stable.md", &stable_source);
     let mut rt = launch_in(stable.path());
     open_doc(&mut rt, "stable.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     press_repeat(&mut rt, Key::Up, rune::Mods::CMD, 1);
     type_text(&mut rt, "# 新插入\n\n");

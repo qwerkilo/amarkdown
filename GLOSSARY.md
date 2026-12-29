@@ -124,6 +124,14 @@ _Avoid_: file picker service, theme downloader, import manager.
 The default document editing surface that renders each Markdown block in place: tapping a rounded block opens an inline source editor for that block with live re-render while other blocks stay rendered, and tabs/fold/enhanced code blocks keep their whole-block 源码 entry into the Source editor instead of nested inline editing. All edits share the open document's editing session and autosave.
 _Avoid_: WYSIWYG, live preview, realtime preview, rich-text editor.
 
+**Active block**:
+The single top-level standard Markdown block currently open in the instant preview editor's inline source editor: its Markdown source replaces its rendered form in place with a live re-render while every other block stays rendered without source markers.
+_Avoid_: selected block, focused block, edit target.
+
+**Inline block editor**:
+The transient Rune `TextArea`/`TextEdit` field model mounted inside the active block card (labeled 「块 Markdown 源码」) whose edits commit as minimal range replacements into the shared `EditingSession` source and undo history; it is a view, not a second document buffer.
+_Avoid_: mini editor, block editor buffer, local editor.
+
 **Source editor**:
 The whole-document raw Markdown editing surface retained behind the topbar 源码 switch and used as the custom blocks' whole-block edit entry; it shares EditingSession autosave and the existing writing tools.
 _Avoid_: code mode, raw mode, markdown editor, text editor.

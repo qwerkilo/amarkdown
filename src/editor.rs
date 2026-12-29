@@ -206,7 +206,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let content = content.child(card);
 
     let preview_fab = fab_button(theme, "preview-fab", strings::PREVIEW, &ICON_EYE)
-        .on_press(|s: &mut State, _tx: &mut Tx| s.show_preview());
+        .on_press(|s: &mut State, tx: &mut Tx| s.show_preview_action(tx));
 
     let mut palette_kit = theme.kit.clone();
     palette_kit.popover_escape = true;

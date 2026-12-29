@@ -623,10 +623,11 @@ pub fn swipe(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32)) {
     advance(rt, 0.25);
 }
 
-/// Opens a note card from the library and switches to the edit screen through the 编辑 FAB.
+/// Opens a note card from the library and switches to the full-page Source editor through the
+/// preview top bar's 「源码」 button.
 pub fn open_edit(rt: &mut Runtime<State>, name: &str) {
     open_card(rt, name);
-    tap_button(rt, strings::EDIT);
+    tap_button(rt, strings::SOURCE);
     assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
 }
 

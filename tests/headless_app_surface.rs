@@ -33,7 +33,7 @@ fn palette_closes_on_preview_library_open_note_and_enter_edit_transitions() {
     let mut rt = launch_in(root.path());
 
     open_doc(&mut rt, "a.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     tap_button(&mut rt, strings::PALETTE_OPEN);
     assert!(
         rt.find_by_role("dialog", strings::PALETTE_TITLE).is_ok(),
@@ -44,7 +44,7 @@ fn palette_closes_on_preview_library_open_note_and_enter_edit_transitions() {
     rt.update(|s, _| s.show_preview());
     pump(&mut rt);
     assert!(
-        rt.find_by_role("button", strings::EDIT).is_ok(),
+        rt.find_by_role("button", strings::SOURCE).is_ok(),
         "preview chrome is showing"
     );
     assert!(
@@ -75,7 +75,7 @@ fn palette_closes_on_preview_library_open_note_and_enter_edit_transitions() {
 
     // Edit -> open another note -> enter edit: palette cleared across both transitions.
     open_card(&mut rt, "a.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     tap_button(&mut rt, strings::PALETTE_OPEN);
     assert!(rt.find_by_role("dialog", strings::PALETTE_TITLE).is_ok());
     rt.update(|s, _| assert!(s.open_note("b.md")));
@@ -232,7 +232,7 @@ fn overlays_are_mutually_exclusive_and_screen_gated() {
     advance(&mut rt, 0.25);
 
     // Edit: palette, outline and share are mutually exclusive.
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     tap_button(&mut rt, strings::PALETTE_OPEN);
     assert!(rt.find_by_role("dialog", strings::PALETTE_TITLE).is_ok());
     rt.update(|s, _| s.surface.open_share_sheet());
@@ -323,7 +323,7 @@ fn revoked_authorization_gate_clears_reading_overlays_and_notice() {
         rt.find_by_role("status", strings::COPIED_MARKDOWN).is_err(),
         "revoked gate cleared the copy notice before reopening the document"
     );
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     tap_button(&mut rt, strings::PALETTE_OPEN);
     assert!(rt.find_by_role("dialog", strings::PALETTE_TITLE).is_ok());
     revoke_and_sync(&mut rt, &control);
@@ -332,7 +332,7 @@ fn revoked_authorization_gate_clears_reading_overlays_and_notice() {
     grant_and_sync(&mut rt, &control);
     assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_ok());
     open_card(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     assert!(
         rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err(),
         "revoked gate cleared the palette before returning to edit"

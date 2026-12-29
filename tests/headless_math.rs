@@ -8,6 +8,8 @@ use rune::ElementInfo;
 
 use common::*;
 
+use amarkdown::strings;
+
 fn math_image(elements: &[ElementInfo], needle: &str) -> bool {
     elements.iter().any(|element| {
         !element.exiting
@@ -190,7 +192,7 @@ F = ma
     assert_eq!(rt.state.session.source(), source);
 
     // Editor source page still shows the untouched raw TeX.
-    rt.click("edit-fab");
+    rt.click_by_role("button", strings::SOURCE);
     pump(&mut rt);
     assert_eq!(textbox_text(&rt), source);
 }

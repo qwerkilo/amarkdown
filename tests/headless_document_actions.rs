@@ -99,7 +99,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
     let state = action_state(&root, FakeSharer::ok());
     let mut rt = launch_state_in(state, false, (390.0, 844.0));
 
-    // Preview top bar: 返回 / 阅读 / 大纲 / 分享.
+    // Preview top bar: 返回 / 源码 / 阅读 / 大纲 / 分享.
     open_card(&mut rt, "山间小记.md");
     let topbar = rt
         .find_by_role("navigation", strings::DOC_NAV)
@@ -116,6 +116,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
         names,
         vec![
             strings::BACK.to_string(),
+            strings::SOURCE.to_string(),
             strings::READING.to_string(),
             strings::OUTLINE.to_string(),
             strings::SHARE.to_string(),
@@ -203,7 +204,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
     );
 
     // Edit top bar: 返回 / 查找 / 大纲 / 分享, with help on share.
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     let topbar = rt
         .find_by_role("navigation", strings::DOC_NAV)
         .expect("edit top bar");
@@ -249,7 +250,7 @@ fn copy_takes_latest_unsaved_source_shows_status_notice_and_autodismisses() {
     let state = action_state(&root, FakeSharer::ok());
     let (mut rt, clipboard) = launch_state_with_clipboard(state, false, (390.0, 844.0));
     open_card(&mut rt, "山间小记.md");
-    tap_quick(&mut rt, "button", strings::EDIT);
+    tap_quick(&mut rt, "button", strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "未保存插入");
     let expected = textbox_text(&rt);
@@ -339,7 +340,7 @@ fn copy_notice_timing_repeat_and_navigation_clear() {
     tap_quick(&mut rt, "button", strings::COPY_MARKDOWN);
     advance(&mut rt, 0.05);
     assert!(has_notice(&rt, "status", strings::COPIED_MARKDOWN));
-    tap_quick(&mut rt, "button", strings::EDIT);
+    tap_quick(&mut rt, "button", strings::SOURCE);
     assert!(
         !has_notice(&rt, "status", strings::COPIED_MARKDOWN),
         "preview -> edit clears the notice"
@@ -393,7 +394,7 @@ fn share_fake_receives_filename_and_latest_source_without_side_effects() {
     let state = action_state(&root, fake.clone());
     let mut rt = launch_state_in(state, false, (390.0, 844.0));
     open_card(&mut rt, "山间小记.md");
-    tap_quick(&mut rt, "button", strings::EDIT);
+    tap_quick(&mut rt, "button", strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, "分享前未保存");
     let expected = textbox_text(&rt);
@@ -536,7 +537,7 @@ fn notice_is_bottom_toast_clear_of_actions_and_card_and_clears_in_reading() {
         .expect("preview copy notice");
     assert_bottom_toast(notice.rect, (390.0, 844.0), "preview notice");
     let fab = rt
-        .find_by_role("button", strings::EDIT)
+        .find_by_role("button", strings::SOURCE)
         .expect("preview edit FAB");
     assert!(
         !rects_overlap(notice.rect, fab.rect),
@@ -560,7 +561,7 @@ fn notice_is_bottom_toast_clear_of_actions_and_card_and_clears_in_reading() {
     assert_rects_near(preview_card_rect(&rt), preview_card_before, "preview card");
 
     // Edit screen: bottom toast stays below the source card and clear of both action buttons.
-    tap_quick(&mut rt, "button", strings::EDIT);
+    tap_quick(&mut rt, "button", strings::SOURCE);
     assert!(
         !has_notice(&rt, "status", strings::COPIED_MARKDOWN),
         "entering edit clears the preview notice"
@@ -720,7 +721,7 @@ fn notice_with_find_keyboard_and_extra_large_layout_fits_360x640() {
     rt.set_keyboard_inset(240.0);
     advance(&mut rt, 0.1);
     open_card(&mut rt, "长文.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     tap_button(&mut rt, strings::FIND);
     advance(&mut rt, 0.5);
     let visible = (360.0, 640.0 - 240.0);
@@ -862,7 +863,7 @@ fn share_sheet_and_edit_topbar_fit_both_viewports_with_long_filename() {
         tap_quick(&mut rt, "button", strings::CANCEL);
 
         // Edit top bar keeps its three actions inside 390/360 and truncates document info.
-        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::SOURCE);
         let topbar = rt
             .find_by_role("navigation", strings::DOC_NAV)
             .expect("edit topbar");

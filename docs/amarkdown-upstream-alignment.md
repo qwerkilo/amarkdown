@@ -15,7 +15,7 @@
 - **P2 写作工具（已实现）**：选择格式工具栏、扩展 slash/快捷插入、阅读/专注模式（可控时）。
 - **P3 文件管理（已实现）**：新建/重命名/删除笔记与文件夹（含递归删除）、嵌套文件夹树、库内搜索。
 - **P4 设置与分享（已实现）**：外观模式（跟随系统/浅/深）、字体/换行设置、复制/分享 Markdown；导出延后。
-- **主题选择（工单 03/04/05/06/07/08/09 已实现）**：内置主题目录/浅深主题槽/主题选择 `StudySheet` 与设置键扩展；50 套上游主题（工单 04 的 35 套 + 工单 09 按 2026-12-28 用户批准补齐的 15 套 featured，共 52 preset 含书房浅/深）、208 张全主题 golden 基线（工单 05 的 148 张 + 工单 09 新增 60 张与刷新 2 张）、自定义主题编辑器（工单 06，见末节）、JSON 导入导出/SAF（工单 07，见末节）与全部 17 套 featured 原生轻量动效（工单 08/09，17 个自绘 SVG 合计 29,916 字节，见末节）已实现；即时预览采用已确认的块级即时编辑退路。
+- **主题选择（工单 03/04/05/06/07/08/09 已实现）**：内置主题目录/浅深主题槽/主题选择 `StudySheet` 与设置键扩展；50 套上游主题（工单 04 的 35 套 + 工单 09 按 2026-12-28 用户批准补齐的 15 套 featured，共 52 preset 含书房浅/深）、208 张全主题 golden 基线（工单 05 的 148 张 + 工单 09 新增 60 张与刷新 2 张）、自定义主题编辑器（工单 06，见末节）、JSON 导入导出/SAF（工单 07，见末节）与全部 17 套 featured 原生轻量动效（工单 08/09，17 个自绘 SVG 合计 29,916 字节，见末节）已实现；即时预览采用已确认的块级即时编辑退路，工单 10 已实现基础块级即时预览编辑面（待评审），工单 11–15 待后续工单。
 
 ## P0 规范（已确认）
 
@@ -112,7 +112,7 @@
 - 顶栏右侧主色圆钮「新建」（替换旧「更多」）打开 `Dialog` 菜单（「新建笔记」「新建文件夹」，目标根）；每个笔记/文件夹行尾 `role=button` 圆钮（无障碍名「操作：{name}」）打开菜单：文件夹「在此新建笔记」「在此新建文件夹」「重命名」「删除」，笔记「重命名」「删除」，根目录组仅在此新建；菜单含「取消」并支持遮罩/Esc 关闭与焦点归还。
 - 表单对话框标题「新建笔记」/「新建文件夹」/「重命名笔记」/「重命名文件夹」；单行 `TextInput` 自动聚焦，重命名预填完整当前名称（笔记含 `.md`）；默认唯一名：笔记 `未命名笔记`、`未命名笔记 2`…（字段不含 `.md`，确认时自动补 `.md`），文件夹 `新建文件夹`、`新建文件夹 2`…；按钮「取消」+「创建」/「保存」。重名比较与搜索共享 Rune kit `Fold`（全文双向折叠，`Straße` 与 `STRASSE` 冲突），provider `AlreadyExists` 仍为权威判定。
 - 校验 trim 后：空 →「名称不能为空」；含 `/`、`\`、`.`、`..`、前导 `.`、控制字符 →「名称无效」；存在性经内存预检与 provider `AlreadyExists` 判定（不只依赖内存列表，外部新建目标也会行内冲突）→ 行内 `role=alert`「同名文件已存在」/「同名文件夹已存在」；错误保持对话框打开且绝不写入。
-- 新建笔记创建 0 字节 `.md`，成功后打开该笔记并进入编辑、聚焦 `source-editor`；新建文件夹留在库并展开父级显示新行；重命名/删除成功后刷新树与搜索并关闭对话框。删除确认标题「删除笔记」/「删除文件夹」，正文指名目标并警告不可撤销（文件夹明确说明所有内容递归删除），按钮「取消」/「删除」；确认删除笔记/递归删除文件夹；失败按 `FileError` 映射行内 `role=alert`，权限失败同步 gate/错误横幅；取消/Esc/遮罩/聚焦按钮的键盘 Return 可用并归还焦点；对话框层按安全区与键盘 inset 留白，390×844 与 360×640 含键盘均在视口内无溢出。
+- 新建笔记创建 0 字节 `.md`，成功后打开该笔记（工单 10 起进入默认即时预览并聚焦空块内联编辑器；P3 当时为进入整页源码编辑并聚焦 `source-editor`）；新建文件夹留在库并展开父级显示新行；重命名/删除成功后刷新树与搜索并关闭对话框。删除确认标题「删除笔记」/「删除文件夹」，正文指名目标并警告不可撤销（文件夹明确说明所有内容递归删除），按钮「取消」/「删除」；确认删除笔记/递归删除文件夹；失败按 `FileError` 映射行内 `role=alert`，权限失败同步 gate/错误横幅；取消/Esc/遮罩/聚焦按钮的键盘 Return 可用并归还焦点；对话框层按安全区与键盘 inset 留白，390×844 与 360×640 含键盘均在视口内无溢出。
 - 当前打开文档：重命名当前笔记或祖先文件夹通过 `EditingSession::relocate` 更新路径/显示名（当前标记跟随；预览元信息同步）；删除当前笔记/祖先文件夹经 `EditingSession::close` 清除当前会话与派生状态（大纲/块/统计/查找/图片错误/阅读/当前标记；下一文档不继承旧块折叠/标签状态）；无关目标不触碰当前会话；失败保持当前会话、树、搜索不变。
 
 ### 文件提供者与 SAF 协议
@@ -151,7 +151,7 @@
 
 ### 复制与分享 Markdown
 
-- 预览顶栏右侧动作顺序 `返回 / 阅读 / 大纲 / 分享`，编辑顶栏 `返回 / 查找 / 大纲 / 分享`；「分享」为圆形纸面按钮（`strings::SHARE`，帮助文案），仅在打开文档的预览/编辑表面出现（阅读模式与其他页无）。
+- 预览顶栏右侧动作顺序 `返回 / 源码 / 阅读 / 大纲 / 分享`（工单 10 在「返回」与「阅读」间新增「源码」圆钮，进入整页 Source editor），编辑顶栏 `返回 / 查找 / 大纲 / 分享`；「分享」为圆形纸面按钮（`strings::SHARE`，帮助文案），仅在打开文档的预览/编辑表面出现（阅读模式与其他页无）。
 - `Dialog`「分享文档」：heading level 2 标题、截断的当前文件名、「复制 Markdown」（主色）「分享 Markdown」「取消」按钮；遮罩/Esc/取消关闭并尽量归焦触发钮；390×844/360×640 不溢出。
 - 复制：取 `session.source()` 最新内存源码（含未保存编辑），用 Rune `Tx::copy_then` 写入真实剪贴板；不修改源码/磁盘/滚动/自动保存状态；成功关闭面板并显示左下底部锚定、非阻断 `role=status`「已复制 Markdown」，失败显示 `role=alert`「无法复制 Markdown」；toast 位于安全区/键盘 inset 之上、避开卡片/编辑输入区与右下 FAB/斜杠按钮，不占布局高度（不改变卡片/编辑器预算），2.0 秒自动消失并唤醒，重复触发重置计时，切屏/返回/切换文档清除，进入阅读模式清除且阅读态不渲染（退出不恢复）。
 - 分享：`src/share.rs` 定义 `Sharer` trait（`share(subject, markdown) -> Result<(), ShareError>`，`ShareError::{Unavailable, Failed}`），宿主默认 `UnavailableSharer`；`State::with_sharer` 可注入测试 fake 记录调用/返回错误。分享成功关闭面板（无额外成功提示）；`Unavailable`/`Failed` 关闭并显示 `role=alert`「无法打开系统分享」2 秒；无打开文档时复制/分享 no-op。
@@ -211,3 +211,11 @@
 - **色板来源与偏差**：15 套新主题从同一固定提交 `ec9524d7129e63b2e72bd43de3f031aa2a4ce85e` 的 `<id>.theme.css` 提取 13 语义 + 17 语法色；这些主题无 `--floatBgColor`/`--editorColor50`/`--tableBorderColor` 等静态变量而使用 `--folio-*`，按文档化规则仅追加 `--folio-quote`（paper）、`--folio-soft`（muted）、`--folio-rule`（border）、`--folio-tint`（accent_surface）候选（既有 35 套输出不变）；15 套均无 prismjs 文件，语法色沿用语义 fallback 后 S1 对比度修正。新增 42 项偏差（总计 430 = 388 + 42），逐主题来源/回退与偏差清单见 `docs/research/upstream-theme-palettes.md`；`src/strings.rs` 增 15 个 zh-CN 名称常量；52 个内置 ID 全部保留，自定义集合/主题文件拒绝冒用；所有 52 套通过对比度/令牌/全表面/双视口无障碍审计。
 - **17 套轻量动效与自绘素材**：`ThemeOrnament` 扩为 17 个 `#[repr(u8)]` 变体 + `ALL`，`BuiltinSpec.ornament: Option<ThemeOrnament>` 数据驱动（无 17 分支 match）；`src/theme_motion.rs` 用 `ORNAMENT_SVGS: [&[u8]; 17]` 索引 17 个 `assets/theme-motion/` 自绘 SVG（保留既有 `title-branch.svg` 1,228 字节，新增 16 个 1,519–2,275 字节，共 29,916 字节；统一 260×64 viewBox；项目自创无第三方许可/网络依赖；未复制上游 `akatsuki-night.svg`/动漫符号，`night-cloud.svg`/`crescent-moon.svg` 为原创抽象造型）。17 套共用同一 30 fps Rune 渲染器运行时（Gentle：静态装饰 + 2 雾斑 + 轨道/光点 + 7 花瓣；Full 追加 24 边缘粒子 + 4 边缘雾斑；palette 派生色）与三档强度/四保护/静态降级；上游 CSS mask/clip-path/offset-path/SVG dash/canvas/路径形变未还原，逐主题近似/未实现项记录在 `docs/research/theme-motion-prototype.md` 与审计 §30。未新增依赖/CSS/WebView/权限/网络。
 - **验收、基线与文档**：`tests/headless_theme_motion.rs` 11 项（新增 17 featured blocks 预览/阅读 + 标准/大/特大字号 + 390×844/360×640 卡片边界（17 资产宿主解码在 `theme_motion_protocol.rs`，有效/无效 SVG 解码回退在 `theme_motion.rs` 单元测试）、33 非 featured/书房/自定义双视口静态、17 featured 三档强度与四保护一致）；`tests/theme_motion_protocol.rs` 5 项更新为冻结 17 清单/33 静态/17 资产字节与唯一性；`tests/settings_protocol.rs`、`tests/theme_file_protocol.rs`、`tests/headless_theme_picker.rs`、`tests/headless_a11y.rs` 等更新 52 目录（19 浅 33 深）与全 52 ID 保留。`tests/snapshots/theme/` 扩为 **208 张 golden PNG**（52×4；8 张书房根文件不变 + 200 张上游；新增 15 套 60 张 + `violet-diary` preview/blocks 2 张有意更新，其余 146 张逐字节不变），联合审计 **6,084 文字 / 3,068 边框区域**（书房子集 234/118）。全量 **387** 项离线测试通过（最终验证见审计 §30）；同步 README、设计文档、spec/工单 15、QA 流程、审计 §30、手动清单 §16、GLOSSARY 与快照 README；真机 52 主题/17 featured 动效性能/解码/字号/IME/TalkBack 仍 **UNVERIFIED**。
+
+## 即时预览基础块级编辑（工单 10，已实现，待评审）
+
+- **范围**：按已确认的块级即时编辑退路（完整行内 WYSIWYG 原型 gate FAIL；见 `.scratch/theme-instant-preview/spec.md` 与 `docs/amarkdown-theme-instant-preview-design.md` Q12/Q27）实现基础面：预览页成为默认块级即时预览编辑器；顶层标准 Markdown 块（段落、标题、列表/待办、引用、围栏/缩进代码，以及表格/数学/图片/分割线/HTML 基础扫描与安全降级）保持渲染为可点击/可聚焦 `article` 块且无源码标记；点击在块位置打开内联源码卡片，只显示该块 Markdown 源并实时重渲染，其他块保持渲染；非活动块不重建源码，未知/畸形内容安全降级不丢数据。
+- **共享编辑与模式**：内联块编辑器经 `src/instant.rs` 的 `TextEdit` 字段模型计算最小差异并调用 `EditingSession::replace_range` 写回唯一共享源码缓冲，无第二文档缓冲；选区/删除/复制粘贴/IME 组合输入/撤销重做（共享历史 + Ctrl/Cmd+Z、Shift+Z、Ctrl+Y 路由）、自动保存防抖、失败草稿保留/重试/阻止返回导航与 Source editor 相同；外观/主题槽切换保留活动块、焦点、内联文本与未保存草稿。预览顶栏 `返回 / 源码 / 阅读 / 大纲 / 分享`：源码进入原整页 Source editor 并保留活动块选区或块偏移，返回即时预览滚动同一块（首尾越界回退首/末块）；阅读模式只读并隐藏编辑入口；新建笔记打开默认即时预览并聚焦空块；回到库/换笔记/删除当前文档清除活动块状态。
+- **后续边界**：tabs/fold/增强代码块在工单 10 保持既有渲染与交互而不做内联编辑（整块「源码」入口见工单 14）；工单 11（Enter/Backspace 结构编辑、Markdown 快捷前缀、格式工具栏/斜杠操作活动块）、工单 12（表格/数学/图片/TOC 核心块深度）、工单 13（即时预览查找替换）、工单 14（自定义块整块源码入口/定位）、工单 15（最终整合/全量基线刷新）保持 open。不引入隐藏行内标记、跨块字符光标或完整 WYSIWYG 语义。
+- **验证与基线**：`tests/headless_instant_preview.rs` 14 项（含未换行代码块点按 vs 横向滑动不误触）+ `src/instant.rs` 9 项单元测试，单一 headless seam 仅断言可观察 role/名称/可见文本/几何/焦点/键盘/剪贴板/真实磁盘字节/PNG；更新 `headless_preview`/`headless_editor`/`headless_tabs`/`headless_document_actions`/`headless_theme`/`headless_library_actions`/`tests/common` 等以匹配默认即时预览、顶栏顺序与块包装；全量 **410** 项测试（工单 09 时 387 项）。208 张主题 golden 中 104 张（52 `preview` + 52 `blocks`）因顶栏「源码」按钮与可点击标准块包装/留白有意重新生成，104 张（52 `library` + 52 `edit-palette`）逐字节不变；联合审计更新为 **5,980 文字 / 3,172 边框区域**（每主题 115/61，书房 230/122；工单 09 历史 6,084/3,068、234/118），见 `docs/amarkdown-audit.md` §31 与 `tests/snapshots/theme/README.md`。
+- **文档与真机**：同步 README、`docs/amarkdown-design.md`、本文、`docs/amarkdown-theme-instant-preview-design.md`、`docs/qa-process.md`、`docs/amarkdown-audit.md` §31、`docs/android-saf-manual-verification.md` §17、`GLOSSARY.md`（Active block / Inline block editor）与快照 README；不写 ADR、不改写历史工单。Android 真机触摸/软键盘/IME 组合输入/主题切换/长文档性能全部 **UNVERIFIED**（§17）。

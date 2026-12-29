@@ -12,7 +12,10 @@ use crate::format::FormatAction;
 use crate::image_picker::ImagePicker;
 use crate::image_session::{ImageEffect, ImageSession};
 use crate::images::ImageStore;
-use crate::library_session::{LibraryEffect, LibraryOutcome, LibrarySession, MenuAction};
+use crate::instant::{self, InstantBlockKind, InstantPreview};
+use crate::library_session::{
+    LibraryEffect, LibraryOutcome, LibrarySession, MenuAction, RenameEffect,
+};
 use crate::palette::SlashCommand;
 use crate::root::{FolderState, NotesRoot};
 use crate::settings::{AppSettings, AppearanceMode, FontSize, SettingsStore, ThemeMotionIntensity};
@@ -60,6 +63,8 @@ pub struct State {
     /// Block view: ordered blocks recognised in the open document's source plus per-block tab
     /// and fold view state.
     pub blocks: BlockView,
+    /// Block-level instant preview editing state: active inline block and mode-switch anchor.
+    pub instant: InstantPreview,
     /// Headings of the open document's source, recomputed whenever the source changes.
     pub outline: crate::outline::Outline,
     /// Edit-screen find & replace session: query/replacement buffers, matches and panel state.
@@ -120,6 +125,7 @@ impl State {
             library: LibrarySession::new(root),
             session: EditingSession::default(),
             blocks: BlockView::default(),
+            instant: InstantPreview::default(),
             outline: crate::outline::Outline::default(),
             find: FindSession::default(),
             stats: DocumentStats::default(),
@@ -614,6 +620,7 @@ impl State {
     fn apply_library_outcome(&mut self, outcome: LibraryOutcome) -> bool {
         if outcome.entered_library || self.library.folder_state() != FolderState::Ready {
             self.surface.show_library();
+            self.instant.reset();
             true
         } else {
             false
@@ -629,35 +636,55 @@ impl State {
     }
 
     /// Applies a library file-management effect: reconciles lost folder permission, moves or
-    /// clears the open document after renames/deletes, and opens newly created notes in Edit.
+    /// clears the open document after renames/deletes, and opens newly created notes on the
+    /// instant preview surface with the empty block editor ready for input.
     fn apply_library_effect(&mut self, effect: LibraryEffect, tx: Option<&mut Tx>) {
         if effect.folder_sync {
             let _ = self.apply_library_failure();
         }
-        if let Some(rename) = effect.renamed
-            && let Some(doc) = self.session.doc()
-        {
-            let rel = doc.rel_path.clone();
-            if rel == rename.from {
-                self.session.relocate(&rename.to);
-            } else if let Some(rest) = crate::library::child_under(&rel, &rename.from) {
-                self.session
-                    .relocate(&crate::library::join_rel(&rename.to, rest));
-            }
+        self.apply_library_rename(effect.renamed);
+        self.apply_library_deleted(effect.deleted);
+        self.open_created_note(effect.created_note, tx);
+    }
+
+    fn apply_library_rename(&mut self, renamed: Option<RenameEffect>) {
+        let Some(rename) = renamed else {
+            return;
+        };
+        let Some(doc) = self.session.doc() else {
+            return;
+        };
+        let rel = doc.rel_path.clone();
+        if rel == rename.from {
+            self.session.relocate(&rename.to);
+        } else if let Some(rest) = crate::library::child_under(&rel, &rename.from) {
+            self.session
+                .relocate(&crate::library::join_rel(&rename.to, rest));
         }
-        if let Some(deleted) = effect.deleted
-            && let Some(doc) = self.session.doc()
-            && crate::library::is_same_or_within(&doc.rel_path, &deleted)
-        {
+    }
+
+    fn apply_library_deleted(&mut self, deleted: Option<String>) {
+        let Some(deleted) = deleted else {
+            return;
+        };
+        let Some(doc) = self.session.doc() else {
+            return;
+        };
+        if crate::library::is_same_or_within(&doc.rel_path, &deleted) {
             self.clear_current_document();
         }
-        if let Some(rel) = effect.created_note
-            && self.open_note(&rel)
-        {
-            self.enter_edit();
-            if let Some(tx) = tx {
-                tx.focus_when_shown("source-editor", false);
-            }
+    }
+
+    fn open_created_note(&mut self, created: Option<String>, tx: Option<&mut Tx>) {
+        let Some(rel) = created else {
+            return;
+        };
+        if !self.open_note(&rel) || !self.session.source().is_empty() {
+            return;
+        }
+        self.activate_instant_block(0..0, InstantBlockKind::Paragraph);
+        if let Some(tx) = tx {
+            tx.focus_when_shown("block-editor", false);
         }
     }
 
@@ -666,6 +693,7 @@ impl State {
     fn clear_current_document(&mut self) {
         self.session.close();
         self.blocks = BlockView::default();
+        self.instant.reset();
         self.outline = crate::outline::Outline::default();
         self.find.reset();
         self.stats = DocumentStats::default();
@@ -771,6 +799,7 @@ impl State {
         match self.session.open(&self.library, rel_path) {
             Ok(()) => {
                 self.refresh_document_derived();
+                self.instant.reset();
                 self.theme_motion.clear_typing_pause();
                 self.find.reset();
                 self.image_session.reset();
@@ -800,23 +829,188 @@ impl State {
         }
         self.image_session.reset();
         self.find.reset();
+        self.instant.reset();
         self.surface.show_library();
         self.library.dismiss_open_error();
     }
 
-    /// Switches the open document from preview to the source editor.
+    /// Opens `range` as the active inline block in instant preview, showing only that block's
+    /// Markdown source while keeping the shared editing session untouched until an edit lands.
+    pub fn activate_instant_block(
+        &mut self,
+        range: std::ops::Range<usize>,
+        kind: InstantBlockKind,
+    ) {
+        let source = self.session.source();
+        self.instant.open(source, range, kind, None);
+    }
+
+    /// Commits the active inline block editor's local text into the shared [`EditingSession`]
+    /// and applies the resulting live re-render / autosave outcome.
+    pub fn on_block_editor_change(&mut self, tx: &mut Tx) {
+        let now = tx.clock();
+        if let Some(outcome) = self.instant.commit_edit(&mut self.session, now) {
+            self.apply_edit_outcome(outcome, tx);
+        }
+    }
+
+    /// Routes inline block editor undo/redo shortcuts through the shared [`EditingSession`]
+    /// history instead of the transient field model's local history, then resynchronizes the
+    /// active block from the updated source.
+    pub fn on_block_editor_key_preview(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(redo) = block_editor_history_command(ev) else {
+            return false;
+        };
+        let Some((active_start, local_anchor, local_focus)) = self.active_local_caret() else {
+            return false;
+        };
+        let outcome = if redo {
+            self.session.redo(tx.clock())
+        } else {
+            self.session.undo(tx.clock())
+        };
+        if outcome.source_changed {
+            self.apply_edit_outcome(outcome, tx);
+        }
+        self.resync_active_block(active_start, local_anchor, local_focus);
+        if self.instant.active().is_some() {
+            tx.focus_when_shown("block-editor", false);
+        }
+        true
+    }
+
+    /// Shared undo/redo chord mapping for the active inline block editor (`Some(redo)`).
+    fn active_local_caret(&self) -> Option<(usize, usize, usize)> {
+        let active = self.instant.active()?;
+        let local_len = active.range.end.saturating_sub(active.range.start);
+        let editor = self.instant.editor();
+        let anchor =
+            instant::floor_char_boundary(&editor.text, editor.anchor.min(editor.text.len()));
+        let focus = instant::floor_char_boundary(&editor.text, editor.focus.min(editor.text.len()));
+        Some((
+            active.range.start,
+            anchor.min(local_len),
+            focus.min(local_len),
+        ))
+    }
+
+    /// Re-seeds the inline block field model from the shared source after a shared undo/redo,
+    /// keeping the nearest block around `offset` and clamped local selection offsets.
+    fn resync_active_block(&mut self, offset: usize, local_anchor: usize, local_focus: usize) {
+        let source = self.session.source().to_owned();
+        let editable = instant::editable_blocks(&source, self.blocks.blocks());
+        let Some(block) = instant::block_at_offset(&editable, offset, source.len()).cloned() else {
+            self.instant.reset();
+            return;
+        };
+        let slice = &source[block.range.clone()];
+        let anchor = instant::floor_char_boundary(slice, local_anchor.min(slice.len()));
+        let focus = instant::floor_char_boundary(slice, local_focus.min(slice.len()));
+        self.instant
+            .open(&source, block.range, block.kind, Some((anchor, focus)));
+    }
+
+    /// Closes the active inline block editor (committing any pending local edit first).
+    pub fn close_instant_block(&mut self, tx: &mut Tx) {
+        self.on_block_editor_change(tx);
+        self.instant.close();
+    }
+
+    /// Enters chrome-free read-only reading mode from instant preview, closing the transient
+    /// inline editor while keeping the shared source, undo history and autosave draft.
+    pub fn enter_reading(&mut self) {
+        if self.surface.screen() == Screen::Preview && !self.surface.is_reading() {
+            self.instant.close();
+            self.surface.enter_reading();
+        }
+    }
+
+    /// Switches the open document from instant preview to the full-page Source editor, carrying
+    /// the active block's selection (or remembered block offset) into the shared editor buffer.
     pub fn enter_edit(&mut self) {
         if self.session.doc().is_some() {
+            self.carry_instant_selection();
             let _ = self.find.close();
             self.surface.enter_edit();
         }
     }
 
-    /// Switches the open document from the source editor back to the rendered preview.
+    fn carry_instant_selection(&mut self) {
+        if let Some((anchor, focus)) = self.instant.selection_in_source() {
+            self.session.set_selection(anchor, focus);
+            self.instant.set_anchor(Some(anchor.min(focus)));
+        } else if let Some(anchor) = self.instant.anchor() {
+            let clamped = instant::floor_char_boundary(self.session.source(), anchor);
+            self.session.set_selection(clamped, clamped);
+        }
+    }
+
+    /// Switches the open document from the Source editor back to instant preview, preserving the
+    /// active block/selection or source block offset and returning the scroll target element key.
     pub fn show_preview(&mut self) {
         if self.session.doc().is_some() {
             let _ = self.find.close();
             self.surface.show_preview();
+            let _ = self.restore_instant_position();
+        }
+    }
+
+    /// Source-editor 「预览」 action: returns to instant preview and scrolls the same block into
+    /// view (active block editor when one was active, else the rendered block at the caret).
+    pub fn show_preview_action(&mut self, tx: &mut Tx) {
+        if self.session.doc().is_some() {
+            let _ = self.find.close();
+            self.surface.show_preview();
+            if let Some(key) = self.restore_instant_position() {
+                tx.scroll_into_view(key);
+                if self.instant.active().is_some() {
+                    tx.focus_when_shown("block-editor", false);
+                }
+            }
+        }
+    }
+
+    /// Reconciles instant-preview editing state with the current shared source and selection
+    /// after a source <-> preview mode switch. Returns the element key to scroll into view.
+    fn restore_instant_position(&mut self) -> Option<String> {
+        let source = self.session.source().to_owned();
+        let (anchor, focus) = {
+            let editor = self.session.editor();
+            (
+                instant::floor_char_boundary(&source, editor.anchor),
+                instant::floor_char_boundary(&source, editor.focus),
+            )
+        };
+        let blocks = instant::editable_blocks(&source, self.blocks.blocks());
+        let had_active = self.instant.active().is_some();
+        let selection_start = anchor.min(focus);
+        let target = instant::block_at_offset(&blocks, selection_start, source.len())?.clone();
+        let target_index = blocks
+            .iter()
+            .position(|block| block.range == target.range)
+            .unwrap_or(0);
+        if had_active {
+            let local_anchor = instant::local_selection_offset(&target, anchor);
+            let local_focus = instant::local_selection_offset(&target, focus);
+            self.instant.open(
+                &source,
+                target.range.clone(),
+                target.kind,
+                Some((local_anchor, local_focus)),
+            );
+            self.instant
+                .set_anchor(Some(target.range.start + local_anchor.min(local_focus)));
+            Some(instant::ACTIVE_BLOCK_KEY.to_owned())
+        } else {
+            self.instant.reset();
+            self.instant
+                .set_anchor(Some(selection_start.min(source.len())));
+            if target.range.start == 0 && blocks.len() == 1 && source.trim().is_empty() {
+                // Placeholder block for an empty document uses the first rendered block key.
+                Some(instant::rendered_block_key(0))
+            } else {
+                Some(instant::rendered_block_key(target_index))
+            }
         }
     }
 
@@ -1272,4 +1466,15 @@ pub fn app_with_state(state: State) -> rune::App<State> {
 /// Entry point used by Rune's Android host (`rune::android_main!`) and the desktop binary.
 pub fn start() {
     app().run();
+}
+
+fn block_editor_history_command(ev: &KeyEvent) -> Option<bool> {
+    if !(ev.mods.cmd && !ev.mods.alt) {
+        return None;
+    }
+    match &ev.key {
+        Key::Command('z') | Key::Command('Z') => Some(ev.mods.shift),
+        Key::Command('y') | Key::Command('Y') if !ev.mods.shift => Some(true),
+        _ => None,
+    }
 }

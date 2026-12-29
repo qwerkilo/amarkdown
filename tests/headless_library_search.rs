@@ -409,7 +409,7 @@ fn hidden_search_layer_stays_inactive_on_preview_edit_and_gate() {
     assert!(has_role_name(&rt, "button", "京都四日.md"));
 
     open_card(&mut rt, "京都四日.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     assert!(
         rt.find_by_role("textbox", strings::SEARCH_NOTES).is_err(),
         "search field hidden on edit"

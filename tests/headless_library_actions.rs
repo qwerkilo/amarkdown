@@ -63,12 +63,19 @@ fn header_new_menu_creates_note_from_default_with_md_append_and_enters_edit() {
     advance(&mut rt, 0.3);
     assert!(root.path().join("未命名笔记.md").is_file());
     assert_eq!(root.bytes("未命名笔记.md"), b"");
+    // The created note opens on the instant preview surface with its empty block editor
+    // focused, never jumping to the full-page Source editor.
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
+        "new note does not open the full-page Source editor"
+    );
     let editor = rt
-        .find_by_role("textbox", strings::EDITOR_LABEL)
-        .expect("created note opens in Edit");
-    assert!(editor.focused, "source editor receives focus");
+        .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+        .expect("created note opens in the instant preview block editor");
+    assert!(editor.focused, "inline block editor receives focus");
     assert_eq!(editor.text.as_deref(), Some(""));
-    assert!(has_text(&rt.elements(), "未命名笔记.md"));
+    assert!(has_text_containing(&rt.elements(), "未命名笔记.md"));
     type_text(&mut rt, "# 新笔记");
     pump(&mut rt);
     assert_eq!(root.read_text("未命名笔记.md"), "# 新笔记");
@@ -169,9 +176,10 @@ fn folder_row_menu_creates_inside_folder_and_expands_parent() {
     replace_text_input(&mut rt, strings::NAME_LABEL, "子目录笔记");
     confirm(&mut rt, strings::CREATE);
     assert_eq!(root.read_text("旅行/新建文件夹/子目录笔记.md"), "");
+    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
     assert!(
-        rt.find_by_role("textbox", strings::EDITOR_LABEL)
-            .expect("edit screen")
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .expect("instant preview block editor")
             .focused
     );
     tap_button(&mut rt, strings::BACK);
@@ -889,7 +897,7 @@ fn deleting_current_note_clears_derived_blocks_outline_and_find_state() {
     press_escape(&mut rt);
 
     // Opening find on the next document starts with an empty query and closed panel state.
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
     tap_button(&mut rt, strings::FIND);
     assert!(rt.find_by_role("search", strings::FIND_TITLE).is_ok());

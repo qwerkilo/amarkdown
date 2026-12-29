@@ -127,7 +127,7 @@ fn stats_summary_and_preview_meta_update_after_typing_and_replace_all() {
     advance(&mut rt, 0.35);
 
     // Edit: typing appends a line in the same paragraph block; stats update live.
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     type_text(&mut rt, " 新增");
     advance(&mut rt, 0.1);
