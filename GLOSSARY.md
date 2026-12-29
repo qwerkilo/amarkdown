@@ -121,7 +121,7 @@ The single injectable `ThemeFileIo` platform seam that opens theme JSON bytes or
 _Avoid_: file picker service, theme downloader, import manager.
 
 **Instant preview editor**:
-The default document editing surface that renders each Markdown block in place: tapping a rounded block opens an inline source editor for that block with live re-render while other blocks stay rendered (memoized/retained, selectable/copyable text; drag selection does not open the editor), cross-block reference definitions resolve across per-block render context, and tabs/fold/enhanced code blocks keep their existing rendered interaction instead of nested inline editing in ticket 10. All edits share the open document's editing session and autosave.
+The default document editing surface that renders each Markdown block in place: tapping a rounded standard Markdown block opens an inline source editor for that block with live re-render while other blocks stay rendered (memoized/retained, selectable/copyable text; drag selection does not open the editor), cross-block reference definitions resolve across per-block render context, and tabs/fold/enhanced code blocks keep their rendered interaction plus a per-block 源码 source-entry button instead of nested inline editing. All edits share the open document's editing session and autosave.
 _Avoid_: WYSIWYG, live preview, realtime preview, rich-text editor.
 
 **Active block**:
@@ -135,3 +135,7 @@ _Avoid_: mini editor, block editor buffer, local editor.
 **Source editor**:
 The whole-document raw Markdown editing surface retained behind the topbar 源码 switch and used as the custom blocks' whole-block edit entry; it shares EditingSession autosave and the existing writing tools.
 _Avoid_: code mode, raw mode, markdown editor, text editor.
+
+**Custom block source entry**:
+The focusable visible 源码 button on each rendered tabs/fold/enhanced-code custom block in instant preview, with a distinct accessible name per block; clicking selects that block's exact source byte range in the full-page Source editor, reveals its caret, and returning restores the same document, draft, active inline block and custom-block scroll/focus position. It never opens the standard inline block editor, and reading mode hides it.
+_Avoid_: custom editor, nested block editor, tabs/fold editor, block source mode.

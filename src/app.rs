@@ -975,6 +975,7 @@ impl State {
         if self.surface.screen() == Screen::Preview && !self.surface.is_reading() {
             self.commit_block_editor_state(tx);
             self.instant.close();
+            self.instant.clear_custom_source_return();
             self.surface.enter_reading();
         }
     }
@@ -984,10 +985,34 @@ impl State {
     pub fn enter_edit(&mut self, tx: &mut Tx) {
         if self.session.doc().is_some() {
             self.commit_block_editor_state(tx);
+            self.instant.clear_custom_source_return();
             self.carry_instant_selection();
             let _ = self.find.close();
             self.surface.enter_edit();
         }
+    }
+
+    /// Opens the full-page Source editor from a custom block's 源码 button: selects and reveals the
+    /// custom block's exact source range while remembering the custom target and any active inline
+    /// block so returning to instant preview restores them (and the shared draft/autosave state).
+    pub fn enter_custom_block_source(&mut self, tx: &mut Tx, range: std::ops::Range<usize>) {
+        if self.session.doc().is_none() {
+            return;
+        }
+        self.commit_block_editor_state(tx);
+        let source = self.session.source().to_owned();
+        let start = instant::floor_char_boundary(&source, range.start.min(source.len()));
+        let end = instant::floor_char_boundary(&source, range.end.clamp(start, source.len()));
+        let range = start..end;
+        self.instant
+            .begin_custom_source_return(&source, range.clone());
+        let _ = self.find.close();
+        // Select the whole custom block with focus at its start so reveal-caret-on-focus scrolls
+        // the block start into view; typing replaces only this block's source range.
+        self.session.set_selection(range.end, range.start);
+        self.instant.set_anchor(Some(range.start));
+        self.surface.enter_edit();
+        tx.focus_when_shown("source-editor", false);
     }
 
     fn carry_instant_selection(&mut self) {
@@ -1016,19 +1041,26 @@ impl State {
         if self.session.doc().is_some() {
             let _ = self.find.close();
             self.surface.show_preview();
-            if let Some(key) = self.restore_instant_position() {
-                tx.scroll_into_view(key);
-                if self.instant.active().is_some() {
-                    tx.focus_when_shown("block-editor", false);
+            if let Some(target) = self.restore_instant_position() {
+                tx.scroll_into_view(target.scroll_key);
+                if let Some(focus_key) = target.focus_key {
+                    tx.focus_when_shown(focus_key, false);
                 }
             }
         }
     }
 
     /// Reconciles instant-preview editing state with the current shared source and selection
-    /// after a source <-> preview mode switch. Returns the element key to scroll into view.
-    fn restore_instant_position(&mut self) -> Option<String> {
+    /// after a source <-> preview mode switch. Returns the scroll/focus target for preview.
+    fn restore_instant_position(&mut self) -> Option<instant::RestoredPosition> {
         let source = self.session.source().to_owned();
+        if self.instant.has_custom_source_return()
+            && let Some(target) = self
+                .instant
+                .finish_custom_source_return(&source, self.blocks.blocks())
+        {
+            return Some(target);
+        }
         let (anchor, focus) = {
             let editor = self.session.editor();
             (
@@ -1060,12 +1092,18 @@ impl State {
             );
             self.instant
                 .set_anchor(Some(target.range.start + local_anchor.min(local_focus)));
-            Some(instant::ACTIVE_BLOCK_KEY.to_owned())
+            Some(instant::RestoredPosition {
+                scroll_key: instant::ACTIVE_BLOCK_KEY.to_owned(),
+                focus_key: Some("block-editor".to_owned()),
+            })
         } else {
             self.instant.reset();
             self.instant
                 .set_anchor(Some(selection_start.min(source.len())));
-            Some(instant::rendered_block_key(target_index))
+            Some(instant::RestoredPosition {
+                scroll_key: instant::rendered_block_key(target_index),
+                focus_key: None,
+            })
         }
     }
 

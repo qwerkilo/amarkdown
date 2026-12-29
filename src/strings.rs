@@ -200,6 +200,12 @@ pub const EDIT_HINT_SLASH: &str = "/";
 pub const EDIT: &str = "编辑";
 /// Accessible name of the preview top bar button that opens the full-page Source editor.
 pub const SOURCE: &str = "源码";
+/// Accessible help on a custom block's whole-block 源码 button.
+pub const CUSTOM_SOURCE_HELP: &str = "在整页源码编辑器中编辑这个块";
+/// Accessible name of one custom block's visible 「源码」 button, distinct per block.
+pub fn custom_source_label(ordinal: usize, kind: &str) -> String {
+    format!("源码：{kind} {ordinal}")
+}
 /// Accessible name of the inline block source editor inside an active preview block.
 pub const BLOCK_EDITOR_LABEL: &str = "块 Markdown 源码";
 /// Accessible label of the live-rendered preview inside an active inline block editor.

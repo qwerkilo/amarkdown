@@ -137,7 +137,11 @@ fn gamma() {}\n\
     let full_card = code_card(&elements, "fn alpha() {}");
     assert!(
         elements.iter().all(|element| {
-            !(element.role == "button" && rect_contains(full_card.rect, element.rect))
+            !(element.role == "button"
+                && rect_contains(full_card.rect, element.rect)
+                && element.accessible_name.as_deref().is_some_and(|name| {
+                    name == strings::CODE_EXPAND || name == strings::CODE_COLLAPSE
+                }))
         }),
         "max-lines=none never clips or shows a toggle"
     );
@@ -454,11 +458,17 @@ fn language_only_block_shows_tag_without_filename_and_plain_fence_stays_builtin(
         .filter_map(|element| element.text.as_deref())
         .collect();
     card_texts.sort_unstable();
-    let mut expected = vec!["fn greet() {", "    println!(\"hi\");", "}", "rust"];
+    let mut expected = vec![
+        "fn greet() {",
+        "    println!(\"hi\");",
+        "}",
+        "rust",
+        strings::SOURCE,
+    ];
     expected.sort_unstable();
     assert_eq!(
         card_texts, expected,
-        "header shows only the language tag (no filename) plus all code lines"
+        "header shows only the language tag (no filename), the 源码 button and all code lines"
     );
     let rows: Vec<&ElementInfo> = elements
         .iter()
@@ -1512,7 +1522,11 @@ fn word_attr() {}
     }
     assert!(
         elements.iter().all(|element| {
-            !(element.role == "button" && rect_contains(full.rect, element.rect))
+            !(element.role == "button"
+                && rect_contains(full.rect, element.rect)
+                && element.accessible_name.as_deref().is_some_and(|name| {
+                    name == strings::CODE_EXPAND || name == strings::CODE_COLLAPSE
+                }))
         }),
         "max-lines=none shows no expand/collapse toggle"
     );

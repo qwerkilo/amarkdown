@@ -47,6 +47,9 @@ const FOLD_CLOSE: &str = "<!-- /fold -->";
 /// One item of the ordered render pipeline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
+    /// Exact byte range of this block in the open document source (for custom blocks, from the
+    /// opening delimiter/fence through the closing delimiter/fence end).
+    pub range: Range<usize>,
     pub kind: BlockKind,
 }
 
@@ -294,7 +297,10 @@ struct ParsedDocument {
 /// One top-level construct before TOC splitting.
 enum ParsedItem {
     Markdown(Range<usize>),
-    Block(BlockKind),
+    Block {
+        kind: BlockKind,
+        range: Range<usize>,
+    },
 }
 
 /// Splits `source` into ordered blocks. When no custom block is recognised the whole source is
@@ -399,7 +405,7 @@ fn parse_document(source: &str) -> ParsedDocument {
     let mut markdown_spans = Vec::new();
     for item in items {
         match item {
-            ParsedItem::Block(kind) => blocks.push(Block { kind }),
+            ParsedItem::Block { kind, range } => blocks.push(Block { range, kind }),
             ParsedItem::Markdown(range) => {
                 let text = &source[range.clone()];
                 let tocs: Vec<(usize, usize)> = scan_top_level_markdown(text, range.start)
@@ -411,6 +417,7 @@ fn parse_document(source: &str) -> ParsedDocument {
                     .collect();
                 if tocs.is_empty() {
                     blocks.push(Block {
+                        range: range.clone(),
                         kind: BlockKind::Markdown {
                             start: range.start,
                             text: text.to_owned(),
@@ -424,6 +431,7 @@ fn parse_document(source: &str) -> ParsedDocument {
                     let chunk = cursor..start;
                     if !source[chunk.clone()].trim().is_empty() {
                         blocks.push(Block {
+                            range: chunk.clone(),
                             kind: BlockKind::Markdown {
                                 start: chunk.start,
                                 text: source[chunk.clone()].to_owned(),
@@ -432,6 +440,7 @@ fn parse_document(source: &str) -> ParsedDocument {
                         markdown_spans.push(chunk);
                     }
                     blocks.push(Block {
+                        range: start..end,
                         kind: BlockKind::Toc,
                     });
                     cursor = end;
@@ -439,6 +448,7 @@ fn parse_document(source: &str) -> ParsedDocument {
                 let chunk = cursor..range.end;
                 if !source[chunk.clone()].trim().is_empty() {
                     blocks.push(Block {
+                        range: chunk.clone(),
                         kind: BlockKind::Markdown {
                             start: chunk.start,
                             text: source[chunk.clone()].to_owned(),
@@ -468,7 +478,16 @@ fn emit_custom_block(
     if !source[*markdown_start..open_start].trim().is_empty() {
         items.push(ParsedItem::Markdown(*markdown_start..open_start));
     }
-    items.push(ParsedItem::Block(kind));
+    let mut range_end = close_end;
+    while range_end > open_start
+        && matches!(source.as_bytes().get(range_end - 1), Some(b'\n' | b'\r'))
+    {
+        range_end -= 1;
+    }
+    items.push(ParsedItem::Block {
+        kind,
+        range: open_start..range_end,
+    });
     *next_custom_id += 1;
     *markdown_start = close_end;
 }

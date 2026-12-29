@@ -468,6 +468,7 @@ fn render_reading_blocks(s: &State, theme: &StudyTheme) -> El {
             block,
             index,
             &mut toc_ordinal,
+            false,
         ));
     }
     col().key("preview-document").w_full().children(children)
@@ -479,7 +480,9 @@ fn render_block_view_item(
     block: &Block,
     index: usize,
     toc_ordinal: &mut usize,
+    allow_source_entry: bool,
 ) -> El {
+    let source = allow_source_entry.then(|| block.range.clone());
     match &block.kind {
         BlockKind::Markdown { start, text } => markdown_chunk(
             text,
@@ -493,9 +496,9 @@ fn render_block_view_item(
             *toc_ordinal += 1;
             toc
         }
-        BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs),
-        BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold),
-        BlockKind::Code { id, code } => code_block(s, theme, *id, code),
+        BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs, source),
+        BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold, source),
+        BlockKind::Code { id, code } => code_block(s, theme, *id, code, source),
     }
 }
 
@@ -660,6 +663,7 @@ fn render_preview_slots(
                     block,
                     ordinal,
                     &mut toc_ordinal,
+                    true,
                 ));
             }
         }
@@ -1288,6 +1292,36 @@ fn stats_summary(s: &State, theme: &StudyTheme) -> El {
         )
 }
 
+/// Compact accessible 「源码」 button opening the full-page Source editor at one custom block's
+/// source range. The visible label stays 「源码」 while the accessible name identifies the block.
+fn source_entry_button(
+    theme: &StudyTheme,
+    id: usize,
+    kind: &str,
+    range: std::ops::Range<usize>,
+) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
+    let label = strings::custom_source_label(id + 1, kind);
+    row()
+        .key(instant::custom_source_button_key(id))
+        .role("button")
+        .label(label)
+        .help(strings::CUSTOM_SOURCE_HELP)
+        .focusable(true)
+        .press_on_return()
+        .px(9.0 * scale)
+        .py(2.0 * scale)
+        .radius(999.0)
+        .fill(p.accent_surface)
+        .child(
+            text(strings::SOURCE)
+                .font(TextStyle::new(11.0 * scale, 700.0).lh(15.0 * scale))
+                .color(p.accent),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| s.enter_custom_block_source(tx, range.clone()))
+}
+
 /// An enhanced code block in 书房 style: a deep ink-green rounded card with a header band
 /// (filename when `title=` was given, plus a language tag pill) over a monospace code body.
 /// Lines covered by `{…}` paint a full-width `#1c3d30` row behind their text; lines are rich
@@ -1295,7 +1329,13 @@ fn stats_summary(s: &State, theme: &StudyTheme) -> El {
 /// the built-in Markdown code blocks. A language without a dedicated lexer stays plain ink.
 /// `max-lines=N` clips the body to the first N code lines behind an accessible 展开/收起 toggle
 /// whose per-block state lives in the block view; `max-lines=none` and omitted caps show all.
-fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
+fn code_block(
+    s: &State,
+    theme: &StudyTheme,
+    id: usize,
+    code: &CodeBlock,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
     let p = theme.palette;
     let scale = theme.font_scale;
     let wrap = s.settings.wrap_code;
@@ -1329,22 +1369,32 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
                 .grow(1.0)
                 .wrap(),
         );
+    } else {
+        header = header.child(row().grow(1.0));
     }
-    header = header.child(
-        row()
-            .key(format!("code-lang-{id}"))
-            .label(code.language.clone())
-            .items_center()
-            .px(8.0)
-            .py(2.0)
-            .radius(999.0)
-            .border(1.0, p.code_highlight)
-            .child(
-                text(code.language.clone())
-                    .font(tag_font)
-                    .color(p.code_muted),
-            ),
-    );
+    let mut tools = row()
+        .key(format!("code-tools-{id}"))
+        .items_center()
+        .gap(8.0)
+        .child(
+            row()
+                .key(format!("code-lang-{id}"))
+                .label(code.language.clone())
+                .items_center()
+                .px(8.0)
+                .py(2.0)
+                .radius(999.0)
+                .border(1.0, p.code_highlight)
+                .child(
+                    text(code.language.clone())
+                        .font(tag_font)
+                        .color(p.code_muted),
+                ),
+        );
+    if let Some(range) = source {
+        tools = tools.child(source_entry_button(theme, id, strings::BLOCK_CODE, range));
+    }
+    header = header.child(tools);
 
     let mut line_rows = Vec::new();
     let total_lines = code.line_count();
@@ -1488,7 +1538,13 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
 /// over a white bordered panel that holds the selected section rendered as standard Markdown.
 /// Selection is per-block UI state in the block view; tapping a pill never mutates the document
 /// source.
-fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El {
+fn tabs_block(
+    s: &State,
+    theme: &StudyTheme,
+    id: usize,
+    tabs: &TabsBlock,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
     let p = theme.palette;
     let selected = s
         .blocks
@@ -1499,7 +1555,6 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
         .role("tablist")
         .label(strings::TABLIST)
         .orientation(Orientation::Horizontal)
-        .w_full()
         .gap(8.0)
         .items_center()
         .scroll_x()
@@ -1526,6 +1581,17 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
                 )
                 .on_press(move |s: &mut State| s.blocks.select_tab(id, index))
         }));
+    let strip = if let Some(range) = source {
+        row()
+            .key(format!("tabs-strip-row-{id}"))
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .child(strip.grow(1.0).min_w(0.0))
+            .child(source_entry_button(theme, id, strings::TABLIST, range))
+    } else {
+        strip.w_full()
+    };
     let body = tabs
         .sections
         .get(selected)
@@ -1583,7 +1649,13 @@ fn fold_summary_text(summary: &str) -> String {
 /// Tapping the row toggles this block's UI state only, starting from the parsed default
 /// (`<!-- fold open -->` or collapsed); expanded bodies render the remaining lines after the
 /// summary as standard Markdown via the shared chunk renderer.
-fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El {
+fn fold_block(
+    s: &State,
+    theme: &StudyTheme,
+    id: usize,
+    fold: &FoldBlock,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
     let p = theme.palette;
     let open = s.blocks.fold_expanded(id);
     let summary = fold_summary_text(&fold.summary);
@@ -1595,7 +1667,6 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
         .expanded(open)
         .focusable(true)
         .press_on_return()
-        .w_full()
         .items_center()
         .gap(10.0)
         .px(14.0)
@@ -1638,13 +1709,27 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
                 .truncate(),
         )
         .on_press(move |s: &mut State| s.blocks.toggle_fold(id));
+    let header = if let Some(range) = source {
+        row()
+            .key(format!("fold-header-{id}"))
+            .w_full()
+            .items_center()
+            .child(toggle.grow(1.0).min_w(0.0))
+            .child(
+                row()
+                    .pr(12.0)
+                    .child(source_entry_button(theme, id, strings::FOLD, range)),
+            )
+    } else {
+        toggle.w_full()
+    };
     let mut card = col()
         .key(format!("fold-block-{id}"))
         .w_full()
         .fill(p.paper)
         .border(1.0, p.border)
         .radius(16.0)
-        .child(toggle);
+        .child(header);
     if open {
         card = card.child(
             col()
