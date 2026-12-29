@@ -196,8 +196,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   `grand-theatre`, `celestial-planet`, `spiral-galaxy`, `akatsuki-night`, `spiral-night`,
   `zodiac-cosmos`, `akatsuki-moon`): rendered document surfaces (preview/blocks/reading, future
   instant preview) show one of 17 self-authored static SVG ornaments under
-  `assets/theme-motion/` (16 new in ticket 09 + `title-branch.svg`; 260×64 viewBox, 1,519–2,275
-  bytes each, 29,916 bytes total; project-original assets with no third-party attribution/licence
+  `assets/theme-motion/` (16 new in ticket 09 are 1,519–2,275 bytes each plus the existing
+  `title-branch.svg` at 1,228 bytes; 260×64 viewBox, 29,916 bytes total; project-original assets with no third-party attribution/licence
   or network dependency, upstream SVG not copied) plus, when the active plan allows, bounded
   30 fps Rune loops for Gentle title decoration or Full document-edge particles (2 haze + orbit +
   7 title petals; Full adds 24 edge particles + 4 edge haze) in palette-derived colours. The
@@ -398,7 +398,7 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **386 tests,
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **387 tests,
 208 theme golden PNGs, 6,084 text / 3,068 border regions** (see `docs/amarkdown-audit.md` §23–§30).
 Of the 208 golden PNGs, 146 prior baselines remain byte-identical (8 书房 + 138 other upstream);
 the 2 暮紫日记 (`violet-diary`) rendered surfaces (`preview.png` and `blocks.png`) were

@@ -6,9 +6,9 @@
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
 > 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§23–§30）与 `tests/snapshots/theme/README.md`：
-> **386 项测试、208 张主题 golden PNG（8 张书房根文件逐字节不变 + 140 张既有上游中 138 张逐字节不变 + 2 张暮紫日记 preview/blocks 有意刷新 + 60 张新增 featured 上游）、
+> **387 项测试、208 张主题 golden PNG（8 张书房根文件逐字节不变 + 140 张既有上游中 138 张逐字节不变 + 2 张暮紫日记 preview/blocks 有意刷新 + 60 张新增 featured 上游）、
 > 6,084 个文字区域 / 3,068 个边框区域**（其中书房子集仍 8 张 / 234 文字·118 边框）；
-> （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 386 项全部通过，详见 §27–§30）。
+> （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），评审修复新增 1 项 `src/theme_motion.rs` 单元测试至 **387**，并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 387 项全部通过，详见 §27–§30）。
 
 本文件记录最终收尾审计的自动检查方式与结果；所有检查都可通过 `cargo test --offline` 重复执行。
 除 `fixtures/` 的只读语料外，测试生成的文档都写在系统临时目录并通过 `TempRoot` 清理，不改动仓库文件。
@@ -702,8 +702,9 @@ cargo test --offline --test offline_audit
   `all_builtin_presets_apply_to_every_surface_and_pass_a11y_audit`（390×844 与 360×640 双视口、全
   表面、数学/代码/自定义块、主题选择器全 52 卡片）。
 - **17 套自绘装饰素材与归属/许可（`assets/theme-motion/`、`src/theme_motion.rs`）**：全部 17 个
-  SVG 为 AMarkdown 项目自创抽象几何（统一 `260×64` viewBox，`<svg ` 根，仅 path/ellipse/circle/
-  rect/line 与 fill/stroke/transform，无渐变/mask/文字/脚本），随项目分发、无第三方署名/许可或网络
+  SVG 为 AMarkdown 项目自创抽象几何（统一 `260×64` viewBox，`<svg ` 根，仅静态形状与 `<g>` 分组，
+  以及 fill/stroke/stroke-dasharray/transform 等属性与常规几何属性（x/y/width/height/cx/cy/r/rx/ry），
+  无渐变/mask/文字/脚本/外链），随项目分发、无第三方署名/许可或网络
   依赖；未复制上游 `akatsuki-night.svg`（6,501 字节）或任何动漫/授权符号（`night-cloud.svg` 与
   `crescent-moon.svg` 为面向 `akatsuki-night`/`akatsuki-moon` 的原创夜云红月/新月花瓣盘造型）。
   保留工单 08 的 `title-branch.svg` 1,228 字节；工单 09 新增 16 个：`violet-diary.svg` 1,760、
@@ -712,7 +713,7 @@ cargo test --offline --test offline_audit
   `night-orbit.svg` 1,519、`grand-theatre.svg` 1,941、`celestial-planet.svg` 1,695、`spiral-galaxy.svg`
   1,830、`night-cloud.svg` 1,638、`spiral-night.svg` 1,666、`zodiac-cosmos.svg` 1,702、
   `crescent-moon.svg` 1,595。16 个新增合计 28,688 字节，17 个合计 **29,916 字节（≈29.2 KiB）**，
-  单个 1,519–2,275 字节（全部在约 0.5–2.5 KiB 预算内）；`include_bytes!` 内嵌进二进制、按
+  16 个新增文件各 1,519–2,275 字节（`title-branch.svg` 为 1,228 字节；全部在约 0.5–2.5 KiB 预算内）；`include_bytes!` 内嵌进二进制、按
   `ThemeOrnament` 首次解码缓存，无外部文件/权限/依赖/CSS/WebView。`ThemeOrnament` 扩为 17 个
   `#[repr(u8)]` 变体 + `ALL`；`BuiltinSpec.ornament: Option<ThemeOrnament>` 数据字段取代 match，
   `ornament_svg` 以 `ORNAMENT_SVGS: [&[u8]; 17]` 索引（无 17 臂 match，CC ≤10）。
@@ -731,8 +732,8 @@ cargo test --offline --test offline_audit
   航线 dash 未还原等）。
 - **验收覆盖（单一 headless 应用接缝 + 审计列出的补充协议测试）**：
   - `tests/headless_theme_motion.rs` 扩为 **11 项**（原 8 项保留）：新增
-    `all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes`（17 个 `ThemeOrnament`
-    宿主解码返回 Some；17 套 featured × 390×844/360×640 两视口 × blocks 文档预览/阅读/标准·大·特大
+    `all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes`（17 套 featured ×
+    390×844/360×640 两视口 × blocks 文档预览/阅读/标准·大·特大
     三字号：色板解析、blocks 渲染、30 fps wake ≤60ms、Gentle ≥7 循环、姿态推进、全部 `role=presentation`
     装饰元素位于预览卡片与视口边界内）；`all_non_featured_upstream_study_and_custom_themes_stay_static_at_both_viewports`
     （33 非 featured 上游 + 书房浅/深 + 自定义浅/深 × 双视口：解析自身色板、0 循环、`!animating`、
@@ -744,7 +745,9 @@ cargo test --offline --test offline_audit
     按冻结 17 清单逐套核对 `featured_motion` 与 ornament（17 featured + 33 非 featured 上游 + 2 Study；
     ornament 唯一且 `ThemeOrnament::ALL` 与判别值顺序一致）；`self_authored_ornament_assets_are_tiny_embedded_and_distinct`
     验证 17 个资产 0.5–2.5 KiB、`<svg ` 前缀、UTF-8、统一 `viewBox="0 0 260 64"`、字节互异、判别值
-    与表索引一致、总字节有界；阈值/计数缓存/计划矩阵/输入截止测试保留。
+    与表索引一致、总字节有界并在宿主 `ThemeMotionAssets` 解码返回 Some；`src/theme_motion.rs` 单元测试
+    `ornament_decode_returns_pixels_for_valid_svg_and_none_for_invalid_svg` 覆盖有效 SVG 解码与非 SVG
+    解码失败回退 None/不绘制；阈值/计数缓存/计划矩阵/输入截止测试保留。
   - `tests/settings_protocol.rs::builtin_catalog_has_52_presets_ordered_by_category_and_reserves_all_ids`
     更新为精确 52 行（19 浅 / 33 深）、50 个新增/既有上游按文档顺序、52 个唯一 ID/名称、全部 52 个
     内置 ID 被自定义集合拒绝、跨类别槽解析回退书房、预设类别过滤（20 浅 + 34 深含自定义）；
@@ -752,7 +755,7 @@ cargo test --offline --test offline_audit
     `begonia-letter`/`akatsuki-moon` 等新增 ID）在主题文件中被保留拒绝；`tests/headless_theme_picker.rs`
     验证选择器 52 卡片顺序/19 浅 33 深/13 色板缩略/默认与损坏回退、`tests/headless_a11y.rs` 循环
     全 52 卡片名称/可聚焦；`tests/headless_theme.rs` 全 52 预设令牌/对比度/全表面/无障碍审计。
-  - **全量测试**：386 项（工单 08 的 383 项 + 新增 3 项 `headless_theme_motion`），详见下方最终验证。
+  - **全量测试**：387 项（工单 08 的 383 项 + 工单 09 新增 3 项 `headless_theme_motion` + 评审修复新增 1 项 `src/theme_motion.rs` 单元测试），详见下方最终验证与评审修复记录。
 - **Golden 基线与快照策略**：`tests/snapshots/theme/` 扩为 **208 张 PNG = 52 主题 × 4 屏**。相对工单
   08 提交：8 张书房根文件 + 138 张既有上游 PNG（含 `pine-ink` 4 张，其预览/blocks 已在上轮带装饰）
   共 **146 张逐字节不变**；`upstream/dark/violet-diary/preview.png` 与 `blocks.png`（2 张）因新接入
@@ -766,18 +769,18 @@ cargo test --offline --test offline_audit
   色板 token 断言）。全部 208 张字节唯一、精确 208 张目录树、PNG 尺寸（library/edit-palette
   390×844、preview 390×1420、blocks 390×700）、左上角 canvas 像素与 paper/accent 像素存在性、联合
   PNG/树审计 **6,084 文字 / 3,068 边框区域**（每主题 117/59；书房子集 8 张仍 234/118）。
-- **同步文档**：`README.md`（52 目录/50 上游/17 featured/17 自绘资产/208 golden/6,084·3,068/386 tests/
+- **同步文档**：`README.md`（52 目录/50 上游/17 featured/17 自绘资产/208 golden/6,084·3,068/387 tests/
   模块与测试表）、`docs/amarkdown-design.md`（新增工单 09 节与历史计数标注）、
   `docs/amarkdown-upstream-alignment.md`（新增工单 09 节与路线更新）、
   `docs/amarkdown-theme-instant-preview-design.md`（2026-12-28 范围更新、计数、Risks/Open threads）、
   `.scratch/theme-instant-preview/spec.md`（范围更新块与 37/148→52/208）、
   `.scratch/theme-instant-preview/issues/15-theme-instant-preview-integration.md`（52/208）、
-  `docs/qa-process.md`（52/208/6,084·3,068/386 与门禁说明）、`docs/amarkdown-audit.md` 头部与本节、
+  `docs/qa-process.md`（52/208/6,084·3,068/387 与门禁说明）、`docs/amarkdown-audit.md` 头部与本节、
   `docs/android-saf-manual-verification.md` §16 真机 UNVERIFIED 清单、`GLOSSARY.md`（Theme preset/
   Featured theme/Theme motion runtime 更新）、`tests/snapshots/theme/README.md`、
   `docs/research/theme-motion-prototype.md`（17 套对照表/素材/近似项）与
   `docs/research/upstream-theme-palettes.md`（50 套来源/回退/430 偏差）。历史已关闭工单 04/05/08 的
-  37/148 快照保留为历史，不伪造过去提交；工单 09 按约定保持 `ready-for-agent` 待评审收尾。
+  37/148 快照保留为历史，不伪造过去提交；工单 09 经两轴评审修复后关闭（`resolved`），评审报告归档 `.scratch/theme-instant-preview/reviews/09-{standards,spec}.md`。
 - **最终验证**：全部在本机离线复跑（2026-12-28，`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t09`、
   `CARGO_BUILD_JOBS=5`；本机无 Android 设备）：
   - `cargo fmt --check`、`git diff --check`：通过（无输出）；`cargo clippy --offline --all-targets -- -D warnings` 零警告通过；
@@ -801,13 +804,13 @@ cargo test --offline --test offline_audit
   - 全量测试 + 覆盖率：`PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
     CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t09 CARGO_BUILD_JOBS=5
     COVERAGE_OUT=/tmp/opencode/amarkdown-target-t09/coverage bash scripts/coverage.sh` → RC=0，998 s（16m38s）；
-    全量 **386 项测试全部通过**（39 个测试二进制/套件，含 0 失败/0 忽略），12 个可执行核心模块全部 ≥80%
+    工单 09 交付提交的全量 **386 项测试全部通过**（39 个测试二进制/套件，含 0 失败/0 忽略；评审修复后当前 387 项，见下方评审修复记录），12 个可执行核心模块全部 ≥80%
     （`wire.rs` N/A）：`blocks 96.07% (1172/1220)`、`outline 88.69% (392/442)`、`find 95.82% (321/335)`、
     `format 98.68% (447/453)`、`stats 93.10% (81/87)`、`settings 99.75% (392/393)`、`images 92.28% (251/272)`、
     `saf 98.48% (195/198)`、`files 91.76% (412/449)`、`session 92.93% (289/311)`、`theme_file 94.82% (293/309)`、
     `theme_motion 100.00% (306/306)`、`wire.rs N/A`；生成 `/tmp/opencode/amarkdown-target-t09/coverage/lcov.info`
     与 `coverage-report.md`。未单独整跑 `scripts/check.sh` 包装脚本，而是逐项执行其 fmt/clippy/Android/Kotlin
-    检查，并由上述 `coverage.sh` 完整跑完全部 386 项离线测试（满足等价全量验证）。
+    检查，并由上述 `coverage.sh` 完整跑完全部 386 项离线测试（满足等价全量验证）；评审修复后的 387 项全量结果见下方评审修复记录。
   - CRAP：`PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
     CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t09 bash scripts/crap-gate.sh
     --lcov /tmp/opencode/amarkdown-target-t09/coverage/lcov.info --base 8be8c3e` →
@@ -826,3 +829,8 @@ cargo test --offline --test offline_audit
   （13 核心模块不变）；`quality/crap-baseline.json` 未刷新（如最终 CRAP 结果需要则记录）。Android 真机
   52 主题选择/17 套 featured 动效 FPS/帧调度/内存/电量/后台生命周期/系统减弱动效信号/首次同步 SVG
   解码/标准·大·特大字号视觉/软键盘与 IME/TalkBack 全部 **UNVERIFIED**（`docs/android-saf-manual-verification.md` §16）。
+
+- **两轴评审修复（2026-12-29，`fix/09-review`）**：两轴报告归档 `.scratch/theme-instant-preview/reviews/09-{standards,spec}.md`（Standards PASS WITH FIXES；Spec PASS WITH ISSUES）。
+  - **文档修正**：`docs/android-saf-manual-verification.md` 将 §12–§15 标为历史工单快照并指向 §16（当前 52 主题 / 17 featured 动效 / 430 偏差 / 52 内置 ID）；§16 APK 增量改为相对工单 08 新增 16 个自绘 SVG 28,688 字节（17 个总量 29,916 字节，其中既有 `title-branch.svg` 1,228 字节）；`docs/research/upstream-theme-palettes.md` 明确仅 12 套新增主题使用 `--codeBgColor`，`konoha-dawn`/`akatsuki-night` 按既定回退取 `mix(ink, canvas, 8%)`，moonlit-sakura `code_highlight` 偏差改记为 `A8 final f=0.360, raw 0.180`；README/审计资产范围改记为“16 个新文件 1,519–2,275 字节（既有 1,228 字节），17 个共 29,916 字节”；SVG 原语描述补全 `<g>`/`stroke-dasharray`/常规几何属性；`docs/research/theme-motion-prototype.md` 将输入暂停表述改为“输入时立即冻结并在最后一次输入 1.5s 后恢复”；当前测试计数统一为 387。
+  - **测试与解码回退**：`tests/headless_theme_motion.rs` 移除直接调用 `ThemeMotionAssets::pixels()` 的白盒断言（保留可观察的 `role=presentation` 装饰、边界、循环与姿态断言）；17 个资产的宿主解码断言迁入审计列出的补充测试 `tests/theme_motion_protocol.rs::self_authored_ornament_assets_are_tiny_embedded_and_distinct`；`src/theme_motion.rs` 抽出 `decode_ornament_svg` 并新增单元测试 `ornament_decode_returns_pixels_for_valid_svg_and_none_for_invalid_svg` 覆盖有效 SVG 解码与无效 SVG 回退 `None`（+1 测试至 387）。
+  - **复验（本机无 Android 设备）**：`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-f09 CARGO_BUILD_JOBS=5 bash scripts/check.sh` → RC=0（`cargo fmt --check`、clippy `-D warnings`、`cargo test --offline` **387 项全部通过**、Android target 检查、Kotlin 113 classes 均通过；含 208 张 golden 逐字节校验）。定向 `cargo llvm-cov` LCOV（lib + motion 协议/headless 套件）测得 `src/theme_motion.rs` **100.00% (315/315)**；`cargo-crap` 对本次改动的 2 个函数：`ThemeMotionAssets::pixels` CC 2 / 覆盖率 100% / CRAP 2.0、`decode_ornament_svg` CC 1 / CRAP 1.0（均 ≤10；完整 LCOV 未在修复轮重跑，`quality/crap-baseline.json` 未刷新）。真机 52 主题/17 featured 动效相关项仍全部 **UNVERIFIED**（§16）。

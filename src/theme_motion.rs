@@ -312,6 +312,16 @@ impl Default for ThemeMotionAssets {
     }
 }
 
+fn decode_ornament_svg(cache: &ImageCache, svg: Vec<u8>) -> DecodedOrnament {
+    let image = cache.load_scaled(svg, 220.0, 1.0);
+    let ok = image.wait().is_ok();
+    let pixels = ok.then(|| image.pixels().clone());
+    DecodedOrnament {
+        _image: ok.then_some(image),
+        pixels,
+    }
+}
+
 impl ThemeMotionAssets {
     /// Decoded pixels for `ornament`, or `None` when decode fails (static fallback: draw nothing).
     pub fn pixels(&self, ornament: ThemeOrnament) -> Option<Pixels> {
@@ -323,18 +333,9 @@ impl ThemeMotionAssets {
         {
             return decoded.pixels.clone();
         }
-        let image = self
-            .cache
-            .load_scaled(ornament_svg(ornament).to_vec(), 220.0, 1.0);
-        let ok = image.wait().is_ok();
-        let pixels = ok.then(|| image.pixels().clone());
-        self.decoded.borrow_mut().push((
-            ornament,
-            DecodedOrnament {
-                _image: ok.then_some(image),
-                pixels: pixels.clone(),
-            },
-        ));
+        let decoded = decode_ornament_svg(&self.cache, ornament_svg(ornament).to_vec());
+        let pixels = decoded.pixels.clone();
+        self.decoded.borrow_mut().push((ornament, decoded));
         pixels
     }
 }
@@ -608,4 +609,24 @@ fn add_full_edge_haze(mut layer: El, p: StudyPalette, width: f32, fps: f32) -> E
         );
     }
     layer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ornament_decode_returns_pixels_for_valid_svg_and_none_for_invalid_svg() {
+        let cache = ImageCache::new(Arc::new(|| {}));
+        let valid = decode_ornament_svg(&cache, ornament_svg(ThemeOrnament::PineBranch).to_vec());
+        assert!(
+            valid.pixels.is_some(),
+            "valid ornament SVG decodes to pixels"
+        );
+        let invalid = decode_ornament_svg(&cache, b"<svg not-valid".to_vec());
+        assert!(
+            invalid.pixels.is_none() && invalid._image.is_none(),
+            "invalid SVG falls back to no pixels"
+        );
+    }
 }

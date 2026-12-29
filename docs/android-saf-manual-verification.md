@@ -280,7 +280,9 @@ adb push fixtures /sdcard/Download/我的笔记
 - [ ] 写入失败/只读存储异常时应用不崩溃，当前内存槽选择继续生效并可正常关闭，重启后未落盘键回退书房
       浅/深；缺失、非法或跨类别槽 ID/损坏自定义主题集合回退对应类别书房主题。
 
-### 12. 主题库 35 套上游主题与 37 主题程序化审计（工单 04）（UNVERIFIED）
+> 历史快照说明：§12–§15 记录各工单完成时的手动清单与当时计数（37 主题 / 148 golden / 388 偏差 / 37 内置 ID 等）；当前 52 主题 / 17 featured 动效 / 430 偏差 / 52 内置 ID 的验收清单见 §16，执行时以 §16 为准。
+
+### 12. 主题库 35 套上游主题与 37 主题程序化审计（工单 04 历史快照）（UNVERIFIED）
 
 > 本机无 Android 设备；宿主 headless 测试（`tests/headless_theme.rs`、`tests/headless_theme_picker.rs`、
 > `tests/headless_a11y.rs`、`tests/settings_protocol.rs`）只用宿主字体/无 GPU 布局与 `MemorySettings`
@@ -298,7 +300,7 @@ adb push fixtures /sdcard/Download/我的笔记
       背景图/CSS/WebView/网络请求，APK 体积不因主题新增明显增长；TalkBack 可读名称/状态与
       系统状态栏/导航栏/输入法对比度正常。
 
-### 13. 自定义主题编辑器（工单 06）（UNVERIFIED）
+### 13. 自定义主题编辑器（工单 06 历史快照）（UNVERIFIED）
 
 > 本机无 Android 设备；宿主 headless 测试（`tests/headless_theme_editor.rs`、
 > `tests/headless_a11y.rs`、`tests/settings_protocol.rs`）只用 `MemorySettings`、真实设置字节与
@@ -331,7 +333,7 @@ adb push fixtures /sdcard/Download/我的笔记
       checked 状态与焦点归还正确；颜色输入 IME/粘贴/删除行为正常（宿主 TextInput 会过滤控制字符，共享
       校验规则另由 `tests/settings_protocol.rs` 覆盖）。
 
-### 14. 主题 JSON 导入导出与 SAF 文件缝（工单 07）（UNVERIFIED）
+### 14. 主题 JSON 导入导出与 SAF 文件缝（工单 07 历史快照）（UNVERIFIED）
 
 > 本机无 Android 设备；宿主 headless 测试（`tests/headless_theme_files.rs`、`tests/headless_a11y.rs`、
 > `tests/theme_file_protocol.rs`、`tests/saf_protocol.rs`、`tests/wire_protocol.rs`）只用
@@ -455,8 +457,9 @@ adb push fixtures /sdcard/Download/我的笔记
       主题文件导入/导出往返新主题色板正常；52 张内置卡片 + 多张自定义卡片可滚动选择与持久化。
 - [ ] 无障碍/输入法/键盘：主题选择器 52 卡片与自定义卡片动作、主题编辑器、主题动效区在 TalkBack 下
       可导航、名称/角色/checked 状态/焦点归还正确；软键盘弹出/收起与 IME 组合输入不遮挡控件、不冻结
-      非动效子树、不触发崩溃；无新增网络/存储权限或运行时下载；确认 APK 体积只增加自绘 SVG 29,916
-      字节（加上代码/常量）且无外部字体/CSS/WebView。
+      非动效子树、不触发崩溃；无新增网络/存储权限或运行时下载；确认 APK 相对工单 08 仅新增 16 个自绘
+      SVG 共 28,688 字节（17 个 SVG 总量 29,916 字节，其中 title-branch.svg 1,228 字节已包含在先前
+      构建中；另加代码/常量）且无外部字体/CSS/WebView。
 
 ## 本机已完成的验证（2026-12-25 P4 评审修复后复验，非真机）
 

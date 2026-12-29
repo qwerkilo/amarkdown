@@ -1,7 +1,7 @@
 //! Tickets 08/09 acceptance tests through the single headless app seam: theme motion settings UI,
 //! keyboard/focus/accessibility and viewport geometry, persistence/fallback, the native Gentle
 //! title decoration and bounded Full edge particles on all 17 featured built-in themes, all four
-//! protections, ornament decoding/geometry across font sizes and both 390×844 / 360×640
+//! protections, ornament geometry across font sizes and both 390×844 / 360×640
 //! viewports, and static behaviour on non-rendered surfaces, Study, non-featured and custom
 //! themes.
 
@@ -23,10 +23,10 @@ use amarkdown::settings::{
 };
 use amarkdown::strings;
 use amarkdown::theme::{
-    self, CustomTheme, StudyPalette, ThemeCategory, ThemeOrnament, ThemeSyntaxPalette,
-    builtin_preset, builtin_presets, study_kit,
+    self, CustomTheme, StudyPalette, ThemeCategory, ThemeSyntaxPalette, builtin_preset,
+    builtin_presets, study_kit,
 };
-use amarkdown::theme_motion::{EDGE_PARTICLES, TITLE_PETALS, ThemeMotionAssets};
+use amarkdown::theme_motion::{EDGE_PARTICLES, TITLE_PETALS};
 use rune::{ElementInfo, Key, KeyEvent, Runtime};
 
 const BLOCKS_DOC: &str = r#"# 山间小记
@@ -1223,13 +1223,6 @@ fn large_files_disable_motion_at_byte_and_character_thresholds_and_below_run() {
 
 #[test]
 fn all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes() {
-    let assets = ThemeMotionAssets::default();
-    for ornament in ThemeOrnament::ALL {
-        assert!(
-            assets.pixels(ornament).is_some(),
-            "{ornament:?}: ornament SVG decodes on host"
-        );
-    }
     let featured: Vec<_> = builtin_presets()
         .into_iter()
         .filter(|preset| preset.has_featured_motion())

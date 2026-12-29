@@ -406,8 +406,8 @@ The spec's locked fallback is available if the conditional scope is not accepted
 
 - **素材与归属/许可**：`assets/theme-motion/` 共 17 个自绘 SVG（保留工单 08 `title-branch.svg`
   1,228 字节；工单 09 新增 16 个，共 28,688 字节；17 个合计 **29,916 字节 ≈ 29.2 KiB**），全部为
-  AMarkdown 项目自创抽象几何（shape/stroke/fill/ellipse/circle/path/rect/rotate；统一
-  `260×64` viewBox，无渐变/mask/文字/脚本），随项目分发、无第三方署名/许可或网络依赖，经
+  AMarkdown 项目自创抽象几何（`<g>` 分组与静态形状 + fill/stroke/stroke-dasharray/transform 及常规
+  几何属性；统一 `260×64` viewBox，无渐变/mask/文字/脚本/外链），随项目分发、无第三方署名/许可或网络依赖，经
   `include_bytes!` 内嵌并按需解码缓存。逐文件字节：`violet-diary.svg` 1,760；`begonia-letter.svg`
   1,730；`airmail.svg` 1,618；`sakura-breeze.svg` 2,275；`moonlit-sakura.svg` 2,142；
   `planetary-atlas.svg` 1,836；`konoha-dawn.svg` 2,031；`konoha-scroll.svg` 1,710；`night-orbit.svg`
@@ -420,7 +420,7 @@ The spec's locked fallback is available if the conditional scope is not accepted
   `El::looping`/`Sequence`/rotation/opacity、`El::time_scale(0)` 冻结、主题 palette 派生颜色）：
   Gentle 始终绘制静态装饰 SVG + 2 雾斑 + 1 轨道旋转/光点 + 7 标题花瓣；Full 追加 24 个文档左右
   边缘粒子 + 4 边缘雾斑；Off/reduced-motion/大文件/非渲染表面保留静态装饰、不挂载循环；所有 17 套
-  遵循同一三档强度、四保护开关、输入 1.6s 内冻结并 1.5s 恢复、后台/失焦冻结、64 KiB/30,000 字符
+  遵循同一三档强度、四保护开关、输入时立即冻结并在最后一次输入 1.5s 后恢复、后台/失焦冻结、64 KiB/30,000 字符
   大文件禁用与静态降级。每套主题的差异来自冻结的 17 套 ornament SVG 与主题色板；未声称逐主题
   还原上游 CSS 编排。
 - **逐主题近似/未实现项（相对固定快照 `scene.ts`/`motion.css`/`akatsuki-night.css`）**：

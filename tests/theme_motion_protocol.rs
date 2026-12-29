@@ -1,7 +1,7 @@
 //! Supplementary pure-logic tests for tickets 08/09 (listed in docs/amarkdown-audit.md): the
 //! theme motion policy matrix, large-file boundaries, cached document counts and typing-deadline
 //! reset/expiry/protection-off state transitions, the frozen 17-theme featured descriptor list
-//! and the 17 self-authored ornament asset sizes/UTF-8/embedded bytes.
+//! and the 17 self-authored ornament asset sizes/UTF-8/embedded bytes/host decode.
 
 use amarkdown::settings::{
     MOTION_LARGE_FILE_BYTES, MOTION_LARGE_FILE_CHARS, MOTION_TYPING_PAUSE_SECONDS,
@@ -12,8 +12,8 @@ use amarkdown::theme::{
     ThemeOrnament, ThemeSyntaxPalette, builtin_preset, builtin_presets, study_kit,
 };
 use amarkdown::theme_motion::{
-    MotionContext, PINE_BRANCH_SVG, ThemeMotionPlan, ThemeMotionRuntime, TypingPoll,
-    is_large_document, ornament_svg, plan,
+    MotionContext, PINE_BRANCH_SVG, ThemeMotionAssets, ThemeMotionPlan, ThemeMotionRuntime,
+    TypingPoll, is_large_document, ornament_svg, plan,
 };
 
 fn featured() -> Option<ThemeFeaturedMotion> {
@@ -418,4 +418,11 @@ fn self_authored_ornament_assets_are_tiny_embedded_and_distinct() {
         total_bytes <= 17 * 2_560,
         "total ornament bytes stay bounded: {total_bytes}"
     );
+    let assets = ThemeMotionAssets::default();
+    for ornament in ThemeOrnament::ALL {
+        assert!(
+            assets.pixels(ornament).is_some(),
+            "{ornament:?}: host ornament decode returns pixels"
+        );
+    }
 }

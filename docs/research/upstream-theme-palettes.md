@@ -66,8 +66,9 @@ CSS 自定义属性按文件从上到下解析（同名变量取首次出现，�
 `--editorColor50/60`、`--sideBarTextColor`、`--blockquoteTextColor` 缺失后取 `--folio-soft`；
 `border` 在既有边框/分隔变量缺失后取 `--folio-rule`；`accent_surface` 在
 `--themeColor10/20`、`--highlightColor` 缺失后取 `--folio-tint`。`moonlit-sakura` 额外定义
-`--codeBlockBgColor`/`--codeBlockColor`（深色代码面板），按既有 `code_bg` 首选规则命中；其余 14
-套新增主题沿用 `--codeBgColor`。新增 15 套均无 `--deleteColor`、`--themeColor10/20` 与
+`--codeBlockBgColor`/`--codeBlockColor`（深色代码面板），按既有 `code_bg` 首选规则命中；12 套
+新增主题沿用 `--codeBgColor`，`konoha-dawn` 与 `akatsuki-night` 未定义该变量，按既定回退取
+`mix(ink, canvas, 8%)`。新增 15 套均无 `--deleteColor`、`--themeColor10/20` 与
 `--highlightColor`，故 `code_highlight`/`diff_removed` 按既定 accent 18% / muted 20% 混合规则
 再经 A8/A9 最小修正。
 
@@ -221,7 +222,7 @@ Prism token 缺失时按语义回退：`comment=adjusted muted`；`property`/`pu
 | 海棠花笺 (`begonia-letter`) | 无（上游映射颜色均达到阈值） |
 | 晴空航邮 (`airmail`) | 无（上游映射颜色均达到阈值） |
 | 落樱春信 (`sakura-breeze`) | `accent` #cf4e7b → #b8466e (A1)<br>`syntax.keyword` #b8466e → #b3446b (S1)<br>`syntax.string` #b8466e → #b3446b (S1)<br>`syntax.number` #b8466e → #b3446b (S1)<br>`syntax.type` #b8466e → #b3446b (S1)<br>`syntax.function` #b8466e → #b3446b (S1)<br>`syntax.inserted` #b8466e → #b3446b (S1)<br>`syntax.heading` #b8466e → #b3446b (S1)<br>`syntax.link` #b8466e → #b3446b (S1)<br>`syntax.operator` #b8466e → #b3446b (S1)<br>`syntax.regex` #b8466e → #b3446b (S1) |
-| 月下樱笺 (`moonlit-sakura`) | `code_highlight` #392c46 → #4f2d48 (A8 f=0.180)<br>`code_muted` #3c3941 → #767379 (A7)<br>`syntax.keyword` #9c3051 → #c27f93 (S1)<br>`syntax.string` #9c3051 → #c27f93 (S1)<br>`syntax.number` #9c3051 → #c27f93 (S1)<br>`syntax.comment` #76545d → #a38d93 (S1)<br>`syntax.type` #9c3051 → #c27f93 (S1)<br>`syntax.function` #9c3051 → #c27f93 (S1)<br>`syntax.property` #3c3941 → #939296 (S1)<br>`syntax.punctuation` #3c3941 → #939296 (S1)<br>`syntax.inserted` #9c3051 → #c27f93 (S1)<br>`syntax.deleted` #3c3941 → #939296 (S1)<br>`syntax.parameter` #3c3941 → #939296 (S1)<br>`syntax.heading` #9c3051 → #c27f93 (S1)<br>`syntax.link` #9c3051 → #c27f93 (S1)<br>`syntax.operator` #9c3051 → #c27f93 (S1)<br>`syntax.regex` #9c3051 → #c27f93 (S1)<br>`syntax.attribute` #3c3941 → #939296 (S1)<br>`syntax.variable` #3c3941 → #939296 (S1) |
+| 月下樱笺 (`moonlit-sakura`) | `code_highlight` #392c46 → #4f2d48 (A8 final f=0.360, raw 0.180)<br>`code_muted` #3c3941 → #767379 (A7)<br>`syntax.keyword` #9c3051 → #c27f93 (S1)<br>`syntax.string` #9c3051 → #c27f93 (S1)<br>`syntax.number` #9c3051 → #c27f93 (S1)<br>`syntax.comment` #76545d → #a38d93 (S1)<br>`syntax.type` #9c3051 → #c27f93 (S1)<br>`syntax.function` #9c3051 → #c27f93 (S1)<br>`syntax.property` #3c3941 → #939296 (S1)<br>`syntax.punctuation` #3c3941 → #939296 (S1)<br>`syntax.inserted` #9c3051 → #c27f93 (S1)<br>`syntax.deleted` #3c3941 → #939296 (S1)<br>`syntax.parameter` #3c3941 → #939296 (S1)<br>`syntax.heading` #9c3051 → #c27f93 (S1)<br>`syntax.link` #9c3051 → #c27f93 (S1)<br>`syntax.operator` #9c3051 → #c27f93 (S1)<br>`syntax.regex` #9c3051 → #c27f93 (S1)<br>`syntax.attribute` #3c3941 → #939296 (S1)<br>`syntax.variable` #3c3941 → #939296 (S1) |
 | 行星图志 (`planetary-atlas`) | 无（上游映射颜色均达到阈值） |
 | 木叶初晴 (`konoha-dawn`) | 无（上游映射颜色均达到阈值） |
 | 木叶忍卷 (`konoha-scroll`) | `accent` #d45517 → #b54814 (A1)<br>`syntax.keyword` #b54814 → #b14714 (S1)<br>`syntax.string` #b54814 → #b14714 (S1)<br>`syntax.number` #b54814 → #b14714 (S1)<br>`syntax.comment` #7f634c → #7e634c (S1)<br>`syntax.type` #b54814 → #b14714 (S1)<br>`syntax.function` #b54814 → #b14714 (S1)<br>`syntax.inserted` #b54814 → #b14714 (S1)<br>`syntax.heading` #b54814 → #b14714 (S1)<br>`syntax.link` #b54814 → #b14714 (S1)<br>`syntax.operator` #b54814 → #b14714 (S1)<br>`syntax.regex` #b54814 → #b14714 (S1) |
