@@ -936,8 +936,8 @@ cargo test --offline --test offline_audit
   （经顶栏「源码」进入整页 Source editor 的既有编辑/保存/失败流程）、`tests/headless_tabs.rs`
   （普通文档标准块现包成 `article`）、`tests/headless_document_actions.rs`（预览顶栏顺序加
   「源码」）、`tests/headless_theme.rs`（预览顶栏 5 按钮）、`tests/headless_library_actions.rs`
-  （新建笔记打开默认即时预览空块编辑器）、`tests/headless_math.rs` 导入与 `tests/common`
-  `open_edit`（经源码按钮）；其余测试中 `edit-fab`/`strings::EDIT` 机械迁移到 `nav-source`/
+  （新建笔记打开默认即时预览空块编辑器）、`tests/headless_a11y.rs`（控件查询适配源码按钮）、
+  `tests/headless_math.rs` 导入与 `tests/common` `open_edit`（经源码按钮）；其余测试中 `edit-fab`/`strings::EDIT` 机械迁移到 `nav-source`/
   `strings::SOURCE`。全量测试 **410** 项（工单 09 的 387 + 14 集成 + 9 单元）。
 - **几何、无障碍与主题**：`tests/headless_instant_preview.rs::small_viewports_and_keyboard_insets_keep_active_editor_usable`
   实测 390×844、360×640 与 260/240pt 键盘 inset 下标题、完成按钮、块源码编辑器与实时渲染均在
@@ -961,8 +961,10 @@ cargo test --offline --test offline_audit
   52×61=3,172；8 张书房子集 230/122；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1）。
   与工单 09 历史（6,084/3,068、117/59、书房 234/118）相比：每个 `preview` 与 `blocks` 场景
   -1 文字区域 / +1 边框区域（新增「源码」圆形按钮的 1px 边框计入边框区域；标准块改为独立渲染
-  块后可见文字区域计数相应减少 1），`library`/`edit-palette` 计数不变；逐场景/主题/像素理由
-  详见 `tests/snapshots/theme/README.md`。工单 15 的最终全量整合/刷新仍待后续。
+  块后可见文字区域计数相应减少 1），`library`/`edit-palette` 计数不变；当前 208 张总大小
+  **16,293,386 字节（≈15.5 MiB）**、单张 39,209–106,120 字节（工单 09 历史 16,699,337 字节、
+  43,037–110,015 字节）；逐场景/主题/像素理由详见 `tests/snapshots/theme/README.md`。工单 15 的
+  最终全量整合/刷新仍待后续。
 - **文档同步**：`README.md`（状态/架构表/测试与 golden 计数/覆盖模块 13 可执行）、
   `docs/amarkdown-design.md`（Summary/Visual direction/Q1 更新/新工单 10 节/历史计数标注）、
   `docs/amarkdown-upstream-alignment.md`（路线/预览顶栏/新工单 10 节）、
@@ -978,3 +980,45 @@ cargo test --offline --test offline_audit
   图片/TOC 深度交互（工单 12）、即时预览查找替换（工单 13）；这些工单保持 open。Android 真机
   触摸/滑动/软键盘/IME 组合输入/TalkBack/52 主题视觉/长文档输入性能与内存/主题切换草稿保持
   全部 **UNVERIFIED**（`docs/android-saf-manual-verification.md` §17）。
+- **最终验证**：全部在本机离线复跑（2026-12-29，`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t10`、
+  `CARGO_BUILD_JOBS=5`；本机无 Android 设备）：
+  - 快速检查：`cargo fmt --check`、`git diff --check` 通过（无输出）；
+    `cargo clippy --offline --all-targets -- -D warnings` 零警告通过；
+    `cargo check --target aarch64-linux-android --offline` 通过；`bash scripts/kotlin-check.sh` 输出
+    `[kotlin] OK: 6 app sources + 19 Rune host sources -> 113 classes`。
+  - 定向套件（开发期间多次，最终代码复跑全部通过）：`headless_instant_preview` 14、
+    `headless_settings` 12、`headless_preview` 10、`headless_editor` 14、`headless_reading` 6、
+    `headless_tabs` 17、`headless_document_actions` 10、`headless_library_actions` 21 与库单元
+    测试 48（含 `instant.rs` 单元 9）；最终代码全量由下方 `coverage.sh` 覆盖。
+  - 快照重生成（有意变更）：`AMARKDOWN_REGEN_SNAPSHOTS=1 cargo test --offline --test
+    headless_theme theme_snapshot_baselines_match_png_and_tree` → 1 passed、0 failed（240.78 s）；
+    精确生成 208 张，其中 **104 张变更**（52 `preview` + 52 `blocks`）与 **104 张逐字节未变**
+    （52 `library` + 52 `edit-palette`）；当前总大小 16,293,386 字节（39,209–106,120 字节），
+    208 张 SHA-256 唯一。
+  - 快照无环境变量复验：`AMARKDOWN_THEME_AUDIT_REPORT=1 cargo test --offline --test
+    headless_theme theme_snapshot_baselines_match_png_and_tree -- --nocapture` → 1 passed、0 failed
+    （247.60 s）；208 条场景报告合计 **5,980 文字 / 3,172 边框区域**（每主题 115/61；书房 8 张
+    230/122）；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1；精确 208 张目录树、尺寸/色板/
+    对比度与 PNG 字节唯一性全部通过。
+  - 全量测试 + 覆盖率（同一运行）：`PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
+    CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t10 CARGO_BUILD_JOBS=5
+    COVERAGE_OUT=/tmp/opencode/amarkdown-target-t10/coverage bash scripts/coverage.sh` → RC=0，
+    **410 项测试全部通过（40 个非空测试二进制/套件 + doctest，0 failed / 0 ignored，含
+    `headless_theme` 18 项与 208 张无环境变量逐字节快照校验，366.47 s）**；13 个可执行核心模块
+    全部 ≥80%（`wire.rs` N/A）：
+    `blocks 96.32% (1204/1250)`、`instant 96.13% (645/671)`、`outline 88.69% (392/442)`、
+    `find 95.82% (321/335)`、`format 98.68% (447/453)`、`stats 93.10% (81/87)`、
+    `settings 99.75% (392/393)`、`images 92.28% (251/272)`、`saf 98.48% (195/198)`、
+    `files 91.76% (412/449)`、`session 92.97% (304/327)`、`theme_file 94.82% (293/309)`、
+    `theme_motion 100.00% (315/315)`；生成
+    `/tmp/opencode/amarkdown-target-t10/coverage/lcov.info` 与 `coverage-report.md`。
+  - CRAP：`PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
+    CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t10 bash scripts/crap-gate.sh
+    --lcov /tmp/opencode/amarkdown-target-t10/coverage/lcov.info --base d3e6756` → **EXIT=0**：
+    `0 of 100 touched functions score above 10`，`[crap-gate] OK: changed functions <= 10 and
+    no baseline regression`；基线回归 0 regressed、5 improved、97 new、0 moved、996 unchanged、
+    10 removed；`quality/crap-baseline.json` **未刷新**（仍 1,011 条、38 个 CC≥10 存量债务；
+    工具提示 39 analyzed / 31 in LCOV 的 8 个未匹配源文件为既有 `prototypes/`、
+    `docs/research/examples/` 与 Android-only `src/android.rs`）。
+  - 已知未覆盖/未验证：无 Android 设备，§17 真机项全部 **UNVERIFIED**；GitHub Actions workflow
+    本机未执行；`cargo-mutants` 缺失（aarch64 无预编译），真实变异分数未运行。

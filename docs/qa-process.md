@@ -78,7 +78,14 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
   `format 98.68%`、`stats 93.10%`、`settings 99.75% (392/393)`、`images 92.28%`、`saf 98.48%`、
   `files 91.76%`、`session 92.93%`、`theme_file 94.82% (293/309)`、`theme_motion 100.00% (306/306)`、
   `wire.rs` N/A。评审修复后 `scripts/check.sh` 387 项全部通过、定向 LCOV `theme_motion 100.00% (315/315)`；
-  工单 09 最新完整覆盖率见审计 §30。
+  工单 09 最新完整覆盖率见审计 §30。**工单 10 全量重跑**（410 项测试全部通过，含 `headless_theme`
+  18 项与 208 张无环境变量逐字节快照校验，`scripts/coverage.sh` RC=0）：14 个核心模块 = 13 个可执行
+  模块全部 ≥80% + `wire.rs` N/A；`blocks 96.32% (1204/1250)`、`instant 96.13% (645/671)`、
+  `outline 88.69% (392/442)`、`find 95.82% (321/335)`、`format 98.68% (447/453)`、
+  `stats 93.10% (81/87)`、`settings 99.75% (392/393)`、`images 92.28% (251/272)`、
+  `saf 98.48% (195/198)`、`files 91.76% (412/449)`、`session 92.97% (304/327)`、
+  `theme_file 94.82% (293/309)`、`theme_motion 100.00% (315/315)`；生成
+  `/tmp/opencode/amarkdown-target-t10/coverage/lcov.info` 与 `coverage-report.md`（详见审计 §31）。
 - **CRAP**：`quality/crap-baseline.json` 用 `--threshold 10 --format json --all-rows --sort file`
   生成（工单 08 评审刷新后 **1,011 条函数记录，约 195 KiB，小于 `src/*.rs` 约 702 KiB**；旧基线
   667 条、约 130 KiB 为历史快照）；当前基线有 **38 个 CC ≥10 的存量函数**记为重构债务
@@ -98,6 +105,11 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
   `preset` CC 3/CRAP 3.0、`ornament_svg` CC 1/CRAP 1.0；0 of 3 >10），基线回归 0 regressed、
   1 improved（`ornament_svg` 2.0→1.0）、1 removed（`featured_motion` 3.0）、1,009 unchanged；
   `quality/crap-baseline.json` 未刷新（仍 1,011 条、38 个 CC≥10 存量债务）；详见审计 §30。
+  **工单 10** 以完整 LCOV（最终代码全量 410 项测试）实跑
+  `--lcov /tmp/opencode/amarkdown-target-t10/coverage/lcov.info --base d3e6756` → **EXIT=0**：
+  `0 of 100 touched functions score above 10`、`[crap-gate] OK: changed functions <= 10 and no
+  baseline regression`；基线回归 0 regressed、5 improved、97 new、0 moved、996 unchanged、10 removed；
+  `quality/crap-baseline.json` 未刷新；详见审计 §31。
 - **变异测试**：本机 `cargo-mutants` 二进制缺失（27.1.0 无 aarch64 Linux 预编译），
   `scripts/mutants.sh` 的 `[skip]`/`STRICT=1` 行为已验证；报告解析用临时模拟
   `outcomes.json`（含 missed 项）验证 commit 与 `survived` 列表输出，真实五模块变异分数未运行
