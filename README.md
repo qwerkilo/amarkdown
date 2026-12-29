@@ -5,7 +5,7 @@ plain `.md` files in a folder you own; images are embedded as data URLs so one f
 
 ## Status
 
-Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones, the theme-selection/motion tickets 03–09 and the ticket 10 block-level instant preview slice are implemented (ticket 10 is awaiting review; later instant-preview slices 11–15 remain open):
+Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones, the theme-selection/motion tickets 03–09 and the ticket 10 block-level instant preview slice are implemented (ticket 10 is resolved; later instant-preview slices 11–15 remain open):
 
 - **Library & navigation**: full-screen 「我的笔记」 library grouped by folder into 书房 cards,
   virtualized list for large folders, current-file accent border + check dot, scroll restoration,
@@ -23,7 +23,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   fences with `title="…"`, `{N-M,...}` line ranges (clamped/merged) and `max-lines=N|none`
   (clipped preview with 展开/收起 toggle). Old `tabs`/`fold` fences, unrecognised/malformed
   metadata and unclosed groups degrade to ordinary fenced code or Markdown.
-- **Instant preview editor (ticket 10, awaiting review)**: the preview screen is the default
+- **Instant preview editor (ticket 10, resolved)**: the preview screen is the default
   block-level instant preview editor (`src/instant.rs`). Top-level standard Markdown blocks
   (heading, paragraph, list/task list, quote, fenced/indented code, plus table/math/image/
   thematic-break/HTML scanner handling and safe fallback for unknown content) stay rendered as
@@ -31,21 +31,25 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   card in that block's place showing only that block's Markdown (`块 Markdown 源码`) with a live
   re-render, 完成, and selection/delete/copy/paste/IME composition/undo/redo backed by the shared
   `EditingSession` buffer, undo history, debounced autosave, failed-save draft retention/retry and
-  navigation blocking. Non-active blocks stay rendered without source markers; custom
-  tabs/fold/enhanced-code blocks keep their existing interactive rendering and are not inline
-  editable in this slice (ticket 14 adds whole-block 源码 entries; ticket 12 adds TOC/core-block
-  depth; ticket 11 adds structure/format/slash tools; ticket 13 adds instant-preview find/replace).
-  The preview top bar is `返回 / 源码 / 阅读 / 大纲 / 分享`; 源码 opens the existing full-page
-  Source editor preserving the active block selection or block offset and scrolling the same block
-  on return (clamped to the nearest block at either end); 阅读 remains read-only and hides all
-  editing entry points/overlays. New notes open in instant preview with an empty inline block
-  editor focused; appearance/theme switches keep the active block, focus, inline text and pending
-  draft. The preview top bar is pinned above the scrolling content in the retained tree with
-  explicit `tab_index` values so Tab order remains visual (avoiding a Rune retained-drop bug with
-  five top-bar controls over custom blocks). Tests: `tests/headless_instant_preview.rs` (14) and
-  `src/instant.rs` unit tests (9); 104 baselines refreshed for ticket 10 (see below) and 104
-  library/edit-palette baselines stayed byte-identical; Android touch/IME/performance remain
-  UNVERIFIED (manual checklist §17).
+  navigation blocking. Inactive text remains selectable/copyable (drag selection does not open the
+  editor; taps open the block), cross-block reference definitions resolve across per-block render
+  context, and inactive blocks are memoized/retained without rebuild or clipping while another block
+  is edited. Non-active blocks stay rendered without source markers; custom tabs/fold/enhanced-code
+  blocks keep their existing interactive rendering and are not inline editable in this slice
+  (ticket 14 adds whole-block 源码 entries; ticket 12 adds TOC/core-block depth; ticket 11 adds
+  structure/format/slash tools; ticket 13 adds instant-preview find/replace). The preview top bar is
+  `返回 / 源码 / 阅读 / 大纲 / 分享`; 源码 opens the existing full-page Source editor preserving the
+  active block selection or block offset and scrolling the same block on return (clamped to the
+  nearest block at either end); 阅读 remains read-only and hides all editing entry points/overlays.
+  New notes open in instant preview with an empty inline block editor focused;
+  appearance/theme switches keep the active block, focus, inline text and pending draft. The preview
+  top bar is pinned above the scrolling content in the retained tree with explicit `tab_index`
+  values so Tab order remains visual (avoiding a Rune retained-drop bug with five top-bar controls
+  over custom blocks). Tests: `tests/headless_instant_preview.rs` (19) and `src/instant.rs` unit
+  tests (12); 104 baselines refreshed for ticket 10 (4 Study root + 100 upstream each for the
+  refreshed `preview`/`blocks` set) and 104 library/edit-palette baselines stayed byte-identical
+  (4 Study root + 100 upstream); Android touch/IME/performance remain UNVERIFIED (manual checklists
+  §17).
 - **Editor & autosave**: instant-preview inline block editing ↔ full-page Source editor (preview
   top bar 「源码」; edit screen 「预览」 FAB), monospace `TextArea` (Enter inserts newline),
   ~600 ms debounced writes, background/focus/close flush, serialized latest-wins writes,
@@ -245,7 +249,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   literals/caps are checked against Rust (`tests/wire_protocol.rs`), pure-logic boundaries are
   covered by module unit matrices, and headless acceptance covers permission revocation during
   pending autosave, `TooLarge` banners and UTF-8 BOM/mixed line-ending autosave fidelity. Optional
-  quality commands: `scripts/coverage.sh` (13 executable core modules ≥80% lines; `wire.rs` has no executable
+  quality commands: `scripts/coverage.sh` (14 core modules = 13 executable ≥80% lines + `wire.rs` N/A; `wire.rs` has no executable
   lines), `scripts/crap-gate.sh` + `quality/crap-baseline.json` and `scripts/mutants.sh` + manual
   mutation workflow. `scripts/check.sh` now also runs the Android target type-check. GitHub
   Actions workflows are **not executed locally**; real-device Android items remain **UNVERIFIED**.
@@ -316,7 +320,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, failing regression test per bug fix, draft-safe errors, non-truncating writes, wire sync). |
 | `quality/crap-baseline.json` | Committed full-row CRAP baseline (1011 entries; 38 CC ≥10 legacy functions tracked as debt) for `scripts/crap-gate.sh`. |
 | `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir. Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
-| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 13 executable core modules ≥80% (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report. |
+| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 14 core modules = 13 executable ≥80% + `wire.rs` N/A (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report. |
 | `scripts/crap-gate.sh` | Optional CRAP gate: changed functions ≤10 vs base (`--fail-changed`) and baseline regression check (`--fail-regression`); `--update-baseline` refreshes `quality/crap-baseline.json`; a base resolving to HEAD skips the changed-function gate locally (baseline regression still runs, no OK claim) and fails under `STRICT=1`/`CI=1`; missing tool/baseline skips locally unless strict. |
 | `scripts/mutants.sh` | Optional `cargo-mutants` (27.1.0) report for five pure-logic modules; supports `--file`, `--shard M/N`, `--output-dir`, `--report`; JSON summary records commit, killed/total and survived list; ≥80% killed is report-only and non-blocking; skips loudly if tool missing unless `STRICT=1`/`CI=1`. |
 | `scripts/kotlin-check.sh` | Kotlin shell type-check against Rune Android host sources via `kotlinc` or Gradle's embedded compiler (skips loudly if prerequisites are missing). |
@@ -352,7 +356,7 @@ gear placement).
 ## Toolchain and build
 
 `rust-toolchain.toml` pins Rust 1.99.1 (Rune's manifest needs Cargo ≥ 1.99). Rune and Rune kit are
-pinned to `anomalyco/rune` rev `fe9b5cfd5410a32d66958d3ecad4645197ae2c75`; `Cargo.lock` is committed.
+pinned to `anomalyco/rune` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`; `Cargo.lock` is committed.
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target   # /mnt/sdcard is noexec on this host
@@ -407,7 +411,7 @@ Optional quality gates (not part of the fast `scripts/check.sh` path; see `docs/
 
 ```sh
 bash scripts/quality-doctor.sh    # read-only readiness report + local PATH/LLVM_TOOLS_DIR hints
-bash scripts/coverage.sh          # 13 executable core modules >=80% lines (wire.rs N/A); writes coverage-report.md; skips without tools unless STRICT=1/CI=1
+bash scripts/coverage.sh          # 14 core modules = 13 executable >=80% lines + wire.rs N/A; writes coverage-report.md; skips without tools unless STRICT=1/CI=1
 bash scripts/crap-gate.sh --lcov <lcov.info> --base <merge-base>   # changed functions <=10 + baseline regression
 bash scripts/mutants.sh --file src/find.rs --shard 1/2 --output-dir /tmp/opencode/mutants
 ```
@@ -425,12 +429,13 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **410 tests,
-208 theme golden PNGs, 5,980 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§32);
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **418 tests,
+208 theme golden PNGs, 5,980 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§31);
 ticket 09 historical counts were 387 tests / 6,084 / 3,068. Of the 208 golden PNGs, ticket 10
-intentionally refreshed 104 baselines (all 52 `preview.png` + 52 `blocks.png` for the new 源码 top-bar
-button and block-level clickable standard-block layout/spacing); the remaining 104 baselines (all 52
-`library.png` + 52 `edit-palette.png`) stayed byte-identical. Ticket 09's prior changes (2 暮紫日记
+intentionally refreshed 104 baselines (all 52 `preview.png` + 52 `blocks.png`: 4 Study root + 100
+upstream, for the removed 编辑 FAB / new 源码 top-bar button and block-level clickable standard-block
+layout/spacing); the remaining 104 baselines (all 52 `library.png` + 52 `edit-palette.png`: 4 Study
+root + 100 upstream) stayed byte-identical. Ticket 09's prior changes (2 暮紫日记
 `preview.png`/`blocks.png` refreshed for its new featured ornament/motion layer and 60 new baselines
 for the 15 new featured themes) are recorded in `tests/snapshots/theme/README.md`; ticket 15's final
 full refresh remains pending.

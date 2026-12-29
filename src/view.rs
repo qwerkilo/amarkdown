@@ -161,7 +161,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
             round_button(theme, "nav-back", strings::BACK, &ICON_BACK, 20.0)
                 .tab_index(1)
                 .on_press(|s: &mut State, tx: &mut Tx| {
-                    s.back_to_library();
+                    s.back_to_library(tx);
                     tx.scroll_to_instant_f64("library-scroll", 0.0, s.library.scroll() as f64);
                 }),
         )
@@ -174,17 +174,14 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                     round_button(theme, "nav-source", strings::SOURCE, &ICON_SOURCE, 18.0)
                         .tab_index(2)
                         .on_press(|s: &mut State, tx: &mut Tx| {
-                            s.enter_edit();
+                            s.enter_edit(tx);
                             tx.focus_when_shown("source-editor", false);
                         }),
                 )
                 .child(
                     round_button(theme, "nav-reading", strings::READING, &ICON_READ, 18.0)
                         .tab_index(3)
-                        .on_press(|s: &mut State, tx: &mut Tx| {
-                            s.on_block_editor_change(tx);
-                            s.enter_reading();
-                        }),
+                        .on_press(|s: &mut State, tx: &mut Tx| s.enter_reading(tx)),
                 )
                 .child(
                     round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
@@ -509,6 +506,20 @@ enum PreviewSlot<'a> {
     Custom(&'a Block),
 }
 
+/// Everything an inactive standard block's memoized element tree depends on.
+#[derive(Hash)]
+struct StandardBlockVersion<'a> {
+    text: &'a str,
+    kind: InstantBlockKind,
+    definitions: &'a str,
+    keys: &'a [(usize, String)],
+    palette: [Color; 13],
+    syntax: rune_kit::syntax::SyntaxTheme,
+    font_scale_bits: u32,
+    wrap_code: bool,
+    math_version: u64,
+}
+
 fn ranges_overlap(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> bool {
     if a.start == a.end {
         b.start <= a.start && a.start < b.end
@@ -560,7 +571,11 @@ fn collect_preview_slots<'a>(
     let mut slots = Vec::new();
     let mut active_added = false;
     for block in s.blocks.blocks() {
-        active_added |= push_block_slots(block, source, active, &mut slots);
+        // A single active slot is emitted at most once even if a stale range would overlap
+        // multiple chunks; app-side reconciliation also closes active state when its range no
+        // longer matches exactly one editable standard block.
+        let candidate = if active_added { None } else { active };
+        active_added |= push_block_slots(block, source, candidate, &mut slots);
     }
     if active_added || !(slots.is_empty() && source.trim().is_empty()) {
         return slots;
@@ -590,19 +605,52 @@ fn render_preview_slots(
     theme: &StudyTheme,
     frame: &ScreenFrame,
     source: &str,
+    definitions: &str,
     slots: Vec<PreviewSlot<'_>>,
 ) -> Vec<El> {
     let mut children = Vec::with_capacity(slots.len());
     let mut ordinal = 0usize;
     let mut toc_ordinal = 0usize;
+    let palette = theme.palette.token_colors();
+    let syntax = theme.syntax;
+    let font_scale_bits = theme.font_scale.to_bits();
     for slot in slots {
         match slot {
             PreviewSlot::Standard(block) => {
-                children.push(instant_block_item(s, theme, source, &block, ordinal));
+                let block_text = source.get(block.range.clone()).unwrap_or("");
+                let keys = s.outline.block_keys_in(block.range.start, block.range.end);
+                let memo_key = instant::rendered_block_key(ordinal);
+                let version = StandardBlockVersion {
+                    text: block_text,
+                    kind: block.kind,
+                    definitions,
+                    keys: &keys,
+                    palette,
+                    syntax,
+                    font_scale_bits,
+                    wrap_code: s.settings.wrap_code,
+                    math_version: rune_kit::math::version(&memo_key),
+                };
+                let build_keys = keys.clone();
+                let collect_key = memo_key.clone();
+                let child = rune::memo(memo_key, version, move || {
+                    rune_kit::math::collect(&collect_key, || {
+                        instant_block_item_source(
+                            s,
+                            theme,
+                            source,
+                            &block,
+                            ordinal,
+                            definitions,
+                            build_keys,
+                        )
+                    })
+                });
+                children.push(child);
                 ordinal += 1;
             }
             PreviewSlot::Active => {
-                children.push(active_block_item(s, theme, frame, ordinal));
+                children.push(active_block_item(s, theme, frame, ordinal, definitions));
                 ordinal += 1;
             }
             PreviewSlot::Custom(block) => {
@@ -635,16 +683,22 @@ fn render_preview_document(
     let source = s.session.source();
     let active_range = s.instant.active_range();
     let slots = collect_preview_slots(s, source, active_range.as_ref());
-    let children = render_preview_slots(s, theme, frame, source, slots);
+    let definitions = instant::document_reference_definitions(source, s.blocks.blocks());
+    let children = render_preview_slots(s, theme, frame, source, &definitions, slots);
     col().key("preview-document").w_full().children(children)
 }
 
-fn instant_block_item(
+/// Renders one inactive standard block into its clickable article; wrapped by
+/// [`rune::memo`] with a stable root key so unchanged inactive blocks are reused instead of
+/// rebuilt on every keystroke in another block.
+fn instant_block_item_source(
     s: &State,
     theme: &StudyTheme,
     source: &str,
     block: &EditableBlock,
     ordinal: usize,
+    definitions: &str,
+    keys: Vec<(usize, String)>,
 ) -> El {
     let block_text = source.get(block.range.clone()).unwrap_or("");
     let scale = theme.font_scale;
@@ -655,20 +709,28 @@ fn instant_block_item(
             .font(TextStyle::new(13.0 * scale, 500.0).lh(20.0 * scale))
             .color(theme.palette.muted)
     } else {
-        markdown_chunk_selectable(
-            block_text,
+        let (render_text, prefix_len) = if definitions.is_empty() {
+            (block_text.to_owned(), 0)
+        } else {
+            let prefix_len = definitions.len() + 2;
+            (format!("{definitions}\n\n{block_text}"), prefix_len)
+        };
+        let keys = keys
+            .into_iter()
+            .map(|(offset, key)| (offset + prefix_len, key))
+            .collect();
+        markdown_rendered(
+            &render_text,
             s,
             theme,
             format!("preview-markdown-{ordinal}"),
-            Some((block.range.start, &s.outline)),
-            Some((block.range.clone(), block.kind)),
-            false,
+            keys,
+            Some(ordinal),
+            true,
         )
     };
-    let range = block.range.clone();
     let kind = block.kind;
     col()
-        .key(instant::rendered_block_key(ordinal))
         .role("article")
         .label(strings::edit_block_label(ordinal + 1, kind.label()))
         .help(strings::BLOCK_EDIT_HELP)
@@ -678,14 +740,19 @@ fn instant_block_item(
         .min_w(0.0)
         .py(4.0)
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            s.on_block_editor_change(tx);
-            s.activate_instant_block(range.clone(), kind);
+            s.activate_instant_block_by_ordinal(tx, ordinal);
             tx.focus_when_shown("block-editor", false);
         })
         .child(inner)
 }
 
-fn active_block_item(s: &State, theme: &StudyTheme, frame: &ScreenFrame, ordinal: usize) -> El {
+fn active_block_item(
+    s: &State,
+    theme: &StudyTheme,
+    frame: &ScreenFrame,
+    ordinal: usize,
+    definitions: &str,
+) -> El {
     let p = theme.palette;
     let kind = s
         .instant
@@ -712,14 +779,19 @@ fn active_block_item(s: &State, theme: &StudyTheme, frame: &ScreenFrame, ordinal
         })
         .build(&k)
         .key("block-editor");
-    let live = markdown_chunk_selectable(
-        &editor_text,
+    let live_text = if definitions.is_empty() {
+        editor_text
+    } else {
+        format!("{definitions}\n\n{editor_text}")
+    };
+    let live = markdown_rendered(
+        &live_text,
         s,
         theme,
         "block-live-markdown",
+        Vec::new(),
         None,
-        None,
-        false,
+        true,
     );
     let done = row()
         .key("block-done")
@@ -981,16 +1053,20 @@ fn markdown_chunk(
     key: impl Into<String>,
     anchors: Option<(usize, &Outline)>,
 ) -> El {
-    markdown_chunk_selectable(text, s, theme, key, anchors, None, true)
+    let keys = anchors
+        .map(|(start, outline)| outline.block_keys_in(start, start + text.len()))
+        .unwrap_or_default();
+    markdown_rendered(text, s, theme, key, keys, None, true)
 }
 
-fn markdown_chunk_selectable(
+#[allow(clippy::too_many_arguments)]
+fn markdown_rendered(
     text: &str,
     s: &State,
     theme: &StudyTheme,
     key: impl Into<String>,
-    anchors: Option<(usize, &Outline)>,
-    activation: Option<(std::ops::Range<usize>, InstantBlockKind)>,
+    keys: Vec<(usize, String)>,
+    activation_ordinal: Option<usize>,
     selectable: bool,
 ) -> El {
     let p = theme.palette;
@@ -1019,7 +1095,6 @@ fn markdown_chunk_selectable(
         let code_font = TextStyle::new(crate::theme::CODE_FONT_SIZE * scale, 400.0)
             .lh(crate::theme::CODE_LINE_HEIGHT * scale)
             .mono();
-        let activation = activation.clone();
         markdown = markdown
             .code_frame(move |card, frame| {
                 let max_line_w = frame
@@ -1037,10 +1112,9 @@ fn markdown_chunk_selectable(
                     .clip_rounded(0.0)
                     .fill(Color::TRANSPARENT)
                     .border(0.0, Color::TRANSPARENT);
-                if let Some((range, kind)) = activation.clone() {
+                if let Some(ordinal) = activation_ordinal {
                     inner = inner.on_press(move |s: &mut State, tx: &mut Tx| {
-                        s.on_block_editor_change(tx);
-                        s.activate_instant_block(range.clone(), kind);
+                        s.activate_instant_block_by_ordinal(tx, ordinal);
                         tx.focus_when_shown("block-editor", false);
                     });
                 }
@@ -1065,11 +1139,8 @@ fn markdown_chunk_selectable(
             })
             .code_frame_key(scale.to_bits());
     }
-    if let Some((start, outline)) = anchors {
-        let keys = outline.block_keys_in(start, start + text.len());
-        if !keys.is_empty() {
-            markdown = markdown.block_keys(keys);
-        }
+    if !keys.is_empty() {
+        markdown = markdown.block_keys(keys);
     }
     markdown.build(&theme.kit).w_full().min_w(0.0)
 }

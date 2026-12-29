@@ -65,7 +65,10 @@ fn header_new_menu_creates_note_from_default_with_md_append_and_enters_edit() {
     assert_eq!(root.bytes("未命名笔记.md"), b"");
     // The created note opens on the instant preview surface with its empty block editor
     // focused, never jumping to the full-page Source editor.
-    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
+    assert!(
+        rt.find_by_role("navigation", strings::DOC_NAV).is_ok(),
+        "new note opens the preview chrome"
+    );
     assert!(
         rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
         "new note does not open the full-page Source editor"
@@ -176,7 +179,10 @@ fn folder_row_menu_creates_inside_folder_and_expands_parent() {
     replace_text_input(&mut rt, strings::NAME_LABEL, "子目录笔记");
     confirm(&mut rt, strings::CREATE);
     assert_eq!(root.read_text("旅行/新建文件夹/子目录笔记.md"), "");
-    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
+        "created note opens instant preview, not the full-page editor"
+    );
     assert!(
         rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
             .expect("instant preview block editor")

@@ -819,10 +819,12 @@ impl State {
         }
     }
 
-    /// Returns from the document to the library, keeping the open document marked. Pending edits
-    /// are flushed first; if that write fails the screen stays put with 「保存失败」 and the
-    /// retry affordance, so leaving the document can never discard in-memory edits.
-    pub fn back_to_library(&mut self) {
+    /// Returns from the document to the library, keeping the open document marked. Pending
+    /// inline/composition edits and session edits are flushed first; if that write fails the
+    /// screen stays put with 「保存失败」 and the retry affordance, so leaving the document can
+    /// never discard in-memory edits.
+    pub fn back_to_library(&mut self, tx: &mut Tx) {
+        self.commit_block_editor_state(tx);
         if self.session.flush(&self.library).is_err() {
             let _ = self.apply_library_failure();
             return;
@@ -845,25 +847,87 @@ impl State {
         self.instant.open(source, range, kind, None);
     }
 
+    /// Activates the editable standard block at `ordinal`, resolving its current range/kind from
+    /// the live source (memoized inactive blocks never capture stale byte ranges) after
+    /// committing any pending edit/composition in the previously active block.
+    pub fn activate_instant_block_by_ordinal(&mut self, tx: &mut Tx, ordinal: usize) {
+        self.commit_block_editor_state(tx);
+        let source = self.session.source().to_owned();
+        let editable = instant::editable_blocks(&source, self.blocks.blocks());
+        if let Some(block) = editable.get(ordinal) {
+            let (range, kind) = (block.range.clone(), block.kind);
+            self.instant.open(&source, range, kind, None);
+        } else {
+            self.instant.close();
+        }
+    }
+
+    /// Finishes any pending IME composition in the active inline field and commits its local text
+    /// into the shared [`EditingSession`]. Mode/surface transitions call this from their own
+    /// methods so no caller can drop a deferred edit; the active block itself stays open.
+    pub fn commit_block_editor_state(&mut self, tx: &mut Tx) {
+        if self.instant.active().is_none() {
+            return;
+        }
+        self.instant.finish_composition();
+        self.on_block_editor_change(tx);
+    }
+
     /// Commits the active inline block editor's local text into the shared [`EditingSession`]
     /// and applies the resulting live re-render / autosave outcome.
     pub fn on_block_editor_change(&mut self, tx: &mut Tx) {
         let now = tx.clock();
         if let Some(outcome) = self.instant.commit_edit(&mut self.session, now) {
             self.apply_edit_outcome(outcome, tx);
+            if outcome.source_changed {
+                self.reconcile_active_instant_block();
+            }
+        }
+    }
+
+    /// Keeps the active block state consistent with the reparsed block view: an in-place kind
+    /// change updates the label, while an edit that turns the block into custom/multiple blocks
+    /// closes the inline editor cleanly (source already committed, rendered blocks take over).
+    fn reconcile_active_instant_block(&mut self) {
+        let Some(active) = self.instant.active().cloned() else {
+            return;
+        };
+        let source = self.session.source().to_owned();
+        let editable = instant::editable_blocks(&source, self.blocks.blocks());
+        if let Some(block) = editable
+            .into_iter()
+            .find(|block| block.range == active.range)
+        {
+            if block.kind != active.kind {
+                self.instant.set_active_kind(block.kind);
+            }
+            return;
+        }
+        // Clearing a block's text leaves no scanned block at that gap yet; keep the editor open
+        // so typing can refill the same source range. Any other structural reclassification
+        // (custom block, multiple blocks) closes the inline editor cleanly.
+        let blank = source
+            .get(active.range.clone())
+            .is_some_and(|text| text.trim().is_empty());
+        if !blank {
+            self.instant.close();
         }
     }
 
     /// Routes inline block editor undo/redo shortcuts through the shared [`EditingSession`]
-    /// history instead of the transient field model's local history, then resynchronizes the
-    /// active block from the updated source.
+    /// history instead of the transient field model's local history, then reconciles the active
+    /// block from the updated source (including edits in earlier blocks from the shared history).
     pub fn on_block_editor_key_preview(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(redo) = block_editor_history_command(ev) else {
             return false;
         };
-        let Some((active_start, local_anchor, local_focus)) = self.active_local_caret() else {
+        let Some(old_active) = self.instant.active().cloned() else {
             return false;
         };
+        let Some(old_selection) = self.instant.selection_in_source() else {
+            return false;
+        };
+        let old_source = self.session.source().to_owned();
         let outcome = if redo {
             self.session.redo(tx.clock())
         } else {
@@ -872,54 +936,44 @@ impl State {
         if outcome.source_changed {
             self.apply_edit_outcome(outcome, tx);
         }
-        self.resync_active_block(active_start, local_anchor, local_focus);
+        let source = self.session.source().to_owned();
+        let change = instant::source_change(&old_source, &source);
+        let editable = instant::editable_blocks(&source, self.blocks.blocks());
+        self.instant.resync_after_source_change(
+            &source,
+            &editable,
+            change.as_ref(),
+            &old_active,
+            old_selection,
+        );
         if self.instant.active().is_some() {
             tx.focus_when_shown("block-editor", false);
         }
         true
     }
 
-    /// Shared undo/redo chord mapping for the active inline block editor (`Some(redo)`).
-    fn active_local_caret(&self) -> Option<(usize, usize, usize)> {
-        let active = self.instant.active()?;
-        let local_len = active.range.end.saturating_sub(active.range.start);
-        let editor = self.instant.editor();
-        let anchor =
-            instant::floor_char_boundary(&editor.text, editor.anchor.min(editor.text.len()));
-        let focus = instant::floor_char_boundary(&editor.text, editor.focus.min(editor.text.len()));
-        Some((
-            active.range.start,
-            anchor.min(local_len),
-            focus.min(local_len),
-        ))
-    }
-
-    /// Re-seeds the inline block field model from the shared source after a shared undo/redo,
-    /// keeping the nearest block around `offset` and clamped local selection offsets.
-    fn resync_active_block(&mut self, offset: usize, local_anchor: usize, local_focus: usize) {
-        let source = self.session.source().to_owned();
-        let editable = instant::editable_blocks(&source, self.blocks.blocks());
-        let Some(block) = instant::block_at_offset(&editable, offset, source.len()).cloned() else {
-            self.instant.reset();
-            return;
-        };
-        let slice = &source[block.range.clone()];
-        let anchor = instant::floor_char_boundary(slice, local_anchor.min(slice.len()));
-        let focus = instant::floor_char_boundary(slice, local_focus.min(slice.len()));
-        self.instant
-            .open(&source, block.range, block.kind, Some((anchor, focus)));
-    }
-
-    /// Closes the active inline block editor (committing any pending local edit first).
+    /// Closes the active inline block editor (committing any pending local edit/composition first)
+    /// and returns keyboard focus to the restored rendered article when it still exists.
     pub fn close_instant_block(&mut self, tx: &mut Tx) {
-        self.on_block_editor_change(tx);
+        self.commit_block_editor_state(tx);
+        let ordinal = self.instant.active().and_then(|active| {
+            let source = self.session.source().to_owned();
+            instant::editable_blocks(&source, self.blocks.blocks())
+                .iter()
+                .position(|block| block.range == active.range)
+        });
         self.instant.close();
+        if let Some(ordinal) = ordinal {
+            tx.focus_when_shown(instant::rendered_block_key(ordinal), false);
+        }
     }
 
-    /// Enters chrome-free read-only reading mode from instant preview, closing the transient
-    /// inline editor while keeping the shared source, undo history and autosave draft.
-    pub fn enter_reading(&mut self) {
+    /// Enters chrome-free read-only reading mode from instant preview, committing any pending
+    /// inline edit/composition then closing the transient inline editor while keeping the shared
+    /// source, undo history and autosave draft.
+    pub fn enter_reading(&mut self, tx: &mut Tx) {
         if self.surface.screen() == Screen::Preview && !self.surface.is_reading() {
+            self.commit_block_editor_state(tx);
             self.instant.close();
             self.surface.enter_reading();
         }
@@ -927,8 +981,9 @@ impl State {
 
     /// Switches the open document from instant preview to the full-page Source editor, carrying
     /// the active block's selection (or remembered block offset) into the shared editor buffer.
-    pub fn enter_edit(&mut self) {
+    pub fn enter_edit(&mut self, tx: &mut Tx) {
         if self.session.doc().is_some() {
+            self.commit_block_editor_state(tx);
             self.carry_instant_selection();
             let _ = self.find.close();
             self.surface.enter_edit();
@@ -984,7 +1039,12 @@ impl State {
         let blocks = instant::editable_blocks(&source, self.blocks.blocks());
         let had_active = self.instant.active().is_some();
         let selection_start = anchor.min(focus);
-        let target = instant::block_at_offset(&blocks, selection_start, source.len())?.clone();
+        let Some(target) =
+            instant::block_at_offset(&blocks, selection_start, source.len()).cloned()
+        else {
+            self.instant.reset();
+            return None;
+        };
         let target_index = blocks
             .iter()
             .position(|block| block.range == target.range)
@@ -1005,12 +1065,7 @@ impl State {
             self.instant.reset();
             self.instant
                 .set_anchor(Some(selection_start.min(source.len())));
-            if target.range.start == 0 && blocks.len() == 1 && source.trim().is_empty() {
-                // Placeholder block for an empty document uses the first rendered block key.
-                Some(instant::rendered_block_key(0))
-            } else {
-                Some(instant::rendered_block_key(target_index))
-            }
+            Some(instant::rendered_block_key(target_index))
         }
     }
 
@@ -1391,9 +1446,9 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 }
 
 /// Unhandled-key hook: bare Escape leaves preview reading mode; text keys reset the motion
-/// typing pause even when no text control currently owns focus (for example the read-only
-/// preview surface before instant-preview inline editing lands). Input keys are recorded but
-/// never consumed, so focused handlers, shortcuts and platform fall-through keep working.
+/// typing pause even when no text control currently owns focus (for example the rendered preview
+/// surface outside an active inline block). Input keys are recorded but never consumed, so
+/// focused handlers, shortcuts and platform fall-through keep working.
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.surface.screen() == Screen::Preview
         && s.surface.is_reading()
@@ -1468,6 +1523,7 @@ pub fn start() {
     app().run();
 }
 
+/// Shared undo/redo chord mapping for the active inline block editor (`Some(redo)`).
 fn block_editor_history_command(ev: &KeyEvent) -> Option<bool> {
     if !(ev.mods.cmd && !ev.mods.alt) {
         return None;

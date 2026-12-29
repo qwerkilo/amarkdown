@@ -34,7 +34,7 @@ pub(crate) fn rendered_block_key(ordinal: usize) -> String {
 
 /// Visual/behavioural category of one top-level standard Markdown block.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InstantBlockKind {
     Paragraph,
     Heading,
@@ -206,13 +206,60 @@ impl InstantPreview {
         self.editor = TextEdit::default();
     }
 
-    /// Source selection `(anchor, focus)` corresponding to the active block's local selection.
-    pub fn selection_in_source(&self) -> Option<(usize, usize)> {
-        let active = self.active.as_ref()?;
+    /// Clamped local selection `(anchor, focus)` inside the active block field.
+    pub fn local_selection(&self) -> Option<(usize, usize)> {
+        self.active.as_ref()?;
         let len = self.editor.text.len();
         let anchor = floor_char_boundary(&self.editor.text, self.editor.anchor.min(len));
         let focus = floor_char_boundary(&self.editor.text, self.editor.focus.min(len));
+        Some((anchor, focus))
+    }
+
+    /// Source selection `(anchor, focus)` corresponding to the active block's local selection.
+    pub fn selection_in_source(&self) -> Option<(usize, usize)> {
+        let active = self.active.as_ref()?;
+        let (anchor, focus) = self.local_selection()?;
         Some((active.range.start + anchor, active.range.start + focus))
+    }
+
+    /// Updates the active block's kind after an in-place reclassification (e.g. `# ` typed at
+    /// the block start) without disturbing the field model or selection.
+    pub fn set_active_kind(&mut self, kind: InstantBlockKind) {
+        if let Some(active) = self.active.as_mut() {
+            active.kind = kind;
+        }
+    }
+
+    /// Ends an active IME composition, committing its preedit text into the local field model.
+    /// Returns whether a composition was finished.
+    pub fn finish_composition(&mut self) -> bool {
+        self.editor.finish_composition()
+    }
+
+    /// Re-seeds the active block and selection after the shared source changed underneath it
+    /// (shared undo/redo). Maps the old block start and selection offsets through `change`,
+    /// selects the editable block containing the mapped start, and clamps the selection into it.
+    /// Returns false and resets instant state when no editable standard block remains.
+    pub fn resync_after_source_change(
+        &mut self,
+        source: &str,
+        editable: &[EditableBlock],
+        change: Option<&SourceChange>,
+        old_active: &ActiveBlock,
+        old_selection: (usize, usize),
+    ) -> bool {
+        let map = |offset: usize| change.map_or(offset, |change| change.map_offset(offset, true));
+        let mapped_start = map(old_active.range.start);
+        let mapped_anchor = map(old_selection.0);
+        let mapped_focus = map(old_selection.1);
+        let Some(block) = block_at_offset(editable, mapped_start, source.len()).cloned() else {
+            self.reset();
+            return false;
+        };
+        let anchor = local_selection_offset(&block, mapped_anchor);
+        let focus = local_selection_offset(&block, mapped_focus);
+        self.open(source, block.range, block.kind, Some((anchor, focus)));
+        true
     }
 
     /// Applies the active block's local field edits back into the shared [`EditingSession`] as a
@@ -247,19 +294,58 @@ fn editable_range(source: &str, range: &Range<usize>) -> bool {
     source.is_char_boundary(range.start) && source.is_char_boundary(range.end)
 }
 
-/// Byte range of the minimal single replacement turning `old` into `new`, or `None` when equal.
-fn minimal_change(old: &str, new: &str) -> Option<(usize, usize, String)> {
+/// A minimal single byte-range replacement turning one source string into another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceChange {
+    pub old: Range<usize>,
+    pub new: Range<usize>,
+}
+
+impl SourceChange {
+    /// Maps a byte offset in the old source to the corresponding offset in the new source.
+    /// Offsets before/after the replaced range shift by the length delta; offsets inside the
+    /// old range clamp into the replacement range. A zero-width old range at `offset` maps to
+    /// the end of an insertion when `prefer_right` is set, so a caret after a redone insertion
+    /// stays after the restored text.
+    pub fn map_offset(&self, offset: usize, prefer_right: bool) -> usize {
+        if offset < self.old.start {
+            offset
+        } else if offset > self.old.end {
+            offset - self.old.end + self.new.end
+        } else if self.old.is_empty() {
+            if prefer_right {
+                self.new.end
+            } else {
+                self.new.start
+            }
+        } else {
+            let inserted = self.new.end - self.new.start;
+            self.new.start + (offset - self.old.start).min(inserted)
+        }
+    }
+}
+
+/// Minimal single byte replacement from `old` to `new`, or `None` when equal.
+pub fn source_change(old: &str, new: &str) -> Option<SourceChange> {
     if old == new {
         return None;
     }
     let prefix = minimal_prefix_boundary(old, new);
     let suffix = minimal_suffix_boundary(&old[prefix..], &new[prefix..]);
-    let old_end = old.len() - suffix;
-    let new_end = new.len() - suffix;
-    if prefix > old_end || prefix > new_end {
-        return Some((0, old.len(), new.to_owned()));
-    }
-    Some((prefix, old_end, new[prefix..new_end].to_owned()))
+    Some(SourceChange {
+        old: prefix..old.len() - suffix,
+        new: prefix..new.len() - suffix,
+    })
+}
+
+/// Byte range + replacement text of the minimal single edit turning `old` into `new`.
+fn minimal_change(old: &str, new: &str) -> Option<(usize, usize, String)> {
+    let change = source_change(old, new)?;
+    Some((
+        change.old.start,
+        change.old.end,
+        new[change.new.clone()].to_owned(),
+    ))
 }
 
 fn minimal_prefix_boundary(old: &str, new: &str) -> usize {
@@ -464,17 +550,21 @@ fn push_block(
 
 fn display_math_block(lines: &[BlockLine<'_>], i: usize) -> Option<(usize, InstantBlockKind)> {
     let trimmed = lines[i].text.trim_start();
-    let rest = trimmed.strip_prefix("$$")?;
-    if rest.contains("$$") {
-        // Single-line `$$...$$` display math (the trailing `$$` closes the same line).
-        return trimmed
-            .trim_end()
-            .ends_with("$$")
+    let (open, close) = if let Some(rest) = trimmed.strip_prefix("$$") {
+        (rest, "$$")
+    } else {
+        (trimmed.strip_prefix("\\[")?, "\\]")
+    };
+    let trimmed_end = trimmed.trim_end();
+    if open.contains(close) {
+        // Single-line `$$...$$` / `\[...\]` display math closes on the same line.
+        return trimmed_end
+            .ends_with(close)
             .then_some((i, InstantBlockKind::Math));
     }
     let mut j = i + 1;
     while j < lines.len() && !lines[j].text.trim().is_empty() {
-        if lines[j].text.contains("$$") {
+        if lines[j].text.contains(close) {
             return Some((j, InstantBlockKind::Math));
         }
         j += 1;
@@ -657,6 +747,39 @@ fn valid_table_cell(cell: &str) -> bool {
     cell.len() >= 3 && cell.bytes().all(|b| b == b'-')
 }
 
+/// Document-wide link reference definitions grouped for per-block Markdown rendering context, so
+/// a reference-style link in one standard block still resolves a definition in another block.
+/// Only definition-only paragraphs recognised by the scanner (single-line `[label]: destination`
+/// form) are included; lines inside code/custom blocks are excluded.
+pub fn document_reference_definitions(source: &str, blocks: &[Block]) -> String {
+    let mut definitions = Vec::new();
+    for block in blocks {
+        if let BlockKind::Markdown { start, text } = &block.kind {
+            for editable in scan_markdown_blocks(text, *start) {
+                let slice = source.get(editable.range.clone()).unwrap_or("");
+                if is_link_definition_text(slice) {
+                    definitions.push(slice);
+                }
+            }
+        }
+    }
+    definitions.join("\n\n")
+}
+
+fn is_link_definition_text(text: &str) -> bool {
+    let mut any = false;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        any = true;
+        if crate::blocks::reference_definition_label(line).is_none() {
+            return false;
+        }
+    }
+    any
+}
+
 /// Splits the ordered block-view pipeline into editable standard Markdown blocks. Custom blocks
 /// (`tabs`/`fold`/enhanced code) and `[TOC]` are left out; a blank-only ordinary document gets one
 /// placeholder block covering the source so it can still be edited inline.
@@ -767,7 +890,7 @@ mod tests {
 
     #[test]
     fn scans_task_lists_tables_math_images_rules_and_custom_offsets() {
-        let doc = "- [ ] 待办\n- [x] 完成\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n$$\nE = mc^2\n$$\n\n![图](a.png)\n\n---\n";
+        let doc = "- [ ] 待办\n- [x] 完成\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n$$\nE = mc^2\n$$\n\n\\[\nF = ma\n\\]\n\n\\[x^2\\]\n\n![图](a.png)\n\n---\n";
         let blocks = kinds(doc);
         let kinds: Vec<_> = blocks.iter().map(|(_, kind)| *kind).collect();
         assert_eq!(
@@ -776,13 +899,73 @@ mod tests {
                 InstantBlockKind::TaskList,
                 InstantBlockKind::Table,
                 InstantBlockKind::Math,
+                InstantBlockKind::Math,
+                InstantBlockKind::Math,
                 InstantBlockKind::Image,
                 InstantBlockKind::ThematicBreak,
             ]
         );
+        // Both `$$` and `\[...\]` display-math delimiters keep exact whole-block ranges.
+        assert_eq!(&doc[blocks[3].0.clone()], "\\[\nF = ma\n\\]");
+        assert_eq!(&doc[blocks[4].0.clone()], "\\[x^2\\]");
         // Base offset is added to every range.
         let shifted = scan_markdown_blocks("段落", 10);
         assert_eq!(shifted[0].range, 10..16);
+    }
+
+    #[test]
+    fn collects_document_reference_definitions_for_cross_block_links() {
+        let doc = "[文字][ref]\n\n[ref]: note.md\n\n```\n[no]: code\n```\n\n[注释]: x\n";
+        let mut view = BlockView::default();
+        view.sync(doc);
+        let defs = document_reference_definitions(doc, view.blocks());
+        assert_eq!(defs, "[ref]: note.md\n\n[注释]: x");
+        let empty = document_reference_definitions("普通段落", view.blocks());
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn source_change_maps_offsets_across_insertions_and_deletions() {
+        let inserted = source_change("ab\ncd", "ab\nnewcd").unwrap();
+        assert_eq!(inserted.old, 3..3);
+        assert_eq!(inserted.new, 3..6);
+        assert_eq!(inserted.map_offset(0, true), 0);
+        assert_eq!(inserted.map_offset(3, false), 3);
+        assert_eq!(inserted.map_offset(3, true), 6);
+        assert_eq!(inserted.map_offset(4, true), 7);
+
+        let deleted = source_change("ab\nnewcd", "ab\ncd").unwrap();
+        assert_eq!(deleted.old, 3..6);
+        assert_eq!(deleted.new, 3..3);
+        assert_eq!(deleted.map_offset(4, true), 3);
+        assert_eq!(deleted.map_offset(7, true), 4);
+        assert_eq!(source_change("same", "same"), None);
+    }
+
+    #[test]
+    fn resync_after_source_change_keeps_a_later_block_active() {
+        let mut preview = InstantPreview::default();
+        let old = "# A\n\nBBBB\n\nC。\n";
+        preview.open(old, 11..15, InstantBlockKind::Paragraph, Some((4, 4)));
+        assert_eq!(preview.active_range(), Some(11..15));
+        let new_source = "# A\n\nB\n\nC。\n";
+        let change = source_change(old, new_source).unwrap();
+        let mut view = BlockView::default();
+        view.sync(new_source);
+        let editable = editable_blocks(new_source, view.blocks());
+        assert!(preview.resync_after_source_change(
+            new_source,
+            &editable,
+            Some(&change),
+            &ActiveBlock {
+                range: 11..15,
+                kind: InstantBlockKind::Paragraph,
+            },
+            (15, 15),
+        ));
+        assert_eq!(preview.active_range(), Some(8..12));
+        assert_eq!(preview.editor().text, "C。");
+        assert_eq!(preview.selection_in_source(), Some((12, 12)));
     }
 
     #[test]
@@ -864,8 +1047,14 @@ mod tests {
         preview.close();
         assert!(preview.active().is_none());
         assert_eq!(preview.anchor(), Some(6));
-        // Out-of-range active ranges are rejected without touching source.
+        // Opening an out-of-range selection clamps it to a valid boundary range explicitly.
         preview.open("ab\ncd!", 100..200, InstantBlockKind::Paragraph, None);
+        assert_eq!(preview.active_range(), Some(6..6));
+        assert_eq!(preview.editor().text, "");
+        // A stale/out-of-range active range with a non-empty local edit is rejected without
+        // touching the source.
+        preview.editor_mut().insert("x");
+        preview.active.as_mut().unwrap().range = 100..200;
         assert_eq!(preview.commit_edit(&mut session, 0.0), None);
         assert_eq!(session.source(), "ab\ncd!");
         preview.reset();

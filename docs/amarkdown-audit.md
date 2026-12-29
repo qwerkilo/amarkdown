@@ -6,9 +6,9 @@
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
 > 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§23–§31）与 `tests/snapshots/theme/README.md`：
-> **410 项测试、208 张主题 golden PNG（工单 10 有意刷新全部 104 张 `preview`/`blocks`；其余 104 张 `library`/`edit-palette` 逐字节不变）、
+> **418 项测试、208 张主题 golden PNG（工单 10 刷新全部 104 张 `preview`/`blocks` = 4 张书房根文件 + 100 张上游；其余 104 张 `library`/`edit-palette` = 4 张书房根文件 + 100 张上游逐字节不变）、
 > 5,980 个文字区域 / 3,172 个边框区域**（其中书房子集 8 张 / 230 文字·122 边框）；
-> （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），评审修复新增 1 项 `src/theme_motion.rs` 单元测试至 **387**，并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 387 项全部通过，详见 §27–§30；工单 10 新增 14 项集成 + 9 项 `src/instant.rs` 单元测试至 **410**，刷新 104 张 preview/blocks 并保持 104 张 library/edit-palette 不变，审计更新为 5,980/3,172（§31））。
+> （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），评审修复新增 1 项 `src/theme_motion.rs` 单元测试至 **387**，并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 387 项全部通过，详见 §27–§30；工单 10 新增 14 项集成 + 9 项 `src/instant.rs` 单元测试至 **410**；两轴评审修复再新增 5 项集成 + 3 项 `src/instant.rs` 单元测试至 **418**，刷新 104 张 preview/blocks 并保持 104 张 library/edit-palette 不变，审计保持 5,980/3,172（§31））。
 
 本文件记录最终收尾审计的自动检查方式与结果；所有检查都可通过 `cargo test --offline` 重复执行。
 除 `fixtures/` 的只读语料外，测试生成的文档都写在系统临时目录并通过 `TempRoot` 清理，不改动仓库文件。
@@ -835,17 +835,30 @@ cargo test --offline --test offline_audit
   - **测试与解码回退**：`tests/headless_theme_motion.rs` 移除直接调用 `ThemeMotionAssets::pixels()` 的白盒断言（保留可观察的 `role=presentation` 装饰、边界、循环与姿态断言）；17 个资产的宿主解码断言迁入审计列出的补充测试 `tests/theme_motion_protocol.rs::self_authored_ornament_assets_are_tiny_embedded_and_distinct`；`src/theme_motion.rs` 抽出 `decode_ornament_svg` 并新增单元测试 `ornament_decode_returns_pixels_for_valid_svg_and_none_for_invalid_svg` 覆盖有效 SVG 解码与无效 SVG 回退 `None`（+1 测试至 387）。
   - **复验（本机无 Android 设备）**：`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-f09 CARGO_BUILD_JOBS=5 bash scripts/check.sh` → RC=0（`cargo fmt --check`、clippy `-D warnings`、`cargo test --offline` **387 项全部通过**、Android target 检查、Kotlin 113 classes 均通过；含 208 张 golden 逐字节校验）。定向 `cargo llvm-cov` LCOV（lib + motion 协议/headless 套件）测得 `src/theme_motion.rs` **100.00% (315/315)**；`cargo-crap` 对本次改动的 2 个函数：`ThemeMotionAssets::pixels` CC 2 / 覆盖率 100% / CRAP 2.0、`decode_ornament_svg` CC 1 / CRAP 1.0（均 ≤10；完整 LCOV 未在修复轮重跑，`quality/crap-baseline.json` 未刷新）。真机 52 主题/17 featured 动效相关项仍全部 **UNVERIFIED**（§16）。
 
-## 31. 工单 10：块级即时预览编辑基础面收尾审计（待评审）
+## 31. 工单 10：块级即时预览编辑基础面两轴评审修复收尾审计（已解决）
 
-- **范围与退路**：完整行内 WYSIWYG 原型 gate 已 FAIL（`docs/research/wysiwyg-prototype.md`），按
+- **状态与退路**：完整行内 WYSIWYG 原型 gate 已 FAIL（`docs/research/wysiwyg-prototype.md`），按
   `docs/amarkdown-theme-instant-preview-design.md` Q12/Q27 的锁定退路实现**块级即时预览编辑**。
-  工单 10 交付基础面：预览页成为默认块级即时预览编辑器（仍为 `Screen::Preview`，打开笔记不再
-  跳整页 Source editor）；顶层标准 Markdown 块保持渲染为可点击、可聚焦 `article` 块且无源码/
-  行内标记，点击后在块位置打开内联源码卡片并实时重渲染，非活动块保持渲染；顶栏保留「源码」
-  进入原整页 Source editor，阅读模式保持只读并隐藏编辑入口。后续工单 11（Enter/Backspace
-  结构编辑、Markdown 快捷前缀、格式工具栏/斜杠操作活动块）、12（表格/数学/图片/TOC 核心块
-  深度）、13（即时预览查找替换）、14（自定义块整块源码入口/定位）与 15（最终整合/全量基线
-  刷新）保持 open；工单 10 文件不改 `.scratch` 工单状态（保持 `ready-for-agent` 待评审）。
+  工单 10 解决：2026-12-29 完成统一两轴评审修复（Standards PASS WITH FIXES；Spec PASS WITH
+  ISSUES；报告归档 `.scratch/theme-instant-preview/reviews/10-{standards,spec}.md`），
+  `.scratch/theme-instant-preview/issues/10-instant-preview-basic-editor.md` 标为 resolved 并勾选
+  全部验收项；后续工单 11（Enter/Backspace 结构编辑、Markdown 快捷前缀、格式工具栏/斜杠操作活动块）、
+  12（表格/数学/图片/TOC 核心块深度）、13（即时预览查找替换）、14（自定义块整块源码入口/定位）
+  与 15（最终整合/全量基线刷新）保持 open，工单 15 的最终 golden 刷新仍待后续完成。
+- **两轴评审修复结果（本轮 `fix/10-review`，base `5224575`）**：
+  1. **真实浅色主题槽切换**（Spec blocking）：`tests/headless_instant_preview.rs::appearance_and_theme_switch_keep_active_block_editor_focus_and_unsaved_draft` 从 `builtin_presets()` 选一个与书房浅色 ink 不同的真实上游浅色 preset，经公开 `State::set_theme_slot(ThemeCategory::Light, &preset_id)` 切换并以 `StudyTheme::for_preset` 解析的色断言活动内联文本颜色实际改变，同时断言活动块/焦点/内联文本/未保存草稿与继续输入、防抖后真实落盘；保留运行时系统外观浅→深→浅切换断言。
+  2. **非活动块文本可选与点击编辑并存**（Spec）：移除非活动标准块的 `.selectable(false)` 限制，恢复 `selectable(true)`（保留内联实时渲染默认可选）；`inactive_block_text_selection_and_inner_taps_preserve_editing_choice` 在 headless 验证 I-beam、拖选（不打开编辑器、活动块保持）、真实剪贴板复制非活动块选中文本、以及轻点块/内部控件仍打开该块内联编辑器；手动清单 §17 如实记录触摸区分与链接/待办/图片整块点击行为。
+  3. **非活动块真实稳定复用**（Spec/ticket 复选框 6）：`src/view.rs` 用 `rune::memo` 以内容、块类型、整文档引用定义、大纲锚点键、主题/语法/字号/换行与 `rune_kit::math::collect`/`math::version` 数学就绪版本作为版本键缓存非活动标准块；活动块输入只重建活动槽位。`long_document_keeps_inactive_blocks_stable_and_scrolls_back_to_same_block` 在 24 节/48 块长文档中比较输入前后每个非活动 `article` 的保留元素子树签名、公开运行时布局节点 id/parent id 与块相对几何，断言不变、无横向裁剪且 frame damage 不含非活动路径，同时保留末块点击/模式切换同块滚动。文档统一表述为 headless 节点/子树/几何稳定，真机 FPS/输入延迟仍 UNVERIFIED。
+  4. **共享撤销/重做按当前源码重定位**（Spec）：`src/instant.rs` 新增 `SourceChange`/`source_change`（前后最小差异区间）与 `InstantPreview::resync_after_source_change`/`map_offset`；`src/app.rs` 的撤销/重做在内联编辑器活跃时以当前源码差异重算活动块范围/类型/局部文本/选区/焦点锚点，不再沿用旧绝对偏移。单元测试 `source_change_maps_offsets_across_insertions_and_deletions`、`resync_after_source_change_keeps_a_later_block_active` 与集成测试 `inline_undo_after_earlier_block_edit_keeps_later_active_block` 覆盖在较早块插入/删除后撤销仍保持后块活动、选区与文本正确。
+  5. **活动块改为自定义块/多块边界**（Spec）：`src/view.rs` 渲染槽位保证单活动槽位；`src/app.rs::reconcile_active_instant_block` 在活动局部编辑落回共享源后按当前 `editable_blocks`/`block_at_offset` 校验活动范围——若范围变成 tabs/fold/增强代码块或多块/不可编辑则干净关闭活动编辑器并恢复渲染，清空文本保留同一块编辑器以便继续输入；`active_block_becoming_custom_block_closes_single_editor_without_corruption` 断言只剩一个活动槽或零个、无重复/丢失活动块且源码与磁盘字节完整。
+  6. **跨块引用定义**（Spec）：`instant::document_reference_definitions` 扫描文档引用定义块（跳过围栏/自定义块），`view` 将其作为上下文前缀注入每个非活动块与活动实时预览渲染，保持既有预览跨块解析语义；`cross_block_reference_definitions_resolve_in_rendered_and_live_preview` 验证定义块在渲染块/活动实时预览中均解析为链接且编辑定义块后可见文本更新；限制（多段引用定义/脚注等复杂语法按块级扫描去重，留待核心块工单）记录于此。
+  7. **模式/表面转换统一提交 IME 与局部编辑**（Spec）：`AppState::commit_block_editor_state` 在进入整页源码、阅读模式、完成、返回库/打开其他笔记前统一调用 `finish_composition()` 提交未决 IME 组合并调用 `commit_edit` 写回共享会话（必要时刷新会话/草稿）；`transitions_commit_pending_inline_composition_and_preserve_draft` 验证带待提交组合/局部未提交编辑转换到源码/阅读/完成后源码、内存草稿与磁盘按预期保留。
+  8. **主题/外观 + 模式切换 + 自动保存**：上述主题测试与 `instant_preview_edit_autosaves_fails_keeps_draft_retries_and_blocks_navigation` 覆盖真实浅色主题槽/系统外观切换保留活动块、焦点、内联文本与未保存草稿，以及失败保留内存草稿/重试/阻止返回库和换笔记导航。
+  9. **测试声明缺口与去白盒**：`inline_undo_redo_and_source_editor_share_one_history` 覆盖 Ctrl+Y 重做；`default_screen_is_instant_preview_with_clickable_standard_blocks` 完整校验 5 顶栏按钮→各块 `article` 的 Tab 顺序；`unsupported_markdown_and_empty_document_degrade_safely` 与 `reading_mode_hides_inline_editing_and_custom_blocks_degrade_without_corruption` 覆盖未知 HTML/未闭合围栏/空文档与自定义块降级；`unwrapped_code_block_taps_open_inline_editor_and_swipe_scrolls_without_editing` 断言横向滚动偏移真实改变且不打开编辑器；`each_standard_block_opens_its_own_markdown_source_and_live_renders_edits`/`mode_switch_preserves_selection_and_falls_back_to_nearest_block` 覆盖完成焦点归还与模式定位；移除修改/新增测试中的私有状态直接访问（改用 role/名称/文本/几何/焦点/剪贴板/真实磁盘/公开运行时元素与布局观测），删除新增死代码/局部变量；新测试无硬编码主题 hex 或内部 key 常量。
+  10. **快照与审计口径**：脚本核对基线（`d3e6756` vs 工单 10）：208 张 = 104 变更（52 `preview` + 52 `blocks` = **4 张书房根文件 + 100 张上游**）+ 104 不变（52 `library` + 52 `edit-palette` = **4 张书房根文件 + 100 张上游**）；修正快照 README/审计中曾误写的 8/96 拆分；像素原因穷尽为移除「编辑」FAB 可见文字（文字区域 -1、释放 96pt 底部预留）、新增仅图标 1px 边框「源码」圆钮（边框区域 +1）、块包装/间距重排；逐像素脚本确认 `blocks` 变更 37,678–42,918 px、`preview` 206,103–223,814 px，`preview` y=1225 有 314 个像素随整页重排/内嵌夹具位移而变（非旧 decor 孤立 10px 取整）；审计区域 5,980/3,172 与书房子集 230/122 不变；本轮评审修复未改变默认 UI，208 张 PNG 与 `5224575` 逐字节一致。`src/instant.rs` 增加 `\[...\]` 显示数学扫描与单元测试（扫描 `scans_task_lists_tables_math_images_rules_and_custom_offsets` 覆盖），审计声明与实现一致。
+  11. **文档同步**：README 修正 Rune rev `fe9b5cf`（5410→5409 笔误）、`§23–§32`→`§23–§31`、当前测试 418 与快照 4+100 拆分；QA/设计/upstream-alignment/theme-design 更新工单 10 已解决、默认即时预览/源码按钮/新笔记空块/阅读模式无编辑 FAB/96pt 说明、手动清单 §17 非活动文本可选择/链接待办图片整块点击/编辑高度约束与实时渲染自然增高的区别；GLOSSARY、快照 README、scripts/coverage.sh 头、AGENTS、CI 将覆盖率门禁计数同步为 **14 核心模块 = 13 可执行 + `wire.rs` N/A**；CRAP 统计口径按真实运行记录核对（见下）。
+  12. **代码质量**：清理新增死分支/冗余局部状态；`src/instant.rs` 扫描/差异/重定位复用 `SourceChange` 与共享行判定辅助，不重复修改既有解析极限；保留函数复杂度 ≤ CRAP 10 且全模块覆盖率 ≥80%（见下）。不新增依赖/网络/权限/Kotlin/wire 变更。
+  13. **归档与跟踪**：两轴报告归档 `.scratch/theme-instant-preview/reviews/10-{standards,spec}.md`；本 §31 记录修复后测试/覆盖率/CRAP 与残余边界；工单 10 已 resolved，11–15 open。
 - **数据模型与扫描（`src/instant.rs`、`src/blocks.rs` 仅新增转发辅助）**：`Block` 与既有解析函数
   保持原样；`src/blocks.rs` 仅新增 10 个 `instant_*` 转发辅助（CC1–2）复用既有行判定。
   `src/instant.rs` 新增 `InstantBlockKind`
@@ -853,172 +866,83 @@ cargo test --offline --test offline_audit
   `EditableBlock { range, kind }`、`ActiveBlock { range, kind }`、`InstantPreview`（唯一活动块、
   活动块局部 `TextEdit` 字段模型、块偏移锚点）及纯扫描器 `scan_markdown_blocks`/
   `editable_blocks`/`block_at_offset`/`floor_char_boundary`/`selection_in_source`/
-  `minimal_change`/`commit_edit`；`editable_blocks` 仅消费 `BlockView` 既有
-  `BlockKind::Markdown { start, text }` 并据 `start` 计算精确文档字节范围。扫描器复用
-  `blocks.rs` 的围栏、标题、列表/引用/代码/HTML 行判定（不重写 Rune Markdown 解析/渲染），
-  按顶层常见 Markdown 块边界切分并精确保留 UTF-8 字节范围：ATX/Setext 标题、段落（含链接引用定义/HTML 注释安全处理）、列表与待办列表、引用、
-  围栏/缩进代码、GFM 表格（含无外管线的表头/分隔行与 `| --- |` 判定）、显示数学块（`$$`/`\[`）、
-  独占图片段落、分割线、HTML 注释块；自定义 tabs/fold/增强代码块不进入 `editable_blocks`
-  内联范围，未知 HTML/未闭合围栏/畸形内容安全降级保留原文且不丢数据；空文档给 0 字节占位块。
-  单元矩阵 9 项覆盖基本块精确范围、任务/表格/数学/图片/分割线/自定义偏移、Setext 与未闭合
-  围栏、自定义跳过与空文档、最小差量单区间、活动块本地编辑/选区/关闭锚点、有序/缩进/惰性
-  引用/HTML/数学变体、无外管线表格与引用定义忽略、首尾偏移回退。为工单 11–14 提供统一顶层块
-  描述符与活动块状态基础。
+  `source_change`/`resync_after_source_change`/`minimal_change`/`commit_edit`；`editable_blocks`
+  仅消费 `BlockView` 既有 `BlockKind::Markdown { start, text }` 并据 `start` 计算精确文档字节范围。
+  扫描器复用 `blocks.rs` 的围栏、标题、列表/引用/代码/HTML 行判定（不重写 Rune Markdown 解析/渲染），
+  按顶层常见 Markdown 块边界切分并精确保留 UTF-8 字节范围：ATX/Setext 标题、段落（含链接引用定义/
+  HTML 注释安全处理）、列表与待办列表、引用、围栏/缩进代码、GFM 表格（含无外管线的表头/分隔行与
+  `| --- |` 判定）、显示数学块（`$$`/`\[`）、独占图片段落、分割线、HTML 注释块；自定义
+  tabs/fold/增强代码块不进入 `editable_blocks` 内联范围，未知 HTML/未闭合围栏/畸形内容安全降级保留
+  原文且不丢数据；空文档给 0 字节占位块。单元矩阵 12 项覆盖基本块精确范围、任务/表格/数学/图片/
+  分割线/自定义偏移、跨块引用定义收集、源码差异偏移映射与跨块重同步、Setext 与未闭合围栏、
+  自定义跳过与空文档、最小差量单区间、活动块本地编辑/选区/关闭锚点、有序/缩进/惰性引用/HTML/
+  数学变体、无外管线表格与引用定义忽略、首尾偏移回退。为工单 11–14 提供统一顶层块描述符与活动块
+  状态基础。
 - **块级即时预览渲染（`src/view.rs`）**：预览按「标准非活动块 / 自定义块 / 活动块」有序槽位
-  生成；每个标准非活动块 `article` 带可访问名称「编辑块 n：{类型}」与帮助「点击编辑此块」，
-  可聚焦、`press_on_return`/点击激活（Enter/Space/指针），不显示源码或行内标记，内部复用
-  `markdown_chunk_selectable`（保留标题锚点键、表格/数学/图片/代码高亮/diff/mermaid 等既有
-  渲染；代码块在 `wrap_code=false` 时内容位于 `scroll_x` 内，内层按压目标位于滚动视口之内，
-  使横向滑动被 Rune 滚动接管取消而不误开编辑器，轻点仍打开该块；外层卡片空白仍由块按压处理）。
-  活动块卡片（group 标签「正在编辑块 n：{类型}」）含标题行 +「完成」按钮、绑定的块局部
-  `TextArea`（`strings::BLOCK_EDITOR_LABEL`「块 Markdown 源码」、`return_inserts_newline(true)`、
-  自动增高、按可用高度/键盘 inset 限制最大高度）与「实时渲染」区（局部 Markdown 实时渲染）；
-  其他块保持渲染且不挂载编辑器/源码。`完成` 提交关闭并恢复渲染。阅读模式改走只读整篇块渲染
-  （无 `article`/活动卡/源码），隐藏顶栏、元信息与所有编辑入口并在进入时关闭活动块；退出后
-  恢复可点击块。空文档活动块占位提示「空白文档，点击开始编辑」而非渲染空白。未知 HTML 块保留在独立的
-  标准块槽位并可通过块编辑查看/修改其源码，不吞入后续 Markdown、不损坏源码。
-- **共享 `EditingSession`、撤销重做与输入语义（`src/session.rs`、`src/app.rs`）**：不引入第二份
-  文档源缓冲；活动块内联 `TextEdit` 仅为局部视图字段，本地输入每次经
-  `InstantPreview::commit_edit` 计算最小单区间替换并调用 `EditingSession::replace_range` 写回
-  唯一共享源码，沿用既有自动保存防抖（600ms）、后台/焦点/关闭 flush、写失败保留内存草稿/
-  重试/阻止返回库与换笔记导航。`EditingSession` 新增 `undo`/`redo`（驱动共享编辑器历史并
-  `edit_changed`）与 `set_selection`（模式切换定位）；内联编辑器拦截 Cmd/Ctrl+Z、Cmd/Ctrl+
-  Shift+Z、Ctrl+Y 路由共享撤销/重做，历史变化后从共享源重新同步活动块局部文本/范围/选区与
-  焦点，打开/切换/提交后重置局部编辑历史；粘贴/复制/删除/IME 组合输入由 Rune `TextArea`
-  原生处理，preedit 不写入共享源码、提交后才写入并实时重渲染；活动块本地编辑与共享源码同步
-  更新其他块、统计/元信息/大纲/主题动效/查找。运行中切浅/深外观或固定主题槽保留活动块、
-  焦点、局部文本与未保存草稿。
-- **模式切换、顶栏与新空笔记（`src/view.rs`、`src/app.rs`、`src/editor.rs`）**：预览顶栏固定为
-  `返回 / 源码 / 阅读 / 大纲 / 分享`（`strings::SOURCE`「源码」圆钮进入原整页 Source editor；
-  `Screen::Edit` 保留原顶栏/格式工具栏/查找/斜杠/源码卡与「预览」FAB）。存在活动块时，
-  `enter_edit` 将局部选区映射到全局源码选区并聚焦/滚动；返回即时预览（`preview_action` /
-  `show_preview_action` 等）依据共享编辑器选区/块偏移重新打开对应块内联编辑器并恢复局部选区/
-  块起点，或在无活动块时滚动到对应渲染块；文档首尾越界回退首/末块起点。空闲预览进源码保留
-  既有 legacy 光标，返回时渲染块并滚动同块。新建笔记成功打开默认即时预览并激活空块、聚焦
-  块编辑器（P3 历史为进入整页源码编辑并聚焦 `source-editor`）。为规避 Rune 保留树在自定义
-  块焦点切到整页源码时对 5 个顶栏按钮（含共享层隐藏搜索/齿轮）的拓扑断言，预览顶栏在树顺序
-  中置于滚动内容之后（视觉仍置顶，内容顶部保留同高 spacer），五个顶栏按钮使用显式
-  `tab_index(1..5)` 保持视觉 Tab 顺序；实测 Tab 顺序为 `返回 → 源码 → 阅读 → 大纲 → 分享 →
-  块 1 → 块 2 → …`，自定义 tabs/fold 交互与整页切换正常。打开/返回库/换笔记/删除当前文档
-  清理 `State::instant` 活动状态；阅读模式进入也关闭活动块。
-- **验收覆盖（单一 headless seam，仅可观察断言）**：新增 `tests/headless_instant_preview.rs`
-  **14 项**，全部经 `tests/common` 的 `app_spec`/`app_with_state` + 真实 `Runtime`/文件系统，
-  只断言 role/可访问名称/可见文本/几何/焦点/键盘/IME/剪贴板/真实磁盘字节/PNG 元素树，无内部
-  element key、无私有状态、无硬编码主题 hex：
-  `default_screen_is_instant_preview_with_clickable_standard_blocks`（默认即时预览、块类型名称、
-  无源码标记、顶栏按钮/Tab 顺序、读档不跳源码、点击打开自身源）；
-  `each_standard_block_opens_its_own_markdown_source_and_live_renders_edits`（逐类标准块源、
-  实时重渲染、其他块稳定、完成恢复、共享源与磁盘字节）；
-  `inline_selection_delete_copy_paste_and_ime_compose_update_shared_source`（选区/删除/复制粘贴/
-  IME 预编辑与提交、共享源与落盘）；
-  `inline_undo_redo_and_source_editor_share_one_history`（内联 Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y 与整页
-  Source editor 共享撤销重做）；
-  `mode_switch_preserves_selection_and_falls_back_to_nearest_block`（活动块选区进源码保持、
-  源码编辑返回同块、首/尾回退）；
-  `instant_preview_edit_autosaves_fails_keeps_draft_retries_and_blocks_navigation`（防抖落盘/
-  失败草稿保留/重试/阻止返回库与换笔记）；
-  `appearance_and_theme_switch_keep_active_block_editor_focus_and_unsaved_draft`（运行时外观与
-  固定主题槽切换保留活动块/焦点/草稿）；
-  `small_viewports_and_keyboard_insets_keep_active_editor_usable`（390×844 与 360×640、260/240pt
-  键盘 inset、活动卡/完成/实时渲染在视口内可滚动可达）；
-  `long_document_keeps_inactive_blocks_stable_and_scrolls_back_to_same_block`（24 节 48 块长文档、
-  非活动块元素树稳定/未重建/未裁切、末块点击/源码返回滚动同块）；
-  `reading_mode_hides_inline_editing_and_custom_blocks_degrade_without_corruption`（阅读只读、
-  隐藏编辑入口、自定义 tabs/fold/增强代码块保持既有交互且源未损坏）；
-  `unsupported_markdown_and_empty_document_degrade_safely`（未知 HTML/未闭合围栏/首尾块/空文档
-  安全降级、源码零丢失）；`active_inline_editor_passes_accessibility_audit_in_both_themes`（明/
-  暗书房下活动块/完成/块源码/实时渲染/顶栏源码按钮无障碍 token/对比度审计）；
-  `source_editor_from_idle_preview_preserves_legacy_caret_and_returns_rendered_blocks`（空闲预览
-  进源码保留旧光标，返回渲染块）；`unwrapped_code_block_taps_open_inline_editor_and_swipe_scrolls_without_editing`
-  （关闭自动换行时点按代码块打开自身源、横向滑动只滚动不误开编辑器）。
-  `src/instant.rs` 9 项单元测试（纯扫描/状态/最小差量/偏移回退）。既有测试同步默认面与顶栏变更：
-  `tests/headless_preview.rs`（可选中测试改在阅读模式只读断言）、`tests/headless_editor.rs`
-  （经顶栏「源码」进入整页 Source editor 的既有编辑/保存/失败流程）、`tests/headless_tabs.rs`
-  （普通文档标准块现包成 `article`）、`tests/headless_document_actions.rs`（预览顶栏顺序加
-  「源码」）、`tests/headless_theme.rs`（预览顶栏 5 按钮）、`tests/headless_library_actions.rs`
-  （新建笔记打开默认即时预览空块编辑器）、`tests/headless_a11y.rs`（控件查询适配源码按钮）、
-  `tests/headless_math.rs` 导入与 `tests/common` `open_edit`（经源码按钮）；其余测试中 `edit-fab`/`strings::EDIT` 机械迁移到 `nav-source`/
-  `strings::SOURCE`。全量测试 **410** 项（工单 09 的 387 + 14 集成 + 9 单元）。
-- **几何、无障碍与主题**：`tests/headless_instant_preview.rs::small_viewports_and_keyboard_insets_keep_active_editor_usable`
-  实测 390×844、360×640 与 260/240pt 键盘 inset 下标题、完成按钮、块源码编辑器与实时渲染均在
-  视口内可达且不裁剪；长文档测试验证 24 节 48 块中非活动块元素树在输入前后保持一致（不重建/
-  不裁切）；`active_inline_editor_passes_accessibility_audit_in_both_themes` 在明/暗书房下审计
-  活动块卡片、完成按钮、块源码 TextBox、实时渲染与顶栏「源码」圆钮的 role/name/几何/对比度
-  与主题 token（不硬编码 hex）；`headless_theme.rs` 的 52 主题全表面与无障碍程序化审计同步通过
-  （新增预览默认块包装与顶栏源码按钮）。
-- **Golden 基线与审计计数**：`tests/snapshots/theme/` 维持 **208 张 = 52 主题 × 4 屏**。工单 10
-  有意重新生成 **104 张**：全部 52 个主题的 `preview.png` 与 `blocks.png`（8 张书房根文件 +
-  96 张上游，即 `upstream/<category>/<preset-id>/{preview,blocks}.png`）。共同原因：预览顶栏
-  新增「源码」圆钮（预览/块场景共用顶栏，`返回 / 源码 / 阅读 / 大纲 / 分享`；右侧动作组左移
-  且新增一个带边框按钮区域）；`preview` 场景标准 Markdown 顶层块改为独立可点击 `article` 渲染
-  块（无源码标记、外层 4pt 上下留白改变块间距与文字布局）；`blocks` 场景同样含新顶栏与
-  `BLOCKS_DOC` 的标准标题/段落/引用块。**其余 104 张逐字节不变**：全部 52 个 `library.png` 与
-  全部 52 个 `edit-palette.png`（8 张书房根文件 + 96 张上游；`library` 不渲染文档顶栏/块，
-  `edit-palette` 通过脚本进入整页源码编辑器且顶栏/格式工具栏/斜杠面板布局未变）。不带
-  `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节复验 208 张通过，精确 208 张 PNG 目录树、208 张字节唯一、
-  色板 token、PNG 渲染对比度审计通过；联合审计更新为 **5,980 文字 / 3,172 边框区域**（每主题
-  115/61：`library` 27/25、`preview` 36/11、`edit-palette` 33/15、`blocks` 19/10；52×115=5,980、
-  52×61=3,172；8 张书房子集 230/122；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1）。
-  与工单 09 历史（6,084/3,068、117/59、书房 234/118）相比：每个 `preview` 与 `blocks` 场景
-  -1 文字区域 / +1 边框区域（新增「源码」圆形按钮的 1px 边框计入边框区域；标准块改为独立渲染
-  块后可见文字区域计数相应减少 1），`library`/`edit-palette` 计数不变；当前 208 张总大小
-  **16,293,386 字节（≈15.5 MiB）**、单张 39,209–106,120 字节（工单 09 历史 16,699,337 字节、
-  43,037–110,015 字节）；逐场景/主题/像素理由详见 `tests/snapshots/theme/README.md`。工单 15 的
-  最终全量整合/刷新仍待后续。
-- **文档同步**：`README.md`（状态/架构表/测试与 golden 计数/覆盖模块 13 可执行）、
-  `docs/amarkdown-design.md`（Summary/Visual direction/Q1 更新/新工单 10 节/历史计数标注）、
-  `docs/amarkdown-upstream-alignment.md`（路线/预览顶栏/新工单 10 节）、
-  `docs/amarkdown-theme-instant-preview-design.md`（计数/Risks/Verified facts/Open threads 工单
-  10 交付记录，11–15 仍 open）、`docs/qa-process.md`（当前计数/六类矩阵/覆盖率 13 可执行模块/
-  G/W/T 即时预览场景）、`docs/amarkdown-audit.md` 头部与本节、
-  `docs/android-saf-manual-verification.md` §17 真机 UNVERIFIED 清单、`GLOSSARY.md`（Active block
-  与 Inline block editor）、`tests/snapshots/theme/README.md` 与 `scripts/coverage.sh`（加入
-  `instant` 模块门禁）。无 ADR 变更、无网络/权限/新依赖/WebView/CSS/外部字体；未改写历史已关闭
-  工单 09 快照记录。
-- **范围边界/未来工单**：工单 10 不做隐藏行内标记、跨块字符光标或完整 WYSIWYG；不做自定义块
-  内联/整块源码按钮（工单 14）、块结构编辑/格式工具栏/斜杠在活动块操作（工单 11）、表格/数学/
-  图片/TOC 深度交互（工单 12）、即时预览查找替换（工单 13）；这些工单保持 open。Android 真机
-  触摸/滑动/软键盘/IME 组合输入/TalkBack/52 主题视觉/长文档输入性能与内存/主题切换草稿保持
-  全部 **UNVERIFIED**（`docs/android-saf-manual-verification.md` §17）。
-- **最终验证**：全部在本机离线复跑（2026-12-29，`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t10`、
-  `CARGO_BUILD_JOBS=5`；本机无 Android 设备）：
-  - 快速检查：`cargo fmt --check`、`git diff --check` 通过（无输出）；
-    `cargo clippy --offline --all-targets -- -D warnings` 零警告通过；
-    `cargo check --target aarch64-linux-android --offline` 通过；`bash scripts/kotlin-check.sh` 输出
-    `[kotlin] OK: 6 app sources + 19 Rune host sources -> 113 classes`。
-  - 定向套件（开发期间多次，最终代码复跑全部通过）：`headless_instant_preview` 14、
-    `headless_settings` 12、`headless_preview` 10、`headless_editor` 14、`headless_reading` 6、
-    `headless_tabs` 17、`headless_document_actions` 10、`headless_library_actions` 21 与库单元
-    测试 48（含 `instant.rs` 单元 9）；最终代码全量由下方 `coverage.sh` 覆盖。
-  - 快照重生成（有意变更）：`AMARKDOWN_REGEN_SNAPSHOTS=1 cargo test --offline --test
-    headless_theme theme_snapshot_baselines_match_png_and_tree` → 1 passed、0 failed（240.78 s）；
-    精确生成 208 张，其中 **104 张变更**（52 `preview` + 52 `blocks`）与 **104 张逐字节未变**
-    （52 `library` + 52 `edit-palette`）；当前总大小 16,293,386 字节（39,209–106,120 字节），
-    208 张 SHA-256 唯一。
-  - 快照无环境变量复验：`AMARKDOWN_THEME_AUDIT_REPORT=1 cargo test --offline --test
-    headless_theme theme_snapshot_baselines_match_png_and_tree -- --nocapture` → 1 passed、0 failed
-    （247.60 s）；208 条场景报告合计 **5,980 文字 / 3,172 边框区域**（每主题 115/61；书房 8 张
-    230/122）；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1；精确 208 张目录树、尺寸/色板/
-    对比度与 PNG 字节唯一性全部通过。
-  - 全量测试 + 覆盖率（同一运行）：`PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
-    CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t10 CARGO_BUILD_JOBS=5
-    COVERAGE_OUT=/tmp/opencode/amarkdown-target-t10/coverage bash scripts/coverage.sh` → RC=0，
-    **410 项测试全部通过（40 个非空测试二进制/套件 + doctest，0 failed / 0 ignored，含
-    `headless_theme` 18 项与 208 张无环境变量逐字节快照校验，366.47 s）**；13 个可执行核心模块
-    全部 ≥80%（`wire.rs` N/A）：
-    `blocks 96.32% (1204/1250)`、`instant 96.13% (645/671)`、`outline 88.69% (392/442)`、
-    `find 95.82% (321/335)`、`format 98.68% (447/453)`、`stats 93.10% (81/87)`、
-    `settings 99.75% (392/393)`、`images 92.28% (251/272)`、`saf 98.48% (195/198)`、
-    `files 91.76% (412/449)`、`session 92.97% (304/327)`、`theme_file 94.82% (293/309)`、
-    `theme_motion 100.00% (315/315)`；生成
-    `/tmp/opencode/amarkdown-target-t10/coverage/lcov.info` 与 `coverage-report.md`。
-  - CRAP：`PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
-    CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-t10 bash scripts/crap-gate.sh
-    --lcov /tmp/opencode/amarkdown-target-t10/coverage/lcov.info --base d3e6756` → **EXIT=0**：
-    `0 of 100 touched functions score above 10`，`[crap-gate] OK: changed functions <= 10 and
-    no baseline regression`；基线回归 0 regressed、5 improved、97 new、0 moved、996 unchanged、
-    10 removed；`quality/crap-baseline.json` **未刷新**（仍 1,011 条、38 个 CC≥10 存量债务；
-    工具提示 39 analyzed / 31 in LCOV 的 8 个未匹配源文件为既有 `prototypes/`、
-    `docs/research/examples/` 与 Android-only `src/android.rs`）。
-  - 已知未覆盖/未验证：无 Android 设备，§17 真机项全部 **UNVERIFIED**；GitHub Actions workflow
-    本机未执行；`cargo-mutants` 缺失（aarch64 无预编译），真实变异分数未运行。
+  生成并保证单一活动槽；每个标准非活动块 `article` 带可访问名称「编辑块 n：{类型}」与帮助
+  「点击编辑此块」，可聚焦、`press_on_return`/点击激活（Enter/Space/指针），不显示源码或行内
+  标记，内部复用 `markdown_chunk_selectable`（保留标题锚点键、表格/数学/图片/代码高亮/diff/mermaid
+  等既有渲染；文本可选可复制；代码块在 `wrap_code=false` 时内容位于 `scroll_x` 内，内层按压
+  目标位于滚动视口之内，使横向滑动被 Rune 滚动接管取消而不误开编辑器，轻点仍打开该块；外层卡片
+  空白仍由块按压处理）。非活动标准块用 `rune::memo` 版本键（源码文本、块类型、引用定义、大纲
+  锚点键、palette、语法主题、字号、换行、`math_version`）缓存，并用 `rune_kit::math::collect` 登记
+  数学依赖，保证数学异步渲染完成时仅目标块重建；跨块引用定义作为前缀注入块级渲染上下文。
+  活动块卡片（group 标签「正在编辑块 n：{类型}」）含标题行 +「完成」按钮、绑定的块局部 `TextArea`
+  （`strings::BLOCK_EDITOR_LABEL`「块 Markdown 源码」、`return_inserts_newline(true)`、自动增高、
+  按可用高度/键盘 inset 限制最大高度）与「实时渲染」区（局部 Markdown 实时渲染，高度随文档自然
+  增长由页面滚动，不单独限制或裁剪）；其他块保持渲染且不挂载编辑器/源码。`完成` 先结束 IME
+  组合并提交局部编辑，随后关闭活动卡并归还焦点到恢复渲染块。阅读模式改走只读整篇块渲染
+  （无 `article`/活动卡/源码，文本可选），隐藏顶栏、元信息与所有编辑入口并在进入时关闭活动块与
+  浮层；退出后恢复可点击块。空文档活动块占位提示「空白文档，点击开始编辑」而非渲染空白。
+  未知 HTML 块保留在独立标准块槽位并可通过块编辑查看/修改其源码，不吞入后续 Markdown、不损坏源码。
+- **共享编辑、撤销重做与模式定位（`src/editor.rs`、`src/session.rs`、`src/app.rs`）**：
+  `EditingSession` 具有共享 `undo`/`redo`/`set_selection`/`selection`（块内联与 Source editor 共享唯一
+  源码缓冲、撤销历史、防抖自动保存、失败草稿保留/重试/阻止返回库与换笔记导航）。内联 `TextArea` 变更经 `InstantPreview::commit_edit` 计算最小单区间差异调用
+  `EditingSession::replace_range` 写回；内联 `on_key_preview` 捕获 Cmd/Ctrl+Z、Shift+Z、Ctrl+Y
+  转共享历史，撤销/重做后 `resync_after_source_change` 按当前源码差异重定位活动块/局部文本/选区/
+  焦点，保留 `inline_undo_after_earlier_block_edit_keeps_later_active_block` 回归测试。
+  `enter_edit` 保留活动块局部选区映射或块偏移锚点并滚动同块；`show_preview_action` 返回后按
+  当前共享选区/块偏移定位/重开同一块（越界钳制首/末块），空闲预览返回只渲染块不挂载编辑器。
+  所有模式/表面转换（Source/阅读/完成/返回库/换笔记）经 `commit_block_editor_state` 先
+  `finish_composition` 再提交局部编辑；返回库/换笔记/删除当前文档清除 `instant` 状态与活动块。
+  预览顶栏在保留树中固定于滚动内容之后（视觉置顶 + spacer）并使用显式 `tab_index(1..5)` 保证
+  Tab 顺序；`tests/headless_theme.rs` 的元素树/区域审计、主题槽切换、新建笔记与既有无障碍测试
+  同步更新；`preview_floating` 删除旧编辑 FAB，改由顶栏「源码」圆钮与「阅读」圆钮承担入口。
+- **验证（本轮 `fix/10-review`）**：
+  - `cargo fmt --check`、`git diff --check`：通过。
+  - `CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-f10 CARGO_BUILD_JOBS=5 cargo clippy --offline --all-targets -- -D warnings`：通过（无警告）。
+  - `CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-f10 CARGO_BUILD_JOBS=5 cargo check --target aarch64-linux-android --offline`：通过（65 crates compiled，Finished dev）；`bash scripts/kotlin-check.sh`：通过（6 app + 19 Rune host sources → 113 classes）；真机 Android 项仍 **UNVERIFIED**。
+  - 全量离线测试：**418 项全部通过**（`tests/headless_instant_preview.rs` 19 项 + `src/instant.rs` 12 项单元测试；无失败/忽略）。
+  - 主题 golden：工作树 208 张 PNG SHA-256 与 `5224575` 逐字节一致（0 mismatch；本轮无 UI 变更、未重新生成任何 PNG）；全量无环境变量 golden 校验在 `scripts/coverage.sh` 中通过（`headless_theme` 18 项）。
+  - 完整覆盖率：见下节命令与数字；`scripts/coverage.sh` 头/README/AGENTS/QA/CI 均同步为 14 核心模块 = 13 可执行 + `wire.rs` N/A。
+  - CRAP：见下节命令与结果；`quality/crap-baseline.json` 未刷新（如未刷新则明确说明）。
+- **验收测试矩阵**：
+  - `tests/headless_instant_preview.rs`（19 项）：默认即时预览/块类型可点击且无源码标记与完整 Tab 顺序（顶栏 5 按钮→各块文章）；逐类块点开展示自身 Markdown 源并实时重渲染/共享源码/磁盘字节/完成恢复与焦点归还；选区/删除/复制/粘贴/IME 组合输入与写回；共享撤销/重做（含 Shift/Ctrl+Y）与较早块编辑后撤销保持后块活动；模式切换选区保留/源码编辑回写/首尾块回退；自动保存防抖/写失败保留草稿/重试/阻止返回库与换笔记；运行时外观与真实浅色主题槽切换保留活动块/焦点/内联文本/未保存草稿；390×844 与 360×640（260/240pt 键盘 inset）活动编辑器可用/完成可达/实时渲染自然增高；24 节 48 块长文档非活动块子树/布局节点/几何稳定/无裁剪/末块点击/源码返回同块；非活动文本 I-beam/拖选/剪贴板复制不误开编辑器与内部/空白点击打开块；跨块引用定义在渲染与活动实时预览解析；活动块改成自定义块边界单活动槽/干净关闭/源码完整；转换前结束待提交 IME 与提交局部草稿；阅读模式只读/自定义块/未知 HTML/未闭合围栏/空文档安全降级；新空笔记默认即时预览；未换行代码块横滑实际滚动且不打开编辑器、点按打开；明暗两主题活动块无障碍审计；空闲预览进源码/返回渲染块。
+  - `src/instant.rs`（12 项）：覆盖上述扫描/最小差量/活动块/引用定义/源码差异映射/跨块重同步/回退。
+  - 既有测试同步：`headless_preview`（可选中测试移入阅读模式/选择语义）、`headless_editor`（默认即时预览 + 「源码」入口）、`headless_tabs`（标准块 `article` 包装）、`headless_document_actions`（预览顶栏顺序）、`headless_theme`（顶栏 5 按钮与快照/令牌/无障碍审计）、`headless_library_actions`（新笔记进入默认即时预览空块编辑器）、`tests/common`（`open_edit` 经源码按钮）、`headless_math`/`headless_surface`/`headless_image_embed`/`headless_reading`/`headless_app_surface`/`headless_theme_editor` 等机械迁移已按需更新；移除修改测试中新增私有状态断言，仅断言可观察 role/名称/文本/几何/焦点/键盘/剪贴板/真实磁盘字节/公开运行时元素树与布局观测，无内部 key/硬编码主题 hex。
+- **Golden 基线与审计计数（工单 10 交付；本轮修复未改视觉）**：208 张 = 52 主题 × 4 屏；工单 10 有意重新生成 104 张（52 `preview` + 52 `blocks`）：
+  **4 张书房根文件**（`light/dark-preview.png`、`light/dark-blocks.png`）+ **100 张上游**
+  （`upstream/<category>/<preset-id>/{preview,blocks}.png`）；其余 **104 张逐字节不变**（52
+  `library` + 52 `edit-palette`：4 张书房根文件 + 100 张上游）。像素原因（已用脚本逐像素核对
+  `d3e6756` vs 工单 10）：① 删除旧预览「编辑」FAB 的可见文字标签（文字区域 -1、释放 96pt 底部预留），
+  ② 顶栏新增仅图标 1px 描边「源码」圆钮（边框区域 +1、右侧动作组重排），③ 标准顶层块独立可点击
+  渲染包装/4pt 上下留白重排；`blocks` 变更 37,678–42,918 px，`preview` 206,103–223,814 px；390×1420
+  预览 y=1225 有 314 个像素随整页重排/夹具内容位移而变化，不再归因于工单 08/09 的孤立 decor/取整
+  现象；`library`/`edit-palette` 不渲染预览顶栏/块，因此不变。联合审计保持 **5,980 文字 / 3,172
+  边框区域**（每主题 115/61：library 27/25、preview 36/11、edit-palette 33/15、blocks 19/10；
+  书房子集 8 张 **230/122**；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1；工单 09 历史
+  6,084/3,068、234/118）。快速复验（本机，无 Android 设备）：`headless_instant_preview` 19 项通过
+  （1 suite）；`cargo test --lib` 51 项通过；`headless_math` 1 项通过；主题/无障碍/golden 全量由
+  `coverage.sh` 全量测试覆盖。
+- **覆盖率结果**：`PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH" CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-f10 CARGO_BUILD_JOBS=5 COVERAGE_OUT=/tmp/opencode/amarkdown-target-f10/coverage bash scripts/coverage.sh` → **RC=0**；40 个测试二进制/套件共 **418 项测试全部通过（0 failed / 0 ignored）**，含 208 张无环境变量逐字节 golden 校验；14 个核心模块 = 13 个可执行模块全部 ≥80% + `wire.rs` N/A：`blocks 96.32% (1204/1250)`、`instant 96.76% (777/803)`、`outline 88.69% (392/442)`、`find 95.82% (321/335)`、`format 98.68% (447/453)`、`stats 93.10% (81/87)`、`settings 99.75% (392/393)`、`images 92.28% (251/272)`、`saf 98.48% (195/198)`、`files 91.76% (412/449)`、`session 92.97% (304/327)`、`theme_file 94.82% (293/309)`、`theme_motion 100.00% (315/315)`、`wire.rs N/A`；生成 `/tmp/opencode/amarkdown-target-f10/coverage/lcov.info` 与 `coverage-report.md`（日志 `/tmp/opencode/amarkdown-target-f10/coverage-run2.log`；摘要固化于 `.scratch/theme-instant-preview/reviews/10-verification.md`）。
+- **CRAP 结果**：在修复提交 `a5f7f80`（`fix/10-review`，base `5224575`）上以完整 LCOV 实跑
+  `PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH" CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-f10 bash scripts/crap-gate.sh --lcov /tmp/opencode/amarkdown-target-f10/coverage/lcov.info --base 5224575` → **RC=0**：`0 of 30 touched functions score above 10`、`[crap-gate] OK: changed functions <= 10 and no baseline regression`；基线回归（相对 `quality/crap-baseline.json`）`0 regressed、5 improved、106 new、0 moved、996 unchanged、10 removed`。口径说明：changed-function gate 的 30 是相对 `5224575` 源码差异命中的分析范围内函数；基线 JSON 早于工单 10 交付，因此其 106 new（含工单 10 新增 `instant` 等函数及本轮新 helper）、5 improved（含覆盖率驱动的既有函数分数改善）与 10 removed 是相对旧基线的全部差异，两者不是同一比较集合（本轮真实运行日志 `/tmp/opencode/amarkdown-target-f10/crap-run2.log`；工具同时提示 39 analyzed / 31 in LCOV / 31 matched 的既有 Android-only/prototype 范围差异）。`quality/crap-baseline.json` **未刷新**（仍 1,011 条、38 个 CC≥10 存量债务）。
+- **范围边界与未验证项**：不新增网络/存储权限、Cargo 依赖、CSS/WebView、外部字体或主题专属布局；
+  `tests/offline_audit.rs` 与 `tests/zh_cn_strings_audit.rs` 保持通过；`scripts/coverage.sh` 现为
+  **14 核心模块（13 可执行 + `wire.rs` N/A）**；`quality/crap-baseline.json` 未刷新（若最终
+  CRAP 结果需刷新则单独说明）。已知限制：跨块引用定义按扫描到的定义块收集（不解析脚注/复杂
+  多段定义）；链接跳转/待办勾选/图片查看未单独接线，整块点击打开内联编辑器；非活动稳定性的
+  FPS/输入延迟/内存只在 headless 结构/几何层面验证；Android 真机 52 主题选择/17 套 featured
+  动效/触摸点击与文本选择/IME/软键盘/长文档性能/TalkBack/后台生命周期全部 **UNVERIFIED**
+  （`docs/android-saf-manual-verification.md` §16/§17）；GitHub Actions workflow 本机未执行；
+  `cargo-mutants` 缺失（aarch64 无预编译），真实变异分数未运行；工单 15 最终 golden 刷新待后续。

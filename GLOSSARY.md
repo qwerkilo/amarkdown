@@ -121,15 +121,15 @@ The single injectable `ThemeFileIo` platform seam that opens theme JSON bytes or
 _Avoid_: file picker service, theme downloader, import manager.
 
 **Instant preview editor**:
-The default document editing surface that renders each Markdown block in place: tapping a rounded block opens an inline source editor for that block with live re-render while other blocks stay rendered, and tabs/fold/enhanced code blocks keep their whole-block 源码 entry into the Source editor instead of nested inline editing. All edits share the open document's editing session and autosave.
+The default document editing surface that renders each Markdown block in place: tapping a rounded block opens an inline source editor for that block with live re-render while other blocks stay rendered (memoized/retained, selectable/copyable text; drag selection does not open the editor), cross-block reference definitions resolve across per-block render context, and tabs/fold/enhanced code blocks keep their existing rendered interaction instead of nested inline editing in ticket 10. All edits share the open document's editing session and autosave.
 _Avoid_: WYSIWYG, live preview, realtime preview, rich-text editor.
 
 **Active block**:
-The single top-level standard Markdown block currently open in the instant preview editor's inline source editor: its Markdown source replaces its rendered form in place with a live re-render while every other block stays rendered without source markers.
+The single top-level standard Markdown block currently open in the instant preview editor's inline source editor: its Markdown source replaces its rendered form in place with a live re-render while every other block stays rendered without source markers. If an edit turns the active range into a custom block or multiple blocks, the inline editor closes cleanly; clearing its text keeps the editor open to refill the same range.
 _Avoid_: selected block, focused block, edit target.
 
 **Inline block editor**:
-The transient Rune `TextArea`/`TextEdit` field model mounted inside the active block card (labeled 「块 Markdown 源码」) whose edits commit as minimal range replacements into the shared `EditingSession` source and undo history; it is a view, not a second document buffer.
+The transient Rune `TextArea`/`TextEdit` field model mounted inside the active block card (labeled 「块 Markdown 源码」) whose edits commit as minimal range replacements into the shared `EditingSession` source and undo history; it is a view, not a second document buffer. Transitions to Source/Reading/完成/library finish any pending IME composition and commit before leaving, and shared undo/redo remaps the active block and selection through the source diff.
 _Avoid_: mini editor, block editor buffer, local editor.
 
 **Source editor**:

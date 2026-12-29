@@ -30,7 +30,10 @@ fn preview_source_button_opens_monospace_editor_and_preview_fab_returns() {
             .unwrap();
 
     // Default surface is the block-level instant preview, not the full-page Source editor.
-    assert_eq!(rt.state.surface.screen(), Screen::Preview);
+    assert!(
+        rt.find_by_role("navigation", strings::DOC_NAV).is_ok(),
+        "opening a note lands on the preview chrome"
+    );
     assert!(
         rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
         "opening a note never jumps to the full-page Source editor"
