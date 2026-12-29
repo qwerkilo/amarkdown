@@ -3,25 +3,25 @@
 本文档定义 AMarkdown 的六类测试、分层门禁、本地/CI 命令、Given/When/Then 场景映射与发布前检查。
 设计决策见 `docs/test-quality-design.md` 与 `.scratch/test-quality/spec.md`，工单见
 `.scratch/test-quality/issues/01–11`。测试数量与审计区域的最新权威计数见
-`docs/amarkdown-audit.md` §23–§30 与 `tests/snapshots/theme/README.md`（当前 **386 项测试、208 张主题
+`docs/amarkdown-audit.md` §23–§30 与 `tests/snapshots/theme/README.md`（当前 **387 项测试、208 张主题
 golden PNG**（52 preset × 4 屏；工单 09 新增 60 张 + 暮紫日记 `preview.png`/`blocks.png` 有意更新，其余 146 张先前基线逐字节不变）、**6,084 文字 / 3,068 边框区域**，书房 8 张子集仍 234 / 118）。
 
 ## 1. 六类测试定义与本项目矩阵
 
 | 类别 | 定义 | 本项目覆盖与代表测试 | 已知边界/未验证 |
 | --- | --- | --- | --- |
-| 正常（Normal） | 用户主流程与核心合同按预期完成的端到端路径 | 全部 `tests/headless_*.rs` 经单一 headless 应用接缝（`tests/common` + `app_spec`/`app_with_state`）验证库、预览、编辑、自动保存、查找/大纲/统计、格式工具栏、斜杠面板、阅读模式、文件管理、设置/主题选择/自定义主题编辑/主题 JSON 导入导出/分享；`tests/snapshots/theme/` 208 张全主题 golden PNG（52 preset × 4 屏）；`cargo test --offline` 386 项全部通过（含工单 08/09 主题动效控制/保护/静态降级/全 17 featured 主题验收 `tests/headless_theme_motion.rs` 11 项与补充协议 `tests/theme_motion_protocol.rs` 5 项；数学沙箱 250ms 超时根因已在 `Cargo.toml` 用 `[profile.dev.package.wasmi] opt-level = 3` 修复，见审计 §27/§28） | 真机 Android 键盘/IME/SAF 交互与动效性能/生命周期未验证 |
+| 正常（Normal） | 用户主流程与核心合同按预期完成的端到端路径 | 全部 `tests/headless_*.rs` 经单一 headless 应用接缝（`tests/common` + `app_spec`/`app_with_state`）验证库、预览、编辑、自动保存、查找/大纲/统计、格式工具栏、斜杠面板、阅读模式、文件管理、设置/主题选择/自定义主题编辑/主题 JSON 导入导出/分享；`tests/snapshots/theme/` 208 张全主题 golden PNG（52 preset × 4 屏）；`cargo test --offline` 387 项全部通过（含工单 08/09 主题动效控制/保护/静态降级/全 17 featured 主题验收 `tests/headless_theme_motion.rs` 11 项与补充协议 `tests/theme_motion_protocol.rs` 5 项；数学沙箱 250ms 超时根因已在 `Cargo.toml` 用 `[profile.dev.package.wasmi] opt-level = 3` 修复，见审计 §27/§28） | 真机 Android 键盘/IME/SAF 交互与动效性能/生命周期未验证 |
 | 边界（Boundary） | 输入/状态的极端但合法取值：空值、超长、BOM/混合换行、权限临界、大小上限、深嵌套 | `tests/headless_editor.rs::autosave_preserves_utf8_bom_and_mixed_line_endings_byte_for_byte`、`tests/headless_editor.rs::permission_revoked_during_pending_autosave_preserves_draft_and_recovers`、`tests/headless_library_actions.rs::too_large_read_shows_readable_banner_and_library_stays_usable`、`tests/saf_protocol.rs::filters_invalid_saf_listing_entry_names`、`tests/files_provider.rs::local_dir_symlinks_stay_within_the_canonical_root`；纯逻辑单元矩阵 `src/{find,stats,settings,saf,images,blocks}.rs`；既有长文档/3000 文件虚拟化/空文档/键盘 inset 几何测试 | `src/wire.rs` 只有常量，行覆盖率为 `N/A`（无可执行行） |
 | 异常（Error/Exception） | 非法输入、损坏数据、平台错误与保存失败 | 失败保存保留草稿+重试+阻止导航（`tests/headless_editor.rs::failed_save_*`）、`TooLarge` 横幅保持库可用、畸形围栏/增强代码元数据回退（`tests/headless_tabs.rs`/`headless_fold.rs`/`headless_code_blocks.rs`）、损坏图片/非 image data URL、无效 UTF-8、SAF 非法列表名/畸形 JSON/错误码、自定义主题名称/不透明颜色行内校验/零半保存/重名（`tests/headless_theme_editor.rs`、`tests/settings_protocol.rs`）、主题文件严格 schema/64 KiB/UTF-8/取消/读写失败整体拒绝且不改现有主题（`tests/headless_theme_files.rs`、`tests/theme_file_protocol.rs`）、`src/images.rs` base64/data-URL/`sanitize_alt` 单元矩阵 | 真实 OEM SAF 异常响应与主题文件选择器未在本机设备验证 |
 | 权限/授权（Permission/Authorization） | 文件夹授权 gate、撤销/恢复、越界路径与桥接权限边界 | `tests/headless_android_shell.rs`（未选/已授权/撤销、选文件夹失败一次性错误、生命周期同步）、`permission_revoked_during_pending_autosave_preserves_draft_and_recovers`（防抖前撤销、恢复后重试落盘）、`tests/saf_protocol.rs` 路径拒绝与 `revoked` 映射、`LocalDir` 越界 symlink 拒绝；`RootBackend`/`TestBackend` 脚本化授权 | Android `takePersistableUriPermission`、真实 SAF 权限与 SharedPreferences 持久化 **UNVERIFIED** |
 | 数据完整性（Data integrity） | 磁盘字节、源码不可变、原子写入、跨语言协议一致、离线/文案审计 | `LocalDir` 非截断原子写入/重命名/删除与 symlink containment（`tests/files_provider.rs`）、SAF 非截断写入协议与列表过滤（`tests/saf_protocol.rs`）、BOM/CRLF/LF/孤立 CR 保真、`tests/wire_protocol.rs::wire_constants_match_kotlin_sources_and_input_cap`、主题文件 JSON 往返/校验与 SAF 状态码映射（`tests/theme_file_protocol.rs`、`tests/saf_protocol.rs`）、`tests/offline_audit.rs`、`tests/zh_cn_strings_audit.rs`、图片 `MAX_IMAGE_BYTES`/32 MiB 上限 | 真机 SAF 写入交换与系统剪贴板/分享/文件选择器未验证 |
-| 回归（Regression） | 既有行为的可重复防退化门禁 | 全量 `cargo test --offline`（当前 386 项）、208 张全主题 golden PNG 逐字节基线（精确 208 张 PNG 树）、6,084 文字 / 3,068 边框对比度审计、`quality/crap-baseline.json` CRAP 回归门禁、`scripts/coverage.sh` 12 个可执行核心模块行覆盖门禁（`wire.rs` N/A）、`scripts/mutants.sh` 手动变异报告（非阻塞） | GitHub Actions 工作流本机未实际执行；变异测试真实分数未运行；真实 Android 设备项全为 **UNVERIFIED** |
+| 回归（Regression） | 既有行为的可重复防退化门禁 | 全量 `cargo test --offline`（当前 387 项）、208 张全主题 golden PNG 逐字节基线（精确 208 张 PNG 树）、6,084 文字 / 3,068 边框对比度审计、`quality/crap-baseline.json` CRAP 回归门禁、`scripts/coverage.sh` 12 个可执行核心模块行覆盖门禁（`wire.rs` N/A）、`scripts/mutants.sh` 手动变异报告（非阻塞） | GitHub Actions 工作流本机未实际执行；变异测试真实分数未运行；真实 Android 设备项全为 **UNVERIFIED** |
 
 ## 2. 分层门禁
 
 | 层 | 位置 | 内容 | 缺失工具行为 |
 | --- | --- | --- | --- |
-| 本地快速校验 | `scripts/check.sh` | `cargo fmt --check` → `cargo clippy --offline --all-targets -- -D warnings` → `cargo test --offline`（386 项）→ `cargo check --target aarch64-linux-android --offline` → `bash scripts/kotlin-check.sh`（6 应用 + 19 Rune 宿主 Kotlin 源 → 113 classes）；按 worktree 派生 `/tmp/opencode` target dir | Android target 缺失：打印 `[skip] android-check`，`STRICT=1`/`ANDROID_CHECK_STRICT=1` 失败（`SKIP_ANDROID_CHECK=1` 显式跳过，严格模式下也不失败）；Kotlin 缺失：打印 `[skip] kotlin-check`，`KOTLIN_CHECK_STRICT=1` 失败（`SKIP_KOTLIN_CHECK=1` 显式跳过） |
+| 本地快速校验 | `scripts/check.sh` | `cargo fmt --check` → `cargo clippy --offline --all-targets -- -D warnings` → `cargo test --offline`（387 项）→ `cargo check --target aarch64-linux-android --offline` → `bash scripts/kotlin-check.sh`（6 应用 + 19 Rune 宿主 Kotlin 源 → 113 classes）；按 worktree 派生 `/tmp/opencode` target dir | Android target 缺失：打印 `[skip] android-check`，`STRICT=1`/`ANDROID_CHECK_STRICT=1` 失败（`SKIP_ANDROID_CHECK=1` 显式跳过，严格模式下也不失败）；Kotlin 缺失：打印 `[skip] kotlin-check`，`KOTLIN_CHECK_STRICT=1` 失败（`SKIP_KOTLIN_CHECK=1` 显式跳过） |
 | CI test | `.github/workflows/ci.yml` `test` 任务 | Rust 1.99.1（rustfmt/clippy + `aarch64-linux-android` target）、JDK 17、Kotlin 2.0.21、Android platform `android-34`；fmt、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`KOTLIN_CHECK_STRICT=1 bash scripts/kotlin-check.sh`、`cargo check --target aarch64-linux-android --locked` | 本机只验证了 YAML 语法与命令审阅，GitHub Actions **UNVERIFIED** |
 | CI quality（阻塞） | `.github/workflows/ci.yml` `quality` 任务 | 安装 Rust 1.99.1 + `llvm-tools-preview` 与固定版本预编译二进制 `cargo-llvm-cov 0.9.4`、`cargo-crap 0.13.0`（cargo-crap 用 `SHA256SUMS` 校验）；`STRICT=1 CI=1 bash scripts/coverage.sh`（12 个可执行核心模块行覆盖 ≥80%，`wire.rs` 显式 N/A；CI 模式联网获取依赖）；`STRICT=1 CI=1 bash scripts/crap-gate.sh --lcov ... --base "$CRAP_BASE"`（改动函数 CRAP ≤10 + 基线无回归；base 取 PR base SHA / push 前提交 / `origin/main`）；始终上传 `coverage-out/lcov.info`、`coverage-out/coverage-report.md` 与 CRAP Markdown/JSON 报告（`actions/upload-artifact@v4`） | 本机未执行 workflow；脚本本机实际运行通过 |
 | 手动/定时 mutation | `.github/workflows/mutation.yml` + `scripts/mutants.sh` | `workflow_dispatch` 或每周日 03:00 UTC；安装固定版本预编译 `cargo-mutants 27.1.0`，覆盖 `src/{outline,find,format,stats,settings}.rs`；JSON 报告记录运行 commit、killed/total 与 survived 列表；≥80% killed 仅报告，不阻塞 PR | 缺失 `cargo-mutants`：打印 `[skip] mutants`，`STRICT=1`/`CI=1` 失败；本机无 aarch64 预编译二进制，真实变异分数 **UNVERIFIED** |
@@ -72,12 +72,13 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
   `images 92.28% (251/272)`、`saf 98.48% (195/198)`、`files 91.76% (412/449)`、
   `session 92.93% (289/311)`；`wire.rs` 仅为常量表、无执行行，lcov 无 `DA` 记录，脚本明确报告
   `[N/A] no executable lines`。缺失工具时 `[skip]` 退出 0、`STRICT=1` 退出 1 已验证；非 `wire`
-  模块缺记录会判失败（脚本仅 allowlist `wire`）。**工单 09 全量重跑**（`scripts/coverage.sh` +
+  模块缺记录会判失败（脚本仅 allowlist `wire`）。**工单 09 交付提交全量重跑**（`scripts/coverage.sh` +
   `cargo-llvm-cov 0.9.4` + LLVM 23，386 项测试全部通过）：当前 13 个核心模块（12 可执行 + `wire.rs`
   N/A）全部 ≥80%——工单 08 最近完整百分比快照为 `blocks 96.07%`、`outline 88.69%`、`find 95.82%`、
   `format 98.68%`、`stats 93.10%`、`settings 99.75% (392/393)`、`images 92.28%`、`saf 98.48%`、
-  `files 91.76%`、`session 92.93%`、`theme_file 94.82% (293/309)`、`theme_motion 100.00% (307/307)`、
-  `wire.rs` N/A；工单 09 最新覆盖率见审计 §30。
+  `files 91.76%`、`session 92.93%`、`theme_file 94.82% (293/309)`、`theme_motion 100.00% (306/306)`、
+  `wire.rs` N/A。评审修复后 `scripts/check.sh` 387 项全部通过、定向 LCOV `theme_motion 100.00% (315/315)`；
+  工单 09 最新完整覆盖率见审计 §30。
 - **CRAP**：`quality/crap-baseline.json` 用 `--threshold 10 --format json --all-rows --sort file`
   生成（工单 08 评审刷新后 **1,011 条函数记录，约 195 KiB，小于 `src/*.rs` 约 702 KiB**；旧基线
   667 条、约 130 KiB 为历史快照）；当前基线有 **38 个 CC ≥10 的存量函数**记为重构债务
@@ -92,7 +93,7 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
   缺失工具/基线时的 skip 与 `STRICT=1` 失败、`--update-baseline` 刷新均已验证。vacuous base
   保护也已实测：`--base HEAD` 时本地明确打印 `[skip] ... base equals HEAD` 并只报告
   `PASS (baseline regression only)`，`STRICT=1` 直接失败（`rc=1`），真实 merge-base
-  `37379d0`/`8bd29ff` 仍输出 `OK`。**工单 09** 以完整 LCOV（386 项全量测试、998 s）实跑
+  `37379d0`/`8bd29ff` 仍输出 `OK`。**工单 09** 以完整 LCOV（交付提交 386 项全量测试、998 s；评审修复后 387 项，见审计 §30）实跑
   `--base 8be8c3e`：3 个分析范围内改动函数全部 ≤ CRAP 10（`builtin_presets` CC 1/CRAP 1.0、
   `preset` CC 3/CRAP 3.0、`ornament_svg` CC 1/CRAP 1.0；0 of 3 >10），基线回归 0 regressed、
   1 improved（`ornament_svg` 2.0→1.0）、1 removed（`featured_motion` 3.0）、1,009 unchanged；
@@ -129,13 +130,13 @@ LocalDir canonical-root symlink containment（含 dangling symlink 拒绝与 `co
 
 ## 5. 发布前检查清单
 
-- [ ] `bash scripts/check.sh` 通过（fmt、clippy `-D warnings`、全量离线测试 386 项、Android target 类型检查、Kotlin 类型检查；dev/test `wasmi` 已优化以稳定满足 Rune 250ms 数学沙箱时限，见审计 §27/§28）；严格模式或 CI 使用 `STRICT=1` / `KOTLIN_CHECK_STRICT=1`。
+- [ ] `bash scripts/check.sh` 通过（fmt、clippy `-D warnings`、全量离线测试 387 项、Android target 类型检查、Kotlin 类型检查；dev/test `wasmi` 已优化以稳定满足 Rune 250ms 数学沙箱时限，见审计 §27/§28）；严格模式或 CI 使用 `STRICT=1` / `KOTLIN_CHECK_STRICT=1`。
 - [ ] `bash scripts/quality-doctor.sh` 通过（或仅 `cargo-mutants` 警告）；按输出设置 `PATH`/`LLVM_TOOLS_DIR`。
 - [ ] `bash scripts/coverage.sh` 通过（12 个可执行核心模块 ≥80% 行覆盖，`wire.rs` 为文档化的 N/A；`LLVM_COV`/`LLVM_PROFDATA`/`LLVM_TOOLS_DIR` 或 `llvm-tools-preview` 可用；同时生成 `coverage-report.md`）；工单 09 结果见审计 §30。
 - [ ] `bash scripts/crap-gate.sh --lcov <lcov> --base <merge-base>` 通过（改动函数 ≤10，`quality/crap-baseline.json` 无回归；本地在 `main` 上用真实分支 merge-base，CI 取 PR base SHA / push 前提交；base==HEAD 在 `STRICT=1`/`CI=1` 下直接失败；如需刷新基线须单独审查 JSON diff）。
 - [ ] 如改动复杂逻辑，手动触发 `.github/workflows/mutation.yml` 或本地运行 `scripts/mutants.sh`；≥80% killed 仅作报告指标，不阻塞 PR。
 - [ ] 主题/布局改动：208 张 golden PNG（52 主题 × 4 屏）逐字节比对或说明有意更新理由（工单 09 新增 15 套 featured 主题 60 张 + 暮紫日记 `preview.png`/`blocks.png` 因静态装饰与动效层有意更新；其余 146 张先前基线逐字节不变），`tests/snapshots/theme/README.md` 计数与 `docs/amarkdown-audit.md` §23–§30 同步。
-- [ ] 主题动效改动：`tests/headless_theme_motion.rs`（11 项：原 8 项 + 17 featured 全量解码/预览块/阅读/字号/双视口几何 + 33 非 featured/书房/自定义双视口静态 + 17 featured 三档强度与四保护一致）与 `tests/theme_motion_protocol.rs`（5 项：阈值/计数/截止到期与关闭保护纯状态转移/计划矩阵/17 featured 冻结清单与 17 个自绘资产字节）及 `tests/settings_protocol.rs`（默认/解析/回退/写失败保留内存/52 目录与 ID 保留）通过；Android 真机 FPS/内存/后台生命周期/减弱动效系统开关/首次同步 SVG 解码/17 主题视觉按 `docs/android-saf-manual-verification.md` §16 手工验证并标 **UNVERIFIED**，不得以 headless 结果代替真机结论。
+- [ ] 主题动效改动：`tests/headless_theme_motion.rs`（11 项：原 8 项 + 17 featured 预览块/阅读/字号/双视口几何 + 33 非 featured/书房/自定义双视口静态 + 17 featured 三档强度与四保护一致（17 资产宿主解码在 `theme_motion_protocol.rs`，有效/无效 SVG 解码回退在 `theme_motion.rs` 单元测试））与 `tests/theme_motion_protocol.rs`（5 项：阈值/计数/截止到期与关闭保护纯状态转移/计划矩阵/17 featured 冻结清单与 17 个自绘资产字节）及 `tests/settings_protocol.rs`（默认/解析/回退/写失败保留内存/52 目录与 ID 保留）通过；Android 真机 FPS/内存/后台生命周期/减弱动效系统开关/首次同步 SVG 解码/17 主题视觉按 `docs/android-saf-manual-verification.md` §16 手工验证并标 **UNVERIFIED**，不得以 headless 结果代替真机结论。
 - [ ] 文档与注释同步：README、CODING_STANDARDS、docs/qa-process、audit、wire 协议/手动清单按 CODING_STANDARDS 的文档规则核对。
 - [ ] Android 真机项按 `docs/android-saf-manual-verification.md` 逐条执行并在发布记录标注结果；未执行前保持 **UNVERIFIED**，不要据本地模拟宣称已验证。
 - [ ] CI 工作流（test/quality/mutation）需在 GitHub Actions 实际跑过一次；本地仅能验证 YAML 语法与命令。
