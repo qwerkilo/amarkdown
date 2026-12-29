@@ -1222,7 +1222,7 @@ fn custom_theme_slot_applies_to_library_preview_editor_and_slash_palette() {
         "preview paper card uses resolved paper"
     );
 
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     assert_canvas_fill(&rt, &aurora.palette, WINDOW, "custom light editor canvas");
     let editor = rt
         .find_by_role("textbox", strings::EDITOR_LABEL)

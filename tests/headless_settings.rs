@@ -433,7 +433,7 @@ fn forced_appearance_overrides_system_on_preview_edit_outline_palette_and_notice
         press_escape(&mut rt);
 
         // Editor card, editor ink and slash palette follow the forced appearance.
-        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::SOURCE);
         assert_canvas_fill(
             &rt,
             &p,
@@ -881,7 +881,7 @@ fn document_font_size_scales_preview_content_and_editor_text() {
         );
 
         // Source editor text follows the same document font scale; UI chrome stays fixed.
-        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::SOURCE);
         let editor = rt
             .find_by_role("textbox", strings::EDITOR_LABEL)
             .expect("source editor");
@@ -931,7 +931,7 @@ fn settings_gear_stays_hidden_noninteractive_and_unfocusable_off_library() {
         "preview remains the visible screen"
     );
 
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     assert_gear_hidden(&mut rt, "edit");
     let point = unhit_point_inside(&rt, gear_rect);
     click_at(&mut rt, point);
@@ -1464,7 +1464,7 @@ fn settings_and_editor_geometry_fit_narrow_viewports_with_keyboard_and_find_open
             rt.set_keyboard_inset(keyboard);
             advance(&mut rt, 0.1);
             open_card(&mut rt, "长文.md");
-            tap_button(&mut rt, strings::EDIT);
+            tap_button(&mut rt, strings::SOURCE);
             tap_button(&mut rt, strings::FIND);
             let visible = (viewport.0, viewport.1 - keyboard);
 

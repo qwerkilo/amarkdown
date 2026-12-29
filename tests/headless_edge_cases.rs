@@ -69,7 +69,7 @@ fn empty_document_previews_safely_and_edits_autosave_in_both_themes() {
         assert_eq!(rt.state.session.source(), "");
         assert!(rt.find("preview-card").is_some(), "preview surface renders");
         let edit_fab = rt
-            .find_by_role("button", strings::EDIT)
+            .find_by_role("button", strings::SOURCE)
             .expect("edit FAB remains available for an empty document");
         assert!(edit_fab.focusable);
         let elements = rt.elements();
@@ -81,7 +81,7 @@ fn empty_document_previews_safely_and_edits_autosave_in_both_themes() {
         );
 
         // Enter edit: the source editor is empty and focused, ready for typing.
-        tap_key(&mut rt, "edit-fab");
+        tap_button(&mut rt, strings::SOURCE);
         assert_eq!(rt.state.surface.screen(), Screen::Edit);
         let editor = rt
             .find_by_role("textbox", strings::EDITOR_LABEL)
@@ -543,7 +543,7 @@ fn full_fixture_regression_passes_in_light_and_dark() {
                 .unwrap_or_else(|err| panic!("{scene}: preview main landmark: {err}"));
             assert_eq!(main.key.as_deref(), Some("preview-scroll"));
             assert!(
-                rt.find_by_role("button", strings::EDIT).is_ok(),
+                rt.find_by_role("button", strings::SOURCE).is_ok(),
                 "{scene}: edit FAB"
             );
             let elements = rt.elements();

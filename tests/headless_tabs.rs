@@ -109,7 +109,7 @@ fn tabs_comment_syntax_renders_preamble_pipe_headings_and_skips_nested_contexts(
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn plain_commonmark_document_keeps_single_builtin_markdown_component() {
+fn plain_commonmark_document_renders_clickable_blocks_without_custom_roles() {
     let rt = open_fixture("preview.md");
     let on_disk = fixture_text("preview.md");
     assert_eq!(
@@ -120,14 +120,18 @@ fn plain_commonmark_document_keeps_single_builtin_markdown_component() {
 
     let elements = rt.elements();
     assert!(
-        elements
-            .iter()
-            .any(|element| element.key.as_deref() == Some("preview-markdown")),
-        "no custom blocks → whole source handed to the built-in Markdown component"
+        elements.iter().any(|element| element.role == "article"
+            && element
+                .accessible_name
+                .as_deref()
+                .is_some_and(|name| name.starts_with("编辑块"))),
+        "plain documents split into clickable instant-preview blocks"
     );
     assert!(
-        rt.find("preview-document").is_none(),
-        "plain docs keep the direct markdown root, not the multi-block wrapper"
+        elements
+            .iter()
+            .any(|element| element.role == "heading" && element.level == Some(1)),
+        "standard Markdown headings stay rendered"
     );
     for custom_role in ["tab", "tablist", "tabpanel"] {
         assert!(
@@ -737,7 +741,11 @@ fn tabs_without_marked_headings_and_unclosed_groups_stay_ordinary_markdown() {
         }),
         "comment delimiters are hidden in ordinary Markdown"
     );
-    assert!(rt.find("preview-markdown").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|element| element.role == "article")
+    );
 }
 
 #[test]
@@ -818,7 +826,7 @@ fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
     assert_eq!(rt.state.blocks.active_tab(0), 1);
     assert!(rt.state.blocks.fold_expanded(1));
 
-    rt.click("edit-fab");
+    rt.click_by_role("button", strings::SOURCE);
     pump(&mut rt);
     ensure_editor_focused(&mut rt);
     for _ in 0..source.chars().count() {
@@ -862,7 +870,7 @@ fn editing_inserting_or_removing_blocks_clears_old_per_block_ui_state() {
     rt.click_by_role("button", "折叠摘要");
     pump(&mut rt);
     assert_eq!(rt.state.blocks.active_tab(0), 1);
-    rt.click("edit-fab");
+    rt.click_by_role("button", strings::SOURCE);
     pump(&mut rt);
     ensure_editor_focused(&mut rt);
     let fold_block_len = "\n\n<!-- fold -->\n**折叠摘要**\n\n折叠正文\n<!-- /fold -->"
@@ -982,7 +990,11 @@ fn malformed_unknown_and_broken_groups_degrade_without_crashing() {
     assert_eq!(text_exact(&elements, "分节").role, "heading");
     assert!(has_text(&elements, "正文在分节前"));
     assert!(has_text(&elements, "正文"));
-    assert!(rt.find("preview-markdown").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|element| element.role == "article")
+    );
 }
 
 #[test]

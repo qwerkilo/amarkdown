@@ -198,6 +198,41 @@ pub const EDIT_HINT: &str = "输入斜杠插入 12 种块：列表、表格、�
 pub const EDIT_HINT_SLASH: &str = "/";
 /// Accessible name of the preview screen's primary FAB that opens editing.
 pub const EDIT: &str = "编辑";
+/// Accessible name of the preview top bar button that opens the full-page Source editor.
+pub const SOURCE: &str = "源码";
+/// Accessible name of the inline block source editor inside an active preview block.
+pub const BLOCK_EDITOR_LABEL: &str = "块 Markdown 源码";
+/// Accessible label of the live-rendered preview inside an active inline block editor.
+pub const BLOCK_LIVE_PREVIEW: &str = "块实时渲染";
+/// Visible muted caption above the active block's live re-render.
+pub const BLOCK_LIVE_PREVIEW_HINT: &str = "实时渲染";
+/// Button label that closes the active inline block editor and returns the block to rendered form.
+pub const BLOCK_DONE: &str = "完成";
+/// Accessible help on each clickable rendered block in instant preview.
+pub const BLOCK_EDIT_HELP: &str = "点击编辑此块";
+/// Visible placeholder for an empty document block in instant preview.
+pub const BLOCK_EMPTY_HINT: &str = "空白文档，点击开始编辑";
+/// Block-kind names used in instant-preview accessible labels.
+pub const BLOCK_PARAGRAPH: &str = "段落";
+pub const BLOCK_HEADING: &str = "标题";
+pub const BLOCK_LIST: &str = "列表";
+pub const BLOCK_TASK_LIST: &str = "待办列表";
+pub const BLOCK_QUOTE: &str = "引用";
+pub const BLOCK_CODE: &str = "代码块";
+pub const BLOCK_TABLE: &str = "表格";
+pub const BLOCK_MATH: &str = "数学公式";
+pub const BLOCK_IMAGE: &str = "图片";
+pub const BLOCK_THEMATIC_BREAK: &str = "分割线";
+pub const BLOCK_HTML: &str = "HTML 块";
+pub const BLOCK_OTHER: &str = "内容块";
+/// Accessible name of a clickable rendered block in instant preview, e.g. `编辑块 1：标题`.
+pub fn edit_block_label(ordinal: usize, kind: &str) -> String {
+    format!("编辑块 {ordinal}：{kind}")
+}
+/// Visible/accessible heading of the active inline block editor card.
+pub fn editing_block_label(ordinal: usize, kind: &str) -> String {
+    format!("正在编辑块 {ordinal}：{kind}")
+}
 /// Title and accessible name of the slash command palette.
 pub const PALETTE_TITLE: &str = "插入块";
 /// Accessible name of the round `/` button that opens the slash command palette.

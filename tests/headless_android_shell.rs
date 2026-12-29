@@ -294,7 +294,7 @@ fn sync_while_folder_ready_keeps_preview_and_edit_screens() {
     assert!(!has_text(&elements, strings::LIB_TITLE));
 
     // Same on the edit screen: a ready sync never forces navigation back to the library.
-    rt.click("edit-fab");
+    rt.click_by_role("button", strings::SOURCE);
     pump(&mut rt);
     assert!(rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok());
     rt.window_focus(false);

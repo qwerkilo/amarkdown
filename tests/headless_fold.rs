@@ -645,7 +645,7 @@ fn fold_open_override_persists_on_unchanged_sync_and_clears_on_shape_change() {
 
     // Insert a tabs block before the fold: custom-block shape changes, clearing the override
     // so the parsed default (expanded) applies again to the fold now at id 1.
-    rt.click("edit-fab");
+    rt.click_by_role("button", strings::SOURCE);
     pump(&mut rt);
     ensure_editor_focused(&mut rt);
     for _ in 0..source.chars().count() {

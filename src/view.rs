@@ -5,18 +5,19 @@
 use std::rc::Rc;
 
 use rune::{
-    Color, Cx, El, Icon, Orientation, ScrollSpec, Shadow, Span, TextStyle, Tx, col, icon, rich,
-    row, text,
+    Color, Cx, El, Icon, KeyEvent, Orientation, ScrollSpec, Shadow, Span, TextStyle, Tx, col, icon,
+    rich, row, text,
 };
 use rune_kit::syntax::Highlighter;
-use rune_kit::{Markdown, MissingImage};
+use rune_kit::{Markdown, MissingImage, TextArea};
 
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
 use crate::frame::{
-    FAB_CLEARANCE, FAB_HEIGHT, FLOATING_BOTTOM_GAP, FLOATING_MARGIN_X, NOTICE_LEFT_GAP,
-    ROUND_BUTTON_SIZE, ScreenFrame, TOPBAR_PT, TOPBAR_PX,
+    FAB_HEIGHT, FLOATING_BOTTOM_GAP, FLOATING_MARGIN_X, NOTICE_LEFT_GAP, ROUND_BUTTON_SIZE,
+    ScreenFrame, TOPBAR_PT, TOPBAR_PX,
 };
+use crate::instant::{self, EditableBlock, InstantBlockKind};
 use crate::library;
 use crate::outline::Outline;
 use crate::root::FolderState;
@@ -81,6 +82,13 @@ pub static ICON_CHEVRON_DOWN: Icon = Icon {
     body: r#"<path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+/// 1.8px line icon: code brackets with a slash (the preview top bar's 「源码」 button).
+pub static ICON_SOURCE: Icon = Icon {
+    name: "am-source",
+    view: 24.0,
+    body: r#"<path d="M8.5 7.5 4 12l4.5 4.5M15.5 7.5 20 12l-4.5 4.5M13.5 5.5l-3 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 /// 1.8px line icon: pencil (the preview screen's 「编辑」 FAB).
 pub static ICON_PENCIL: Icon = Icon {
     name: "am-pencil",
@@ -135,24 +143,27 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let bottom_inset = frame.bottom_inset;
     let reading = s.surface.is_reading();
 
-    let doc = render_blocks(s, theme);
+    let doc = render_preview_document(s, theme, &frame, reading);
 
+    // Pinned after the scrolling content in the retained tree: Rune's retained/memo pass stays
+    // stable when focus leaves custom blocks for the Source editor with five top-bar controls,
+    // while explicit tab_index values keep Tab/Shift+Tab starting at the top bar in visual order.
     let topbar = row()
         .key("topbar")
         .role("navigation")
         .label(strings::DOC_NAV)
-        .w_full()
+        .pin(Some(left), Some(top), Some(right), None)
         .items_center()
         .justify_between()
         .px(TOPBAR_PX)
         .pt(TOPBAR_PT)
         .child(
-            round_button(theme, "nav-back", strings::BACK, &ICON_BACK, 20.0).on_press(
-                |s: &mut State, tx: &mut Tx| {
+            round_button(theme, "nav-back", strings::BACK, &ICON_BACK, 20.0)
+                .tab_index(1)
+                .on_press(|s: &mut State, tx: &mut Tx| {
                     s.back_to_library();
                     tx.scroll_to_instant_f64("library-scroll", 0.0, s.library.scroll() as f64);
-                },
-            ),
+                }),
         )
         .child(
             row()
@@ -160,15 +171,29 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .items_center()
                 .gap(8.0)
                 .child(
+                    round_button(theme, "nav-source", strings::SOURCE, &ICON_SOURCE, 18.0)
+                        .tab_index(2)
+                        .on_press(|s: &mut State, tx: &mut Tx| {
+                            s.enter_edit();
+                            tx.focus_when_shown("source-editor", false);
+                        }),
+                )
+                .child(
                     round_button(theme, "nav-reading", strings::READING, &ICON_READ, 18.0)
-                        .on_press(|s: &mut State, _tx: &mut Tx| s.surface.enter_reading()),
+                        .tab_index(3)
+                        .on_press(|s: &mut State, tx: &mut Tx| {
+                            s.on_block_editor_change(tx);
+                            s.enter_reading();
+                        }),
                 )
                 .child(
                     round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
+                        .tab_index(4)
                         .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_outline()),
                 )
                 .child(
                     round_button(theme, "preview-share", strings::SHARE, &ICON_SHARE, 18.0)
+                        .tab_index(5)
                         .help(strings::SHARE_HELP)
                         .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_share_sheet()),
                 ),
@@ -214,7 +239,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .scroll(ScrollSpec::default())
         .px(20.0)
         .pt(8.0)
-        .pb(if reading { 24.0 } else { FAB_CLEARANCE });
+        .pb(24.0);
     if !reading {
         content = content.child(meta_row);
     }
@@ -233,10 +258,21 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .pb(bottom_inset)
         .pl(left);
     if !reading {
+        body = body.child(
+            col()
+                .key("topbar-spacer")
+                .w_full()
+                .h(TOPBAR_PT + ROUND_BUTTON_SIZE),
+        );
+    }
+    body = body.child(content);
+    if !reading {
         body = body.child(topbar);
     }
-    body = body.child(content).child(floating);
-    if !reading && let Some(notice) = document_notice(s, theme, &frame) {
+    if let Some(floating) = floating {
+        body = body.child(floating);
+    }
+    if let Some(notice) = preview_notice(s, theme, &frame, reading) {
         body = body.child(notice);
     }
 
@@ -244,6 +280,13 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         outline_sheet(s, theme, cx, layer);
         share_sheet(s, theme, cx, layer);
     })
+}
+
+fn preview_notice(s: &State, theme: &StudyTheme, frame: &ScreenFrame, reading: bool) -> Option<El> {
+    if reading {
+        return None;
+    }
+    document_notice(s, theme, frame)
 }
 
 fn preview_meta_row(s: &State, theme: &StudyTheme) -> El {
@@ -287,8 +330,11 @@ fn preview_meta_row(s: &State, theme: &StudyTheme) -> El {
         .child(save_status(s, theme))
 }
 
-fn preview_floating(theme: &StudyTheme, bottom_inset: f32, reading: bool) -> El {
-    if reading {
+fn preview_floating(theme: &StudyTheme, bottom_inset: f32, reading: bool) -> Option<El> {
+    if !reading {
+        return None;
+    }
+    Some(
         row()
             .key("reading-exit-slot")
             .pin(
@@ -300,25 +346,8 @@ fn preview_floating(theme: &StudyTheme, bottom_inset: f32, reading: bool) -> El 
             .child(
                 fab_button(theme, "reading-exit", strings::READING_EXIT, &ICON_CLOSE)
                     .on_press(|s: &mut State, _tx: &mut Tx| s.surface.exit_reading()),
-            )
-    } else {
-        row()
-            .key("edit-fab-slot")
-            .pin(
-                None,
-                None,
-                Some(FLOATING_MARGIN_X),
-                Some(bottom_inset + FLOATING_BOTTOM_GAP),
-            )
-            .child(
-                fab_button(theme, "edit-fab", strings::EDIT, &ICON_PENCIL).on_press(
-                    |s: &mut State, tx: &mut Tx| {
-                        s.enter_edit();
-                        tx.focus_when_shown("source-editor", false);
-                    },
-                ),
-            )
-    }
+            ),
+    )
 }
 
 /// The 书房 primary FAB: accent pill with a line icon and text, pinned bottom-right above the
@@ -414,13 +443,14 @@ pub(crate) fn save_status(s: &State, theme: &StudyTheme) -> El {
     widget
 }
 
-/// Renders the document through the block pipeline. Standard Markdown chunks keep using Rune
-/// kit's built-in `Markdown` component; recognised custom blocks become isolated Rune elements.
-fn render_blocks(s: &State, theme: &StudyTheme) -> El {
+/// Renders the document for reading mode through the whole-chunk block pipeline unchanged:
+/// standard Markdown chunks stay selectable and no editing wrappers or inline editors appear.
+fn render_reading_blocks(s: &State, theme: &StudyTheme) -> El {
     let blocks = s.blocks.blocks();
     if let [
         Block {
             kind: BlockKind::Markdown { start, text },
+            ..
         },
     ] = blocks
     {
@@ -435,25 +465,322 @@ fn render_blocks(s: &State, theme: &StudyTheme) -> El {
     let mut children = Vec::with_capacity(blocks.len());
     let mut toc_ordinal = 0usize;
     for (index, block) in blocks.iter().enumerate() {
-        children.push(match &block.kind {
-            BlockKind::Markdown { start, text } => markdown_chunk(
-                text,
-                s,
-                theme,
-                format!("preview-markdown-{index}"),
-                Some((*start, &s.outline)),
-            ),
-            BlockKind::Toc => {
-                let toc = toc_block(s, theme, toc_ordinal);
-                toc_ordinal += 1;
-                toc
-            }
-            BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs),
-            BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold),
-            BlockKind::Code { id, code } => code_block(s, theme, *id, code),
-        });
+        children.push(render_block_view_item(
+            s,
+            theme,
+            block,
+            index,
+            &mut toc_ordinal,
+        ));
     }
     col().key("preview-document").w_full().children(children)
+}
+
+fn render_block_view_item(
+    s: &State,
+    theme: &StudyTheme,
+    block: &Block,
+    index: usize,
+    toc_ordinal: &mut usize,
+) -> El {
+    match &block.kind {
+        BlockKind::Markdown { start, text } => markdown_chunk(
+            text,
+            s,
+            theme,
+            format!("preview-markdown-{index}"),
+            Some((*start, &s.outline)),
+        ),
+        BlockKind::Toc => {
+            let toc = toc_block(s, theme, *toc_ordinal);
+            *toc_ordinal += 1;
+            toc
+        }
+        BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs),
+        BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold),
+        BlockKind::Code { id, code } => code_block(s, theme, *id, code),
+    }
+}
+
+/// One render slot in the instant-preview document order.
+enum PreviewSlot<'a> {
+    Standard(EditableBlock),
+    Active,
+    Custom(&'a Block),
+}
+
+fn ranges_overlap(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> bool {
+    if a.start == a.end {
+        b.start <= a.start && a.start < b.end
+    } else {
+        a.start < b.end && b.start < a.end
+    }
+}
+
+fn active_in_chunk(active: &std::ops::Range<usize>, chunk: &std::ops::Range<usize>) -> bool {
+    ranges_overlap(active, chunk) || (chunk.is_empty() && active.start == chunk.start)
+}
+
+fn push_markdown_slots<'a>(
+    source: &str,
+    chunk: std::ops::Range<usize>,
+    active: Option<&std::ops::Range<usize>>,
+    slots: &mut Vec<PreviewSlot<'a>>,
+) -> bool {
+    let push_range = |range: std::ops::Range<usize>, slots: &mut Vec<PreviewSlot<'a>>| {
+        if range.start >= range.end || range.end > source.len() {
+            return;
+        }
+        let slice = &source[range.clone()];
+        for block in instant::scan_markdown_blocks(slice, range.start) {
+            slots.push(PreviewSlot::Standard(block));
+        }
+    };
+    let Some(active) = active.filter(|active| active_in_chunk(active, &chunk)) else {
+        push_range(chunk, slots);
+        return false;
+    };
+    let left_end = active.start.clamp(chunk.start, chunk.end);
+    if left_end > chunk.start {
+        push_range(chunk.start..left_end, slots);
+    }
+    slots.push(PreviewSlot::Active);
+    let right_start = active.end.clamp(chunk.start, chunk.end);
+    if chunk.end > right_start {
+        push_range(right_start..chunk.end, slots);
+    }
+    true
+}
+
+fn collect_preview_slots<'a>(
+    s: &'a State,
+    source: &str,
+    active: Option<&std::ops::Range<usize>>,
+) -> Vec<PreviewSlot<'a>> {
+    let mut slots = Vec::new();
+    let mut active_added = false;
+    for block in s.blocks.blocks() {
+        active_added |= push_block_slots(block, source, active, &mut slots);
+    }
+    if active_added || !(slots.is_empty() && source.trim().is_empty()) {
+        return slots;
+    }
+    slots.push(PreviewSlot::Standard(EditableBlock {
+        range: 0..source.len(),
+        kind: InstantBlockKind::Paragraph,
+    }));
+    slots
+}
+
+fn push_block_slots<'a>(
+    block: &'a Block,
+    source: &str,
+    active: Option<&std::ops::Range<usize>>,
+    slots: &mut Vec<PreviewSlot<'a>>,
+) -> bool {
+    let BlockKind::Markdown { start, text } = &block.kind else {
+        slots.push(PreviewSlot::Custom(block));
+        return false;
+    };
+    push_markdown_slots(source, *start..*start + text.len(), active, slots)
+}
+
+fn render_preview_slots(
+    s: &State,
+    theme: &StudyTheme,
+    frame: &ScreenFrame,
+    source: &str,
+    slots: Vec<PreviewSlot<'_>>,
+) -> Vec<El> {
+    let mut children = Vec::with_capacity(slots.len());
+    let mut ordinal = 0usize;
+    let mut toc_ordinal = 0usize;
+    for slot in slots {
+        match slot {
+            PreviewSlot::Standard(block) => {
+                children.push(instant_block_item(s, theme, source, &block, ordinal));
+                ordinal += 1;
+            }
+            PreviewSlot::Active => {
+                children.push(active_block_item(s, theme, frame, ordinal));
+                ordinal += 1;
+            }
+            PreviewSlot::Custom(block) => {
+                children.push(render_block_view_item(
+                    s,
+                    theme,
+                    block,
+                    ordinal,
+                    &mut toc_ordinal,
+                ));
+            }
+        }
+    }
+    children
+}
+
+/// Renders the instant-preview document: standard top-level Markdown blocks are individually
+/// clickable rendered blocks (no source markers), custom blocks keep their interactive rendering,
+/// and the active block becomes an inline source editor with a live re-render. Reading mode keeps
+/// the whole-chunk read-only rendering path.
+fn render_preview_document(
+    s: &State,
+    theme: &StudyTheme,
+    frame: &ScreenFrame,
+    reading: bool,
+) -> El {
+    if reading {
+        return render_reading_blocks(s, theme);
+    }
+    let source = s.session.source();
+    let active_range = s.instant.active_range();
+    let slots = collect_preview_slots(s, source, active_range.as_ref());
+    let children = render_preview_slots(s, theme, frame, source, slots);
+    col().key("preview-document").w_full().children(children)
+}
+
+fn instant_block_item(
+    s: &State,
+    theme: &StudyTheme,
+    source: &str,
+    block: &EditableBlock,
+    ordinal: usize,
+) -> El {
+    let block_text = source.get(block.range.clone()).unwrap_or("");
+    let scale = theme.font_scale;
+    let inner = if block_text.trim().is_empty() {
+        text(strings::BLOCK_EMPTY_HINT)
+            .key(format!("preview-empty-hint-{ordinal}"))
+            .w_full()
+            .font(TextStyle::new(13.0 * scale, 500.0).lh(20.0 * scale))
+            .color(theme.palette.muted)
+    } else {
+        markdown_chunk_selectable(
+            block_text,
+            s,
+            theme,
+            format!("preview-markdown-{ordinal}"),
+            Some((block.range.start, &s.outline)),
+            Some((block.range.clone(), block.kind)),
+            false,
+        )
+    };
+    let range = block.range.clone();
+    let kind = block.kind;
+    col()
+        .key(instant::rendered_block_key(ordinal))
+        .role("article")
+        .label(strings::edit_block_label(ordinal + 1, kind.label()))
+        .help(strings::BLOCK_EDIT_HELP)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .min_w(0.0)
+        .py(4.0)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.on_block_editor_change(tx);
+            s.activate_instant_block(range.clone(), kind);
+            tx.focus_when_shown("block-editor", false);
+        })
+        .child(inner)
+}
+
+fn active_block_item(s: &State, theme: &StudyTheme, frame: &ScreenFrame, ordinal: usize) -> El {
+    let p = theme.palette;
+    let kind = s
+        .instant
+        .active()
+        .map(|active| active.kind)
+        .unwrap_or(InstantBlockKind::Paragraph);
+    let label = strings::editing_block_label(ordinal + 1, kind.label());
+    let editor_text = s.instant.editor().text.clone();
+    let max_h = (frame.available_height(120.0) * 0.42).clamp(72.0, 280.0);
+    let k = theme.editor_kit.clone();
+    let editor = TextArea::new(s.instant.editor())
+        .label(strings::BLOCK_EDITOR_LABEL)
+        .rows(2)
+        .auto_grow(2, 12)
+        .max_height(max_h)
+        .width(None)
+        .plain()
+        .return_inserts_newline(true)
+        .reveal_caret_on_focus(true)
+        .on_edit(|s: &mut State| s.instant.editor_mut())
+        .on_change(|s: &mut State, tx: &mut Tx| s.on_block_editor_change(tx))
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+            s.on_block_editor_key_preview(ev, tx)
+        })
+        .build(&k)
+        .key("block-editor");
+    let live = markdown_chunk_selectable(
+        &editor_text,
+        s,
+        theme,
+        "block-live-markdown",
+        None,
+        None,
+        false,
+    );
+    let done = row()
+        .key("block-done")
+        .role("button")
+        .label(strings::BLOCK_DONE)
+        .focusable(true)
+        .press_on_return()
+        .px(10.0)
+        .py(4.0)
+        .radius(999.0)
+        .fill(p.accent_surface)
+        .on_press(|s: &mut State, tx: &mut Tx| s.close_instant_block(tx))
+        .child(
+            text(strings::BLOCK_DONE)
+                .font(TextStyle::new(11.5, 700.0).lh(16.0))
+                .color(p.accent),
+        );
+    let header = row()
+        .key("block-active-header")
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(8.0)
+        .child(
+            text(label.clone())
+                .key("block-active-label")
+                .grow(1.0)
+                .min_w(0.0)
+                .font(TextStyle::new(12.0, 700.0).lh(17.0))
+                .color(p.accent)
+                .wrap(),
+        )
+        .child(done);
+    col()
+        .key(instant::ACTIVE_BLOCK_KEY)
+        .role("group")
+        .label(label)
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .padding(10.0)
+        .radius(12.0)
+        .fill(p.paper)
+        .border(1.0, p.accent)
+        .child(header)
+        .child(editor)
+        .child(
+            text(strings::BLOCK_LIVE_PREVIEW_HINT)
+                .key("block-live-hint")
+                .font(TextStyle::new(10.5, 600.0).lh(14.0))
+                .color(p.muted),
+        )
+        .child(
+            col()
+                .key("block-live-preview")
+                .role("group")
+                .label(strings::BLOCK_LIVE_PREVIEW)
+                .w_full()
+                .min_w(0.0)
+                .child(live),
+        )
 }
 
 /// Shared visual metrics for outline-sheet and `[TOC]` heading rows: indentation grows 14pt per
@@ -654,13 +981,25 @@ fn markdown_chunk(
     key: impl Into<String>,
     anchors: Option<(usize, &Outline)>,
 ) -> El {
+    markdown_chunk_selectable(text, s, theme, key, anchors, None, true)
+}
+
+fn markdown_chunk_selectable(
+    text: &str,
+    s: &State,
+    theme: &StudyTheme,
+    key: impl Into<String>,
+    anchors: Option<(usize, &Outline)>,
+    activation: Option<(std::ops::Range<usize>, InstantBlockKind)>,
+    selectable: bool,
+) -> El {
     let p = theme.palette;
     let images = s.images.clone();
     let wrap = s.settings.wrap_code;
     let mut markdown = Markdown::new(text.to_owned())
         .key(key)
         .style(theme.markdown.clone())
-        .selectable(true)
+        .selectable(selectable)
         .scroll_wide(false)
         .wrap_code(wrap)
         .missing_image(MissingImage::AltText)
@@ -680,6 +1019,7 @@ fn markdown_chunk(
         let code_font = TextStyle::new(crate::theme::CODE_FONT_SIZE * scale, 400.0)
             .lh(crate::theme::CODE_LINE_HEIGHT * scale)
             .mono();
+        let activation = activation.clone();
         markdown = markdown
             .code_frame(move |card, frame| {
                 let max_line_w = frame
@@ -688,7 +1028,7 @@ fn markdown_chunk(
                     .map(|line| rune::text::measure(line, &[], code_font, None).0)
                     .fold(0.0f32, f32::max);
                 let content_w = (max_line_w.ceil() + 2.0).max(1.0);
-                let inner = card
+                let mut inner = card
                     .role("")
                     .w(content_w)
                     .px(0.0)
@@ -697,6 +1037,13 @@ fn markdown_chunk(
                     .clip_rounded(0.0)
                     .fill(Color::TRANSPARENT)
                     .border(0.0, Color::TRANSPARENT);
+                if let Some((range, kind)) = activation.clone() {
+                    inner = inner.on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.on_block_editor_change(tx);
+                        s.activate_instant_block(range.clone(), kind);
+                        tx.focus_when_shown("block-editor", false);
+                    });
+                }
                 col()
                     .role("code")
                     .w_full()

@@ -15,6 +15,7 @@ mod icons;
 pub mod image_picker;
 pub mod image_session;
 pub mod images;
+pub mod instant;
 pub mod library;
 pub mod library_session;
 pub mod outline;

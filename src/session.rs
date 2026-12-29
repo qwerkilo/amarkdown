@@ -341,6 +341,32 @@ impl EditingSession {
         self.editor.set_caret(target);
     }
 
+    /// Undoes the latest shared editor history step, synchronizes the open document source and
+    /// autosave debounce, and returns the edit outcome.
+    pub fn undo(&mut self, now: f64) -> EditOutcome {
+        self.editor.undo();
+        self.edit_changed(now)
+    }
+
+    /// Redoes the latest undone shared editor history step and synchronizes source/autosave.
+    pub fn redo(&mut self, now: f64) -> EditOutcome {
+        self.editor.redo();
+        self.edit_changed(now)
+    }
+
+    /// Sets the editor buffer's anchor/focus selection to source byte offsets, preserving
+    /// direction. Ends are floored to UTF-8 char boundaries and clamped to the source length.
+    /// Used when switching between instant preview and the Source editor.
+    pub fn set_selection(&mut self, anchor: usize, focus: usize) {
+        let Some(source) = self.doc.as_ref().map(|doc| doc.source.clone()) else {
+            return;
+        };
+        let anchor = floor_char_boundary(&source, anchor);
+        let focus = floor_char_boundary(&source, focus);
+        self.sync_editor_with_source();
+        self.editor.set_selection(anchor, focus);
+    }
+
     /// Selects source byte `range` in the editor buffer without changing the document source or
     /// autosave state. Both ends are floored to UTF-8 char boundaries and clamped to the source
     /// length. Used to reveal the active find match.

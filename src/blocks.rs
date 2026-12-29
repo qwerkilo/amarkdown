@@ -1440,6 +1440,39 @@ fn is_closing_fence(line: &str, marker: u8, len: usize) -> bool {
             .all(|&b| b == b' ' || b == b'\t')
 }
 
+/// Crate-private forwarding helpers used by the instant-preview top-level block scanner so it can
+/// reuse this module's Markdown line classification without exposing the internal parser types.
+pub(crate) fn instant_setext_underline_level(line: &str) -> Option<usize> {
+    setext_underline_level(line)
+}
+pub(crate) fn instant_thematic_break(line: &str) -> bool {
+    thematic_break(line)
+}
+pub(crate) fn instant_is_quote_line(line: &str) -> bool {
+    is_quote_line(line)
+}
+pub(crate) fn instant_is_html_comment_start(line: &str) -> bool {
+    is_html_comment_start(line)
+}
+pub(crate) fn instant_block_starter_line(line: &str) -> bool {
+    block_starter_line(line)
+}
+pub(crate) fn instant_leading_indent_columns(line: &str) -> usize {
+    leading_indent_columns(line)
+}
+pub(crate) fn instant_parse_list_marker(line: &str) -> Option<(usize, usize, bool)> {
+    parse_list_marker(line).map(|m| (m.marker_indent, m.content_indent, m.has_content))
+}
+pub(crate) fn instant_atx_heading_content(line: &str) -> Option<&str> {
+    atx_heading_content(line)
+}
+pub(crate) fn instant_opening_fence(line: &str) -> Option<(u8, usize, &str)> {
+    opening_fence(line).map(|o| (o.marker, o.len, o.info))
+}
+pub(crate) fn instant_is_closing_fence(line: &str, marker: u8, len: usize) -> bool {
+    is_closing_fence(line, marker, len)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

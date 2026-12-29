@@ -549,7 +549,7 @@ fn image_error_banner_uses_alert_accent_border_and_theme_surfaces() {
         let mut rt = launch_state(state, dark);
         rt.click_by_role("button", "preview.md");
         pump(&mut rt);
-        rt.click("edit-fab");
+        rt.click_by_role("button", strings::SOURCE);
         pump(&mut rt);
         tap(&mut rt, "slash-button");
         advance(&mut rt, 0.4);
@@ -994,7 +994,7 @@ fn verify_all_builtin_surfaces(viewport_name: &str, viewport: (f32, f32)) {
     advance(&mut rt, 0.2);
 
     // Source editor and slash palette.
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     advance(&mut rt, 0.2);
     for preset in &presets {
         let label = format!("{} {} ({}) editor", viewport_name, preset.name, preset.id);
@@ -1641,7 +1641,7 @@ fn theme_snapshot_baselines_match_png_and_tree() {
     let blocks_root = TempRoot::new("blocks-snapshot");
     blocks_root.write("blocks.md", BLOCKS_DOC);
     let blocks_str = blocks_root.path().to_str().expect("utf8 temp path");
-    let edit_script = r#"[{"t": 0.15, "type": "tap", "key": "edit-fab", "hold": 0.03}, {"t": 0.5, "type": "tap", "key": "slash-button", "hold": 0.03}]"#;
+    let edit_script = r#"[{"t": 0.15, "type": "tap", "key": "nav-source", "hold": 0.03}, {"t": 0.5, "type": "tap", "key": "slash-button", "hold": 0.03}]"#;
 
     let presets = theme::builtin_presets();
     assert_eq!(presets.len(), 52, "built-in theme preset catalog");
@@ -1767,7 +1767,7 @@ fn dark_edit_and_slash_palette_use_dark_study_palette() {
     let mut rt = launch_theme(&fixtures_dir(), true);
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
-    rt.click("edit-fab");
+    rt.click_by_role("button", strings::SOURCE);
     pump(&mut rt);
     assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
     rt.click("slash-button");
@@ -1851,7 +1851,7 @@ fn runtime_system_dark_switch_updates_ui_and_preserves_edit_state() {
 
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
-    rt.click("edit-fab");
+    rt.click_by_role("button", strings::SOURCE);
     pump(&mut rt);
     rt.focus_by_role("textbox", amarkdown::strings::EDITOR_LABEL);
     pump(&mut rt);
@@ -2064,12 +2064,12 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
         })
         .count();
     assert_eq!(
-        topbar, 4,
-        "preview top bar has back, reading, outline, share"
+        topbar, 5,
+        "preview top bar has back, source, reading, outline, share"
     );
 
     // Edit + palette: back / find / outline / share, `/` and 预览, and the twelve commands.
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     let edit = rt.elements();
     assert_no_theme_toggle(&edit);
     let edit_nav = rt
@@ -2421,7 +2421,7 @@ fn format_toolbar_and_reading_mode_use_study_tokens_in_both_themes() {
         advance(&mut rt, 0.2);
 
         // Edit toolbar buttons: paper square controls with hairline border and ink icons.
-        rt.click_by_role("button", strings::EDIT);
+        rt.click_by_role("button", strings::SOURCE);
         advance(&mut rt, 0.2);
         let toolbar = rt
             .find_by_role("toolbar", strings::FORMAT_BAR)

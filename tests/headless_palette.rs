@@ -34,7 +34,7 @@ fn typing_slash_opens_palette_without_inserting_slash_and_keeps_caret() {
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     type_text(&mut rt, "甲");
@@ -99,7 +99,7 @@ fn slash_button_opens_palette_and_outside_or_esc_dismiss_keeps_source() {
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
 
     let p = StudyPalette::for_theme(false);
     let elements = rt.elements();
@@ -216,7 +216,7 @@ fn palette_lists_twelve_commands_in_groups_with_icons_names_and_syntax_hints() {
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
 
@@ -566,7 +566,7 @@ fn palette_scrolls_vertically_to_insert_each_new_command_on_narrow_and_keyboard_
         root.file("note.md", "前");
         let mut rt = launch_in_viewport(root.path(), (360.0, 640.0));
         open_doc(&mut rt, "note.md");
-        tap_button(&mut rt, strings::EDIT);
+        tap_button(&mut rt, strings::SOURCE);
         ensure_editor_focused(&mut rt);
         tap_button(&mut rt, strings::PALETTE_OPEN);
         advance(&mut rt, 0.4);
@@ -635,7 +635,7 @@ fn palette_scrolls_vertically_to_insert_each_new_command_on_narrow_and_keyboard_
     root.file("note.md", "前");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     rt.set_keyboard_inset(300.0);
     rt.frame(0.0);
@@ -662,7 +662,7 @@ fn palette_commands_are_keyboard_activatable_and_a11y_grouped() {
     root.file("note.md", "前");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     tap_button(&mut rt, strings::PALETTE_OPEN);
     advance(&mut rt, 0.4);
@@ -717,7 +717,7 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
     root.file("note.md", "开头结尾");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Move the caret between 开头 and 结尾 (caret starts at end after opening the document).
@@ -795,7 +795,7 @@ fn selecting_fold_and_enhanced_code_inserts_standard_fences_that_render() {
     root.file("note.md", "内容");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Open via the round button (no slash input) and pick 折叠块.
@@ -911,7 +911,7 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Insert 内容标签 by typing `/` at the caret, then 折叠块 via the round button.
@@ -1017,7 +1017,7 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     root.file("note.md", "原文");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     rt.update(|s, _| {
         *s.session.editor_mut() = TextEdit::default();
@@ -1055,7 +1055,7 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     root.file("note.md", "原文");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     rt.update(|s, _| {
         s.session.editor_mut().anchor = 99;
@@ -1092,7 +1092,7 @@ fn selecting_command_replaces_current_selection_and_caret_follows_snippet() {
     root.file("note.md", "abcdef");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Select the trailing "ef" with Shift+Left twice.
@@ -1132,7 +1132,7 @@ fn button_opened_palette_inserts_at_current_caret_without_typing_slash() {
     root.file("note.md", "甲乙");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Put the caret between 甲 and 乙, then open the palette only with the round button.
@@ -1158,7 +1158,7 @@ fn extra_slash_while_open_and_pasted_slash_do_not_break_typing() {
     root.file("note.md", "x");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     type_text(&mut rt, "/");
@@ -1199,7 +1199,7 @@ fn ime_composition_slash_does_not_open_palette() {
     root.file("note.md", "x");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap_button(&mut rt, strings::EDIT);
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // IME preedit during composition is not a plain slash key press.
@@ -1386,7 +1386,7 @@ fn j_f64(element: &Json, field: &str) -> Option<f64> {
 
 #[test]
 fn headless_cli_renders_palette_bubble_pixels_tree_and_shadows() {
-    let script = r#"[{"t": 0.15, "type": "tap", "key": "edit-fab", "hold": 0.03}, {"t": 0.5, "type": "tap", "key": "slash-button", "hold": 0.03}]"#;
+    let script = r#"[{"t": 0.15, "type": "tap", "key": "nav-source", "hold": 0.03}, {"t": 0.5, "type": "tap", "key": "slash-button", "hold": 0.03}]"#;
     let run = run_cli(
         "bubble",
         "note.md",

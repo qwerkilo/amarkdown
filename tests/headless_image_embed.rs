@@ -108,7 +108,7 @@ fn palette_lists_fourth_embed_image_command_with_icon_name_and_syntax_hint() {
     root.file("note.md", "# 标题\n\n正文。");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
 
@@ -223,7 +223,7 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
     let image_path = root.bytes_file("holiday]photo.png", &small_png());
     let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     // Caret between 开头 and 结尾.
@@ -316,7 +316,7 @@ fn large_image_is_reencoded_under_the_size_cap() {
     let image_path = root.bytes_file("big.bmp", &bmp);
     let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
@@ -368,7 +368,7 @@ fn cancelled_picker_leaves_document_and_autosave_untouched() {
     root.file("note.md", "原文");
     let mut rt = launch_with_picker(root.path(), FileImagePicker::unset());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
@@ -418,7 +418,7 @@ fn corrupt_image_shows_nonblocking_error_and_keeps_document_untouched() {
     let bad_path = root.bytes_file("broken.png", b"this is definitely not an image");
     let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&bad_path));
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
@@ -489,7 +489,7 @@ fn pasting_clipboard_image_uses_image_pipeline_and_text_paste_still_works() {
     let board = rune::clipboard::memory();
     rt.use_clipboard(&board);
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     press_key(&mut rt, rune::Key::Left);
     assert_eq!(rt.state.session.source(), "甲乙");
@@ -558,7 +558,7 @@ fn inserted_image_renders_in_preview_as_decoded_data_url_image() {
     let image_path = root.bytes_file("camp.png", &small_png());
     let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
@@ -614,7 +614,7 @@ fn webp_input_reencodes_to_jpeg_data_url_and_renders_in_preview() {
     let image_path = root.bytes_file("shot.webp", &small_webp());
     let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
@@ -667,7 +667,7 @@ fn picker_read_and_input_cap_failures_use_distinct_error_copy() {
         FileImagePicker::new(root.path().join("missing-image.png")),
     );
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     tap(&mut rt, "slash-button");
     advance(&mut rt, 0.4);
@@ -697,7 +697,7 @@ fn picker_read_and_input_cap_failures_use_distinct_error_copy() {
         root.file("note.md", "原文");
         let mut rt = launch_with_picker(root.path(), StaticPicker(outcome));
         open_doc(&mut rt, "note.md");
-        tap(&mut rt, "edit-fab");
+        tap_button(&mut rt, strings::SOURCE);
         ensure_editor_focused(&mut rt);
         tap(&mut rt, "slash-button");
         advance(&mut rt, 0.4);
@@ -747,7 +747,7 @@ fn pending_platform_picker_result_is_embedded_when_polled() {
     };
     let mut rt = launch_with_picker(root.path(), picker);
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
@@ -796,7 +796,7 @@ fn latest_embed_replaces_in_flight_job_and_inserts_only_latest_image() {
     root.file("note.md", "原文");
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     let png = small_png();
@@ -884,7 +884,7 @@ fn back_to_library_resets_pending_pick_and_in_flight_job() {
     };
     let mut rt = launch_with_picker(root.path(), picker);
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
@@ -910,7 +910,7 @@ fn back_to_library_resets_pending_pick_and_in_flight_job() {
     );
 
     open_doc(&mut rt, "other.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     advance(&mut rt, 0.2);
     assert_eq!(rt.state.session.source(), "别的");
@@ -932,7 +932,7 @@ fn back_to_library_resets_pending_pick_and_in_flight_job() {
     std::thread::sleep(std::time::Duration::from_millis(50));
     advance(&mut rt, 0.3);
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     advance(&mut rt, 0.2);
     assert_eq!(rt.state.session.source(), "原文");
@@ -959,7 +959,7 @@ fn opening_another_note_resets_pending_pick_and_in_flight_job() {
     };
     let mut rt = launch_with_picker(root.path(), picker);
     open_doc(&mut rt, "note.md");
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
 
     tap(&mut rt, "slash-button");
@@ -981,7 +981,7 @@ fn opening_another_note_resets_pending_pick_and_in_flight_job() {
         after_reset,
         "reset stops polling the pending picker"
     );
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     advance(&mut rt, 0.2);
     assert_eq!(rt.state.session.source(), "别的");
@@ -998,7 +998,7 @@ fn opening_another_note_resets_pending_pick_and_in_flight_job() {
     assert_eq!(rt.state.surface.screen(), Screen::Preview);
     std::thread::sleep(std::time::Duration::from_millis(50));
     advance(&mut rt, 0.3);
-    tap(&mut rt, "edit-fab");
+    tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
     advance(&mut rt, 0.2);
     assert_eq!(rt.state.session.source(), "原文");
