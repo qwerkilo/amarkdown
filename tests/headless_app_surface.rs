@@ -51,7 +51,7 @@ fn palette_closes_on_preview_library_open_note_and_enter_edit_transitions() {
         rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err(),
         "preview transition closes the palette"
     );
-    rt.update(|s, _| s.enter_edit());
+    rt.update(|s, tx| s.enter_edit(tx));
     pump(&mut rt);
     assert!(
         rt.find_by_role("button", strings::PALETTE_OPEN).is_ok(),
@@ -65,7 +65,7 @@ fn palette_closes_on_preview_library_open_note_and_enter_edit_transitions() {
     // Edit -> Library: palette cleared before returning to the library.
     tap_button(&mut rt, strings::PALETTE_OPEN);
     assert!(rt.find_by_role("dialog", strings::PALETTE_TITLE).is_ok());
-    rt.update(|s, _| s.back_to_library());
+    rt.update(|s, tx| s.back_to_library(tx));
     pump(&mut rt);
     assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_ok());
     assert!(
@@ -85,7 +85,7 @@ fn palette_closes_on_preview_library_open_note_and_enter_edit_transitions() {
         rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err(),
         "opening another note closes the palette"
     );
-    rt.update(|s, _| s.enter_edit());
+    rt.update(|s, tx| s.enter_edit(tx));
     pump(&mut rt);
     assert!(
         rt.find_by_role("dialog", strings::PALETTE_TITLE).is_err(),

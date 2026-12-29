@@ -1497,7 +1497,7 @@ fn custom_theme_persists_across_restart_and_write_failure_keeps_memory_with_noti
     replace_text_input(&mut transition, strings::NAME_LABEL, "残留草稿");
     advance(&mut transition, 0.1);
     assert!(transition.state.open_note("山间小记.md"));
-    transition.state.back_to_library();
+    transition.update(|s, tx| s.back_to_library(tx));
     advance(&mut transition, 0.2);
     assert!(
         transition

@@ -355,7 +355,7 @@ fn reading_mode_resets_on_open_note_back_to_library_and_enter_edit() {
     tap_button(&mut rt, strings::READING);
     advance(&mut rt, 0.2);
     assert!(rt.find_by_role("button", strings::READING_EXIT).is_ok());
-    rt.update(|s, _| s.back_to_library());
+    rt.update(|s, tx| s.back_to_library(tx));
     pump(&mut rt);
     assert!(has_text(&rt.elements(), strings::LIB_TITLE));
     assert!(rt.find_by_role("button", strings::READING_EXIT).is_err());
@@ -365,7 +365,7 @@ fn reading_mode_resets_on_open_note_back_to_library_and_enter_edit() {
     tap_button(&mut rt, strings::READING);
     advance(&mut rt, 0.2);
     assert!(rt.find_by_role("button", strings::READING_EXIT).is_ok());
-    rt.update(|s, _| s.enter_edit());
+    rt.update(|s, tx| s.enter_edit(tx));
     pump(&mut rt);
     assert_eq!(
         textbox_text(&rt),

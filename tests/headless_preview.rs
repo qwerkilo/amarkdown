@@ -592,7 +592,10 @@ fn ui_copy_is_zh_cn_centralized_and_controls_have_accessible_names() {
 fn preview_text_is_selectable_in_reading_mode() {
     let mut rt = launch();
     tap_button(&mut rt, strings::READING);
-    assert!(rt.state.surface.is_reading(), "reading mode is active");
+    assert!(
+        rt.find_by_role("button", strings::READING_EXIT).is_ok(),
+        "reading mode is active"
+    );
     let paragraph = text_containing(&rt.elements(), "清晨的雾还没散").clone();
     let (x0, y0) = (paragraph.rect[0] + 2.0, paragraph.rect[1] + 10.0);
     let (x1, y1) = (

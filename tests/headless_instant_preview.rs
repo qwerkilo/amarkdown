@@ -9,10 +9,10 @@ use common::*;
 use amarkdown::State;
 use amarkdown::files::LocalDir;
 use amarkdown::root::NotesRoot;
-use amarkdown::settings::{KEY_WRAP_CODE, MemorySettings, SettingsStore};
+use amarkdown::settings::{FontSize, KEY_WRAP_CODE, MemorySettings, SettingsStore};
 use amarkdown::strings;
-use amarkdown::theme::{STUDY_DARK_ID, ThemeCategory};
-use rune::{Key, Mods};
+use amarkdown::theme::{STUDY_LIGHT_ID, StudyTheme, ThemeCategory, builtin_presets};
+use rune::{ElementInfo, Key, Mods};
 
 fn article_label(ordinal: usize, kind: &str) -> String {
     strings::edit_block_label(ordinal, kind)
@@ -36,10 +36,116 @@ fn source_textbox_text(rt: &rune::Runtime<amarkdown::State>) -> String {
         .unwrap_or_default()
 }
 
+fn text_color_of(rt: &rune::Runtime<amarkdown::State>, text: &str) -> rune::Color {
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.text.as_deref() == Some(text)
+                && element.text_color.is_some()
+        })
+        .and_then(|element| element.text_color)
+        .unwrap_or_else(|| panic!("text {text:?} with a resolved text color"))
+}
+
 fn click_block(rt: &mut rune::Runtime<amarkdown::State>, ordinal: usize, kind: &str) {
     let label = article_label(ordinal, kind);
     rt.click_by_role("article", &label);
     advance(rt, 0.15);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ElementSig {
+    path: String,
+    role: &'static str,
+    name: Option<String>,
+    text: Option<String>,
+    relative_rect: [u32; 4],
+    clips: bool,
+    scroll_axes: [bool; 2],
+}
+
+fn belongs_to(elements: &[ElementInfo], mut index: usize, root: usize) -> bool {
+    loop {
+        if index == root {
+            return true;
+        }
+        match elements[index].parent {
+            Some(parent) => index = parent,
+            None => return false,
+        }
+    }
+}
+
+fn element_subtree_signature(elements: &[ElementInfo], root_idx: usize) -> Vec<ElementSig> {
+    let root_y = elements[root_idx].rect[1];
+    let mut out = Vec::new();
+    for (index, element) in elements.iter().enumerate() {
+        if element.exiting || !belongs_to(elements, index, root_idx) {
+            continue;
+        }
+        let rect = element.rect;
+        out.push(ElementSig {
+            path: element.path.clone(),
+            role: element.role,
+            name: element.accessible_name.clone(),
+            text: element.text.clone(),
+            relative_rect: [
+                rect[0].to_bits(),
+                (rect[1] - root_y).to_bits(),
+                rect[2].to_bits(),
+                rect[3].to_bits(),
+            ],
+            clips: element.clips,
+            scroll_axes: element.scroll_axes,
+        });
+    }
+    out
+}
+
+fn inactive_article_snapshots(
+    rt: &rune::Runtime<amarkdown::State>,
+) -> Vec<(String, [f32; 4], Vec<ElementSig>)> {
+    let elements = rt.elements();
+    elements
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| !element.exiting && element.role == "article")
+        .map(|(index, element)| {
+            (
+                element.accessible_name.clone().unwrap_or_default(),
+                element.rect,
+                element_subtree_signature(&elements, index),
+            )
+        })
+        .collect()
+}
+
+fn article_layout_ids(
+    rt: &rune::Runtime<amarkdown::State>,
+    snapshots: &[(String, [f32; 4], Vec<ElementSig>)],
+) -> Vec<(u64, Option<u64>)> {
+    let mut nodes = Vec::new();
+    rt.visit_layout(|node| {
+        if node.role == "article" {
+            nodes.push((node.id, node.parent_id, node.rect));
+        }
+    });
+    snapshots
+        .iter()
+        .map(|(label, rect, _)| {
+            let matches: Vec<_> = nodes
+                .iter()
+                .filter(|(_, _, node_rect)| node_rect == rect)
+                .collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "unique retained layout node for article {label:?} at {rect:?}"
+            );
+            (matches[0].0, matches[0].1)
+        })
+        .collect()
 }
 
 fn assert_active_block_present(
@@ -64,12 +170,10 @@ fn assert_active_block_present(
 
 fn assert_active_block(rt: &rune::Runtime<amarkdown::State>, ordinal: usize, kind: &str) -> String {
     let _ = assert_active_block_present(rt, ordinal, kind);
-    let label = active_label(ordinal, kind);
     let editor = rt
         .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
         .unwrap_or_else(|err| panic!("inline block source editor: {err}"));
     assert!(editor.focused, "inline block source editor holds focus");
-    let _ = label;
     assert!(
         rt.elements().iter().any(|e| {
             !e.exiting
@@ -116,6 +220,7 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
         strings::SOURCE,
         strings::READING,
         strings::OUTLINE,
+        strings::SHARE,
     ] {
         assert!(
             rt.find_by_role("button", name).is_ok(),
@@ -140,7 +245,6 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
         (6, strings::BLOCK_QUOTE),
         (7, strings::BLOCK_CODE),
     ];
-    let elements = rt.elements();
     for (ordinal, kind) in expected {
         let label = article_label(ordinal, kind);
         let block = rt
@@ -158,10 +262,9 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
                 && rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
             "no editable source is shown for inactive blocks"
         );
-        let _ = &elements;
     }
 
-    // Keyboard Tab visits the pinned top bar first in visual order, then the rendered blocks.
+    // Keyboard Tab visits the pinned top bar first in visual order, then every rendered block.
     for expected in [
         strings::BACK,
         strings::SOURCE,
@@ -180,6 +283,20 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
             focused.accessible_name.as_deref(),
             Some(expected),
             "top bar Tab order"
+        );
+    }
+    for (ordinal, kind) in expected {
+        press_key(&mut rt, Key::Tab);
+        advance(&mut rt, 0.05);
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.focused)
+            .expect("focused element after Tab");
+        assert_eq!(
+            focused.accessible_name.as_deref(),
+            Some(article_label(ordinal, kind).as_str()),
+            "block Tab order reaches block {ordinal}"
         );
     }
 
@@ -201,16 +318,19 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
     assert!(has_text_containing(&rt.elements(), "待办"));
     assert_a11y_clean(&rt, "instant-active-paragraph");
 
-    // 完成 closes the inline editor and restores the rendered paragraph.
+    // 完成 closes the inline editor, restores the rendered paragraph and returns focus to it.
     tap_button(&mut rt, strings::BLOCK_DONE);
     advance(&mut rt, 0.15);
     assert!(
         rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
             .is_err()
     );
+    let restored = rt
+        .find_by_role("article", &article_label(2, strings::BLOCK_PARAGRAPH))
+        .expect("restored rendered paragraph");
     assert!(
-        rt.find_by_role("article", &article_label(2, strings::BLOCK_PARAGRAPH))
-            .is_ok()
+        restored.focused,
+        "完成 returns keyboard focus to the restored article"
     );
     assert!(has_text_containing(&rt.elements(), "第一段含粗体。"));
 }
@@ -372,6 +492,21 @@ fn inline_undo_redo_and_source_editor_share_one_history() {
     );
     advance(&mut rt, 0.1);
     assert_eq!(block_textbox_text(&rt), "段落。甲");
+    // Ctrl+Y also redoes through the shared history.
+    press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+    advance(&mut rt, 0.8);
+    assert_eq!(block_textbox_text(&rt), "段落。");
+    press_key_mods(
+        &mut rt,
+        Key::Command('y'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::NONE
+        },
+    );
+    advance(&mut rt, 0.1);
+    assert_eq!(block_textbox_text(&rt), "段落。甲");
 
     // Switching to the Source editor carries the active block selection/caret and the same source.
     tap_button(&mut rt, strings::SOURCE);
@@ -407,6 +542,61 @@ fn inline_undo_redo_and_source_editor_share_one_history() {
     advance(&mut rt, 0.8);
     assert_eq!(block_textbox_text(&rt), "段落。");
     assert_eq!(root.read_text("note.md"), "# 标题\n\n段落。\n\n尾段。\n");
+}
+
+#[test]
+fn inline_undo_after_earlier_block_edit_keeps_later_active_block() {
+    let root = TempRoot::new("instant-undo-offset");
+    root.file("note.md", "# 标题\n\nA\n\n尾段。\n");
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "甲");
+    advance(&mut rt, 0.1);
+    assert_eq!(block_textbox_text(&rt), "A甲");
+
+    // Edit an earlier block in Source: insert six ASCII bytes inside the heading.
+    tap_button(&mut rt, strings::SOURCE);
+    advance(&mut rt, 0.2);
+    ensure_editor_focused(&mut rt);
+    select_all(&mut rt);
+    press_key(&mut rt, Key::Left);
+    press_key(&mut rt, Key::Right);
+    press_key(&mut rt, Key::Right);
+    type_text(&mut rt, "ABCDEF");
+    advance(&mut rt, 0.1);
+    assert_eq!(source_textbox_text(&rt), "# ABCDEF标题\n\nA甲\n\n尾段。\n");
+
+    // Return to preview and re-open the later block as active.
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "A甲");
+
+    // Undo removes the earlier heading edit (latest shared step), shrinking bytes before block 2;
+    // the active editor must stay on block 2 rather than jumping to the following block.
+    press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(block_textbox_text(&rt), "A甲");
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), "# 标题\n\nA甲\n\n尾段。\n");
+
+    // Ctrl+Y redoes the earlier heading edit and still keeps block 2 active.
+    press_key_mods(
+        &mut rt,
+        Key::Command('y'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::NONE
+        },
+    );
+    advance(&mut rt, 0.1);
+    assert_eq!(block_textbox_text(&rt), "A甲");
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), "# ABCDEF标题\n\nA甲\n\n尾段。\n");
 }
 
 #[test]
@@ -512,6 +702,14 @@ fn instant_preview_edit_autosaves_fails_keeps_draft_retries_and_blocks_navigatio
     assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
     assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_err());
 
+    // Switching to another note is likewise blocked and keeps the in-memory draft.
+    rt.update(|s, _| assert!(!s.open_note("other.md")));
+    advance(&mut rt, 0.2);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert_eq!(block_textbox_text(&rt), "不可丢失。一二");
+    assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_err());
+    assert_eq!(root.bytes("note.md"), first_edit.as_bytes());
+
     // Retrying while still unwritable keeps both the draft and the failure state.
     tap_button(&mut rt, strings::RETRY_SAVE);
     advance(&mut rt, 0.1);
@@ -534,12 +732,22 @@ fn instant_preview_edit_autosaves_fails_keeps_draft_retries_and_blocks_navigatio
 #[test]
 fn appearance_and_theme_switch_keep_active_block_editor_focus_and_unsaved_draft() {
     let root = TempRoot::new("instant-theme");
-    root.file("note.md", "# 标题\n\n段落。\n\n另一个段落。\n");
+    let original = "# 标题\n\n段落。\n\n另一个段落。\n";
+    root.file("note.md", original);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
     click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
     type_text(&mut rt, "草稿");
     assert_eq!(block_textbox_text(&rt), "段落。草稿");
+
+    let study_light = StudyTheme::for_theme(false);
+    let study_dark = StudyTheme::for_theme(true);
+    assert_eq!(text_color_of(&rt, "段落。草稿"), study_light.palette.ink);
+    assert_eq!(
+        root.read_text("note.md"),
+        original,
+        "draft is still unsaved before the debounce deadline"
+    );
 
     // Runtime appearance switch (light -> dark) keeps the active block, focus, text and draft.
     rt.set_system_dark(true);
@@ -547,6 +755,8 @@ fn appearance_and_theme_switch_keep_active_block_editor_focus_and_unsaved_draft(
     assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
     assert_eq!(block_textbox_text(&rt), "段落。草稿");
     assert!(has_text_containing(&rt.elements(), "段落。草稿"));
+    assert_eq!(text_color_of(&rt, "段落。草稿"), study_dark.palette.ink);
+    assert_eq!(root.read_text("note.md"), original);
     assert!(
         rt.find_by_role("article", &article_label(1, strings::BLOCK_HEADING))
             .is_ok()
@@ -555,11 +765,40 @@ fn appearance_and_theme_switch_keep_active_block_editor_focus_and_unsaved_draft(
     type_text(&mut rt, "续");
     assert_eq!(block_textbox_text(&rt), "段落。草稿续");
 
-    // A fixed light theme slot switch also keeps active block state and unsaved draft.
-    rt.update(|s, _| s.set_theme_slot(ThemeCategory::Light, STUDY_DARK_ID));
+    // Return to light, then switch the active light slot to a distinct upstream light preset:
+    // the resolved palette changes observably while active block/focus/text/draft survive.
+    rt.set_system_dark(false);
+    rt.frame(0.0);
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(text_color_of(&rt, "段落。草稿续"), study_light.palette.ink);
+    let light_preset = builtin_presets()
+        .into_iter()
+        .find(|preset| {
+            preset.category == ThemeCategory::Light
+                && preset.id != STUDY_LIGHT_ID
+                && preset.palette.ink != study_light.palette.ink
+        })
+        .expect("an upstream light preset with a distinct body ink color");
+    let expected_light = StudyTheme::for_preset(&light_preset, FontSize::Standard);
+    let preset_id = light_preset.id.clone();
+    rt.update(move |s, _| s.set_theme_slot(ThemeCategory::Light, &preset_id));
     rt.frame(0.0);
     assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
     assert_eq!(block_textbox_text(&rt), "段落。草稿续");
+    assert_eq!(
+        text_color_of(&rt, "段落。草稿续"),
+        expected_light.palette.ink,
+        "light theme slot switch resolves the selected preset palette"
+    );
+    assert!(
+        rt.find_by_role("article", &article_label(1, strings::BLOCK_HEADING))
+            .is_ok()
+    );
+    assert_eq!(
+        root.read_text("note.md"),
+        original,
+        "theme switches preserve the still-unsaved draft"
+    );
     advance(&mut rt, 0.8);
     assert_eq!(
         root.read_text("note.md"),
@@ -663,57 +902,91 @@ fn long_document_keeps_inactive_blocks_stable_and_scrolls_back_to_same_block() {
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "long.md");
 
-    let before: Vec<String> = (1..=12)
-        .map(|ordinal| article_label((ordinal - 1) * 2 + 1, strings::BLOCK_HEADING))
-        .collect();
-    let elements_before = rt.elements();
-    let heading_rects: Vec<[f32; 4]> = before
-        .iter()
-        .filter_map(|label| {
-            elements_before
-                .iter()
-                .find(|e| {
-                    !e.exiting && e.role == "article" && e.accessible_name.as_deref() == Some(label)
-                })
-                .map(|e| e.rect)
-        })
-        .collect();
-    assert!(!heading_rects.is_empty());
-
-    // Activate an early paragraph and edit it: already-rendered inactive blocks above stay stable
-    // and every inactive block remains present without exiting/duplication or clipping.
+    // Activate an early paragraph and make an initial edit, then capture every inactive article's
+    // rendered element subtree and retained layout-node identity as the baseline.
     click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
-    type_text(&mut rt, "新增");
+    type_text(&mut rt, "新");
+    advance(&mut rt, 0.1);
+    let before = inactive_article_snapshots(&rt);
+    assert_eq!(
+        before.len(),
+        47,
+        "24*2 - 1 active block is rendered as editor; articles={:?}",
+        before.iter().map(|(label, ..)| label).collect::<Vec<_>>()
+    );
+    let layout_before = article_layout_ids(&rt, &before);
+    assert_eq!(layout_before.len(), 47);
+
+    // Typing another character rebuilds only the active block/chrome: every inactive article's
+    // element subtree, geometry (normalized for vertical push below the growing active card) and
+    // retained node id stay identical, no inactive path is reported rebuilt, and nothing exits,
+    // duplicates or clips.
+    type_text(&mut rt, "增");
+    let damage = rt.frame_damage();
+    let inactive_paths: std::collections::HashSet<String> = before
+        .iter()
+        .flat_map(|(_, _, subtree)| subtree.iter().map(|sig| sig.path.clone()))
+        .collect();
+    assert!(
+        !damage.rebuilt.is_empty(),
+        "the edit commit rebuilds the active card/chrome"
+    );
+    for path in &damage.rebuilt {
+        assert!(
+            !inactive_paths.contains(path),
+            "inactive element {path:?} must be reused from its memo, not rebuilt"
+        );
+    }
     advance(&mut rt, 0.1);
     let elements = rt.elements();
+    let after = inactive_article_snapshots(&rt);
+    assert_eq!(after.len(), before.len());
+    let first_label = article_label(1, strings::BLOCK_HEADING);
+    for ((label_before, rect_before, sig_before), (label_after, rect_after, sig_after)) in
+        before.iter().zip(after.iter())
+    {
+        assert_eq!(
+            label_before, label_after,
+            "inactive article order/labels stay stable"
+        );
+        assert_eq!(
+            sig_before, sig_after,
+            "inactive article {label_before} keeps its element subtree and relative geometry"
+        );
+        if label_before == &first_label {
+            assert!(
+                (rect_after[1] - rect_before[1]).abs() < 0.05,
+                "inactive block above the active card keeps its absolute geometry"
+            );
+        } else {
+            assert!(
+                rect_after[1] >= rect_before[1] - 0.05,
+                "inactive block {label_before} moves only down with active card growth"
+            );
+        }
+    }
+    let layout_after = article_layout_ids(&rt, &after);
+    assert_eq!(layout_after.len(), layout_before.len());
+    for (old, new) in layout_before.iter().zip(layout_after.iter()) {
+        assert_eq!(old.0, new.0, "inactive article keeps its retained node id");
+        assert_eq!(old.1, new.1, "inactive article keeps its parent node id");
+    }
     let article_count = elements
         .iter()
         .filter(|e| !e.exiting && e.role == "article")
         .count();
-    assert_eq!(article_count, 47, "24*2 - 1 active block stays rendered");
-    let first_label = &before[0];
-    let first_rect = rt
-        .find_by_role("article", first_label)
-        .unwrap_or_else(|err| panic!("inactive heading {first_label}: {err}"))
-        .rect;
     assert_eq!(
-        first_rect, heading_rects[0],
-        "inactive block above the active block keeps its geometry and is not rebuilt/clipped"
+        article_count, 47,
+        "no inactive article duplicates or disappears"
     );
-    for label in &before {
-        let heading = rt
-            .find_by_role("article", label)
-            .unwrap_or_else(|err| panic!("inactive heading {label}: {err}"));
-        assert!(
-            heading.rect[0] >= -0.5 && heading.rect[0] + heading.rect[2] <= WINDOW.0 + 0.5,
-            "inactive heading {label} stays unclipped"
-        );
-    }
     assert!(
-        elements
+        !elements.iter().any(|e| e.exiting && e.role == "article"),
+        "no inactive article exits during typing"
+    );
+    assert!(
+        after
             .iter()
-            .filter(|e| !e.exiting && e.role == "article")
-            .all(|e| e.rect[0] >= -0.5 && e.rect[0] + e.rect[2] <= WINDOW.0 + 0.5),
+            .all(|(_, rect, _)| rect[0] >= -0.5 && rect[0] + rect[2] <= WINDOW.0 + 0.5),
         "no inactive block is clipped horizontally"
     );
     assert_eq!(
@@ -787,6 +1060,253 @@ fn long_document_keeps_inactive_blocks_stable_and_scrolls_back_to_same_block() {
 }
 
 #[test]
+fn inactive_block_text_selection_and_inner_taps_preserve_editing_choice() {
+    let root = TempRoot::new("instant-select");
+    let source = "段落文本可选取。\n\n[链接文字](https://example.test)\n\n- [ ] 待办事项\n";
+    root.file("note.md", source);
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+
+    // Dragging across rendered inactive text selects/copies it without opening the inline editor.
+    let paragraph = text_containing(&rt.elements(), "段落文本可选取。").clone();
+    let x0 = paragraph.rect[0] + 2.0;
+    let y0 = paragraph.rect[1] + 8.0;
+    let x1 = paragraph.rect[0] + paragraph.rect[2].min(120.0);
+    let y1 = paragraph.rect[1] + paragraph.rect[3] - 4.0;
+    rt.pointer_move(x0, y0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.cursor(),
+        rune::Cursor::Text,
+        "selectable inactive block text shows the I-beam"
+    );
+    rt.pointer_down(x0, y0);
+    rt.frame(1.0 / 60.0);
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        rt.pointer_move(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x1, y1);
+    rt.frame(1.0 / 60.0);
+    let selected = rt
+        .selected_text()
+        .expect("dragging selects inactive preview text");
+    assert!(
+        selected.contains("段落"),
+        "selected inactive preview text: {selected:?}"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err(),
+        "drag-selecting text must not open the block editor"
+    );
+    press_key_mods(&mut rt, Key::Command('c'), Mods::CMD);
+    rt.frame(0.0);
+    assert!(
+        clipboard
+            .text()
+            .as_deref()
+            .is_some_and(|text| text.contains("段落")),
+        "copying a drag selection writes it to the real clipboard"
+    );
+
+    // A tap on a rendered link opens that block's source (whole-block click target), not a
+    // dangling link action; the same holds for a task item's tap target.
+    let link = text_containing(&rt.elements(), "链接文字").clone();
+    let (lx, ly) = (
+        link.rect[0] + link.rect[2] / 2.0,
+        link.rect[1] + link.rect[3] / 2.0,
+    );
+    rt.pointer_move(lx, ly);
+    rt.pointer_down(lx, ly);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(lx, ly);
+    advance(&mut rt, 0.15);
+    assert_eq!(block_textbox_text(&rt), "[链接文字](https://example.test)");
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+
+    let task = text_containing(&rt.elements(), "待办事项").clone();
+    let (tx, ty) = (
+        task.rect[0] + task.rect[2] / 2.0,
+        task.rect[1] + task.rect[3] / 2.0,
+    );
+    rt.pointer_move(tx, ty);
+    rt.pointer_down(tx, ty);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(tx, ty);
+    advance(&mut rt, 0.15);
+    assert_eq!(block_textbox_text(&rt), "- [ ] 待办事项");
+    assert_active_block(&rt, 3, strings::BLOCK_TASK_LIST);
+    assert_eq!(root.read_text("note.md"), source);
+}
+
+#[test]
+fn cross_block_reference_definitions_resolve_in_rendered_and_live_preview() {
+    let root = TempRoot::new("instant-refdefs");
+    let source = "[参考文字][ref]\n\n[ref]: https://example.com/ref\n";
+    root.file("note.md", source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+
+    let elements = rt.elements();
+    assert!(
+        has_text_containing(&elements, "参考文字"),
+        "reference-style link renders its label"
+    );
+    assert!(
+        !elements.iter().any(|element| {
+            !element.exiting
+                && element.text.as_deref().is_some_and(|text| {
+                    text.contains("[参考文字]")
+                        || text.contains("][ref]")
+                        || text.contains("https://example.com/ref")
+                })
+        }),
+        "raw reference markup and definition destination stay out of rendered text"
+    );
+    click_block(&mut rt, 1, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "[参考文字][ref]");
+    assert!(has_text_containing(&rt.elements(), "参考文字"));
+    assert!(
+        !rt.elements().iter().any(|element| {
+            !element.exiting
+                && element.role != "textbox"
+                && element
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("][ref]"))
+        }),
+        "live re-render also resolves the cross-block definition"
+    );
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "[ref]: https://example.com/ref");
+    assert_eq!(root.read_text("note.md"), source);
+}
+
+#[test]
+fn active_block_becoming_custom_block_closes_single_editor_without_corruption() {
+    let root = TempRoot::new("instant-custom-boundary");
+    let original = "# 标题\n\n段落。\n\n尾段。\n";
+    root.file("note.md", original);
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    select_all(&mut rt);
+    let fold = "<!-- fold -->\n**摘要**\n\n折叠正文\n<!-- /fold -->";
+    clipboard.set_content(rune::ClipboardContent::new(fold));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+
+    let elements = rt.elements();
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err(),
+        "reclassifying the active block into a custom block closes the inline editor"
+    );
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.role == "group"
+                    && e.accessible_name.as_deref() == Some(strings::BLOCK_LIVE_PREVIEW)
+            })
+            .count(),
+        0,
+        "no duplicate/stale active live-preview slot remains"
+    );
+    assert!(
+        rt.find_by_role("button", "摘要").is_ok(),
+        "the fold custom block renders with its summary"
+    );
+    assert!(has_text_containing(&rt.elements(), "标题"));
+    assert!(has_text_containing(&rt.elements(), "尾段。"));
+    advance(&mut rt, 0.8);
+    let expected = format!("# 标题\n\n{fold}\n\n尾段。\n");
+    assert_eq!(root.read_text("note.md"), expected);
+
+    // Returning the block to standard Markdown through Source restores inline editing cleanly.
+    tap_button(&mut rt, strings::SOURCE);
+    advance(&mut rt, 0.2);
+    ensure_editor_focused(&mut rt);
+    select_all(&mut rt);
+    clipboard.set_content(rune::ClipboardContent::new(original));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(source_textbox_text(&rt), original);
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "段落。");
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), original);
+}
+
+#[test]
+fn transitions_commit_pending_inline_composition_and_preserve_draft() {
+    let root = TempRoot::new("instant-composition-transition");
+    let original = "# 标题\n\n段落。\n\n尾段。\n";
+    root.file("note.md", original);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "甲");
+    advance(&mut rt, 0.1);
+    assert_eq!(block_textbox_text(&rt), "段落。甲");
+    rt.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt.frame(0.0);
+    assert_eq!(
+        root.read_text("note.md"),
+        original,
+        "preedit is not saved before composition finishes"
+    );
+
+    // Tapping 源码 finishes composition, commits the edit and carries it into Source.
+    tap_button(&mut rt, strings::SOURCE);
+    advance(&mut rt, 0.25);
+    assert_eq!(
+        source_textbox_text(&rt),
+        "# 标题\n\n段落。甲日本語\n\n尾段。\n",
+        "pending inline composition is committed before entering Source"
+    );
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "段落。甲日本語");
+
+    // Tapping 阅读 with a fresh pending composition commits it before closing the active card.
+    rt.ime(rune::Ime::Preedit("仮".to_owned(), None, Vec::new()));
+    rt.frame(0.0);
+    tap_button(&mut rt, strings::READING);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("button", strings::SOURCE).is_err());
+    assert!(
+        rt.find_by_role("button", strings::READING_EXIT).is_ok(),
+        "reading mode is active"
+    );
+    assert!(
+        has_text_containing(&rt.elements(), "段落。甲日本語仮"),
+        "pending composition is committed into the reading document"
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n段落。甲日本語仮\n\n尾段。\n"
+    );
+    tap_button(&mut rt, strings::READING_EXIT);
+    advance(&mut rt, 0.25);
+    assert!(has_text_containing(&rt.elements(), "段落。甲日本語仮"));
+}
+
+#[test]
 fn reading_mode_hides_inline_editing_and_custom_blocks_degrade_without_corruption() {
     let root = TempRoot::new("instant-reading-custom");
     let source = "# 标题\n\n标准段落。\n\n<!-- tabs -->\n# | 甲\n- 标签正文\n\n# | 乙\n- 另一段\n<!-- /tabs -->\n\n<!-- fold -->\n**摘要**\n\n折叠正文\n<!-- /fold -->\n\n```rust\nfn main() {}\n```\n";
@@ -847,41 +1367,53 @@ fn reading_mode_hides_inline_editing_and_custom_blocks_degrade_without_corruptio
 #[test]
 fn unsupported_markdown_and_empty_document_degrade_safely() {
     let root = TempRoot::new("instant-degrade");
-    let source = "<!-- unknown -->\n普通文字\n<!-- /unknown -->\n\n```\n未闭合代码块\n";
+    let source = "<!-- unknown\n普通注释文字\n-->\n\n尾段。\n\n```\n未闭合代码块\n";
     root.file("note.md", source);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
     assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
-    assert!(has_text(&rt.elements(), "普通文字"));
-    // At least one standard editable block exists; editing it never rewrites unknown custom
-    // blocks or drops bytes.
-    let articles: Vec<String> = rt
-        .elements()
-        .into_iter()
-        .filter(|e| !e.exiting && e.role == "article")
-        .filter_map(|e| e.accessible_name)
-        .collect();
+    assert!(has_text_containing(&rt.elements(), "尾段。"));
+    // The unknown multi-line HTML comment is its own editable HTML block and does not swallow
+    // the following Markdown paragraph or unclosed code fence.
+    let html_label = article_label(1, strings::BLOCK_HTML);
+    assert!(rt.find_by_role("article", &html_label).is_ok());
     assert!(
-        !articles.is_empty(),
-        "standard blocks degrade to editable blocks"
+        rt.find_by_role("article", &article_label(2, strings::BLOCK_PARAGRAPH))
+            .is_ok()
     );
-    if let Some(label) = articles.last().cloned() {
-        rt.click_by_role("article", &label);
-        advance(&mut rt, 0.15);
-        let before = block_textbox_text(&rt);
-        type_text(&mut rt, "!");
-        advance(&mut rt, 0.8);
-        let after = root.read_text("note.md");
-        let expected = source.replacen(&before, &format!("{before}!"), 1);
-        assert_eq!(
-            after, expected,
-            "editing the degraded block changes only its own bytes"
-        );
-        assert!(
-            after.contains("<!-- unknown -->") && after.contains("普通文字"),
-            "unknown block bytes remain intact after editing: {after:?}"
-        );
-    }
+    assert!(
+        rt.find_by_role("article", &article_label(3, strings::BLOCK_CODE))
+            .is_ok()
+    );
+    click_block(&mut rt, 1, strings::BLOCK_HTML);
+    assert_eq!(block_textbox_text(&rt), "<!-- unknown\n普通注释文字\n-->");
+    type_text(&mut rt, "!");
+    advance(&mut rt, 0.8);
+    let expected = source.replacen(
+        "<!-- unknown\n普通注释文字\n-->",
+        "<!-- unknown\n普通注释文字\n-->!",
+        1,
+    );
+    assert_eq!(
+        root.read_text("note.md"),
+        expected,
+        "editing the unknown HTML block changes only its own bytes"
+    );
+    assert!(
+        rt.find_by_role("article", &article_label(2, strings::BLOCK_PARAGRAPH))
+            .is_ok()
+            && rt
+                .find_by_role("article", &article_label(3, strings::BLOCK_CODE))
+                .is_ok(),
+        "following Markdown blocks stay independent after the HTML block edit"
+    );
+    assert!(has_text_containing(&rt.elements(), "尾段。"));
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "尾段。");
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
 
     // A brand-new empty note opens instant preview with an empty inline block ready to type.
     root.file("empty.md", "");
@@ -992,6 +1524,7 @@ fn unwrapped_code_block_taps_open_inline_editor_and_swipe_scrolls_without_editin
                 .is_some_and(|text| text.contains("let built_in_long_line"))
         })
         .expect("built-in long line");
+    let text_before = text.rect;
     let mut scroll_idx = text.parent;
     while let Some(index) = scroll_idx {
         if elements[index].scroll_axes[0] {
@@ -1008,5 +1541,22 @@ fn unwrapped_code_block_taps_open_inline_editor_and_swipe_scrolls_without_editin
         rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
             .is_err(),
         "swiping a horizontally scrollable code block must not open the inline editor"
+    );
+    let elements_after = rt.elements();
+    let text_after = elements_after
+        .iter()
+        .find(|e| {
+            !e.exiting
+                && e.text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("let built_in_long_line"))
+        })
+        .expect("built-in long line after swipe");
+    assert!(
+        text_after.rect[0] < text_before[0] - 1.0 || text_after.scrolled[0] < -1.0,
+        "swipe scrolls the code frame horizontally: before={:?} after rect={:?} scrolled={:?}",
+        text_before,
+        text_after.rect,
+        text_after.scrolled
     );
 }

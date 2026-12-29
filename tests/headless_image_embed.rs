@@ -894,7 +894,7 @@ fn back_to_library_resets_pending_pick_and_in_flight_job() {
     assert!(rt.state.image_session.pick_pending());
     assert!(!rt.state.session.is_dirty());
 
-    rt.update(|s, _| s.back_to_library());
+    rt.update(|s, tx| s.back_to_library(tx));
     assert_eq!(rt.state.surface.screen(), Screen::Library);
     assert!(!rt.state.image_session.pick_pending());
     assert!(!rt.state.image_session.encoding());
@@ -921,10 +921,10 @@ fn back_to_library_resets_pending_pick_and_in_flight_job() {
     assert_eq!(root.bytes("note.md"), "原文".as_bytes());
 
     let png = small_png();
-    rt.update(|s, _| {
+    rt.update(|s, tx| {
         let _ = s.image_session.embed_bytes(&png, Some("stale-back.png"));
         assert!(s.image_session.encoding());
-        s.back_to_library();
+        s.back_to_library(tx);
         assert!(!s.image_session.encoding());
         assert!(s.image_session.poll_interval().is_none());
     });

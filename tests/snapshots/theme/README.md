@@ -76,17 +76,18 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 审计全部 52 preset，
   syntax 颜色对每个 preset 的 `code_bg` ≥ 4.5）；字形像素相对背景最高对比度：书房 8 张保持
   ≥ 2.95:1，上游 50 主题 ≥ 2.0:1（容忍 3:1/4.5:1 边界主题的细字抗锯齿覆盖率，实测最差值由
-  `AMARKDOWN_THEME_AUDIT_REPORT=1` 输出记录于 `docs/amarkdown-audit.md` §30）；每个边框相对其
+  `AMARKDOWN_THEME_AUDIT_REPORT=1` 输出记录于 `docs/amarkdown-audit.md` §31）；每个边框相对其
   描边表面 ≥ 1.2；208 张 PNG 字节互不重复。
 - **当前全量审计计数（工单 10）**：每个主题 4 屏 = **115 个文字区域 / 61 个边框区域**
   （`library` 27/25、`preview` 36/11、`edit-palette` 33/15、`blocks` 19/10）；52 个内置主题共
   **5,980 个文字区域 / 3,172 个边框区域**，全部通过。8 张书房子集为 **230 文字 / 122 边框
   区域**（每主题 115/61 ×2）。相比工单 09 的 **117/59**（每主题；6,084/3,068，书房子集
-  234/118，历史快照），工单 10 在每个 `preview` 与 `blocks` 场景各 -1 文字区域 / +1 边框区域
-  （新顶栏「源码」圆形按钮的边框计入边框区域，标准块渲染/包装后的可见文字区域计数相应调整）；
-  `library` 与 `edit-palette` 场景计数不变。工单 04/09 的全 52 preset 程序化令牌/对比度/语法色/
-  全表面/无障碍审计继续由 `headless_theme` 覆盖；工单 05 引入、工单 09 扩展、工单 10 刷新了全主题
-  像素级 golden 基线。
+  234/118，历史快照），工单 10 在每个 `preview` 与 `blocks` 场景各 -1 文字区域 / +1 边框区域：
+  文字区域减少来自删除旧预览「编辑」FAB 的可见文字标签（新顶栏「源码」圆钮只画图标、无文字），
+  边框区域增加来自新增的 1px 描边「源码」圆钮（旧编辑 FAB 为填充胶囊无边框）；标准块包装本身
+  不改变区域计数；`library` 与 `edit-palette` 场景计数不变。工单 04/09 的全 52 preset 程序化
+  令牌/对比度/语法色/全表面/无障碍审计继续由 `headless_theme` 覆盖；工单 05 引入、工单 09 扩展、
+  工单 10 刷新了全主题像素级 golden 基线。
 - P1 阅读与导航落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
   `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
   编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
@@ -229,19 +230,27 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   自定义静态）与 `tests/theme_motion_protocol.rs`（5 项，冻结 17 清单与 17 资产字节）；真机 Android
   52 主题与 17 featured 动效性能/视觉/解码仍 **UNVERIFIED**（`docs/android-saf-manual-verification.md` §16）。
 
-- 工单 10（即时预览基础块级编辑面；已实现，待评审）有意重新生成 **104 张基线**：全部 52 个主题的
-  `preview.png` 与 `blocks.png`（8 张书房根文件 `light/dark-preview.png`/`light/dark-blocks.png` +
-  96 张上游 `upstream/<category>/<preset-id>/{preview,blocks}.png`）。共同原因：预览顶栏在「返回」与
-  「阅读」之间新增「源码」圆形按钮（预览页现为默认块级即时预览编辑器，顶栏顺序 `返回 / 源码 / 阅读 /
-  大纲 / 分享`），右侧动作组整体左移且新增一个带边框的按钮区域；`preview` 场景中的标准 Markdown 顶层
-  块（标题、段落、列表、引用、表格、图片占位、代码块等）现各自渲染为可点击的块元素（无源码标记、
-  外层上下留白重新分配）导致文字/块间距与旧整篇 Markdown 渲染不同；`blocks` 场景同样包含新顶栏与
-  标准块（`BLOCKS_DOC` 的标题、段落、引用），因此一并刷新。**其余 104 张基线逐字节不变**：全部 52
-  个 `library.png` 与全部 52 个 `edit-palette.png`（8 张书房根文件 + 96 张上游；`library` 不渲染文档
-  顶栏/块，`edit-palette` 通过脚本进入整页源码编辑器，其顶栏/格式工具栏/斜杠面板布局未变）。重新生成
-  后不带 `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节复验全部 208 张通过，精确目录树/208 张字节唯一/色板 token/
-  对比度审计通过；联合审计更新为 **5,980 文字 / 3,172 边框区域**（每主题 115/61；`preview` 36/11、
+- 工单 10（即时预览基础块级编辑面；已解决）有意重新生成 **104 张基线**：全部 52 个主题的
+  `preview.png` 与 `blocks.png`，即 **4 张书房根文件**（`tests/snapshots/theme/light-preview.png`、
+  `dark-preview.png`、`light-blocks.png`、`dark-blocks.png`）+ **100 张上游**
+  （`upstream/<category>/<preset-id>/{preview,blocks}.png`，50 preset × 2）。共同像素原因：
+  ① 预览顶栏移除旧「编辑」FAB（其可见文字标签消失，每 `preview`/`blocks` 场景文字区域 -1，下边距
+  不再预留 FAB 空间），并在「返回」与「阅读」之间新增仅图标的「源码」圆形按钮（1px 边框使边框
+  区域 +1；顶栏顺序 `返回 / 源码 / 阅读 / 大纲 / 分享`，右侧动作组右移/重排）；② `preview` 场景
+  的标准 Markdown 顶层块（标题、段落、列表、引用、表格、图片占位、代码块等）现各自渲染为可点击的
+  独立块元素（无源码标记，外层 4pt 上下留白重新分配），改变块间距与文字布局；③ `blocks` 场景同样
+  包含新顶栏、删除的编辑 FAB 与标准块（`BLOCKS_DOC` 的标题、段落、引用）。脚本逐像素复验
+  （`d3e6756` 对比工单 10 提交）：104 张变更图全部像素变化覆盖顶栏、块区域与整页重排（`blocks`
+  场景 37,678–42,918 变化像素，`preview` 场景 206,103–223,814 变化像素；390×1420 预览中 y=1225 处
+  有 314 个像素随内嵌夹具内容整体位移/重排而变化，不再是工单 08/09 的孤立 10 像素取整现象——旧
+  decor/内嵌图取整说明不单独适用于本次全页刷新）；`library.png` 不渲染文档顶栏/块，`edit-palette.png`
+  通过脚本进入整页源码编辑器且其顶栏/格式工具栏/斜杠面板布局未变，因此这两组保持原状。**其余
+  104 张基线逐字节不变**：全部 52 个 `library.png` 与全部 52 个 `edit-palette.png`（4 张书房根文件
+  `light/dark-library.png`、`light/dark-edit-palette.png` + 100 张上游）。重新生成后不带
+  `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节复验全部 208 张通过，精确目录树/208 张字节唯一/色板 token/
+  对比度审计通过；联合审计保持 **5,980 文字 / 3,172 边框区域**（每主题 115/61；`preview` 36/11、
   `blocks` 19/10；书房子集 230/122；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1）；当前 208 张
   总大小 **16,293,386 字节（约 15.5 MiB）**，每张 39,209–106,120 字节（工单 09 时为 16,699,337 字节、
-  43,037–110,015 字节，历史快照）；验证记录见 `docs/amarkdown-audit.md` §31。工单 15 的最终全量
-  整合/刷新仍待后续完成。
+  43,037–110,015 字节，历史快照）；验证记录见 `docs/amarkdown-audit.md` §31。工单 10 评审修复
+  （非活动块 memoization、文本可选、引用定义、IME 转换提交、撤销跨块重定位等）未改变默认视觉，208 张
+  基线仍与 5224575 逐字节一致。工单 15 的最终全量整合/刷新仍待后续完成。
