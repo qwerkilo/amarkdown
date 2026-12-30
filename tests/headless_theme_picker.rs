@@ -285,6 +285,28 @@ fn assert_library_palette(
     );
 }
 
+fn assert_gate_palette(
+    rt: &Runtime<State>,
+    palette: &StudyPalette,
+    title: &str,
+    action: &str,
+    what: &str,
+) {
+    assert_canvas_fill(rt, palette, WINDOW, what);
+    let heading = rt
+        .find_by_role("heading", title)
+        .unwrap_or_else(|err| panic!("{what}: gate title: {err}"));
+    assert_eq!(
+        heading.text_color,
+        Some(palette.ink),
+        "{what}: gate title ink"
+    );
+    let button = rt
+        .find_by_role("button", action)
+        .unwrap_or_else(|err| panic!("{what}: gate action: {err}"));
+    assert_eq!(button.fill, palette.accent, "{what}: gate action accent");
+}
+
 fn palette_tokens(palette: &StudyPalette) -> Vec<(&'static str, rune::Color)> {
     const NAMES: [&str; 13] = [
         "canvas",
@@ -986,6 +1008,110 @@ fn selected_theme_slots_persist_across_restart_and_write_failure_keeps_memory() 
     );
 }
 
+struct AppearanceWriteFailureStore {
+    backing: MemorySettings,
+}
+
+impl SettingsStore for AppearanceWriteFailureStore {
+    fn get(&self, key: &str) -> Option<String> {
+        self.backing.get(key)
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), SettingsError> {
+        if key == KEY_APPEARANCE {
+            Err(SettingsError::Failed)
+        } else {
+            self.backing.set(key, value)
+        }
+    }
+}
+
+#[test]
+fn partial_settings_write_failure_slot_succeeds_appearance_fails_keeps_memory_and_restart_is_predictable()
+ {
+    let root = fixture();
+    let aurora = aurora_light();
+    let midnight = midnight_dark();
+    let backing = seeded_themes(&[aurora.clone(), midnight.clone()]);
+    backing.set(KEY_APPEARANCE, "light").unwrap();
+    let store = AppearanceWriteFailureStore {
+        backing: backing.clone(),
+    };
+    let mut rt = launch_with_store(&root, store, false, WINDOW);
+    assert_library_palette(&rt, &StudyPalette::light(), WINDOW, "initial fixed light");
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    reveal_picker_card(&mut rt, &midnight.name, WINDOW);
+    tap_role(&mut rt, "radio", &midnight.name);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(
+        rt.find_by_role("dialog", strings::SETTINGS).is_ok(),
+        "settings remains open after the partial write failure"
+    );
+
+    // The dark slot write succeeded and the in-memory appearance switch still applies immediately.
+    assert_settings_palette(
+        &rt,
+        &midnight.palette,
+        WINDOW,
+        "partial write failure applies the selected dark theme",
+    );
+    assert!(
+        states_has(&rt, "radio-button", strings::APPEARANCE_DARK, "checked"),
+        "in-memory fixed appearance switched to dark despite the failed write"
+    );
+    let notice = rt
+        .find_by_role("alert", strings::THEME_WRITE_FAILED)
+        .expect("non-blocking theme write failure notice");
+    assert_eq!(
+        notice.accessible_name.as_deref(),
+        Some(strings::THEME_WRITE_FAILED)
+    );
+    assert!(!notice.focusable);
+
+    // Only the slot key persisted; the appearance key keeps its previous valid value.
+    assert_eq!(
+        backing.get(KEY_THEME_DARK).as_deref(),
+        Some(midnight.id.as_str())
+    );
+    assert_eq!(backing.get(KEY_THEME_LIGHT), None);
+    assert_eq!(backing.get(KEY_APPEARANCE).as_deref(), Some("light"));
+
+    press_escape(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
+    assert_library_palette(
+        &rt,
+        &midnight.palette,
+        WINDOW,
+        "in-memory dark appearance remains after closing settings",
+    );
+
+    // Restart reloads the persisted dark slot but the still-persisted light appearance wins,
+    // giving a predictable light (default light slot) presentation.
+    let mut restarted = launch_with_store(&root, backing.clone(), false, WINDOW);
+    assert_library_palette(
+        &restarted,
+        &StudyPalette::light(),
+        WINDOW,
+        "restart uses the persisted light appearance",
+    );
+    open_settings(&mut restarted);
+    assert!(states_has(
+        &restarted,
+        "radio-button",
+        strings::APPEARANCE_LIGHT,
+        "checked"
+    ));
+    open_picker(&mut restarted);
+    assert_checked(&restarted, &midnight.name, true);
+    assert_checked(
+        &restarted,
+        &ThemePreset::study(ThemeCategory::Light).name,
+        true,
+    );
+}
+
 #[test]
 fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard() {
     let themes = overflow_themes();
@@ -1392,6 +1518,184 @@ fn first_run_folder_gate_exposes_settings_and_theme_picker() {
         WINDOW,
         "gate uses the selected light theme",
     );
+}
+
+#[test]
+fn first_run_gate_fixed_light_selecting_dark_theme_switches_appearance_and_persists_across_restart()
+{
+    let root = TempRoot::new("gate-cross-category-first-run");
+    let store = MemorySettings::new();
+    store.set(KEY_APPEARANCE, "light").unwrap();
+    let dark = builtin_presets()
+        .into_iter()
+        .find(|preset| preset.name == strings::THEME_AYU_DARK)
+        .expect("Ayu Dark preset");
+    assert_eq!(dark.category, ThemeCategory::Dark);
+
+    {
+        let (backend, _control) = TestBackend::new(root.path(), FolderState::Unselected);
+        let state = State::with_settings(NotesRoot::new(backend), store.clone());
+        let mut rt = launch_state_in(state, false, WINDOW);
+        assert!(has_text(&rt.elements(), strings::ONBOARD_TITLE));
+        assert_gate_palette(
+            &rt,
+            &StudyPalette::light(),
+            strings::ONBOARD_TITLE,
+            strings::PICK_FOLDER,
+            "first-run gate initial fixed light",
+        );
+        open_settings(&mut rt);
+        assert!(states_has(
+            &rt,
+            "radio-button",
+            strings::APPEARANCE_LIGHT,
+            "checked"
+        ));
+        open_picker(&mut rt);
+        reveal_picker_card(&mut rt, &dark.name, WINDOW);
+        tap_role(&mut rt, "radio", &dark.name);
+        pump(&mut rt);
+        assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+        assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+        assert_settings_palette(
+            &rt,
+            &dark.palette,
+            WINDOW,
+            "first-run gate selecting a dark theme applies immediately",
+        );
+        assert!(states_has(
+            &rt,
+            "radio-button",
+            strings::APPEARANCE_DARK,
+            "checked"
+        ));
+        assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(dark.id.as_str()));
+        assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
+
+        press_escape(&mut rt);
+        assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
+        assert!(has_text(&rt.elements(), strings::ONBOARD_TITLE));
+        assert_gate_palette(
+            &rt,
+            &dark.palette,
+            strings::ONBOARD_TITLE,
+            strings::PICK_FOLDER,
+            "first-run gate uses the selected dark theme",
+        );
+    }
+
+    let (backend, _control) = TestBackend::new(root.path(), FolderState::Unselected);
+    let state = State::with_settings(NotesRoot::new(backend), store.clone());
+    let mut rt = launch_state_in(state, false, WINDOW);
+    assert!(has_text(&rt.elements(), strings::ONBOARD_TITLE));
+    assert_gate_palette(
+        &rt,
+        &dark.palette,
+        strings::ONBOARD_TITLE,
+        strings::PICK_FOLDER,
+        "first-run gate restart keeps the persisted fixed-dark theme",
+    );
+    open_settings(&mut rt);
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_DARK,
+        "checked"
+    ));
+    open_picker(&mut rt);
+    assert_checked(&rt, &dark.name, true);
+}
+
+#[test]
+fn revoked_gate_fixed_dark_selecting_light_theme_switches_appearance_and_persists_across_restart() {
+    let root = TempRoot::new("gate-cross-category-revoked");
+    let store = MemorySettings::new();
+    store.set(KEY_APPEARANCE, "dark").unwrap();
+    let light = builtin_presets()
+        .into_iter()
+        .find(|preset| preset.name == strings::THEME_AYU_LIGHT)
+        .expect("Ayu Light preset");
+    assert_eq!(light.category, ThemeCategory::Light);
+
+    {
+        let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+        let state = State::with_settings(NotesRoot::new(backend), store.clone());
+        let mut rt = launch_state_in(state, true, WINDOW);
+        control.set_state(FolderState::Revoked);
+        rt.window_focus(false);
+        rt.window_focus(true);
+        advance(&mut rt, 0.3);
+        assert!(has_text(&rt.elements(), strings::REVOKED_TITLE));
+        assert_gate_palette(
+            &rt,
+            &StudyPalette::dark(),
+            strings::REVOKED_TITLE,
+            strings::RESELECT_FOLDER,
+            "revoked gate initial fixed dark",
+        );
+        open_settings(&mut rt);
+        assert!(states_has(
+            &rt,
+            "radio-button",
+            strings::APPEARANCE_DARK,
+            "checked"
+        ));
+        open_picker(&mut rt);
+        reveal_picker_card(&mut rt, &light.name, WINDOW);
+        tap_role(&mut rt, "radio", &light.name);
+        pump(&mut rt);
+        assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+        assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+        assert_settings_palette(
+            &rt,
+            &light.palette,
+            WINDOW,
+            "revoked gate selecting a light theme applies immediately",
+        );
+        assert!(states_has(
+            &rt,
+            "radio-button",
+            strings::APPEARANCE_LIGHT,
+            "checked"
+        ));
+        assert_eq!(
+            store.get(KEY_THEME_LIGHT).as_deref(),
+            Some(light.id.as_str())
+        );
+        assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("light"));
+
+        press_escape(&mut rt);
+        assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
+        assert!(has_text(&rt.elements(), strings::REVOKED_TITLE));
+        assert_gate_palette(
+            &rt,
+            &light.palette,
+            strings::REVOKED_TITLE,
+            strings::RESELECT_FOLDER,
+            "revoked gate uses the selected light theme",
+        );
+    }
+
+    let (backend, _control) = TestBackend::new(root.path(), FolderState::Revoked);
+    let state = State::with_settings(NotesRoot::new(backend), store.clone());
+    let mut rt = launch_state_in(state, true, WINDOW);
+    assert!(has_text(&rt.elements(), strings::REVOKED_TITLE));
+    assert_gate_palette(
+        &rt,
+        &light.palette,
+        strings::REVOKED_TITLE,
+        strings::RESELECT_FOLDER,
+        "revoked gate restart keeps the persisted fixed-light theme over dark system",
+    );
+    open_settings(&mut rt);
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_LIGHT,
+        "checked"
+    ));
+    open_picker(&mut rt);
+    assert_checked(&rt, &light.name, true);
 }
 
 #[test]

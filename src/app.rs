@@ -428,6 +428,9 @@ impl State {
             return;
         }
         self.surface.clear_theme_notice();
+        // Discard any result from a previous operation cancelled by closing the selector so it
+        // cannot be mistaken for this new request's platform outcome.
+        let _ = self.theme_file_io.take_open_result();
         let outcome = self.theme_file_io.open();
         self.handle_theme_open_outcome(outcome);
     }
@@ -449,6 +452,7 @@ impl State {
         self.surface.clear_theme_notice();
         let json = theme_file_to_json(&theme);
         let suggested = suggested_theme_filename(&theme, &self.settings.custom_themes);
+        let _ = self.theme_file_io.take_save_result();
         let outcome = self.theme_file_io.save(&suggested, json.as_bytes());
         self.handle_theme_save_outcome(outcome, &theme.name);
     }
