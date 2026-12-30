@@ -20,8 +20,13 @@
 
 ## 2. Terms
 
-沿用 `GLOSSARY.md` 中既有术语（Editing session、App surface、Study sheet、Study theme、
-Library session 等）；本次没有新增或修改术语。续用：
+见 `GLOSSARY.md`。本次新增并记录：
+
+- **Headless app seam**：唯一主要功能验收测试入口。
+- **CRAP baseline**：改动函数 CRAP ≤10 之外的存量基线。
+- **Report-only mutation testing**：五模块变异测试仅报告不阻断。
+
+续用：
 
 - **单一 headless 应用接缝**：`tests/common/mod.rs` 的 `app_spec`/`app_with_state` 启动真实
   Rune 应用，断言 role/名称/可见文本/几何/焦点/键盘/文件字节/PNG；纯逻辑与协议模块允许
@@ -45,7 +50,9 @@ Library session 等）；本次没有新增或修改术语。续用：
 
 ## 4. Locked decisions
 
-没有 `durable=true` 的 ADR 级决策；所有决定均可后续调整。用户逐轮确认的关键决议如下
+相关 ADR：`docs/adr/0001-single-headless-app-seam.md`（单一 headless 接缝、无 Gherkin/e2e）、
+`docs/adr/0002-crap-baseline-and-measured-coverage.md`（CRAP 改动函数与实测扩围覆盖率）、
+`docs/adr/0003-defer-secret-scanning.md`（暂缓密钥扫描）。所有决定均可后续调整。用户逐轮确认的关键决议如下
 （均为页面答复 `A`）：
 
 1. **Q1 — 增量复核而非重做**：在现有 455 项测试与门禁基础上复核六类缺口，只补必要用例、

@@ -143,3 +143,15 @@ _Avoid_: code mode, raw mode, markdown editor, text editor.
 **Custom block source entry**:
 The focusable visible 源码 button on each rendered tabs/fold/enhanced-code custom block in instant preview, with a distinct accessible name per block; clicking commits any pending inline edit/IME, selects that block's current exact source byte range in the full-page Source editor, reveals its caret, and returning restores the same document, draft, active inline block and custom-block scroll/focus position (source edits remap ranges through the diff; deleted/moved custom targets deterministically fall back to the nearest remaining custom source button or ordinary source-position restore, and a deleted active standard block reopens the nearest editable standard block). It never opens the standard inline block editor, and reading mode hides it.
 _Avoid_: custom editor, nested block editor, tabs/fold editor, block source mode.
+
+**Headless app seam**:
+The single primary acceptance-test entry point that launches the real Rune application without a display, drives scripted input, and asserts observable roles, accessibility names, visible text, geometry, focus, keyboard, written file bytes, and rendered PNGs; supplementary pure-logic and protocol tests are not a second feature-acceptance seam.
+_Avoid_: UI test harness, fake app seam, integration driver.
+
+**CRAP baseline**:
+The committed snapshot of function complexity/coverage scores used to reject regressions in existing functions, while the blocking CRAP ≤10 rule applies only to changed and new functions.
+_Avoid_: legacy debt file, complexity whitelist, ignore list.
+
+**Report-only mutation testing**:
+Mutation testing over five pure-logic modules whose killed percentage is recorded for visibility without blocking changes.
+_Avoid_: mutation gate, mandatory mutant run, coverage substitute.
