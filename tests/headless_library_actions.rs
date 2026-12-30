@@ -37,6 +37,33 @@ fn confirm(rt: &mut Runtime<State>, label: &str) {
     pump(rt);
 }
 
+/// Full relative path + file-bytes snapshot so safety assertions cover the whole tree.
+fn snapshot_tree(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    fn visit(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .expect("read snapshot directory")
+            .map(|entry| entry.expect("snapshot entry").path())
+            .collect();
+        paths.sort();
+        for path in paths {
+            let rel = path
+                .strip_prefix(base)
+                .expect("path under snapshot root")
+                .to_string_lossy()
+                .into_owned();
+            if path.is_dir() {
+                out.push((format!("{rel}/"), Vec::new()));
+                visit(base, &path, out);
+            } else {
+                out.push((rel, std::fs::read(&path).expect("read snapshot file")));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(root, root, &mut out);
+    out
+}
+
 #[test]
 fn header_new_menu_creates_note_from_default_with_md_append_and_enters_edit() {
     let root = actions_fixture();
@@ -952,6 +979,189 @@ fn external_rename_conflicts_for_note_and_folder_stay_inline_without_overwrite()
     assert!(root.path().join("项目/发布清单.md").is_file());
     assert_eq!(root.read_text("外部目录/保持.md"), "# 保持\n");
     tap_button(&mut rt, strings::CANCEL);
+}
+
+#[test]
+fn stale_note_rename_and_delete_show_inline_not_found_without_side_effects() {
+    let root = actions_fixture();
+    root.file("旅行/同行笔记.md", "# 同行\n\n保持不变。\n");
+    let mut rt = launch_in(root.path());
+    assert!(has_role_name(&rt, "button", "周末露营清单.md"));
+
+    // Externally delete a listed note after the library loaded; its stale row remains clickable.
+    std::fs::remove_file(root.path().join("旅行/周末露营清单.md"))
+        .expect("remove listed note externally");
+    let disk_after_delete = snapshot_tree(root.path());
+
+    // Rename on the stale row reports a readable inline alert and never recreates source/target.
+    open_row_menu(&mut rt, "周末露营清单.md");
+    tap_button(&mut rt, strings::MENU_RENAME);
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_RENAME_NOTE)
+            .is_ok()
+    );
+    replace_text_input(&mut rt, strings::NAME_LABEL, "改名后");
+    confirm(&mut rt, strings::SAVE);
+    let not_found = strings::file_error_reason(FileError::NotFound);
+    assert!(
+        has_role_name(&rt, "alert", not_found),
+        "stale rename shows the readable not-found alert"
+    );
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_RENAME_NOTE)
+            .is_ok(),
+        "rename dialog stays open with the inline error"
+    );
+    assert!(!root.path().join("旅行/周末露营清单.md").exists());
+    assert!(!root.path().join("旅行/改名后.md").exists());
+    assert_eq!(root.read_text("旅行/同行笔记.md"), "# 同行\n\n保持不变。\n");
+    assert_eq!(snapshot_tree(root.path()), disk_after_delete);
+    tap_button(&mut rt, strings::CANCEL);
+
+    // Delete on the same stale row reports the inline alert without deleting any sibling file.
+    open_row_menu(&mut rt, "周末露营清单.md");
+    tap_button(&mut rt, strings::MENU_DELETE);
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_DELETE_NOTE)
+            .is_ok()
+    );
+    confirm(&mut rt, strings::DELETE);
+    assert!(
+        has_role_name(&rt, "alert", not_found),
+        "stale delete shows the readable not-found alert"
+    );
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_DELETE_NOTE)
+            .is_ok(),
+        "delete confirmation stays open with the inline error"
+    );
+    assert_eq!(snapshot_tree(root.path()), disk_after_delete);
+    tap_button(&mut rt, strings::CANCEL);
+
+    // Siblings and the tree remain usable after both stale-row failures.
+    tap_button(&mut rt, &strings::expand_folder("日本"));
+    assert!(has_role_name(&rt, "button", "京都四日.md"));
+    assert!(has_role_name(&rt, "button", "同行笔记.md"));
+    assert!(has_role_name(&rt, "button", "发布清单.md"));
+    open_card(&mut rt, "同行笔记.md");
+    let preview = rt.elements();
+    assert_eq!(text_exact(&preview, "同行").role, "heading");
+    assert_eq!(root.read_text("旅行/同行笔记.md"), "# 同行\n\n保持不变。\n");
+    assert_eq!(snapshot_tree(root.path()), disk_after_delete);
+}
+
+#[test]
+fn revoking_permission_while_rename_dialog_open_confirms_into_gate_without_provider_call() {
+    let root = TempRoot::new("library-revoke-rename");
+    root.file("笔记.md", "# 笔记\n\n原始内容。\n");
+    root.file("邻居.md", "# 邻居\n\n保持。\n");
+    let before = snapshot_tree(root.path());
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+    let app = State::with_root(NotesRoot::new(backend));
+    let mut rt = launch_state(app, false);
+
+    open_row_menu(&mut rt, "笔记.md");
+    tap_button(&mut rt, strings::MENU_RENAME);
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_RENAME_NOTE)
+            .is_ok()
+    );
+    replace_text_input(&mut rt, strings::NAME_LABEL, "改名");
+    control.set_state(FolderState::Revoked);
+    confirm(&mut rt, strings::SAVE);
+
+    // Regression (red before preflight authorization sync): confirming this open rename form
+    // used to call the provider rename before discovering the revocation.
+    let elements = rt.elements();
+    assert!(
+        has_text(&elements, strings::REVOKED_TITLE),
+        "revoked folder gate takes over on confirm"
+    );
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_RENAME_NOTE)
+            .is_err(),
+        "rename dialog is cleared by the revoked gate"
+    );
+    assert_eq!(
+        control.rename_calls(),
+        0,
+        "no provider rename call while revoked"
+    );
+    assert_eq!(
+        control.delete_calls(),
+        0,
+        "no provider delete call while revoked"
+    );
+    assert_eq!(snapshot_tree(root.path()), before);
+    assert!(!root.path().join("改名.md").exists());
+
+    // Restoring authorization returns to the unchanged library listing and disk bytes.
+    control.set_state(FolderState::Ready);
+    rt.window_focus(false);
+    rt.window_focus(true);
+    advance(&mut rt, 0.3);
+    let restored = rt.elements();
+    assert!(has_text(&restored, strings::LIB_TITLE));
+    assert!(has_role_name(&rt, "button", "笔记.md"));
+    assert!(has_role_name(&rt, "button", "邻居.md"));
+    assert!(!has_role_name(&rt, "button", "改名.md"));
+    assert_eq!(snapshot_tree(root.path()), before);
+}
+
+#[test]
+fn revoking_permission_while_delete_confirm_open_confirms_into_gate_without_provider_call() {
+    let root = TempRoot::new("library-revoke-delete");
+    root.file("笔记.md", "# 笔记\n\n原始内容。\n");
+    root.file("邻居.md", "# 邻居\n\n保持。\n");
+    let before = snapshot_tree(root.path());
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+    let app = State::with_root(NotesRoot::new(backend));
+    let mut rt = launch_state(app, false);
+
+    open_row_menu(&mut rt, "笔记.md");
+    tap_button(&mut rt, strings::MENU_DELETE);
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_DELETE_NOTE)
+            .is_ok()
+    );
+    control.set_state(FolderState::Revoked);
+    confirm(&mut rt, strings::DELETE);
+
+    // Regression (red before preflight authorization sync): confirming this delete dialog used
+    // to call the provider delete before discovering the revocation.
+    let elements = rt.elements();
+    assert!(
+        has_text(&elements, strings::REVOKED_TITLE),
+        "revoked folder gate takes over on confirm"
+    );
+    assert!(
+        rt.find_by_role("dialog", strings::TITLE_DELETE_NOTE)
+            .is_err(),
+        "delete confirmation is cleared by the revoked gate"
+    );
+    assert_eq!(
+        control.delete_calls(),
+        0,
+        "no provider delete call while revoked"
+    );
+    assert_eq!(
+        control.rename_calls(),
+        0,
+        "no provider rename call while revoked"
+    );
+    assert_eq!(snapshot_tree(root.path()), before);
+    assert_eq!(root.read_text("笔记.md"), "# 笔记\n\n原始内容。\n");
+
+    // Restoring authorization returns to the unchanged library listing and disk bytes.
+    control.set_state(FolderState::Ready);
+    rt.window_focus(false);
+    rt.window_focus(true);
+    advance(&mut rt, 0.3);
+    let restored = rt.elements();
+    assert!(has_text(&restored, strings::LIB_TITLE));
+    assert!(has_role_name(&rt, "button", "笔记.md"));
+    assert!(has_role_name(&rt, "button", "邻居.md"));
+    assert_eq!(snapshot_tree(root.path()), before);
 }
 
 #[test]
