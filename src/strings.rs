@@ -327,6 +327,16 @@ pub const SAVED: &str = "已自动保存";
 pub const SAVE_FAILED: &str = "保存失败";
 /// Accessible name of the retry action shown next to a failed autosave.
 pub const RETRY_SAVE: &str = "重试保存";
+/// Fallback display name when an external file-manager URI has no readable display name.
+pub const EXTERNAL_FALLBACK_NAME: &str = "外部文件.md";
+/// Non-blocking alert when an external document URI cannot be read or is not valid UTF-8.
+pub const EXTERNAL_OPEN_READ_FAILED: &str = "无法读取外部 Markdown 文件。";
+/// Non-blocking alert when an external document exceeds the 32 MiB read cap.
+pub const EXTERNAL_OPEN_TOO_LARGE: &str = "无法打开外部文件：文件过大，无法读取。";
+/// Non-blocking alert when the file manager hands over a non-Markdown file.
+pub const EXTERNAL_OPEN_UNSUPPORTED: &str = "只能打开 Markdown 文件（.md / .markdown）。";
+/// Non-blocking alert when the external document could not be activated for opening.
+pub const EXTERNAL_OPEN_FAILED: &str = "无法打开外部文件。";
 
 /// Accessible name/help of the library header's round 「设置」 gear button and the settings
 /// dialog title.

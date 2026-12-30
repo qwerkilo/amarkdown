@@ -8,6 +8,14 @@ A single-file Markdown editor and viewer for Android: notes are plain files in a
 The open document together with its source buffer and autosave state; the unit that owns opening, editing, saving, debouncing, and retrying writes for a note.
 _Avoid_: editor state, document controller, session manager, autosave helper.
 
+**External document**:
+A Markdown file opened from the Android file manager via `ACTION_VIEW`/`ACTION_EDIT` (`content://` or `file://`) through the bounded one-shot pending-open seam; it is edited through the same `EditingSession` and autosave/retry rules while all write-back routes to its active external URI, never to the library root. External documents are independent sessions: they never enter the library tree/rows/search or change folder authorization, and leaving them flushes then clears the active URI and returns to the library or folder gate.
+_Avoid_: external note, library file, shared file, file-manager session.
+
+**External file seam**:
+The narrow `ExternalDocuments` platform seam (`src/external.rs`; host `UnsupportedExternalDocuments`, scripted test fake, Android JNI `ExternalFileBridge`) exposing pending open status/name/bytes, accept/discard, active-URI write-back and clear, adapted into a `FileProvider` for session flush/poll.
+_Avoid_: file-manager controller, external storage permission, SAF tree.
+
 **Block view**:
 The ordered blocks recognised in an open document's source together with their per-block view state (selected tab, expanded fold, expanded clipped code block).
 _Avoid_: parsed blocks, block state, block controller.

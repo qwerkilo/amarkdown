@@ -569,6 +569,46 @@ adb push fixtures /sdcard/Download/我的笔记
 - [ ] 无障碍/焦点/几何：TalkBack 读出活动块卡内 11 个格式按钮名称/帮助与斜杠按钮/12 项命令/分组 heading/separator、嵌入图片帮助、错误 alert；390×844 与 360×640 及 260/240pt 软键盘 inset 下活动块卡/工具栏/编辑器/完成/右下斜杠按钮均在可视区且不重叠（headless 断言工具栏/编辑器/完成/斜杠彼此不重叠），工具栏横滑可达末尾；阅读模式与空闲预览不渲染活动工具；长文档（多节/多块）下活动编辑与工具均可用、非活动块保持渲染不闪烁、不裁剪。
 - [ ] 真机性能/生命周期/体积：测量活动块内逐键前缀重解析/格式/斜杠插入与实时渲染延迟/帧率/内存/电量，长文档与频繁切换块/主题/旋转/前后台/锁屏/输入法切换不丢草稿、无 ANR/OOM；确认 APK 未新增网络/存储权限、依赖、Kotlin/Wire/字体/资产（本工单仅 Rust/字符串/测试/文档变化）。
 
+### 20. Android 文件管理器打开/编辑外部 Markdown 文件（新增，已实现；真机项 UNVERIFIED）
+
+> 外部文件打开通过 `ExternalFileBridge.kt` + Rust `src/external.rs`（`ExternalDocuments` seam）
+> 经同一 `EditingSession` 编辑；headless 验收见 `docs/amarkdown-audit.md` §41。以下系统 chooser、
+> URI 授权、真实 provider 写回与进程生命周期行为必须真机手工验证，不得以 headless/fake 结果代替。
+
+- [ ] 在系统文件管理器中点击 `.md` / `.markdown` 文件：chooser/打开方式列表出现 AMarkdown
+      并可直接打开（`ACTION_VIEW`）；选择“编辑”入口同样可打开（`ACTION_EDIT`）。MIME 为
+      `text/markdown` / `text/x-markdown` 时可选；`text/plain` 仅 `.md` / `.markdown` 路径可见，
+      点击同目录 `.txt` 等非 Markdown 文件不应出现 AMarkdown，或被打开后显示非阻断
+      「只能打开 Markdown 文件」提示而非崩溃。
+- [ ] `content://`（DocumentsProvider/下载/文件管理器 provider）与 `file://` URI 各测一份；
+      冷启动（应用未运行）与已有任务运行中（`singleTop` + `onNewIntent`）各测一份：已有界面
+      能收到并打开第二个文件，无需杀进程重启；快速连续从文件管理器选两个文件时最终打开最新
+      一个，旧结果不覆盖新结果。
+- [ ] 首次安装/未选择「我的笔记」文件夹（onboarding gate）或文件夹授权已失效（revoked gate）时，
+      从文件管理器打开外部 `.md` 仍显示外部文件预览/文件名/内容并可编辑；不新增任何库行、
+      不改变库搜索/文件夹授权状态；点击返回后清活动 URI 并回到对应文件夹 gate。
+- [ ] provider 提供 `OpenableColumns.DISPLAY_NAME` 时预览/编辑显示该名称；provider 不提供时
+      回退显示「外部文件.md」。非 UTF-8 文件、读取失败（`SecurityException`/provider 抛错）、
+      超过 32 MiB 文件均显示非阻断 `role=alert` 提示，不崩溃且不替换当前文档内容。
+- [ ] 即时预览（块内联）与整页「源码」编辑外部文档，约 600ms 防抖后写回原 URI；另一应用/
+      文件管理器重新读取到最新字节；前后台/失焦/关闭写回；返回按钮写回后再清活动 URI。
+- [ ] 当前库笔记或上一个外部文档有未保存草稿时打开/切换到新外部文件：先写回当前活动 provider
+      再切换；写失败时保留当前草稿、显示「保存失败」+「重试保存」，不覆盖旧字节、不切到新文件；
+      恢复可写后重试成功再继续。返回外部文档时写失败同样留在原页保留草稿与重试，恢复后重试
+      成功才返回库/gate。
+- [ ] 外部文档复用共享编辑能力：查找/替换、大纲、字数统计、阅读模式、主题/字号/代码换行、
+      图片嵌入、撤销/重做正常；外部文档编辑不会写入「我的笔记」文件夹或改变库授权。
+- [ ] 写回为 provider 控制的**非原子** best-effort 流替换（`openOutputStream "wt"` 回退 `"w"`，
+      尽力 `flush`/`fd.sync`）：在 provider 拒绝/只读/撤销权限时显示保存失败与重试；用两个应用
+      并发修改同一外部文件时后写者覆盖、无事务合并（属已知限制，不得宣称原子写入）。
+- [ ] 权限持久化边界：仅当系统实际授予可持久化 URI 权限时 `takePersistableUriPermission` 生效
+      （拒绝/不可持久化时静默忽略，不崩溃）；进程被系统杀死后从最近任务/文件管理器重开：
+      若 URI 权限未持久化，读取或写回应按失败提示（`read_error`/`revoked`/`unwritable`）而非崩溃；
+      确认不清空库中已有文件夹授权。
+- [ ] 无障碍/焦点与 390×844、360×640：外部文档预览/编辑顶栏、保存失败+重试、
+      文件打开失败 `alert`（库/文件夹 gate 上也可见）有可读名称且不越界遮挡；软键盘/IME
+      编辑外部文档写回正常；确认未新增存储权限、网络权限、依赖或运行时下载。
+
 ## 本机已完成的验证（2026-12-25 P4 评审修复后复验，非真机）
 
 - `cargo test --offline`：**285 个测试**全部通过（与 `docs/amarkdown-audit.md` 一致；P4 共新增

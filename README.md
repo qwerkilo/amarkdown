@@ -87,7 +87,19 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   stay byte-identical; ticket 11 changed no default static scene so all 208 baselines remain
   byte-identical. Static test counts: ticket 14 initial 424, ticket 14 review branch 431, ticket 11
   initial branch 431, ticket 11 review-fix merged tree 444, merged tree with ticket 14 review
-  fixes 451, first-run folder-gate theme entry fix 452, document-topbar direct theme entry fix 453, fixed-appearance theme-card selection fix 455, test-quality follow-up tickets 01–05 +13 to **468** (see audit §37–§40). Android touch/IME/performance remain UNVERIFIED (manual checklists §17/§18/§19).
+  fixes 451, first-run folder-gate theme entry fix 452, document-topbar direct theme entry fix 453, fixed-appearance theme-card selection fix 455, test-quality follow-up tickets 01–05 +13 to **468** (see audit §37–§40), Android system back routing +4 `headless_back_gesture` to **472**, and external file-manager open/edit +12 `headless_external_open` acceptance + 2 `wire_protocol` checks to **486** (see audit §41). Android touch/IME/performance/file-manager behavior remain UNVERIFIED (manual checklists §17/§18/§19/§20).
+- **Android file-manager open/edit**: `MainActivity` (singleTop) handles `ACTION_VIEW`/`ACTION_EDIT`
+  intent filters for `text/markdown`, `text/x-markdown`, and `text/plain` constrained to
+  `.md`/`.markdown` pathPatterns over `content`/`file` schemes; `ExternalFileBridge.kt` reads a
+  bounded 32 MiB URI/display name on a background thread, best-effort persists granted URI
+  permission, and exposes one-shot pending open + active-URI write-back/clear over JNI. Rust's
+  `src/external.rs` `ExternalDocuments` seam routes external documents through the same
+  `EditingSession` (instant/source edit, autosave debounce, draft retention/retry, find, outline,
+  stats, reading), flushing any current draft first and showing non-blocking failure alerts without
+  adding library rows/search or touching folder authorization; back flushes to the external URI,
+  clears the active URI and returns to the library (or folder gate when no folder is authorized).
+  Writes are provider-controlled best-effort non-atomic stream replacements; real-device behavior
+  remains **UNVERIFIED** (manual checklist §20).
 - **Editor & autosave**: instant-preview inline block editing (with active-block format toolbar and
   slash tools) ↔ full-page Source editor (preview top bar 「源码」; edit screen 「预览」 FAB),
   monospace `TextArea` (Enter inserts newline or continues lists in instant preview),
@@ -492,24 +504,35 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **468 tests,
-208 theme golden PNGs (byte-identical after the test-quality follow-up), 6,136 text / 3,328 border
-regions** (see `docs/amarkdown-audit.md` §23–§40 and the ticket-07 closeout in §39 plus review-fix
-record in §40). The ticket-07 full closeout run (`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-07
-CARGO_BUILD_JOBS=4 bash scripts/check.sh`) passed **all 468 tests** (0 failed / 0 ignored,
-including the 208-PNG byte-identical golden snapshot test), `fmt`, clippy `-D warnings`, Android
-target check and Kotlin shell check (6 app + 23 Rune host sources → 135 classes);
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **486 tests,
+208 theme golden PNGs (byte-identical after the external-file-open and test-quality work), 6,136
+text / 3,328 border regions** (see `docs/amarkdown-audit.md` §23–§41, the ticket-07 closeout in §39,
+review-fix record in §40 and external-file-open section in §41). The ticket-07 full closeout run
+(`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-07 CARGO_BUILD_JOBS=4 bash scripts/check.sh`)
+passed **all 468 tests** at the time (historical snapshot; 0 failed / 0 ignored, including the
+208-PNG byte-identical golden snapshot test), `fmt`, clippy `-D warnings`, Android target check and
+Kotlin shell check (then 6 app + 23 Rune host sources → 135 classes);
 `scripts/coverage.sh` passed all 24 core modules (23 executable ≥80% + `wire.rs` N/A) over 468
 tests, and `scripts/crap-gate.sh --lcov /tmp/opencode/amarkdown-target-tq-07/coverage/lcov.info
 --base 81b5070` passed after refreshing only 5 stale/regressed baseline entries (4 minimal
 stale-drift exceptions documented in audit §39–§40; temporary target artifacts were cleaned after recording results, logs remain in `/tmp/opencode/tq-07-*.log`);
+The external-file-open branch full closeout (`RUST_TEST_THREADS=2 CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-external
+CARGO_BUILD_JOBS=4 bash scripts/check.sh`, log `/tmp/opencode/external-check-full2.log`) passed
+**all 486 tests** (44 result lines, 0 failed / 0 ignored, including the 208-PNG byte-identical golden
+snapshot test), `fmt`, clippy `-D warnings`, Android target check and Kotlin shell check (7 app + 23
+Rune host sources → 145 classes); `git diff e6599ef -- 'tests/snapshots/theme/**/*.png'` is empty
+(no golden PNG refreshed; audit §41). Default-thread attempts on this shared host hit wall-clock
+variance in the pre-existing `headless_edge_cases::long_document_renders_within_budget_with_bounded_tree_and_scrolls`
+budget (base `e6599ef` also failed at 15.32 s under load), so the final full run used
+`RUST_TEST_THREADS=2`; coverage/CRAP gates were not rerun (touched-function complexity measured
+≤10 in audit §41);
 historical snapshots: ticket 14 initial had 424 tests / 6,136 / 3,172 and refreshed 52 `blocks.png`
 baselines with 156 unchanged; ticket 14's two-axis review fixes added 4 `headless_instant_preview`
 + 1 `headless_code_blocks` + 2 `src/blocks.rs` unit tests (431 on the review branch) with no visual
 change; ticket 11 initially landed 431 branch tests / 5,980 / 3,172 / 208 unchanged, then two-axis
 review fixes added 7 tests (5 `headless_instant_writing` integration + 1 `src/instant.rs` + 1
 `src/blocks.rs` unit test; ticket 11 review-fix merged tree 444 = 424 + 13 + 7) with no visual
-change; merged tree with ticket 14 review fixes is 451 = 444 + 7; the first-run folder-gate theme entry fix added 1 headless_theme_picker test (452), the document-topbar theme entry fix added another (453), and the fixed-appearance theme-card selection fix added 1 headless_theme_picker test + 1 settings_protocol test (455); the test-quality follow-up tickets 01–05 added 13 tests (ticket 01 +3, ticket 02 +3, ticket 03 +3, ticket 04 +3, ticket 05 +1) to **468** with all 208 golden PNGs byte-identical (audit §37–§40), and ticket 06 expanded `scripts/coverage.sh` to 24 core modules = 23 executable + `wire.rs` N/A (audit §38); on 2026-12-30 the Rune pin was upgraded
+change; merged tree with ticket 14 review fixes is 451 = 444 + 7; the first-run folder-gate theme entry fix added 1 headless_theme_picker test (452), the document-topbar theme entry fix added another (453), and the fixed-appearance theme-card selection fix added 1 headless_theme_picker test + 1 settings_protocol test (455); the test-quality follow-up tickets 01–05 added 13 tests (ticket 01 +3, ticket 02 +3, ticket 03 +3, ticket 04 +3, ticket 05 +1) to **468** with all 208 golden PNGs byte-identical (audit §37–§40), and ticket 06 expanded `scripts/coverage.sh` to 24 core modules = 23 executable + `wire.rs` N/A (audit §38); Android system back routing later added 4 `headless_back_gesture` tests to **472** (`e6599ef`) and the external-file-open branch added 12 `headless_external_open` acceptance tests + 2 `wire_protocol` tests to **486** with all 208 golden PNGs still byte-identical (audit §41); on 2026-12-30 the Rune pin was upgraded
 from `fe9b5cf` to `0fd8df2` (official Rune skill adopted) and all 208 golden PNGs were intentionally
 refreshed for Rune's unhinted bundled Inter rasterization and default 8-bit TPDF dithering while
 keeping 6,136 text / 3,172 border regions (208 PNGs total 18,019,026 bytes; see audit §34 and snapshot
@@ -543,7 +566,12 @@ The integration suite launches the real app through the headless Rune seam:
   invalid listing-entry name filtering); `tests/files_provider.rs` and the `src/files.rs` unit tests
   cover `LocalDir` edge errors, canonical-root symlink containment (including dangling symlinks),
   shared path/name validation and deterministic external rename/write races; `tests/wire_protocol.rs`
-  checks Rust wire literals/caps against Kotlin; `tests/headless_instant_preview.rs` (33 tests: default instant preview, clickable standard blocks, inline live editing, clipboard/IME, shared undo/redo and mode switching, autosave failure/retry/navigation blocking, appearance/theme switch, small viewport/keyboard/long-document geometry, reading mode/custom degradation, both-theme a11y, new empty note, unwrapped code-block tap vs horizontal swipe, plus ticket-14 custom-block interactive rendering/源码 buttons/exact source range selection/source scroll/long-doc return/active-block draft preservation/failed-save draft blocking/keyboard focus return/both-theme a11y/390×844+360×640+font-size geometry, review-fix pending-IME click mapping/deleted-or-moved block fallback/active-block deleted fallback/keyboard inset+safe-area caret geometry, and test-quality follow-up `active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing`, `permission_revoked_during_instant_pending_autosave_preserves_draft_and_recovers`, `deleting_current_note_after_inline_edit_opens_clean_instant_preview`, `deleting_current_note_after_custom_source_entry_clears_return_and_selection`) and `tests/headless_instant_writing.rs` (17 tests: ticket 11 structure/format/slash tools plus review regressions for literal blocks, empty-list exit, CRLF, pending IME, custom-block trailing text, image failure/paste and hidden tools, plus test-quality follow-up `crlf_bom_multi_line_format_and_slash_undo_redo_preserve_exact_bytes` and `corrupt_clipboard_image_paste_in_active_preview_block_shows_error_and_changes_nothing`); `tests/offline_audit.rs` (including scripts/workflows
+  checks Rust wire literals/caps against Kotlin (including the ExternalFileBridge statuses, manifest
+  intent filters/launchMode, JNI method-name contract and conservative external open/write result
+  mapping); `tests/headless_external_open.rs` (12 tests: external preview/name/content, instant and
+  source autosave write-back, save-failure draft/retry, back flush failure, dirty library/external
+  flush-before-switch, latest rapid/pending open, failure alerts/invalid UTF-8, unauthorized folder
+  gate, outline/stats/reading/find parity and both-viewport a11y/geometry); `tests/headless_instant_preview.rs` (33 tests: default instant preview, clickable standard blocks, inline live editing, clipboard/IME, shared undo/redo and mode switching, autosave failure/retry/navigation blocking, appearance/theme switch, small viewport/keyboard/long-document geometry, reading mode/custom degradation, both-theme a11y, new empty note, unwrapped code-block tap vs horizontal swipe, plus ticket-14 custom-block interactive rendering/源码 buttons/exact source range selection/source scroll/long-doc return/active-block draft preservation/failed-save draft blocking/keyboard focus return/both-theme a11y/390×844+360×640+font-size geometry, review-fix pending-IME click mapping/deleted-or-moved block fallback/active-block deleted fallback/keyboard inset+safe-area caret geometry, and test-quality follow-up `active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing`, `permission_revoked_during_instant_pending_autosave_preserves_draft_and_recovers`, `deleting_current_note_after_inline_edit_opens_clean_instant_preview`, `deleting_current_note_after_custom_source_entry_clears_return_and_selection`) and `tests/headless_instant_writing.rs` (17 tests: ticket 11 structure/format/slash tools plus review regressions for literal blocks, empty-list exit, CRLF, pending IME, custom-block trailing text, image failure/paste and hidden tools, plus test-quality follow-up `crlf_bom_multi_line_format_and_slash_undo_redo_preserve_exact_bytes` and `corrupt_clipboard_image_paste_in_active_preview_block_shows_error_and_changes_nothing`); `tests/offline_audit.rs` (including scripts/workflows
   no-secret-scanning + gate wiring checks) and `tests/zh_cn_strings_audit.rs` (including scripts/workflows
   no-CJK-copy scan) scan sources, manifest, direct dependencies (`libc` is already locked as a transitive
   Rune dependency and used only for the `renameat2` syscall wrapper) and lockfile. These are documented

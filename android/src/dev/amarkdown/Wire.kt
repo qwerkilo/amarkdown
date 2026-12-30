@@ -64,4 +64,12 @@ object Wire {
     const val THEME_FILE_STATUS_TOO_LARGE = "too_large"
     const val THEME_FILE_STATUS_SAVED = "saved"
     const val THEME_FILE_STATUS_WRITE_ERROR = "write_error"
+
+    // ExternalFileBridge.takePendingOpenStatus.
+    const val EXTERNAL_OPEN_STATUS_NONE = "none"
+    const val EXTERNAL_OPEN_STATUS_PENDING = "pending"
+    const val EXTERNAL_OPEN_STATUS_PICKED = "picked"
+    const val EXTERNAL_OPEN_STATUS_READ_ERROR = "read_error"
+    const val EXTERNAL_OPEN_STATUS_TOO_LARGE = "too_large"
+    const val EXTERNAL_OPEN_STATUS_UNSUPPORTED = "unsupported"
 }

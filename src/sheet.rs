@@ -172,7 +172,8 @@ fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
 fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
     let frame = ScreenFrame::read(cx);
     let [top, right, _, _] = frame.safe_area;
-    let gate = s.library.folder_state() != FolderState::Ready;
+    let gate =
+        s.library.folder_state() != FolderState::Ready && s.surface.screen() == Screen::Library;
     let visible = gate || s.surface.screen() == Screen::Library;
     let left = if gate {
         (frame.window.0 - right - LIB_HEADER_PX - ROUND_BUTTON_SIZE).max(0.0)
@@ -204,6 +205,14 @@ pub(crate) fn app_root(
         search_layer(s, theme, cx),
         settings_gear_layer(s, theme, cx),
     ];
+    // Document notices are normally rendered inside the preview/editor body; on the library or
+    // folder gate (where an external file-manager open failure can surface) mount the same notice
+    // as an app-root layer so it stays visible and non-blocking anywhere.
+    if s.surface.screen() == Screen::Library
+        && let Some(notice) = app_view::document_notice(s, theme, &ScreenFrame::read(cx))
+    {
+        layer.push(notice);
+    }
     add_layers(&mut layer, cx);
     root(body, layer)
 }

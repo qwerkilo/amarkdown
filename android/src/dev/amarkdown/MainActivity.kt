@@ -17,7 +17,23 @@ class MainActivity : RuneActivity() {
         ImageBridge.bind(this)
         SettingsBridge.bind(this)
         ShareBridge.bind(this)
+        ExternalFileBridge.bind(this)
+        // Handle a cold-start VIEW/EDIT intent once; restored activities keep the Rune snapshot
+        // instead of re-reading the file over a restored draft.
+        if (savedInstanceState == null) {
+            ExternalFileBridge.handleIntent(this, intent)
+        }
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        ExternalFileBridge.handleIntent(this, intent)
+        try {
+            runeView.postWake()
+        } catch (_: UninitializedPropertyAccessException) {
+        }
     }
 
     override fun onResume() {
@@ -27,6 +43,7 @@ class MainActivity : RuneActivity() {
     }
 
     override fun onDestroy() {
+        ExternalFileBridge.unbind(this)
         ShareBridge.unbind(this)
         SettingsBridge.unbind(this)
         ImageBridge.unbind(this)

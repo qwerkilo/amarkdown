@@ -5,8 +5,8 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾与测试质量跟进收尾段落（§23–§40）与 `tests/snapshots/theme/README.md`：
-> **468 项测试、208 张主题 golden PNG（2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史；测试质量跟进工单 01–05 新增 13 项测试（455→468）、工单 06 实测扩围覆盖率至 24 个核心模块，均未改动任何 PNG，208 张逐字节不变，详见 §37–§40）、
+> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾、测试质量跟进收尾与外部文件打开收尾段落（§23–§41）与 `tests/snapshots/theme/README.md`：
+> **486 项测试、208 张主题 golden PNG（外部文件打开分支新增 12 项 `headless_external_open` 验收 + 2 项 `wire_protocol` 检查（§41），此前 Android 系统返回分支新增 4 项 `headless_back_gesture`（468→472，`e6599ef`），均未改动任何 golden PNG；2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史；测试质量跟进工单 01–05 新增 13 项测试（455→468）、工单 06 实测扩围覆盖率至 24 个核心模块，均未改动任何 PNG，208 张逐字节不变，详见 §37–§40）、
 > 6,136 个文字区域 / 3,328 个边框区域**（其中书房子集 8 张 / 236 文字·128 边框；工单 10 历史 5,980/3,172、230/122；工单 14 历史 6,136/3,172、236/122）；
 > （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），评审修复新增 1 项 `src/theme_motion.rs` 单元测试至 **387**，并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 387 项全部通过，详见 §27–§30；工单 10 新增 14 项集成 + 9 项 `src/instant.rs` 单元测试至 **410**；两轴评审修复再新增 5 项集成 + 3 项 `src/instant.rs` 单元测试至 **418**，刷新 104 张 preview/blocks 并保持 104 张 library/edit-palette 不变，审计保持 5,980/3,172（§31）；工单 14 新增 6 项集成测试至 **424**，仅刷新 52 张 blocks（2 张书房根文件 + 50 张上游），保持 156 张 preview/library/edit-palette 逐字节不变，审计 6,136/3,172、书房 236/122（§32）；工单 11 初次落地新增 10 项 `tests/headless_instant_writing.rs` 集成 + 3 项 `src/instant.rs` 单元测试至 **431**（分支快照；与工单 14 合并后 437 = 424 + 13），两轴评审修复再新增 5 项 `headless_instant_writing` 集成（10→15）与 2 项单元（`src/instant.rs` 15→16、`src/blocks.rs` 7→8）至当前合并树 **444**（424 + 13 + 7），208 张主题 golden 逐字节不变，当前审计保持 6,136/3,172、书房 236/122（工单 11 分支 5,980/3,172、书房 230/122；§33）；工单 14 两轴评审修复新增 4 项 `headless_instant_preview` + 1 项 `headless_code_blocks` 集成测试与 2 项 `src/blocks.rs` 单元测试至工单 14 分支 **431**，208 张 golden 与 `8b5ce90` 逐字节一致，审计保持 6,136/3,172、书房 236/122；合并工单 14 评审修复后当前合并树 **451**（444 + 7），随后首次引导/授权失效页主题入口修复 +1 至 **452**、文档顶栏主题入口修复 +1 至 **453**（§35）；工单 14 初始 424、工单 11 初次分支 431、工单 11 评审修复后合并树 444（§32/§33））。
 
@@ -1266,3 +1266,96 @@ cargo test --offline --test offline_audit
   `scripts/crap-gate.sh`（本次仅测试/文档改动，未改 `src/`、脚本或基线；按既有
   `/tmp/opencode/tq-07-crap.log` 与基线 diff 复核，回退那 4 条非分支刷新会重现 4 regressed 失败，故保留
   并记录本节例外）。
+
+## 41. Android 文件管理器打开/编辑外部 Markdown 与系统返回收尾（2026-12-30）
+
+- **范围**：实现系统文件管理器点击/编辑 `.md`/`.markdown` 时用 AMarkdown 打开并写回。
+  - `AndroidManifest.xml`：`MainActivity` 设 `android:launchMode="singleTop"`；新增两组
+    `VIEW` + `EDIT` intent-filter（`DEFAULT` + `BROWSABLE`，`content` + `file` scheme）：
+    `text/markdown`/`text/x-markdown`，以及约束 `.*\\.md`/`.*\\.markdown` `pathPattern` 的
+    `text/plain`（避免劫持无关文本）；未新增权限/服务/网络/依赖。
+  - 新 `android/src/dev/amarkdown/ExternalFileBridge.kt`：后台线程读取有界 32 MiB URI 字节
+    （`MAX_OPEN_BYTES` 对齐 `wire::MAX_ANDROID_INPUT_BYTES`）、`OpenableColumns.DISPLAY_NAME`
+    与点号 `lastPathSegment` 显示名回退（仍缺失时 Rust 用 `strings::EXTERNAL_FALLBACK_NAME`
+    「外部文件.md」）、best-effort `takePersistableUriPermission`（`SecurityException` 等忽略）、
+    Markdown 名称/MIME 拒绝、单调 token 最新 pending 结果、两阶段 pending URI（`takePendingOpenBytes`
+    保留 URI，`acceptPendingOpen`/`discardPendingOpen` 才切换或丢弃），以及活动 URI 的
+    **provider 控制、非原子、best-effort** 写回（`openOutputStream "wt"` 回退 `"w"` + flush +
+    `FileOutputStream.fd.sync()` 尽力；`SecurityException`→`revoked`，其他→`unwritable`）
+    与 `clearActive`；所有失败返回 wire code，不崩溃。`MainActivity` 在 `onCreate`（仅
+    `savedInstanceState == null` 冷启动处理一次）、`onNewIntent`（处理后 `runeView.postWake()`）
+    接线，`onDestroy` 解绑。
+  - 新 `src/external.rs`：`ExternalDocuments` trait（pending 状态/名称/字节、accept/discard、
+    active 写回、clear）、`UnsupportedExternalDocuments` host 默认、wire 状态/写结果保守解析
+    （未知状态→`ReadError`、未知写结果→`Unreadable` 而非成功）、`ExternalFileProvider` /
+    `PendingOpenProvider` 适配 `FileProvider`。`State::with_external_documents(...)` 注入测试
+    fake；`State::poll`/前台生命周期 hook 轮询 pending（`pending` 时 `wake_after(100ms)`）。
+  - `src/session.rs`：`EditingSession::open/flush/poll` 参数改为 `&dyn FileProvider`（object-safe
+    coercion，既有调用兼容）。`src/app.rs`：pending 打开先校验 UTF-8 并经当前活动 provider
+    （库根或上一个外部 URI）flush 当前草稿，失败保留草稿/「保存失败」+重试并丢弃 pending 外部
+    打开；成功经同一 `EditingSession` 打开，后续 flush/poll/retry/生命周期写回全部走外部
+    provider；外部文档不进库树/行/搜索/授权，库未授权（Unselected/Revoked）时也能显示；返回
+    先 flush 外部 URI，失败保留草稿+重试，成功清活动 URI、关闭独立会话并回库/gate；库笔记
+    仅在退出外部文档后可打开。失败/超大/不支持/非法 UTF-8 用现有非阻断 `alert` notice 与
+    `src/strings.rs` 新文案提示。
+  - 最小跨面修改（因必要而非顺手改动）：`src/wire.rs` + `Wire.kt` 追加 6 个
+    `EXTERNAL_OPEN_STATUS_*` 常量；`src/android.rs` 追加 `ExternalFileBridge` JNI 绑定；
+    `src/strings.rs` 新增 5 条 UI 文案；`src/view.rs` 仅在外部文档激活时跳过文件夹 gate；
+    `src/sheet.rs` 仅修正 gate 齿轮在外部文档上隐藏，并将同一 document notice 挂到库/gate
+    root layer（使库/gate 上的外部打开失败提示可见）。未改 `SafBridge.kt`/库/编辑器/协议
+    其他行为，未新增依赖/权限/网络。
+- **新增测试与静态计数**：基线 `e6599ef` 为 **472 项**（468 + Android 系统返回 4 项
+  `tests/headless_back_gesture.rs`）；本分支新增 **14 项** → **486 项**静态测试：
+  - `tests/headless_external_open.rs` **12 项**（单一 headless app seam + `FakeExternalDocuments`）：
+    `external_open_from_library_shows_preview_and_back_returns_without_adding_row`、
+    `external_instant_and_source_edits_autosave_back_to_active_uri`、
+    `external_save_failure_keeps_draft_and_retry_writes_when_provider_recovers`、
+    `external_back_flush_failure_stays_with_draft_and_retry_then_back_clears`、
+    `external_open_while_library_note_dirty_flushes_library_draft_first`、
+    `external_open_flush_failure_preserves_library_draft_and_blocks_switch`、
+    `second_external_open_flushes_current_external_draft_and_switches_to_latest`、
+    `rapid_and_pending_external_opens_keep_latest_pending_result`、
+    `external_open_failures_and_invalid_utf8_show_alert_and_preserve_current_content`、
+    `external_open_and_back_work_without_authorized_library_folder`、
+    `external_document_supports_outline_reading_stats_and_find`、
+    `external_preview_edit_and_failure_notice_pass_a11y_and_geometry_at_both_viewports`。
+  - 补充协议/静态检查（按审计豁免规则列入）`tests/wire_protocol.rs` **2 项**：
+    `external_open_statuses_and_write_results_parse_conservatively`（6 状态 + 未知回退、
+    write `ok`/7 错误码/未知不成功）、
+    `external_bridge_manifest_and_jni_contract_match_rust_expectations`（manifest
+    VIEW/EDIT/DEFAULT/BROWSABLE/content/file/MIME/pathPattern/singleTop、ExternalFileBridge
+    7 个 `@JvmStatic` JNI 方法名与 Rust `src/android.rs` CStr 对应、MainActivity bind/unbind/
+    handleIntent/onNewIntent/postWake 接线、`MAX_OPEN_BYTES` 对齐）；既有
+    `wire_constants_match_kotlin_sources_and_input_cap` 常量表同步由 44 项扩为 50 项。
+- **验证证据（隔离 `CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-external`，`CARGO_BUILD_JOBS=4`）**：
+  - `cargo test --offline --test headless_external_open --test wire_protocol`：**15 passed**
+    （12 + 3 wire_protocol，含既有常量测试）。
+  - `cargo fmt --all -- --check`：通过；`cargo clippy --offline --all-targets -- -D warnings`：
+    RC=0 无 warning；`cargo check --target aarch64-linux-android --offline`：通过；
+    `bash scripts/kotlin-check.sh`：`[kotlin] OK: 7 app sources + 23 Rune host sources -> 145
+    classes`（含新 `ExternalFileBridge.kt`）。
+  - `cargo test --offline --test offline_audit --test zh_cn_strings_audit`：**10 passed**；
+    `--test saf_protocol --test session_protocol --test files_provider`：**25 passed**。
+  - 完整 `RUST_TEST_THREADS=2 CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-external
+    CARGO_BUILD_JOBS=4 bash scripts/check.sh`：**RC=0**（日志
+    `/tmp/opencode/external-check-full2.log`）：44 个结果行合计 **486 passed / 0 failed / 0
+    ignored**（含 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree ... ok`
+    208 张 golden 逐字节校验）；fmt、clippy `-D warnings`、Android target check
+    （`[android] OK`）、Kotlin（`[kotlin] OK: 7 app sources + 23 Rune host sources -> 145
+    classes`）均通过。共享主机上默认线程数的两次全量尝试仅在既有
+    `headless_edge_cases::long_document_renders_within_budget_with_bounded_tree_and_scrolls`
+    墙钟预算失败（基线 `e6599ef` 在同一负载下也实测 15.32s 失败，非本分支回归；本分支同测
+    14.62s 通过）；最终以 `RUST_TEST_THREADS=2` 完整通过。未重跑 `scripts/coverage.sh` /
+    `scripts/crap-gate.sh`（按任务只要求 touched 函数复杂度 ≤10，上述实测 49 个改动函数最高
+    CC=9）。
+  - `tests/snapshots/theme/**/*.png` 相对 `e6599ef` **零字节改动**（未刷新任何 golden PNG）；
+    仅 `tests/snapshots/theme/README.md` 计数说明更新，208 张仍逐字节一致。
+  - 改动函数复杂度：用 `PATH=/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH
+    cargo crap --base e6599ef --format json --all-rows --no-cache` 实测 **49 个改动/新增 Rust
+    函数全部 cyclomatic ≤ 10**（最高 `parse_write_result` 9、`parse_open_status` 8、
+    `State::poll_external_open` 7，其余 ≤7；无 LCOV 时该命令以 0% 覆盖率悲观显示 CRAP fail 属预期，
+    本分支按任务要求未重跑 coverage）；未改 `scripts/coverage.sh` 或 CRAP 基线。
+- **真机边界**：文件管理器 chooser、`singleTop`/`onNewIntent` 唤醒、content/file URI 读取、
+  provider 显示名、写回/失败/撤销权限、非原子 provider 写回限制、进程死亡后 URI 权限持久化、
+  无库授权冷启动、TalkBack/键盘/双视口均按 `docs/android-saf-manual-verification.md` §20
+  手工验证并保持 **UNVERIFIED**；不得用 headless/fake 结果代替真机结论。

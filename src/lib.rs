@@ -7,6 +7,7 @@ mod android;
 pub mod app;
 pub mod blocks;
 pub mod editor;
+pub mod external;
 pub mod files;
 pub mod find;
 pub mod format;

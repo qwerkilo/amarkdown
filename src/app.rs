@@ -6,7 +6,10 @@ use std::time::Duration;
 use rune::{AppSpec, BackGestureEvent, Ime, Key, KeyEvent, Mods, TextEdit, Tx, WakeKey};
 
 use crate::blocks::BlockView;
-use crate::files::LocalDir;
+use crate::external::{
+    ExternalDocuments, ExternalFileProvider, ExternalOpenState, PendingOpenProvider,
+};
+use crate::files::{FileError, LocalDir};
 use crate::find::{FindEffect, FindSession};
 use crate::format::FormatAction;
 use crate::image_picker::ImagePicker;
@@ -92,6 +95,12 @@ pub struct State {
     sharer: Box<dyn Sharer>,
     /// Platform theme-file open/save seam (SAF document picker on Android, fake in tests).
     theme_file_io: Box<dyn ThemeFileIo>,
+    /// Platform external file-manager open/write-back seam (Android `ExternalFileBridge`, fake in
+    /// tests, no-op on the host).
+    external_documents: Box<dyn ExternalDocuments>,
+    /// True while the open document belongs to the external file-manager URI instead of the
+    /// authorized library folder.
+    external_active: bool,
 }
 
 impl State {
@@ -139,6 +148,8 @@ impl State {
             settings_store: store,
             sharer,
             theme_file_io: default_theme_file_io(),
+            external_documents: default_external_documents(),
+            external_active: false,
         }
     }
 
@@ -158,6 +169,18 @@ impl State {
     pub fn with_theme_file_io(mut self, io: impl ThemeFileIo + 'static) -> Self {
         self.theme_file_io = Box::new(io);
         self
+    }
+
+    /// Replaces the default platform external-file seam (constructor injection for tests).
+    pub fn with_external_documents(mut self, documents: impl ExternalDocuments + 'static) -> Self {
+        self.external_documents = Box::new(documents);
+        self
+    }
+
+    /// True while the open document is an external file-manager document rather than a library
+    /// note; the folder gate stays out of the way while such a document is shown.
+    pub(crate) fn has_external_document(&self) -> bool {
+        self.external_active
     }
 
     /// Selects an appearance mode, applies it immediately and persists it (write failure keeps
@@ -637,6 +660,12 @@ impl State {
     /// returns the surface to the library gate and clears overlays, reading mode and notice.
     /// Returns whether the surface changed.
     fn apply_library_outcome(&mut self, outcome: LibraryOutcome) -> bool {
+        // An external document is independent from the library folder authorization: lifecycle
+        // syncs update library state in the background, but must not replace the external
+        // document screen with the folder gate.
+        if self.external_active {
+            return false;
+        }
         if outcome.entered_library || self.library.folder_state() != FolderState::Ready {
             self.surface.show_library();
             self.instant.reset();
@@ -708,8 +737,12 @@ impl State {
     }
 
     /// Discards the open document and every state slice derived from it (used after deleting
-    /// the current note or an ancestor folder).
+    /// the current note, an ancestor folder, or leaving an external document).
     fn clear_current_document(&mut self) {
+        if self.external_active {
+            self.external_documents.clear_active();
+            self.external_active = false;
+        }
         self.session.close();
         self.blocks = BlockView::default();
         self.instant.reset();
@@ -813,6 +846,11 @@ impl State {
     /// Opens a root-relative note in the preview. A missing or unreadable file keeps the library
     /// visible and records a non-blocking banner instead of panicking.
     pub fn open_note(&mut self, rel_path: &str) -> bool {
+        // External documents are independent sessions: a library note can only be opened after
+        // backing out (which flushes, clears the external active URI and closes that session).
+        if self.external_active {
+            return false;
+        }
         // Flush any pending edits to the currently open document before switching files. A failed
         // write must block navigation so in-memory edits are never silently discarded.
         match self.session.open(&self.library, rel_path) {
@@ -838,14 +876,22 @@ impl State {
         }
     }
 
-    /// Returns from the document to the library, keeping the open document marked. Pending
-    /// inline/composition edits and session edits are flushed first; if that write fails the
-    /// screen stays put with 「保存失败」 and the retry affordance, so leaving the document can
-    /// never discard in-memory edits.
+    /// Returns from the document to the library, keeping the open library document marked.
+    /// Pending inline/composition edits and session edits are flushed first through the active
+    /// provider; if that write fails the screen stays put with 「保存失败」 and the retry
+    /// affordance, so leaving the document can never discard in-memory edits. Leaving an external
+    /// document clears its active URI and closes its independent session instead.
     pub fn back_to_library(&mut self, tx: &mut Tx) {
         self.commit_block_editor_state(tx);
-        if self.session.flush(&self.library).is_err() {
-            let _ = self.apply_library_failure();
+        if self.active_provider_flush().is_err() {
+            if !self.external_active {
+                let _ = self.apply_library_failure();
+            }
+            return;
+        }
+        if self.external_active {
+            self.clear_current_document();
+            self.library.dismiss_open_error();
             return;
         }
         self.image_session.reset();
@@ -853,6 +899,121 @@ impl State {
         self.instant.reset();
         self.surface.show_library();
         self.library.dismiss_open_error();
+    }
+
+    /// Flushes the open document through whichever provider owns it: the library root for a
+    /// library note, or the external active URI for an external file-manager document.
+    fn active_provider_flush(&mut self) -> Result<bool, FileError> {
+        if self.external_active {
+            let provider = ExternalFileProvider {
+                docs: self.external_documents.as_ref(),
+            };
+            self.session.flush(&provider)
+        } else {
+            self.session.flush(&self.library)
+        }
+    }
+
+    /// Polls the open document's debounced autosave through its active provider.
+    fn poll_active_session(&mut self, now: f64) -> PollOutcome {
+        if self.external_active {
+            let provider = ExternalFileProvider {
+                docs: self.external_documents.as_ref(),
+            };
+            self.session.poll(now, &provider)
+        } else {
+            self.session.poll(now, &self.library)
+        }
+    }
+
+    /// Lifecycle flush: a library write failure re-syncs folder authorization and shows the gate;
+    /// an external write failure keeps the external document visible with 「保存失败」 + retry.
+    fn flush_on_lifecycle(&mut self) {
+        if self.active_provider_flush().is_ok() || self.external_active {
+            return;
+        }
+        let _ = self.apply_library_failure();
+    }
+
+    /// Polls the platform external-document seam (one-shot pending open result). Pending reads wake
+    /// the poll loop; failures show a non-blocking alert; a picked document flushes the current
+    /// active provider first, then opens through the shared [`EditingSession`].
+    fn poll_external_open(&mut self, tx: &mut Tx) -> bool {
+        match self.external_documents.open_state() {
+            ExternalOpenState::None => false,
+            ExternalOpenState::Pending => {
+                tx.wake_after(Duration::from_millis(100));
+                false
+            }
+            ExternalOpenState::ReadError => {
+                self.notice_external_failure(strings::EXTERNAL_OPEN_READ_FAILED, tx);
+                true
+            }
+            ExternalOpenState::TooLarge => {
+                self.notice_external_failure(strings::EXTERNAL_OPEN_TOO_LARGE, tx);
+                true
+            }
+            ExternalOpenState::Unsupported => {
+                self.notice_external_failure(strings::EXTERNAL_OPEN_UNSUPPORTED, tx);
+                true
+            }
+            ExternalOpenState::Picked => self.open_pending_external(tx),
+        }
+    }
+
+    fn open_pending_external(&mut self, tx: &mut Tx) -> bool {
+        let name = self.external_documents.pending_name();
+        let Some(bytes) = self.external_documents.take_pending_bytes() else {
+            self.external_documents.discard_pending();
+            self.notice_external_failure(strings::EXTERNAL_OPEN_READ_FAILED, tx);
+            return true;
+        };
+        let Ok(source) = String::from_utf8(bytes) else {
+            self.external_documents.discard_pending();
+            self.notice_external_failure(strings::EXTERNAL_OPEN_READ_FAILED, tx);
+            return true;
+        };
+        if self.active_provider_flush().is_err() {
+            self.external_documents.discard_pending();
+            // The previous document keeps its draft and 「保存失败」 + retry UI.
+            return true;
+        }
+        let display_name = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| strings::EXTERNAL_FALLBACK_NAME.to_owned());
+        let opened = {
+            let provider = PendingOpenProvider {
+                docs: self.external_documents.as_ref(),
+                name: &display_name,
+                source: &source,
+            };
+            self.session.open(&provider, &display_name)
+        };
+        if opened.is_err() {
+            self.external_documents.discard_pending();
+            self.notice_external_failure(strings::EXTERNAL_OPEN_FAILED, tx);
+            return true;
+        }
+        if !self.external_documents.accept_pending() {
+            self.external_documents.discard_pending();
+            self.clear_current_document();
+            self.notice_external_failure(strings::EXTERNAL_OPEN_FAILED, tx);
+            return true;
+        }
+        self.external_active = true;
+        self.refresh_document_derived();
+        self.instant.reset();
+        self.theme_motion.clear_typing_pause();
+        self.find.reset();
+        self.image_session.reset();
+        self.surface.open_document();
+        true
+    }
+
+    fn notice_external_failure(&mut self, message: &'static str, tx: &mut Tx) {
+        let now = tx.clock();
+        self.show_document_notice(DocumentNoticeKind::Alert, message, now, tx);
     }
 
     /// Opens `range` as the active inline block in instant preview, showing only that block's
@@ -1560,6 +1721,20 @@ fn default_theme_file_io() -> Box<dyn ThemeFileIo> {
     Box::new(crate::theme_file::UnavailableThemeFileIo)
 }
 
+/// Android uses the external file-manager bridge; host/headless builds have no pending external
+/// documents unless tests inject a fake.
+#[cfg(target_os = "android")]
+fn default_external_documents() -> Box<dyn ExternalDocuments> {
+    Box::new(crate::android::external_documents())
+}
+
+/// Android uses the external file-manager bridge; host/headless builds have no pending external
+/// documents unless tests inject a fake.
+#[cfg(not(target_os = "android"))]
+fn default_external_documents() -> Box<dyn ExternalDocuments> {
+    Box::new(crate::external::UnsupportedExternalDocuments)
+}
+
 impl Default for State {
     fn default() -> Self {
         #[cfg(not(target_os = "android"))]
@@ -1589,17 +1764,19 @@ impl Default for State {
     }
 }
 
-/// Per-frame poll: performs the debounced autosave write when due, polls the Rune math client
-/// (`Client::changed`, picking up background-render wake notifications) and collects one-shot
-/// results from the image session (asynchronous platform pickers and encode jobs). Folder
-/// authorization is never timer-polled; it is synced on lifecycle transitions and after
-/// permission/list/read/write errors instead.
+/// Per-frame poll: performs the debounced autosave write when due through the document's active
+/// provider, polls the external file-manager seam, polls the Rune math client (`Client::changed`,
+/// picking up background-render wake notifications) and collects one-shot results from the image
+/// session (asynchronous platform pickers and encode jobs). Folder authorization is never
+/// timer-polled; it is synced on lifecycle transitions and after permission/list/read/write errors
+/// instead.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
-    let outcome = s.session.poll(t, &s.library);
-    let mut changed = outcome.changed;
+    let mut changed = s.poll_external_open(tx);
+    let outcome = s.poll_active_session(t);
+    changed |= outcome.changed;
     changed |= std::mem::take(&mut s.theme_motion_input_pending);
     changed |= s.math.changed();
-    if outcome.error.is_some() {
+    if outcome.error.is_some() && !s.external_active {
         changed |= s.apply_library_failure();
     }
     let effect = s.image_session.poll();
@@ -1660,22 +1837,25 @@ pub fn app() -> rune::App<State> {
 pub fn app_with_state(state: State) -> rune::App<State> {
     rune::App::new(app_spec())
         .with_state(state)
-        .on_focus(|s: &mut State, focused, _tx| {
+        .on_focus(|s: &mut State, focused, tx| {
             s.theme_motion.set_focused(focused);
             if focused {
                 // Returning from the system folder picker / another app is the only time folder
-                // authorization is re-checked on Android (no high-frequency SAF polling).
+                // authorization is re-checked on Android (no high-frequency SAF polling); also
+                // pick up a pending external file-manager open result.
                 s.sync_folder();
-            } else if s.session.flush(&s.library).is_err() {
-                let _ = s.apply_library_failure();
+                let _ = s.poll_external_open(tx);
+            } else {
+                s.flush_on_lifecycle();
             }
         })
-        .on_visibility(|s: &mut State, visible, _tx| {
+        .on_visibility(|s: &mut State, visible, tx| {
             s.theme_motion.set_visible(visible);
             if visible {
                 s.sync_folder();
-            } else if s.session.flush(&s.library).is_err() {
-                let _ = s.apply_library_failure();
+                let _ = s.poll_external_open(tx);
+            } else {
+                s.flush_on_lifecycle();
             }
         })
         .on_ime(|s: &mut State, _ime: &Ime, tx: &mut Tx| {
@@ -1683,9 +1863,7 @@ pub fn app_with_state(state: State) -> rune::App<State> {
             false
         })
         .on_close(|s: &mut State, _tx| {
-            if s.session.flush(&s.library).is_err() {
-                let _ = s.apply_library_failure();
-            }
+            s.flush_on_lifecycle();
         })
         .on_back_gesture(on_back_gesture)
 }

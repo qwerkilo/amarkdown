@@ -117,5 +117,22 @@ pub mod theme_file {
     pub const STATUS_WRITE_ERROR: &str = "write_error";
 }
 
-/// Android picker input size cap shared by `ImageBridge` and `SafBridge.readFile` (32 MiB).
+/// External file-manager open bridge (`dev.amarkdown.ExternalFileBridge`) string protocol.
+pub mod external {
+    /// `takePendingOpenStatus`: no external document open pending.
+    pub const STATUS_NONE: &str = "none";
+    /// `takePendingOpenStatus`: a pending URI is being read in the background.
+    pub const STATUS_PENDING: &str = "pending";
+    /// `takePendingOpenStatus`: bytes/name are ready until `takePendingOpenBytes`.
+    pub const STATUS_PICKED: &str = "picked";
+    /// `takePendingOpenStatus`: the URI could not be read.
+    pub const STATUS_READ_ERROR: &str = "read_error";
+    /// `takePendingOpenStatus`: the external document exceeds the 32 MiB read cap.
+    pub const STATUS_TOO_LARGE: &str = "too_large";
+    /// `takePendingOpenStatus`: the external file is not a Markdown document.
+    pub const STATUS_UNSUPPORTED: &str = "unsupported";
+}
+
+/// Android picker input size cap shared by `ImageBridge`, `SafBridge.readFile` and
+/// `ExternalFileBridge` (32 MiB).
 pub const MAX_ANDROID_INPUT_BYTES: usize = 32 * 1024 * 1024;

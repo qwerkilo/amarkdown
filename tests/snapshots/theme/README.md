@@ -311,5 +311,5 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   仍为 Study 3.63:1、upstream 2.23:1；文档顶栏入口修复时为 455 项测试（新增
   `headless_theme_picker.rs::preview_and_edit_topbars_open_theme_picker_directly_and_return_focus`
   与固定外观跨类别选主题回归 `headless_theme_picker::fixed_light_selecting_dark_theme_switches_appearance_and_applies_immediately`、`settings_protocol::select_theme_card_switches_appearance_when_category_differs`）；
-  测试质量跟进工单 01–05 再新增 13 项至当前 **468 项静态测试**，未改动任何 golden PNG，208 张与
-  `f229c64`/`81b5070` 基线逐字节一致（见 `docs/amarkdown-audit.md` §37–§40）。
+  测试质量跟进工单 01–05 再新增 13 项至 468 项静态测试（§37–§40），随后 Android 系统返回路由新增 4 项 `headless_back_gesture` 至 472，外部文件打开分支再新增 12 项 `headless_external_open` + 2 项 `wire_protocol` 检查至 **486 项**；以上均未改动任何 golden PNG，208 张与
+  `f229c64`/`81b5070` 基线逐字节一致（见 `docs/amarkdown-audit.md` §37–§41）。

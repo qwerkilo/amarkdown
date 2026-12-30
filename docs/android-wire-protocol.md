@@ -1,16 +1,19 @@
 # Android wire protocol (Rust ↔ Kotlin)
 
-The Rust core talks to the thin Kotlin shell only through four JNI bridge objects:
+The Rust core talks to the thin Kotlin shell only through five JNI bridge objects:
 
 - `dev.amarkdown.SafBridge` — persisted SAF folder status, listing, read, write and file-management operations (create file/folder, rename, delete) plus single-document theme JSON import/export (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`).
 - `dev.amarkdown.ImageBridge` — system image picker launch and one-shot picked bytes.
 - `dev.amarkdown.SettingsBridge` — private SharedPreferences key/value settings persistence (appearance, font size, code wrap, theme slots, custom themes and theme-motion settings).
 - `dev.amarkdown.ShareBridge` — system text share chooser launch.
+- `dev.amarkdown.ExternalFileBridge` — Android file-manager `ACTION_VIEW` / `ACTION_EDIT` external Markdown open, one-shot pending status/name/bytes, active-URI write-back and clear.
 
 All literals live in one place on each side:
 
-- Rust: `src/wire.rs` (`wire::saf`, `wire::theme_file`, `wire::image`, `wire::settings`, `wire::share`, `MAX_ANDROID_INPUT_BYTES`)
+- Rust: `src/wire.rs` (`wire::saf`, `wire::theme_file`, `wire::image`, `wire::settings`, `wire::share`, `wire::external`, `MAX_ANDROID_INPUT_BYTES`)
 - Kotlin: `android/src/dev/amarkdown/Wire.kt`
+
+`ExternalFileBridge.kt` is also the Android-only Activity entry target (the Activity calls `bind`/`unbind` and `handleIntent`; Rust calls only the static JNI methods below).
 
 Change both sides and this document together. Unknown status/error strings fall back to safe
 errors (`Revoked` / `Unreadable` / picker failure / settings or share failure), never silently
@@ -122,3 +125,48 @@ Rust maps `"ok"` to success and `"unavailable"` / `"failed"` / unknown to
 `ShareError::{Unavailable,Failed}`; both failure kinds show the non-blocking 「无法打开系统分享」
 notice. No permissions, files, or network access are involved; the chooser hand-off itself
 remains UNVERIFIED on device (see `docs/android-saf-manual-verification.md`).
+
+## ExternalFileBridge
+
+`AndroidManifest.xml` registers `MainActivity` (`android:launchMode="singleTop"`) for
+`android.intent.action.VIEW` and `android.intent.action.EDIT` with categories `DEFAULT` +
+`BROWSABLE`, schemes `content` + `file`, MIME filters `text/markdown` and `text/x-markdown`, plus a
+separate `text/plain` filter constrained by `.md` / `.markdown` `pathPattern`s so unrelated text
+files are not offered. `MainActivity.onCreate` binds the bridge and handles a cold-start intent
+once (restored activities keep the Rune snapshot); `onNewIntent` handles a second intent and wakes
+Rust with `runeView.postWake()`; `onDestroy` unbinds the Activity. No storage permission or network
+access is requested. The Android-only `ExternalFileBridge.kt` reads the chosen URI through
+`ContentResolver` on a background thread, resolves `OpenableColumns.DISPLAY_NAME` (falling back to
+a dotted `lastPathSegment` or leaving the name null for Rust's `外部文件.md` fallback), and makes a
+best-effort `takePersistableUriPermission` call for the intent's granted flags (catching
+`SecurityException`; denied/non-persistable grants are ignored).
+
+| JNI static method | Returns | Meaning |
+| --- | --- | --- |
+| `handleIntent(activity, intent): Boolean` | Activity call, not JNI | Captures `ACTION_VIEW`/`ACTION_EDIT` for a `content://` or `file://` URI, ignores history-replayed/invalid/null-data intents, rejects non-Markdown names/MIME before reading, starts a background bounded read (32 MiB, `MAX_OPEN_BYTES` mirrored by `wire::MAX_ANDROID_INPUT_BYTES`), and replaces any older pending result (monotonic request token, latest wins). |
+| `takePendingOpenStatus(): String` | `"none"`, `"pending"`, `"picked"`, `"read_error"`, `"too_large"`, `"unsupported"` | One-shot pending-open status. `picked` keeps name/bytes until `takePendingOpenBytes`; terminal error statuses clear after being read. Rust polls this from `State::poll` and lifecycle foreground hooks, waking with `wake_after(100ms)` while `pending`. Unknown wire codes map conservatively to `ReadError`. |
+| `takePendingOpenName(): String?` | display name or `null` | Optional pending display name read before consuming bytes; Rust trims/empty-checks and falls back to `strings::EXTERNAL_FALLBACK_NAME` (`外部文件.md`). |
+| `takePendingOpenBytes(): ByteArray?` | picked bytes or `null` | Consumes the pending bytes and clears status/name, but **retains the pending URI** until `acceptPendingOpen` / `discardPendingOpen` so a failed flush or invalid UTF-8 never switches the active write-back target. Empty Markdown files are valid; Rust rejects invalid UTF-8 and discards the pending URI. |
+| `acceptPendingOpen(): String` | `"ok"` or an error code | Activates the retained pending URI as the active write-back target (`"unwritable"` if none is pending). |
+| `discardPendingOpen(): String` | `"ok"` | Drops the pending status/name/bytes/URI without changing the active write-back target. |
+| `writeActive(bytes): String` | `"ok"`, `"revoked"`, `"unwritable"`, or mapped SAF error codes | Best-effort, **non-atomic, provider-controlled** replacement of the active external URI: `openOutputStream(uri, "wt")` with `"w"` fallback, write + flush, plus `fd.sync()` when the stream is a `FileOutputStream`. `SecurityException` maps to `"revoked"`, other failures to `"unwritable"`; unknown codes map to `Unreadable` in Rust, never success. Distinct from SafBridge's folder temp/backup rename swap. |
+| `clearActive(): String` | `"ok"` | Clears the active external URI when leaving the document (back to library/gate). |
+
+Rust's narrow seam is `src/external.rs` (`ExternalDocuments` trait, `UnsupportedExternalDocuments`
+host default, Android JNI implementation in `src/android.rs`, scripted fake in `tests/common`).
+`State::with_external_documents(...)` injects the fake for headless tests. On a picked result the
+coordinator validates UTF-8, flushes the current document through its active provider (library root
+or previous external URI), and on flush failure discards the pending external open while preserving
+the current draft, `保存失败` status and retry; on success it opens through the same
+`EditingSession` via a buffered `FileProvider` and routes subsequent reads/writes/flush/poll to the
+external provider. External documents are independent sessions: they never enter the library tree,
+rows, search or folder authorization, open even when the library folder is `Unselected`/`Revoked`,
+and returning to the library (or folder gate) flushes them first, clears the active URI and closes
+the session. Open failures show a non-blocking `alert` notice (also mounted over the library/folder
+gate) without changing the current document. Host-observable external orchestration is covered by
+`tests/headless_external_open.rs` (12 acceptance tests through the single headless app seam with a
+fake `ExternalDocuments`), and wire/manifest/JNI consistency by
+`tests/wire_protocol.rs::external_open_statuses_and_write_results_parse_conservatively` and
+`external_bridge_manifest_and_jni_contract_match_rust_expectations`. Real-device chooser, provider,
+permission-persistence and write-back behavior remain **UNVERIFIED** (see
+`docs/android-saf-manual-verification.md` §20).
