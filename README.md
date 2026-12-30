@@ -292,8 +292,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   literals/caps are checked against Rust (`tests/wire_protocol.rs`), pure-logic boundaries are
   covered by module unit matrices, and headless acceptance covers permission revocation during
   pending autosave, `TooLarge` banners and UTF-8 BOM/mixed line-ending autosave fidelity. Optional
-  quality commands: `scripts/coverage.sh` (14 core modules = 13 executable ≥80% lines + `wire.rs` N/A; `wire.rs` has no executable
-  lines), `scripts/crap-gate.sh` + `quality/crap-baseline.json` and `scripts/mutants.sh` + manual
+  quality commands: `scripts/coverage.sh` (24 core modules = 23 executable ≥80% lines + `wire.rs` N/A; `wire.rs` has no executable
+  lines; ticket-06 measured expansion recorded in audit §38), `scripts/crap-gate.sh` + `quality/crap-baseline.json` and `scripts/mutants.sh` + manual
   mutation workflow. `scripts/check.sh` now also runs the Android target type-check. GitHub
   Actions workflows are **not executed locally**; real-device Android items remain **UNVERIFIED**.
 
@@ -363,7 +363,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, failing regression test per bug fix, draft-safe errors, non-truncating writes, wire sync). |
 | `quality/crap-baseline.json` | Committed full-row CRAP baseline (1011 entries; 38 CC ≥10 legacy functions tracked as debt) for `scripts/crap-gate.sh`. |
 | `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir. Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
-| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 14 core modules = 13 executable ≥80% + `wire.rs` N/A (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report. |
+| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 24 core modules = 23 executable ≥80% + `wire.rs` N/A (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); expanded from 14 modules by the ticket-06 measurement in audit §38; writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report. |
 | `scripts/crap-gate.sh` | Optional CRAP gate: changed functions ≤10 vs base (`--fail-changed`) and baseline regression check (`--fail-regression`); `--update-baseline` refreshes `quality/crap-baseline.json`; a base resolving to HEAD skips the changed-function gate locally (baseline regression still runs, no OK claim) and fails under `STRICT=1`/`CI=1`; missing tool/baseline skips locally unless strict. |
 | `scripts/mutants.sh` | Optional `cargo-mutants` (27.1.0) report for five pure-logic modules; supports `--file`, `--shard M/N`, `--output-dir`, `--report`; JSON summary records commit, killed/total and survived list; ≥80% killed is report-only and non-blocking; skips loudly if tool missing unless `STRICT=1`/`CI=1`. |
 | `scripts/kotlin-check.sh` | Kotlin shell type-check against Rune Android host sources via `kotlinc` or Gradle's embedded compiler (skips loudly if prerequisites are missing). |
@@ -469,7 +469,7 @@ Optional quality gates (not part of the fast `scripts/check.sh` path; see `docs/
 
 ```sh
 bash scripts/quality-doctor.sh    # read-only readiness report + local PATH/LLVM_TOOLS_DIR hints
-bash scripts/coverage.sh          # 14 core modules = 13 executable >=80% lines + wire.rs N/A; writes coverage-report.md; skips without tools unless STRICT=1/CI=1
+bash scripts/coverage.sh          # 24 core modules = 23 executable >=80% lines + wire.rs N/A; writes coverage-report.md; skips without tools unless STRICT=1/CI=1
 bash scripts/crap-gate.sh --lcov <lcov.info> --base <merge-base>   # changed functions <=10 + baseline regression
 bash scripts/mutants.sh --file src/find.rs --shard 1/2 --output-dir /tmp/opencode/mutants
 ```
@@ -480,7 +480,10 @@ bash scripts/mutants.sh --file src/find.rs --shard 1/2 --output-dir /tmp/opencod
 while missing `cargo-mutants` is a warning because mutation is report-only. `coverage.sh` accepts
 `LLVM_COV`/`LLVM_PROFDATA` overrides (or `LLVM_TOOLS_DIR`) for matching LLVM 23
 tools and `--lcov-only` to skip the threshold; CI mode (`CI=1`) allows dependency fetch on a fresh
-runner and only `wire.rs` is allowed to have no executable-line records. `crap-gate.sh` supports
+runner, `android.rs` is excluded from the host gate, and only `wire.rs` is allowed to have no
+executable-line records; `app`, `surface`, `library_session`, `theme`, `theme_builtin`,
+`theme_editor`, `image_session`, `image_picker`, `root`, and `share` joined the gate after the
+ticket-06 fresh measurement (audit §38). `crap-gate.sh` supports
 `--update-baseline` to refresh `quality/crap-baseline.json`; local runs on `main` should pass the branch
 merge-base so changed-function checking is not vacuous (CI resolves PR base SHA / push-before commit).
 If base resolves to HEAD, local runs skip only the changed-function gate (baseline regression still

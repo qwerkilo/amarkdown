@@ -2,9 +2,11 @@
 # Coverage gate for AMarkdown core logic modules.
 #
 # Generates an LCOV profile with cargo-llvm-cov (using the pinned Rust 1.99.1 toolchain and its
-# matching llvm-tools-preview LLVM 23 tools) and requires >=80% line coverage for 14 core modules
-# (13 executable modules; wire.rs is explicitly N/A: constants only):
-#   blocks instant outline find format stats settings images wire saf files session theme_file theme_motion
+# matching llvm-tools-preview LLVM 23 tools) and requires >=80% line coverage for 24 core modules
+# (23 executable modules; wire.rs is explicitly N/A: constants only):
+#   blocks instant outline find format stats settings images wire saf files session theme_file
+#   theme_motion app surface library_session theme theme_builtin theme_editor image_session
+#   image_picker root share
 #
 # Missing cargo-llvm-cov or llvm-tools-preview is reported as an explicit [skip] (exit 0) locally,
 # but fails with STRICT=1 or CI=1. Use --lcov-only to generate/reuse LCOV without the threshold.
@@ -18,7 +20,7 @@ for arg in "$@"; do
   case "$arg" in
     --lcov-only) lcov_only=1 ;;
     -h|--help)
-      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -102,6 +104,8 @@ lcov_path, report_path = sys.argv[1], sys.argv[2]
 targets = [
     "blocks", "outline", "find", "format", "stats", "settings",
     "images", "wire", "saf", "files", "session", "theme_file", "theme_motion", "instant",
+    "app", "surface", "library_session", "theme", "theme_builtin", "theme_editor",
+    "image_session", "image_picker", "root", "share",
 ]
 threshold = 80.0
 allowed_no_code = {"wire"}
