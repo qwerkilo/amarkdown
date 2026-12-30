@@ -15,7 +15,7 @@ golden PNG**（52 preset × 4 屏；2026-12-30 文档顶栏主题入口修复有
 | 异常（Error/Exception） | 非法输入、损坏数据、平台错误与保存失败 | 失败保存保留草稿+重试+阻止导航（`tests/headless_editor.rs::failed_save_*`、`tests/headless_instant_preview.rs::instant_preview_edit_autosaves_fails_keeps_draft_retries_and_blocks_navigation` 与工单 14 `tests/headless_instant_preview.rs::custom_source_failed_save_retains_draft_and_blocks_navigation`）、`TooLarge` 横幅保持库可用、畸形围栏/增强代码元数据回退（`tests/headless_tabs.rs`/`headless_fold.rs`/`headless_code_blocks.rs`）、损坏图片/非 image data URL、无效 UTF-8、SAF 非法列表名/畸形 JSON/错误码、自定义主题名称/不透明颜色行内校验/零半保存/重名（`tests/headless_theme_editor.rs`、`tests/settings_protocol.rs`）、主题文件严格 schema/64 KiB/UTF-8/取消/读写失败整体拒绝且不改现有主题（`tests/headless_theme_files.rs`、`tests/theme_file_protocol.rs`）、`src/images.rs` base64/data-URL/`sanitize_alt` 单元矩阵 | 真实 OEM SAF 异常响应与主题文件选择器未在本机设备验证 |
 | 权限/授权（Permission/Authorization） | 文件夹授权 gate、撤销/恢复、越界路径与桥接权限边界 | `tests/headless_android_shell.rs`（未选/已授权/撤销、选文件夹失败一次性错误、生命周期同步）、`permission_revoked_during_pending_autosave_preserves_draft_and_recovers`（防抖前撤销、恢复后重试落盘）、`tests/saf_protocol.rs` 路径拒绝与 `revoked` 映射、`LocalDir` 越界 symlink 拒绝；`RootBackend`/`TestBackend` 脚本化授权 | Android `takePersistableUriPermission`、真实 SAF 权限与 SharedPreferences 持久化 **UNVERIFIED** |
 | 数据完整性（Data integrity） | 磁盘字节、源码不可变、原子写入、跨语言协议一致、离线/文案审计 | `LocalDir` 非截断原子写入/重命名/删除与 symlink containment（`tests/files_provider.rs`）、SAF 非截断写入协议与列表过滤（`tests/saf_protocol.rs`）、BOM/CRLF/LF/孤立 CR 保真、`tests/wire_protocol.rs::wire_constants_match_kotlin_sources_and_input_cap`、主题文件 JSON 往返/校验与 SAF 状态码映射（`tests/theme_file_protocol.rs`、`tests/saf_protocol.rs`）、`tests/offline_audit.rs`、`tests/zh_cn_strings_audit.rs`、图片 `MAX_IMAGE_BYTES`/32 MiB 上限 | 真机 SAF 写入交换与系统剪贴板/分享/文件选择器未验证 |
-| 回归（Regression） | 既有行为的可重复防退化门禁 | 全量 `cargo test --offline`（当前静态 455 项：工单 14 初始 424 + 工单 14 评审修复 7（431）+ 工单 11 初次落地 13 + 工单 11 评审修复 7（444）+ 合并工单 14 评审修复 7（451）+ 引导页主题入口 1（452）+ 文档顶栏主题入口 1（453）；工单 14 评审修复未改默认视觉，208 张逐字节与 `8b5ce90` 一致）、208 张全主题 golden PNG 逐字节基线（精确 208 张 PNG 树；工单 14 仅刷新 52 张 blocks，156 张 preview/library/edit-palette 逐字节不变；工单 11 分支与评审修复未改默认视觉，208 张逐字节不变；工单 10 历史刷新 104 张 preview/blocks，104 张 library/edit-palette 逐字节不变）、6,136 文字 / 3,328 边框对比度审计（书房 236/128；工单 10 历史 5,980/3,172、230/122）、`quality/crap-baseline.json` CRAP 回归门禁、`scripts/coverage.sh` 14 个核心模块（13 个可执行 + `wire.rs` N/A）行覆盖门禁（`wire.rs` N/A）、`scripts/mutants.sh` 手动变异报告（非阻塞） | GitHub Actions 工作流本机未实际执行；变异测试真实分数未运行；真实 Android 设备项全为 **UNVERIFIED** |
+| 回归（Regression） | 既有行为的可重复防退化门禁 | 全量 `cargo test --offline`（当前静态 455 项：工单 14 初始 424 + 工单 14 评审修复 7（431）+ 工单 11 初次落地 13 + 工单 11 评审修复 7（444）+ 合并工单 14 评审修复 7（451）+ 引导页主题入口 1（452）+ 文档顶栏主题入口 1（453）；工单 14 评审修复未改默认视觉，208 张逐字节与 `8b5ce90` 一致）、208 张全主题 golden PNG 逐字节基线（精确 208 张 PNG 树；工单 14 仅刷新 52 张 blocks，156 张 preview/library/edit-palette 逐字节不变；工单 11 分支与评审修复未改默认视觉，208 张逐字节不变；工单 10 历史刷新 104 张 preview/blocks，104 张 library/edit-palette 逐字节不变）、6,136 文字 / 3,328 边框对比度审计（书房 236/128；工单 10 历史 5,980/3,172、230/122）、`quality/crap-baseline.json` CRAP 回归门禁、`scripts/coverage.sh` 24 个核心模块（23 个可执行 + `wire.rs` N/A）行覆盖门禁（`wire.rs` N/A）、`scripts/mutants.sh` 手动变异报告（非阻塞） | GitHub Actions 工作流本机未实际执行；变异测试真实分数未运行；真实 Android 设备项全为 **UNVERIFIED** |
 
 ## 2. 分层门禁
 
@@ -23,14 +23,14 @@ golden PNG**（52 preset × 4 屏；2026-12-30 文档顶栏主题入口修复有
 | --- | --- | --- | --- |
 | 本地快速校验 | `scripts/check.sh` | `cargo fmt --check` → `cargo clippy --offline --all-targets -- -D warnings` → `cargo test --offline`（当前静态 455 项（引导页/文档顶栏主题入口修复见 §35；历史 451 见 §34）；工单 11 评审修复合并树 444 见审计 §33，工单 14 评审修复分支 431 见审计 §32，合并树定向验证见后文）→ `cargo check --target aarch64-linux-android --offline` → `bash scripts/kotlin-check.sh`（当前 Rune `0fd8df2`：6 应用 + 23 Rune 宿主 Kotlin 源 → 135 classes；旧 Rune `fe9b5cf` 历史为 19 源 → 113 classes）；按 worktree 派生 `/tmp/opencode` target dir | Android target 缺失：打印 `[skip] android-check`，`STRICT=1`/`ANDROID_CHECK_STRICT=1` 失败（`SKIP_ANDROID_CHECK=1` 显式跳过，严格模式下也不失败）；Kotlin 缺失：打印 `[skip] kotlin-check`，`KOTLIN_CHECK_STRICT=1` 失败（`SKIP_KOTLIN_CHECK=1` 显式跳过） |
 | CI test | `.github/workflows/ci.yml` `test` 任务 | Rust 1.99.1（rustfmt/clippy + `aarch64-linux-android` target）、JDK 17、Kotlin 2.0.21、Android platform `android-34`；fmt、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`KOTLIN_CHECK_STRICT=1 bash scripts/kotlin-check.sh`、`cargo check --target aarch64-linux-android --locked` | 本机只验证了 YAML 语法与命令审阅，GitHub Actions **UNVERIFIED** |
-| CI quality（阻塞） | `.github/workflows/ci.yml` `quality` 任务 | 安装 Rust 1.99.1 + `llvm-tools-preview` 与固定版本预编译二进制 `cargo-llvm-cov 0.9.4`、`cargo-crap 0.13.0`（cargo-crap 用 `SHA256SUMS` 校验）；`STRICT=1 CI=1 bash scripts/coverage.sh`（14 个核心模块（13 个可执行 + `wire.rs` N/A）行覆盖 ≥80%，`wire.rs` 显式 N/A；CI 模式联网获取依赖）；`STRICT=1 CI=1 bash scripts/crap-gate.sh --lcov ... --base "$CRAP_BASE"`（改动函数 CRAP ≤10 + 基线无回归；base 取 PR base SHA / push 前提交 / `origin/main`）；始终上传 `coverage-out/lcov.info`、`coverage-out/coverage-report.md` 与 CRAP Markdown/JSON 报告（`actions/upload-artifact@v4`） | 本机未执行 workflow；脚本本机实际运行通过 |
+| CI quality（阻塞） | `.github/workflows/ci.yml` `quality` 任务 | 安装 Rust 1.99.1 + `llvm-tools-preview` 与固定版本预编译二进制 `cargo-llvm-cov 0.9.4`、`cargo-crap 0.13.0`（cargo-crap 用 `SHA256SUMS` 校验）；`STRICT=1 CI=1 bash scripts/coverage.sh`（24 个核心模块（23 个可执行 + `wire.rs` N/A）行覆盖 ≥80%，`wire.rs` 显式 N/A；CI 模式联网获取依赖）；`STRICT=1 CI=1 bash scripts/crap-gate.sh --lcov ... --base "$CRAP_BASE"`（改动函数 CRAP ≤10 + 基线无回归；base 取 PR base SHA / push 前提交 / `origin/main`）；始终上传 `coverage-out/lcov.info`、`coverage-out/coverage-report.md` 与 CRAP Markdown/JSON 报告（`actions/upload-artifact@v4`） | 本机未执行 workflow；脚本本机实际运行通过 |
 | 手动/定时 mutation | `.github/workflows/mutation.yml` + `scripts/mutants.sh` | `workflow_dispatch` 或每周日 03:00 UTC；安装固定版本预编译 `cargo-mutants 27.1.0`，覆盖 `src/{outline,find,format,stats,settings}.rs`；JSON 报告记录运行 commit、killed/total 与 survived 列表；≥80% killed 仅报告，不阻塞 PR | 缺失 `cargo-mutants`：打印 `[skip] mutants`，`STRICT=1`/`CI=1` 失败；本机无 aarch64 预编译二进制，真实变异分数 **UNVERIFIED** |
 | 设备手动清单 | `docs/android-saf-manual-verification.md` | SAF 选目录/授权持久化、读写/创建/重命名/删除、权限撤销、系统相册/剪贴板、设置/分享、IME/软键盘等 | 全部真机项 **UNVERIFIED**（本环境无 adb 设备） |
 
 覆盖率、CRAP 与变异测试都不在 `scripts/check.sh` 默认快速路径中；本地/CI 可用显式命令运行：
 
 ```sh
-# 覆盖率（14 个核心模块（13 个可执行 + `wire.rs` N/A） >=80% 行覆盖，wire.rs 显式 N/A；缺 cargo-llvm-cov 或 llvm-tools-preview 时 skip，STRICT=1/CI=1 失败）
+# 覆盖率（24 个核心模块（23 个可执行 + `wire.rs` N/A） >=80% 行覆盖，wire.rs 显式 N/A；缺 cargo-llvm-cov 或 llvm-tools-preview 时 skip，STRICT=1/CI=1 失败）
 bash scripts/coverage.sh
 # 仅生成 lcov，跳过阈值与可读报告（供其他门禁复用）
 bash scripts/coverage.sh --lcov-only
@@ -50,7 +50,7 @@ bash scripts/mutants.sh --file src/find.rs --shard 1/2 \
 `coverage.sh` 通过 `LLVM_COV`/`LLVM_PROFDATA`（或 `LLVM_TOOLS_DIR`）支持指定与 1.99.1 匹配的
 LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 `lcov.info` 同时生成可读
 `coverage-report.md`；本地用 `--offline`，`CI=1` 或 `CHECK_ONLINE=1` 时联网。只有 `wire.rs`
-允许无 `DA` 记录（常量表）；其余 13 个模块若 LCOV 无记录按失败处理。`crap-gate.sh` 接收
+允许无 `DA` 记录（常量表）；其余 23 个模块若 LCOV 无记录按失败处理；`android.rs` 不纳入 host 门禁。`crap-gate.sh` 接收
 `--lcov FILE` 或复用 `COVERAGE_OUT`/目标目录默认 `coverage/lcov.info`（缺失时以该目录为
 `COVERAGE_OUT` 调用 `coverage.sh --lcov-only`）。`mutants.sh` 默认输出目录为
 `$CARGO_TARGET_DIR/mutants`，写入 `mutants.out/outcomes.json` 与包含运行 commit、killed/total、
@@ -66,7 +66,7 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
 ### 本地已执行的质量门禁结果
 
 - **覆盖率**（本机 `cargo-llvm-cov 0.9.4` + 1.99.1 对应 LLVM 23 工具，`STRICT` 未触发 skip）：
-  `coverage.sh` 通过并生成 `coverage-report.md`；历史覆盖率快照（当时 10 个可执行核心模块；工单 07 评审已将新 `theme_file` 模块加入 `scripts/coverage.sh`，工单 08 评审将 `theme_motion` 也纳入，当前共 14 个核心模块 = 13 个可执行 + `wire.rs` N/A（工单 10 新增 `instant`）；下列旧百分比仅作历史快照）：
+  `coverage.sh` 通过并生成 `coverage-report.md`；历史覆盖率快照（当时 10 个可执行核心模块；工单 07 评审已将新 `theme_file` 模块加入 `scripts/coverage.sh`，工单 08 评审将 `theme_motion` 也纳入；工单 10 新增 `instant`；工单 06 实测扩围后当前共 24 个核心模块 = 23 个可执行 + `wire.rs` N/A（新增 `app`、`surface`、`library_session`、`theme`、`theme_builtin`、`theme_editor`、`image_session`、`image_picker`、`root`、`share`，见审计 §38）；下列旧百分比仅作历史快照）：
   `blocks 96.07% (1172/1220)`、`outline 88.69% (392/442)`、`find 95.82% (321/335)`、
   `format 98.68% (447/453)`、`stats 93.10% (81/87)`、`settings 100.00% (209/209)`、
   `images 92.28% (251/272)`、`saf 98.48% (195/198)`、`files 91.76% (412/449)`、
@@ -80,7 +80,7 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
   `wire.rs` N/A。评审修复后 `scripts/check.sh` 387 项全部通过、定向 LCOV `theme_motion 100.00% (315/315)`；
   工单 09 最新完整覆盖率见审计 §30。**工单 10 评审修复全量重跑**（418 项测试全部通过，40 个
   测试二进制/套件，含 `headless_theme` 18 项与 208 张无环境变量逐字节快照校验，`scripts/coverage.sh`
-  RC=0）：14 个核心模块 = 13 个可执行模块全部 ≥80% + `wire.rs` N/A；`blocks 96.32% (1204/1250)`、
+  RC=0）：当时 14 个核心模块 = 13 个可执行模块全部 ≥80% + `wire.rs` N/A；`blocks 96.32% (1204/1250)`、
   `instant 96.76% (777/803)`、`outline 88.69% (392/442)`、`find 95.82% (321/335)`、
   `format 98.68% (447/453)`、`stats 93.10% (81/87)`、`settings 99.75% (392/393)`、
   `images 92.28% (251/272)`、`saf 98.48% (195/198)`、`files 91.76% (412/449)`、
@@ -121,7 +121,7 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
   CC≥10 存量债务）；日志 `/tmp/opencode/amarkdown-target-f10/crap-run2.log` 与
   `.scratch/theme-instant-preview/reviews/10-verification.md`；详见审计 §31。
   **工单 11**（实现提交 `e435f16`, base `6ba59b9`；以下为工单 11 分支 431 项测试快照，合并树未重跑）以完整 LCOV（全量 431 项测试、41 套件全部通过）实跑
-  `bash scripts/coverage.sh` → **RC=0**（14 核心模块 = 13 可执行 ≥80% + `wire.rs` N/A；`instant 96.33%`），并实跑
+  `bash scripts/coverage.sh` → **RC=0**（当时 14 核心模块 = 13 可执行 ≥80% + `wire.rs` N/A；`instant 96.33%`），并实跑
   `bash scripts/crap-gate.sh --lcov /tmp/opencode/amarkdown-target-t11/coverage/lcov.info --base 6ba59b9`
   → **RC=0**：`0 of 57 touched functions score above 10`、`[crap-gate] OK: changed functions <= 10 and no
   baseline regression`；基线回归 `0 regressed、9 improved、150 new、0 moved、992 unchanged、10 removed`；
@@ -131,6 +131,15 @@ LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 
   （41 套件/444 项测试全通过，含 208 张 golden 逐字节复验；14 核心模块 = 13 可执行 ≥80% + `wire.rs` N/A），
   `scripts/crap-gate.sh --base 8b5ce90` RC=0（`0 of 82 touched functions score above 10`、
   `0 regressed、11 improved、191 new、0 moved、990 unchanged、10 removed`，基线未刷新），详见审计 §33。
+  **工单 06 实测扩围**（2026-12-30，最新代码 6723e08，`RUST_TEST_THREADS=1` 全量覆盖运行 41 套件/468 项全部通过、`scripts/coverage.sh --lcov-only` 与扩围后完整 `scripts/coverage.sh` RC=0）：
+  24 个核心模块 = 23 个可执行模块全部 ≥80% + `wire.rs` N/A（`android.rs` 不纳入 host 门禁）；新增 10 个可执行模块
+  `app 95.52% (1129/1182)`、`surface 100.00% (182/182)`、`library_session 95.51% (680/712)`、
+  `theme 99.37% (626/630)`、`theme_builtin 100.00% (31/31)`、`theme_editor 97.08% (266/274)`、
+  `image_session 95.74% (135/141)`、`image_picker 86.96% (20/23)`、`root 86.96% (60/69)`、
+  `share 100.00% (9/9)`；既有关卡模块复测 `blocks 97.22%`、`instant 95.71%`、`outline 88.69%`、
+  `find 95.82%`、`format 99.12%`、`stats 93.10%`、`settings 99.76%`、`images 92.28%`、`saf 98.48%`、
+  `files 91.76%`、`session 92.97%`、`theme_file 94.82%`、`theme_motion 100.00%`、`wire.rs N/A`；
+  纯 UI 胶水/入口/无执行行模块不纳入并记录于审计 §38 候选清单；完整逐模块表与证据见审计 §38。
 - **变异测试**：本机 `cargo-mutants` 二进制缺失（27.1.0 无 aarch64 Linux 预编译），
   `scripts/mutants.sh` 的 `[skip]`/`STRICT=1` 行为已验证；报告解析用临时模拟
   `outcomes.json`（含 missed 项）验证 commit 与 `survived` 列表输出，真实五模块变异分数未运行
@@ -167,7 +176,7 @@ LocalDir canonical-root symlink containment（含 dangling symlink 拒绝与 `co
 
 - [ ] `bash scripts/check.sh` 通过（fmt、clippy `-D warnings`、全量离线测试当前静态 455 项（最新主题入口修复见 §35/§36；工单分支历史 444/431 与合并树定向结果见审计 §32/§33；合并树未重跑全量覆盖率/CRAP）、Android target 类型检查、Kotlin 类型检查；dev/test `wasmi` 已优化以稳定满足 Rune 250ms 数学沙箱时限，见审计 §27/§28）；严格模式或 CI 使用 `STRICT=1` / `KOTLIN_CHECK_STRICT=1`。
 - [ ] `bash scripts/quality-doctor.sh` 通过（或仅 `cargo-mutants` 警告）；按输出设置 `PATH`/`LLVM_TOOLS_DIR`。
-- [ ] `bash scripts/coverage.sh` 通过（14 个核心模块（13 个可执行 + `wire.rs` N/A） ≥80% 行覆盖，`wire.rs` 为文档化的 N/A；`LLVM_COV`/`LLVM_PROFDATA`/`LLVM_TOOLS_DIR` 或 `llvm-tools-preview` 可用；同时生成 `coverage-report.md`）；工单 10 修复后结果见审计 §31；工单 14 评审修复分支（431 项）结果见审计 §32（`instant` 96.17%、`blocks` 96.72%，13 模块全部 ≥80%）；工单 11 分支及评审修复合并树（444 项）结果见审计 §33；2026-12-30 Rune `0fd8df2` 升级后以 `RUST_TEST_THREADS=1` 全量复跑 451 项通过、14 核心模块均达标，见审计 §34。
+- [ ] `bash scripts/coverage.sh` 通过（24 个核心模块（23 个可执行 + `wire.rs` N/A） ≥80% 行覆盖，`wire.rs` 为文档化的 N/A；`LLVM_COV`/`LLVM_PROFDATA`/`LLVM_TOOLS_DIR` 或 `llvm-tools-preview` 可用；同时生成 `coverage-report.md`）；工单 10 修复后结果见审计 §31；工单 14 评审修复分支（431 项）结果见审计 §32（`instant` 96.17%、`blocks` 96.72%，13 模块全部 ≥80%）；工单 11 分支及评审修复合并树（444 项）结果见审计 §33；2026-12-30 Rune `0fd8df2` 升级后以 `RUST_TEST_THREADS=1` 全量复跑 451 项通过、当时 14 核心模块均达标，见审计 §34；工单 06 扩围后最新完整运行（41 套件/468 项、24 核心模块 = 23 可执行 + `wire.rs` N/A）见审计 §38。
 - [ ] `bash scripts/crap-gate.sh --lcov <lcov> --base <merge-base>` 通过（改动函数 ≤10，`quality/crap-baseline.json` 无回归；本地在 `main` 上用真实分支 merge-base，CI 取 PR base SHA / push 前提交；base==HEAD 在 `STRICT=1`/`CI=1` 下直接失败；如需刷新基线须单独审查 JSON diff；工单 14 评审修复分支以 `--base 6ba59b9` 实跑 0 of 44 touched >10、0 regressed、基线未刷新，见审计 §32；工单 11 分支见审计 §33；Rune `0fd8df2` 升级分支相对 main 无源码改动、0 regressed、基线未刷新，见审计 §34）。
 - [ ] 如改动复杂逻辑，手动触发 `.github/workflows/mutation.yml` 或本地运行 `scripts/mutants.sh`；≥80% killed 仅作报告指标，不阻塞 PR。
 - [ ] 主题/布局改动：208 张 golden PNG（52 主题 × 4 屏）逐字节比对或说明有意更新理由（2026-12-30 Rune `0fd8df2` 升级有意刷新全部 208 张：8 张书房根文件 + 200 张上游，原因见审计 §34 与 snapshot README；工单 14 仅有意刷新 52 张 `blocks.png`：2 张书房根文件 + 50 张上游，因自定义块新增紧凑「源码」按钮，其余 156 张 preview/library/edit-palette（2 张书房根文件 + 50 张上游各场景）逐字节不变；工单 14 两轴评审修复未改变默认静态场景，208 张逐字节不变；工单 11 分支未改变默认静态场景，208 张逐字节不变；工单 10 历史刷新 104 张 `preview`/`blocks`：4 张书房根文件 + 100 张上游，其余 104 张 `library`/`edit-palette` 逐字节不变；工单 09 历史为新增 60 张 + 暮紫日记 2 张因静态装饰/动效更新、其余 146 张不变），`tests/snapshots/theme/README.md` 计数与 `docs/amarkdown-audit.md` §23–§34 同步。

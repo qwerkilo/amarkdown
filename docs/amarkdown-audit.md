@@ -1058,3 +1058,77 @@ cargo test --offline --test offline_audit
 - **清理引擎 metadata/私有状态耦合**：`tests/headless_theme_motion.rs` 移除 `loop_phase`、`animating()`、`presentation_count`、`rt.state.surface`、`rt.state.session`、`next_wake` 断言；改用元素树 `presentation` 角色与父子几何定位装饰子树，断言动效元素挂载数量、装饰姿态在 50ms/450ms 内的可观察变化或冻结、静态装饰仍在预览卡片内，以及工具栏/阅读退出/源码编辑器等可观察角色与焦点；开关/持久化仍经设置 UI 与重开观察。
 - **补充协议断言（既有 `tests/theme_motion_protocol.rs`，无新接缝）**：`motion_plan_covers_intensity_protections_and_surfaces` 固定 `MOTION_FPS == 30.0`；`runtime_caches_document_counts_and_typing_deadline` 增加 64 KiB 字节阈值上下切换与缩回后 `large_document()` 清除的同步断言，配合既有 30,000 字符与阈值边界纯逻辑矩阵。
 - **边界**：未改生产源码、默认布局、主题/纹理、208 张 golden PNG、权限/依赖/网络/Kotlin/wire；完整检查与全局计数同步由工单 07 收尾。
+
+## 38. 工单 06：覆盖率实测与门禁扩围
+
+- **实测口径与证据（2026-12-30，最新代码 `6723e08`，已含工单 01–05）**：在隔离目标目录重新生成新鲜 LCOV（不复用旧缓存），使用
+  `cargo-llvm-cov 0.9.4` + Rust 1.99.1 对应 LLVM 23 工具：
+  `RUST_TEST_THREADS=1 PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH" CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-06 CARGO_BUILD_JOBS=4 COVERAGE_OUT=/tmp/opencode/amarkdown-target-tq-06/coverage bash scripts/coverage.sh --lcov-only`
+  → **RC=0**；全量测试 **41 套件 / 468 项全部通过（0 failed / 0 ignored）**；LCOV
+  `/tmp/opencode/amarkdown-target-tq-06/coverage/lcov.info`（日志 `/tmp/opencode/tq-06-first-coverage.log`）。
+  下表按 LCOV `DA` 记录逐模块合并（同一行取最大命中）统计每个 `src/*.rs` 非 Android 模块的行覆盖率；`wire.rs`、
+  `icons.rs`、`lib.rs` 的无 `DA` 记录分别是常量表 / 图标常量 / 模块导出与 `android_main!` 宏；`android.rs` 为 Android-only
+  host cfg 模块（0/0），按决定不纳入 host 门禁，故不在非 Android 表中计入门禁。
+
+| Module | Line coverage | Covered/Total | Gate |
+| --- | ---: | ---: | --- |
+| `src/app.rs` | 95.52% | 1129/1182 | included（新） |
+| `src/blocks.rs` | 97.22% | 1503/1546 | included（既有） |
+| `src/editor.rs` | 100.00% | 481/481 | excluded（UI 渲染胶水） |
+| `src/files.rs` | 91.76% | 412/449 | included（既有） |
+| `src/find.rs` | 95.82% | 321/335 | included（既有） |
+| `src/format.rs` | 99.12% | 449/453 | included（既有） |
+| `src/frame.rs` | 100.00% | 14/14 | excluded（UI 布局常量胶水） |
+| `src/icons.rs` | — | 0/0 | excluded（SVG 常量数据，无 DA） |
+| `src/image_picker.rs` | 86.96% | 20/23 | included（新） |
+| `src/image_session.rs` | 95.74% | 135/141 | included（新） |
+| `src/images.rs` | 92.28% | 251/272 | included（既有） |
+| `src/instant.rs` | 95.71% | 1472/1538 | included（既有） |
+| `src/lib.rs` | — | 0/0 | excluded（导出/宏入口，无 DA） |
+| `src/library.rs` | 99.10% | 2413/2435 | excluded（UI 面板/弹层胶水） |
+| `src/library_session.rs` | 95.51% | 680/712 | included（新） |
+| `src/main.rs` | 100.00% | 3/3 | excluded（二进制入口胶水） |
+| `src/outline.rs` | 88.69% | 392/442 | included（既有） |
+| `src/palette.rs` | 100.00% | 223/223 | excluded（斜杠面板 UI 胶水） |
+| `src/root.rs` | 86.96% | 60/69 | included（新） |
+| `src/saf.rs` | 98.48% | 195/198 | included（既有） |
+| `src/session.rs` | 92.97% | 304/327 | included（既有） |
+| `src/settings.rs` | 99.76% | 410/411 | included（既有） |
+| `src/share.rs` | 100.00% | 9/9 | included（新） |
+| `src/sheet.rs` | 98.41% | 124/126 | excluded（StudySheet 布局胶水） |
+| `src/stats.rs` | 93.10% | 81/87 | included（既有） |
+| `src/strings.rs` | 95.43% | 188/197 | excluded（zh-CN 文案/格式化 UI 胶水） |
+| `src/surface.rs` | 100.00% | 182/182 | included（新） |
+| `src/theme.rs` | 99.37% | 626/630 | included（新） |
+| `src/theme_builtin.rs` | 100.00% | 31/31 | included（新） |
+| `src/theme_editor.rs` | 97.08% | 266/274 | included（新） |
+| `src/theme_file.rs` | 94.82% | 293/309 | included（既有） |
+| `src/theme_motion.rs` | 100.00% | 315/315 | included（既有） |
+| `src/view.rs` | 99.88% | 1636/1638 | excluded（Rune 视图渲染胶水） |
+| `src/wire.rs` | — | 0/0 | included（唯一 `allowed_no_code` N/A：常量表） |
+
+- **扩围决定（纳入 10 个新模块，共 24 核心模块 = 23 可执行 + `wire.rs` N/A）**：所有非 Android 可执行模块实测均
+  ≥80%（最低 `image_picker`/`root` 86.96%，其次 `outline` 88.69%），没有低于 80% 的可执行候选。按“稳定 ≥80% 且非纯 UI
+  胶水”纳入：`app`（应用 State 导航/会话编排）、`surface`（AppSurface 屏幕/浮层/通知状态机）、`library_session`（库树/搜索/确认/权限会话逻辑）、
+  `theme`（主题模型/槽位/自定义主题校验与解析）、`theme_builtin`（固定 52 预设目录构造）、`theme_editor`（草稿/校验/对比度警告逻辑）、
+  `image_session`（图片编码任务状态机）、`image_picker`（平台图片选择 seam + host 读取）、`root`（笔记根授权状态与 FileProvider 转发）、
+  `share`（分享 seam + wire 结果映射）。既有关卡 13 模块按同一新鲜数据复测全部 ≥80% 并保留；`wire.rs` 仍是唯一
+  `allowed_no_code` N/A，其余 23 个门禁模块零 `DA` 记录仍按失败处理；`android.rs` 不纳入 host 门禁。
+- **未纳入候选与理由**：`view.rs`、`library.rs`、`editor.rs`、`sheet.rs`、`frame.rs`、`palette.rs`、`strings.rs` 虽实测
+  ≥80%（多为 98–100%），但属于 Rune 视图渲染、布局几何/弹层、slash 面板或 zh-CN 文案展示胶水，由 headless 可观察测试覆盖而不作为核心逻辑硬门禁；
+  `main.rs`（100%，3/3）为二进制入口胶水；`lib.rs`/`icons.rs` 无 `DA` 记录（模块导出/宏入口与 SVG 常量数据，非 `wire.rs` 不允许作为
+  N/A 加入）；`android.rs` 仅 Android 目标编译（host 0/0）按决定排除。以上候选均不强行设门槛，无低于 80% 的可执行模块需要记录为补测候选。
+- **脚本/CI/文档同步**：`scripts/coverage.sh` 的 targets 扩至上述 24 个模块并同步头部说明/`--help` 范围（`wire` 仍为唯一
+  `allowed_no_code`，非 `wire` 零记录失败与 `STRICT`/`CI` skip 语义不变）；`.github/workflows/ci.yml` coverage step 名称同步为
+  “24 core modules = 23 executable + wire.rs N/A”；`README.md`、`AGENTS.md`、`docs/qa-process.md` 同步当前模块数/纳入清单与本次结果。
+  CRAP 门禁仍为改动函数 ≤10 + `quality/crap-baseline.json` 不退化（未改脚本/基线），变异测试仍为 5 模块 report-only（未改脚本/工作流）；
+  未启用密钥扫描/Gherkin runner/e2e，未引入新依赖/权限/网络，未修改任何 golden PNG、生产源码、Kotlin/wire 协议或布局。
+- **扩围后完整验证**：脚本扩围后执行
+  `RUST_TEST_THREADS=1 PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH" CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-06 CARGO_BUILD_JOBS=4 COVERAGE_OUT=/tmp/opencode/amarkdown-target-tq-06/coverage bash scripts/coverage.sh`
+  → **RC=0**；**41 套件 / 468 项测试全部通过**；24 核心模块 = 23 可执行模块全部 ≥80% + `wire.rs` N/A，生成
+  `/tmp/opencode/amarkdown-target-tq-06/coverage/lcov.info` 与 `coverage-report.md`（日志 `/tmp/opencode/tq-06-final-coverage.log`）。
+  另外 `bash -n scripts/coverage.sh`、`bash scripts/coverage.sh --help`、`git diff --check` 通过；缺失 `cargo-llvm-cov` 时
+  `env PATH=/usr/bin:/bin bash scripts/coverage.sh` 打印 `[skip]` 并退出 0，`STRICT=1` 退出 1（日志
+  `/tmp/opencode/tq-06-skip-{local,strict}.log`）；定向文档审计 `offline_audit` 5 项、`zh_cn_strings_audit` 5 项全部通过
+  （直接复跑覆盖率构建中的测试二进制）。CRAP 与变异脚本/基线未改，工单 07 再做最终全量 `scripts/check.sh` 与全局计数同步。
+  Android 真机能力仍 **UNVERIFIED**，本工单未执行/声称真机验证。
