@@ -245,7 +245,7 @@ fn theme_slot_and_motion_defaults_roundtrip_enum_values() {
     surface.open_theme_selector();
     assert!(
         !surface.theme_selector_open(),
-        "theme selector requires an open settings dialog"
+        "library theme selector requires an open settings dialog"
     );
     surface.open_settings();
     surface.open_theme_selector();
@@ -261,6 +261,41 @@ fn theme_slot_and_motion_defaults_roundtrip_enum_values() {
     assert!(
         !surface.theme_selector_open(),
         "closing settings also closes the theme selector"
+    );
+
+    surface.open_document();
+    surface.open_theme_selector();
+    assert!(
+        surface.theme_selector_open() && !surface.settings_open(),
+        "preview top bar opens the selector directly without settings"
+    );
+    surface.open_outline();
+    assert!(
+        !surface.theme_selector_open() && surface.outline_open(),
+        "opening another overlay closes the direct selector"
+    );
+    surface.open_theme_selector();
+    assert!(
+        surface.theme_selector_open() && !surface.outline_open(),
+        "direct selector closes the outline sheet"
+    );
+    surface.enter_reading();
+    surface.open_theme_selector();
+    assert!(
+        !surface.theme_selector_open(),
+        "reading mode does not open the theme selector"
+    );
+    surface.exit_reading();
+    surface.enter_edit();
+    surface.open_theme_selector();
+    assert!(
+        surface.theme_selector_open() && !surface.settings_open(),
+        "edit top bar opens the selector directly"
+    );
+    surface.show_preview();
+    assert!(
+        !surface.theme_selector_open(),
+        "screen changes clear a direct selector"
     );
 }
 
