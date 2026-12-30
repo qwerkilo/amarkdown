@@ -151,10 +151,8 @@ fn belongs_to(elements: &[ElementInfo], mut index: usize, root: usize) -> bool {
     }
 }
 
-/// Live elements of the preview decoration subtree, located through its accessible
-/// `presentation` role and parent links rather than internal element keys.
-fn decor_subtree(rt: &Runtime<State>) -> Vec<ElementInfo> {
-    let elements = rt.elements();
+/// Index of the largest top-level `presentation` root (the preview decoration overlay).
+fn decor_root(elements: &[ElementInfo]) -> Option<usize> {
     let presentation =
         |index: usize| elements[index].role == "presentation" && !elements[index].exiting;
     let has_presentation_ancestor = |mut index: usize| {
@@ -166,7 +164,7 @@ fn decor_subtree(rt: &Runtime<State>) -> Vec<ElementInfo> {
         }
         false
     };
-    let Some(root) = elements
+    elements
         .iter()
         .enumerate()
         .filter(|(index, element)| {
@@ -178,14 +176,27 @@ fn decor_subtree(rt: &Runtime<State>) -> Vec<ElementInfo> {
                 .expect("finite decoration rect")
         })
         .map(|(index, _)| index)
-    else {
-        return Vec::new();
-    };
+}
+
+fn decor_indices(elements: &[ElementInfo], root: usize) -> Vec<usize> {
     elements
         .iter()
         .enumerate()
-        .filter(|(index, element)| !element.exiting && belongs_to(&elements, *index, root))
-        .map(|(_, element)| element.clone())
+        .filter(|(index, element)| !element.exiting && belongs_to(elements, *index, root))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Live elements of the preview decoration subtree, located through its accessible
+/// `presentation` role and parent links rather than internal element keys.
+fn decor_subtree(rt: &Runtime<State>) -> Vec<ElementInfo> {
+    let elements = rt.elements();
+    let Some(root) = decor_root(&elements) else {
+        return Vec::new();
+    };
+    decor_indices(&elements, root)
+        .into_iter()
+        .map(|index| elements[index].clone())
         .collect()
 }
 
@@ -202,9 +213,20 @@ fn motion_count(rt: &Runtime<State>) -> usize {
     motion_elements(rt).len()
 }
 
+/// The static featured ornament is the leaf `presentation` child of the decoration overlay;
+/// the looping layer is also a `presentation` child but owns animated descendants.
 fn ornament_present(rt: &Runtime<State>) -> bool {
-    decor_subtree(rt).iter().any(|element| {
-        element.role == "presentation" && element.rect[2] > 50.0 && element.rect[3] < 120.0
+    let elements = rt.elements();
+    let Some(root) = decor_root(&elements) else {
+        return false;
+    };
+    let indices = decor_indices(&elements, root);
+    indices.iter().any(|&index| {
+        index != root
+            && elements[index].role == "presentation"
+            && !indices
+                .iter()
+                .any(|&other| elements[other].parent == Some(index))
     })
 }
 
@@ -1374,77 +1396,123 @@ fn inline_edit_across_motion_thresholds_and_undo_updates_protection() {
 
     let store = MemorySettings::new();
     let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
+    // Turn off pause-while-typing through the settings UI so the large-file gate can be
+    // observed from the live in-memory source immediately, before the autosave debounce and
+    // without waiting out the 1.5 s typing pause after every edit/undo.
+    open_settings(&mut rt);
+    reveal_switch(&mut rt, strings::MOTION_PAUSE_TYPING);
+    tap_role(&mut rt, "switch", strings::MOTION_PAUSE_TYPING);
+    assert!(states_has(
+        &rt,
+        "switch",
+        strings::MOTION_PAUSE_TYPING,
+        "unchecked"
+    ));
+    press_escape(&mut rt);
+    assert_library_screen(&rt);
 
     // Cross upward over 64 KiB bytes in the active inline block, then undo back below.
     open_inline_paragraph(&mut rt, "under-bytes.md", "ab");
     type_text(&mut rt, "€");
-    advance(&mut rt, 0.1);
     assert_eq!(inline_block_text(&rt), "ab€");
     let edited_bytes = format!("{header}ab€\n\n{under_bytes_large}\n");
     assert_eq!(edited_bytes.len(), 65_538);
-    advance(&mut rt, 1.6);
+    assert_motion_static(&mut rt, "live inline edit over 64 KiB bytes");
+    assert_eq!(
+        root.read_text("under-bytes.md"),
+        under_bytes,
+        "motion protection updates from live source before autosave writes disk"
+    );
+    advance(&mut rt, 0.3);
     assert_eq!(root.read_text("under-bytes.md"), edited_bytes);
-    assert_motion_static(&mut rt, "inline edit over 64 KiB bytes");
     press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
-    advance(&mut rt, 0.1);
     assert_eq!(inline_block_text(&rt), "ab");
-    advance(&mut rt, 1.6);
+    assert_motion_running(&mut rt, "live undo back below 64 KiB bytes");
+    assert_eq!(
+        root.read_text("under-bytes.md"),
+        edited_bytes,
+        "motion resumes from live undo before autosave writes disk"
+    );
+    advance(&mut rt, 0.3);
     assert_eq!(root.read_text("under-bytes.md"), under_bytes);
-    assert_motion_running(&mut rt, "undo back below 64 KiB bytes");
     back_to_library(&mut rt);
 
     // Delete back below 64 KiB bytes in the active inline block, then undo over it again.
     open_inline_paragraph(&mut rt, "over-bytes.md", "abc€");
     press_key(&mut rt, Key::Backspace);
-    advance(&mut rt, 0.1);
     assert_eq!(inline_block_text(&rt), "abc");
     let dropped_bytes = format!("{header}abc\n\n{over_bytes_large}\n");
     assert_eq!(dropped_bytes.len(), 65_533);
-    advance(&mut rt, 1.6);
+    assert_motion_running(&mut rt, "live inline delete below 64 KiB bytes");
+    assert_eq!(
+        root.read_text("over-bytes.md"),
+        over_bytes,
+        "live delete lowers the large-file gate before autosave writes disk"
+    );
+    advance(&mut rt, 0.3);
     assert_eq!(root.read_text("over-bytes.md"), dropped_bytes);
-    assert_motion_running(&mut rt, "inline delete below 64 KiB bytes");
     press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
-    advance(&mut rt, 0.1);
     assert_eq!(inline_block_text(&rt), "abc€");
-    advance(&mut rt, 1.6);
+    assert_motion_static(&mut rt, "live undo back to 64 KiB bytes");
+    assert_eq!(
+        root.read_text("over-bytes.md"),
+        dropped_bytes,
+        "live undo raises the large-file gate before autosave writes disk"
+    );
+    advance(&mut rt, 0.3);
     assert_eq!(root.read_text("over-bytes.md"), over_bytes);
-    assert_motion_static(&mut rt, "undo back to 64 KiB bytes");
     back_to_library(&mut rt);
 
     // Cross upward over 30,000 Unicode chars in the active inline block, then undo below.
     open_inline_paragraph(&mut rt, "under-chars.md", "ab");
     type_text(&mut rt, "x");
-    advance(&mut rt, 0.1);
     assert_eq!(inline_block_text(&rt), "abx");
     let edited_chars = format!("{header}abx\n\n{under_chars_large}\n");
     assert_eq!(edited_chars.chars().count(), 30_000);
-    advance(&mut rt, 1.6);
+    assert_motion_static(&mut rt, "live inline edit at 30,000 chars");
+    assert_eq!(
+        root.read_text("under-chars.md"),
+        under_chars,
+        "char threshold protection updates from live source before autosave"
+    );
+    advance(&mut rt, 0.3);
     assert_eq!(root.read_text("under-chars.md"), edited_chars);
-    assert_motion_static(&mut rt, "inline edit at 30,000 chars");
     press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
-    advance(&mut rt, 0.1);
     assert_eq!(inline_block_text(&rt), "ab");
-    advance(&mut rt, 1.6);
+    assert_motion_running(&mut rt, "live undo back below 30,000 chars");
+    assert_eq!(
+        root.read_text("under-chars.md"),
+        edited_chars,
+        "live undo drops the char threshold before autosave writes disk"
+    );
+    advance(&mut rt, 0.3);
     assert_eq!(root.read_text("under-chars.md"), under_chars);
-    assert_motion_running(&mut rt, "undo back below 30,000 chars");
     back_to_library(&mut rt);
 
     // Delete back below 30,000 Unicode chars in the active inline block, then undo over it.
     open_inline_paragraph(&mut rt, "over-chars.md", "abc");
     press_key(&mut rt, Key::Backspace);
-    advance(&mut rt, 0.1);
     assert_eq!(inline_block_text(&rt), "ab");
     let dropped_chars = format!("{header}ab\n\n{over_chars_large}\n");
     assert_eq!(dropped_chars.chars().count(), 29_999);
-    advance(&mut rt, 1.6);
+    assert_motion_running(&mut rt, "live inline delete below 30,000 chars");
+    assert_eq!(
+        root.read_text("over-chars.md"),
+        over_chars,
+        "live delete lowers the char gate before autosave writes disk"
+    );
+    advance(&mut rt, 0.3);
     assert_eq!(root.read_text("over-chars.md"), dropped_chars);
-    assert_motion_running(&mut rt, "inline delete below 30,000 chars");
     press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
-    advance(&mut rt, 0.1);
     assert_eq!(inline_block_text(&rt), "abc");
-    advance(&mut rt, 1.6);
+    assert_motion_static(&mut rt, "live undo back to 30,000 chars");
+    assert_eq!(
+        root.read_text("over-chars.md"),
+        dropped_chars,
+        "live undo raises the char gate before autosave writes disk"
+    );
+    advance(&mut rt, 0.3);
     assert_eq!(root.read_text("over-chars.md"), over_chars);
-    assert_motion_static(&mut rt, "undo back to 30,000 chars");
 }
 
 #[test]

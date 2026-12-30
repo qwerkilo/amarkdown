@@ -134,6 +134,31 @@ fn launch_with(
     launch_state_in(state, dark, size)
 }
 
+/// Restarts the app on the same settings store and opens the theme picker, observing persisted
+/// custom themes only through their rendered cards.
+fn launch_picker_on_store(root: &TempRoot, store: &MemorySettings) -> Runtime<State> {
+    let io = FakeThemeFileIo::new();
+    let mut rt = launch_with(root, store.clone(), &io, false, WINDOW);
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    rt
+}
+
+fn assert_theme_cards(rt: &Runtime<State>, present: &[&str], absent: &[&str]) {
+    for name in present {
+        assert!(
+            rt.find_by_role("radio", name).is_ok(),
+            "custom theme card {name:?} should be present"
+        );
+    }
+    for name in absent {
+        assert!(
+            rt.find_by_role("radio", name).is_err(),
+            "custom theme card {name:?} should be absent"
+        );
+    }
+}
+
 fn open_settings(rt: &mut Runtime<State>) {
     tap_button(rt, strings::SETTINGS);
     assert!(
@@ -408,6 +433,7 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     let io = FakeThemeFileIo::new();
     let stale = fixture_theme("custom:stale", "旧结果主题", ThemeCategory::Dark);
     let imported = fixture_theme("custom:fresh", "新结果主题", ThemeCategory::Dark);
+    let second = fixture_theme("custom:second", "另一主题", ThemeCategory::Dark);
     io.queue_open_deferred();
     let mut rt = launch_with(&root, store.clone(), &io, false, WINDOW);
     open_settings(&mut rt);
@@ -415,11 +441,7 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     tap_button(&mut rt, strings::THEME_IMPORT);
     pump(&mut rt);
     assert_eq!(io.open_calls(), 1);
-    assert!(
-        stored_themes_opt(&store).is_none(),
-        "no collection write before the picker result arrives"
-    );
-    assert!(rt.find_by_role("radio", &imported.name).is_err());
+    assert_theme_cards(&rt, &[], &[&stale.name, &imported.name]);
 
     // Repeated import/export triggers while the picker is pending neither start another picker
     // nor overwrite/discard the in-flight operation.
@@ -427,22 +449,21 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     tap_button(&mut rt, strings::THEME_IMPORT);
     assert_eq!(io.open_calls(), 1);
     assert!(io.save_calls().is_empty());
-    assert!(stored_themes_opt(&store).is_none());
+    assert_theme_cards(&rt, &[], &[&stale.name, &imported.name]);
 
-    // Closing the selector cancels the in-flight pending op; a late platform result is ignored.
+    // Closing the selector cancels the in-flight pending op; a late platform result is ignored
+    // and never persisted (checked in this app and after a settings-store restart).
     close_selector(&mut rt);
     io.complete_open(ThemeFileOpenOutcome::Opened(
         theme_file_to_json(&stale).into_bytes(),
     ));
     pump(&mut rt);
-    assert!(stored_themes_opt(&store).is_none());
     open_picker(&mut rt);
     pump(&mut rt);
-    assert!(
-        rt.find_by_role("radio", &stale.name).is_err(),
-        "stale completed result is not applied after the selector reopens"
-    );
+    assert_theme_cards(&rt, &[], &[&stale.name, &imported.name]);
     expect_no_notice(&rt, &strings::theme_imported(&stale.name));
+    let restarted_after_stale = launch_picker_on_store(&root, &store);
+    assert_theme_cards(&restarted_after_stale, &[], &[&stale.name, &imported.name]);
 
     // A fresh import after reopening starts a new pending op; the stale completed result is not
     // reused to satisfy it, and repeated triggers while pending still do not overlap.
@@ -450,12 +471,7 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     tap_button(&mut rt, strings::THEME_IMPORT);
     pump(&mut rt);
     assert_eq!(io.open_calls(), 2);
-    assert!(
-        stored_themes_opt(&store).is_none(),
-        "stale completed result must not be applied to the new pending import"
-    );
-    assert!(rt.find_by_role("radio", &stale.name).is_err());
-    assert!(rt.find_by_role("radio", &imported.name).is_err());
+    assert_theme_cards(&rt, &[], &[&stale.name, &imported.name]);
     expect_no_notice(&rt, &strings::theme_imported(&stale.name));
     tap_button(&mut rt, strings::THEME_IMPORT);
     assert_eq!(io.open_calls(), 2);
@@ -463,14 +479,49 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
         theme_file_to_json(&imported).into_bytes(),
     ));
     pump(&mut rt);
-    assert!(rt.find_by_role("radio", &imported.name).is_ok());
-    assert!(rt.find_by_role("radio", &stale.name).is_err());
+    assert_theme_cards(&rt, &[&imported.name], &[&stale.name]);
     let success = strings::theme_imported(&imported.name);
     assert!(rt.find_by_role("status", &success).is_ok());
-    assert_eq!(stored_themes(&store), vec![imported.clone()]);
+    let restarted_after_import = launch_picker_on_store(&root, &store);
+    assert_theme_cards(
+        &restarted_after_import,
+        &[&imported.name],
+        &[&stale.name, &second.name],
+    );
+
+    // A pending import blocks an export attempt for an existing custom theme: no overlapping save
+    // starts and the in-flight import still completes normally.
+    let export_label = strings::theme_export_label(&imported.name);
+    io.queue_open_deferred();
+    tap_button(&mut rt, strings::THEME_IMPORT);
+    pump(&mut rt);
+    assert_eq!(io.open_calls(), 3);
+    assert_theme_cards(&rt, &[&imported.name], &[&second.name, &stale.name]);
+    reveal_picker_element(&mut rt, "button", &export_label, WINDOW);
+    tap_button(&mut rt, &export_label);
+    pump(&mut rt);
+    assert!(
+        io.save_calls().is_empty(),
+        "export while an import is pending must not start a save"
+    );
+    assert_eq!(
+        io.open_calls(),
+        3,
+        "export while an import is pending must not replace the pending import"
+    );
+    expect_no_notice(&rt, &strings::theme_exported(&imported.name));
+    assert_theme_cards(&rt, &[&imported.name], &[&second.name, &stale.name]);
+    io.complete_open(ThemeFileOpenOutcome::Opened(
+        theme_file_to_json(&second).into_bytes(),
+    ));
+    pump(&mut rt);
+    assert_theme_cards(&rt, &[&imported.name, &second.name], &[&stale.name]);
+    assert!(
+        rt.find_by_role("status", &strings::theme_imported(&second.name))
+            .is_ok()
+    );
 
     // Pending export keeps handling its original save result even if import/export are clicked.
-    let export_label = strings::theme_export_label(&imported.name);
     reveal_picker_element(&mut rt, "button", &export_label, WINDOW);
     io.queue_save_deferred();
     tap_button(&mut rt, &export_label);
@@ -486,7 +537,7 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     io.complete_save(ThemeFileSaveOutcome::Saved);
     pump(&mut rt);
     assert!(rt.find_by_role("status", &exported).is_ok());
-    assert_eq!(stored_themes(&store), vec![imported.clone()]);
+    assert_theme_cards(&rt, &[&imported.name, &second.name], &[&stale.name]);
 
     // Closing the selector while an export is pending ignores the late save result too.
     reveal_picker_element(&mut rt, "button", &export_label, WINDOW);
@@ -512,13 +563,13 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     io.complete_save(ThemeFileSaveOutcome::Cancelled);
     pump(&mut rt);
     expect_no_notice(&rt, &exported);
-    assert_eq!(stored_themes(&store), vec![imported]);
-}
-
-fn stored_themes_opt(store: &dyn SettingsStore) -> Option<Vec<CustomTheme>> {
-    store
-        .get(KEY_CUSTOM_THEMES)
-        .map(|raw| amarkdown::theme::custom_themes_from_json(&raw).expect("valid collection"))
+    assert_theme_cards(&rt, &[&imported.name, &second.name], &[&stale.name]);
+    let restarted_final = launch_picker_on_store(&root, &store);
+    assert_theme_cards(
+        &restarted_final,
+        &[&imported.name, &second.name],
+        &[&stale.name],
+    );
 }
 
 #[test]

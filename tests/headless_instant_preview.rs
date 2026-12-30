@@ -519,15 +519,50 @@ fn active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing()
         "# 标题\n\n原段落。甲日本語\n\n尾段\n",
         "the committed draft still autosaves"
     );
+    // Place the caret mid-block before a second copy; insertion must still land at that caret.
+    rt.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
+    advance(&mut rt, 0.1);
+    for _ in 0..3 {
+        press_key(&mut rt, Key::Left);
+    }
+    rt.click_by_role("button", strings::SHARE);
+    advance(&mut rt, 0.2);
+    rt.click_by_role("button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some("# 标题\n\n原段落。甲日本語\n\n尾段\n")
+    );
+    assert!(
+        rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_err()
+    );
+    assert_active_block_present(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "原段落。甲日本語");
+    assert!(
+        rt.find_by_role("button", strings::SHARE)
+            .expect("share trigger")
+            .focused,
+        "closing the sheet keeps a valid focus target"
+    );
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n原段落。甲日本語\n\n尾段\n",
+        "copy does not write disk"
+    );
     rt.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
     advance(&mut rt, 0.1);
     type_text(&mut rt, "续");
     advance(&mut rt, 0.1);
-    assert_eq!(block_textbox_text(&rt), "原段落。甲日本語续");
+    assert_eq!(
+        block_textbox_text(&rt),
+        "原段落。甲续日本語",
+        "copy preserves the active block caret insertion position"
+    );
     advance(&mut rt, 0.8);
     assert_eq!(
         root.read_text("note.md"),
-        "# 标题\n\n原段落。甲日本語续\n\n尾段\n"
+        "# 标题\n\n原段落。甲续日本語\n\n尾段\n"
     );
 
     // Same guarantee for Share Markdown through the injected platform share seam.
@@ -571,11 +606,58 @@ fn active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing()
     assert_eq!(root_share.read_text("分享.md"), "原段落。");
     advance(&mut rt_share, 0.8);
     assert_eq!(root_share.read_text("分享.md"), "原段落。乙日本語");
+    // Select the trailing character before a second share; selection boundaries must survive.
+    rt_share.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
+    advance(&mut rt_share, 0.1);
+    press_key_mods(
+        &mut rt_share,
+        Key::Left,
+        Mods {
+            shift: true,
+            ..Mods::NONE
+        },
+    );
+    rt_share.click_by_role("button", strings::SHARE);
+    advance(&mut rt_share, 0.2);
+    rt_share.click_by_role("button", strings::SHARE_MARKDOWN);
+    advance(&mut rt_share, 0.1);
+    let calls = sharer.calls();
+    assert_eq!(calls.len(), 2, "second share hand-off");
+    assert_eq!(calls[1].0, "分享.md");
+    assert_eq!(
+        calls[1].1, "原段落。乙日本語",
+        "share receives the full source including the selected character"
+    );
+    assert!(
+        rt_share
+            .find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_err()
+    );
+    assert_active_block_present(&rt_share, 1, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt_share), "原段落。乙日本語");
+    assert!(
+        rt_share
+            .find_by_role("button", strings::SHARE)
+            .expect("share trigger")
+            .focused,
+        "closing the share sheet keeps a valid focus target"
+    );
+    assert_eq!(
+        root_share.read_text("分享.md"),
+        "原段落。乙日本語",
+        "share does not write disk"
+    );
     rt_share.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
     advance(&mut rt_share, 0.1);
     type_text(&mut rt_share, "续");
     advance(&mut rt_share, 0.1);
-    assert_eq!(block_textbox_text(&rt_share), "原段落。乙日本語续");
+    assert_eq!(
+        block_textbox_text(&rt_share),
+        "原段落。乙日本续",
+        "share preserves the active block selection boundaries"
+    );
+    advance(&mut rt_share, 0.8);
+    assert_eq!(root_share.read_text("分享.md"), "原段落。乙日本续");
 }
 
 #[test]
@@ -1024,7 +1106,8 @@ fn deleting_current_note_after_custom_source_entry_clears_return_and_selection()
         "乙.md",
         "# 乙标题\n\n乙新段落。\n\n<!-- tabs -->\n# | 乙标签\n乙标签内容\n<!-- /tabs -->\n",
     );
-    let mut rt = launch_in(root.path());
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
     open_doc(&mut rt, "甲.md");
     click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
     type_text(&mut rt, "草稿");
@@ -1037,17 +1120,33 @@ fn deleting_current_note_after_custom_source_entry_clears_return_and_selection()
         .find_by_role("textbox", strings::EDITOR_LABEL)
         .expect("Source editor from custom block");
     let committed = old_source.replace("甲旧段落。", "甲旧段落。草稿");
+    let old_tabs = "<!-- tabs -->\n# | 甲标签\n甲标签内容\n<!-- /tabs -->";
     assert_eq!(
         editor_selection_range(&editor),
-        custom_range(
-            &committed,
-            "<!-- tabs -->\n# | 甲标签\n甲标签内容\n<!-- /tabs -->"
-        )
+        custom_range(&committed, old_tabs)
     );
 
-    // Leaving the custom-source Source editor, deleting the current note, then opening another
+    // Edit the custom block's source, then return through the observable 预览 path so the
+    // custom-source return state is consumed and the active inline block is restored.
+    let new_tabs = "<!-- tabs -->\n# | 甲标签\n甲标签内容已修改\n<!-- /tabs -->";
+    let edited_source = committed.replace(old_tabs, new_tabs);
+    clipboard.set_content(rune::ClipboardContent::new(new_tabs));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(source_textbox_text(&rt), edited_source);
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok());
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "甲旧段落。草稿");
+    rt.click_by_role("tab", "甲标签");
+    advance(&mut rt, 0.1);
+    assert!(has_text(&rt.elements(), "甲标签内容已修改"));
+
+    // Leaving the custom-source round trip, deleting the current note, then opening another
     // note must not restore the old active block/selection/source-return target.
     tap_button(&mut rt, strings::BACK);
+    assert_eq!(root.read_text("甲.md"), edited_source);
     delete_library_note(&mut rt, "甲.md");
     assert!(!root.path().join("甲.md").exists());
 

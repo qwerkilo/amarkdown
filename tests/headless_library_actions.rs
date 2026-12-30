@@ -1050,9 +1050,14 @@ fn stale_note_rename_and_delete_show_inline_not_found_without_side_effects() {
     assert_eq!(snapshot_tree(root.path()), disk_after_delete);
 }
 
-#[test]
-fn revoking_permission_while_rename_dialog_open_confirms_into_gate_without_provider_call() {
-    let root = TempRoot::new("library-revoke-rename");
+fn revoked_confirm_takes_over_without_provider_call(
+    tag: &str,
+    menu: &str,
+    dialog_title: &str,
+    confirm_label: &str,
+    prepare: impl FnOnce(&mut Runtime<State>),
+) {
+    let root = TempRoot::new(tag);
     root.file("笔记.md", "# 笔记\n\n原始内容。\n");
     root.file("邻居.md", "# 邻居\n\n保持。\n");
     let before = snapshot_tree(root.path());
@@ -1061,26 +1066,22 @@ fn revoking_permission_while_rename_dialog_open_confirms_into_gate_without_provi
     let mut rt = launch_state(app, false);
 
     open_row_menu(&mut rt, "笔记.md");
-    tap_button(&mut rt, strings::MENU_RENAME);
-    assert!(
-        rt.find_by_role("dialog", strings::TITLE_RENAME_NOTE)
-            .is_ok()
-    );
-    replace_text_input(&mut rt, strings::NAME_LABEL, "改名");
+    tap_button(&mut rt, menu);
+    assert!(rt.find_by_role("dialog", dialog_title).is_ok());
+    prepare(&mut rt);
     control.set_state(FolderState::Revoked);
-    confirm(&mut rt, strings::SAVE);
+    // Regression (red before preflight authorization sync): confirming an open rename/delete
+    // dialog used to call the provider before discovering the revocation.
+    confirm(&mut rt, confirm_label);
 
-    // Regression (red before preflight authorization sync): confirming this open rename form
-    // used to call the provider rename before discovering the revocation.
     let elements = rt.elements();
     assert!(
         has_text(&elements, strings::REVOKED_TITLE),
         "revoked folder gate takes over on confirm"
     );
     assert!(
-        rt.find_by_role("dialog", strings::TITLE_RENAME_NOTE)
-            .is_err(),
-        "rename dialog is cleared by the revoked gate"
+        rt.find_by_role("dialog", dialog_title).is_err(),
+        "confirm dialog is cleared by the revoked gate"
     );
     assert_eq!(
         control.rename_calls(),
@@ -1093,6 +1094,7 @@ fn revoking_permission_while_rename_dialog_open_confirms_into_gate_without_provi
         "no provider delete call while revoked"
     );
     assert_eq!(snapshot_tree(root.path()), before);
+    assert_eq!(root.read_text("笔记.md"), "# 笔记\n\n原始内容。\n");
     assert!(!root.path().join("改名.md").exists());
 
     // Restoring authorization returns to the unchanged library listing and disk bytes.
@@ -1109,59 +1111,25 @@ fn revoking_permission_while_rename_dialog_open_confirms_into_gate_without_provi
 }
 
 #[test]
+fn revoking_permission_while_rename_dialog_open_confirms_into_gate_without_provider_call() {
+    revoked_confirm_takes_over_without_provider_call(
+        "library-revoke-rename",
+        strings::MENU_RENAME,
+        strings::TITLE_RENAME_NOTE,
+        strings::SAVE,
+        |rt| replace_text_input(rt, strings::NAME_LABEL, "改名"),
+    );
+}
+
+#[test]
 fn revoking_permission_while_delete_confirm_open_confirms_into_gate_without_provider_call() {
-    let root = TempRoot::new("library-revoke-delete");
-    root.file("笔记.md", "# 笔记\n\n原始内容。\n");
-    root.file("邻居.md", "# 邻居\n\n保持。\n");
-    let before = snapshot_tree(root.path());
-    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
-    let app = State::with_root(NotesRoot::new(backend));
-    let mut rt = launch_state(app, false);
-
-    open_row_menu(&mut rt, "笔记.md");
-    tap_button(&mut rt, strings::MENU_DELETE);
-    assert!(
-        rt.find_by_role("dialog", strings::TITLE_DELETE_NOTE)
-            .is_ok()
+    revoked_confirm_takes_over_without_provider_call(
+        "library-revoke-delete",
+        strings::MENU_DELETE,
+        strings::TITLE_DELETE_NOTE,
+        strings::DELETE,
+        |_| {},
     );
-    control.set_state(FolderState::Revoked);
-    confirm(&mut rt, strings::DELETE);
-
-    // Regression (red before preflight authorization sync): confirming this delete dialog used
-    // to call the provider delete before discovering the revocation.
-    let elements = rt.elements();
-    assert!(
-        has_text(&elements, strings::REVOKED_TITLE),
-        "revoked folder gate takes over on confirm"
-    );
-    assert!(
-        rt.find_by_role("dialog", strings::TITLE_DELETE_NOTE)
-            .is_err(),
-        "delete confirmation is cleared by the revoked gate"
-    );
-    assert_eq!(
-        control.delete_calls(),
-        0,
-        "no provider delete call while revoked"
-    );
-    assert_eq!(
-        control.rename_calls(),
-        0,
-        "no provider rename call while revoked"
-    );
-    assert_eq!(snapshot_tree(root.path()), before);
-    assert_eq!(root.read_text("笔记.md"), "# 笔记\n\n原始内容。\n");
-
-    // Restoring authorization returns to the unchanged library listing and disk bytes.
-    control.set_state(FolderState::Ready);
-    rt.window_focus(false);
-    rt.window_focus(true);
-    advance(&mut rt, 0.3);
-    let restored = rt.elements();
-    assert!(has_text(&restored, strings::LIB_TITLE));
-    assert!(has_role_name(&rt, "button", "笔记.md"));
-    assert!(has_role_name(&rt, "button", "邻居.md"));
-    assert_eq!(snapshot_tree(root.path()), before);
 }
 
 #[test]
