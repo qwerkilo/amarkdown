@@ -21,6 +21,7 @@ use crate::blocks::{
     instant_setext_underline_level as setext_underline_level,
     instant_thematic_break as thematic_break,
 };
+use crate::format::{self, FormatAction};
 use crate::session::{EditOutcome, EditingSession};
 use crate::strings;
 
@@ -335,6 +336,208 @@ impl InstantPreview {
         }
     }
 
+    /// Replaces `range` in the active local field model and applies `selection` as the resulting
+    /// local selection. Used by toolbar formatting, slash insertion and smart structure keys;
+    /// callers commit through the shared [`EditingSession`] afterwards.
+    fn replace_local(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+        selection: Range<usize>,
+    ) -> bool {
+        let Some(active) = self.active.as_ref() else {
+            return false;
+        };
+        let len = self.editor.text.len();
+        let start = floor_char_boundary(&self.editor.text, range.start.min(len));
+        let end = floor_char_boundary(&self.editor.text, range.end.max(range.start).min(len));
+        if start > end {
+            return false;
+        }
+        let mut next =
+            String::with_capacity(self.editor.text.len() - (end - start) + replacement.len());
+        next.push_str(&self.editor.text[..start]);
+        next.push_str(replacement);
+        next.push_str(&self.editor.text[end..]);
+        let max_sel = next.len();
+        let sel_start = floor_char_boundary(&next, selection.start.min(max_sel));
+        let sel_end = floor_char_boundary(&next, selection.end.max(selection.start).min(max_sel));
+        let _ = active;
+        self.editor.replace_text(next);
+        self.editor.set_selection(sel_start, sel_end);
+        true
+    }
+
+    /// Applies one pure formatting action to the active block's local source selection/caret.
+    /// Returns false when no block is active. The caller commits the resulting local edit through
+    /// [`Self::commit_edit`] so it enters the shared undo history and autosave path.
+    pub fn apply_format_local(&mut self, action: FormatAction) -> bool {
+        let Some((anchor, focus)) = self.local_selection() else {
+            return false;
+        };
+        let text = self.editor.text.clone();
+        let edit = format::apply(&text, anchor.min(focus)..anchor.max(focus), action);
+        self.replace_local(edit.range, &edit.replacement, edit.selection)
+    }
+
+    /// Replaces the active block's local selection (or inserts at its caret) with `snippet` and
+    /// places the caret after it, matching the Source editor's palette insertion semantics.
+    pub fn insert_local(&mut self, snippet: &str) -> bool {
+        let Some((anchor, focus)) = self.local_selection() else {
+            return false;
+        };
+        let start = anchor.min(focus);
+        let end = anchor.max(focus);
+        let caret = start.saturating_add(snippet.len());
+        self.replace_local(start..end, snippet, caret..caret)
+    }
+
+    /// Smart Enter inside the active block: on a list/task/ordered list line with content it
+    /// inserts a newline plus the next list marker (continuation); on an empty list item it
+    /// removes the marker (exits the list). Returns false for ordinary lines so the TextArea
+    /// inserts a normal newline and the live reparsing handles paragraph splits and previews.
+    pub fn smart_enter(&mut self) -> bool {
+        if self.active.is_none() {
+            return false;
+        }
+        let Some((anchor, focus)) = self.local_selection() else {
+            return false;
+        };
+        if anchor != focus {
+            return false;
+        }
+        let caret = focus;
+        let text = self.editor.text.clone();
+        let line_start = text[..caret].rfind('\n').map_or(0, |index| index + 1);
+        let line_end = text[caret..]
+            .find('\n')
+            .map_or(text.len(), |offset| caret + offset);
+        let line = &text[line_start..line_end];
+        let Some(prefix) = parse_list_line_prefix(line) else {
+            return false;
+        };
+        if caret < line_start + prefix.content_start {
+            return false;
+        }
+        let content = &line[prefix.content_start..];
+        if content.trim_matches([' ', '\t', '\r']).is_empty() {
+            return self.replace_local(line_start..line_end, "", line_start..line_start);
+        }
+        let insertion = format!("\n{}", prefix.next_line_prefix(line));
+        let next_caret = caret + insertion.len();
+        self.replace_local(caret..caret, &insertion, next_caret..next_caret)
+    }
+
+    /// Smart Backspace inside the active block: immediately after a line-leading Markdown block
+    /// prefix (`# `, `> `, `- `, `- [ ] `, `1. `, ``` etc.) it removes the whole prefix (preserving
+    /// leading indentation) so block structure changes cleanly under live re-parsing. Returns false
+    /// for ordinary backspaces so the TextArea deletes one character.
+    pub fn smart_backspace(&mut self) -> bool {
+        if self.active.is_none() {
+            return false;
+        }
+        let Some((anchor, focus)) = self.local_selection() else {
+            return false;
+        };
+        if anchor != focus || focus == 0 {
+            return false;
+        }
+        let caret = focus;
+        let text = self.editor.text.clone();
+        let line_start = text[..caret].rfind('\n').map_or(0, |index| index + 1);
+        let prefix = &text[line_start..caret];
+        let Some(indent_len) = matching_block_prefix_len(prefix) else {
+            return false;
+        };
+        let remove_start = line_start + indent_len;
+        self.replace_local(remove_start..caret, "", remove_start..remove_start)
+    }
+
+    /// Reconciles the active block after a local edit was committed to the shared source: keeps
+    /// an exact single-block match (updating its kind), retargets the caret-containing block when
+    /// an edit splits or merges blocks, keeps a blank trailing gap open so typing can start a new
+    /// paragraph, and closes when the edited region became an unknown/custom block. Returns
+    /// whether the active editor was retargeted to a different block/range (the caller should
+    /// restore keyboard focus after the active card moves).
+    pub fn reconcile_active(&mut self, source: &str, editable: &[EditableBlock]) -> bool {
+        let Some(active) = self.active.clone() else {
+            return false;
+        };
+        if !valid_active_range(&active.range, source) {
+            self.reset();
+            return false;
+        }
+        if let Some(block) = editable.iter().find(|block| block.range == active.range) {
+            self.set_active_kind(block.kind);
+            return false;
+        }
+        let Some((anchor_local, focus_local)) = self.local_selection() else {
+            return false;
+        };
+        let anchor_src = active.range.start + anchor_local;
+        let focus_src = active.range.start + focus_local;
+        if let Some(block) =
+            block_containing(editable, focus_src).or_else(|| block_containing(editable, anchor_src))
+        {
+            self.retarget_active(source, block, anchor_src, focus_src);
+            return true;
+        }
+        self.reconcile_region(source, editable, &active, focus_src)
+    }
+
+    fn reconcile_region(
+        &mut self,
+        source: &str,
+        editable: &[EditableBlock],
+        active: &ActiveBlock,
+        focus_src: usize,
+    ) -> bool {
+        let start = active.range.start;
+        let end = active.range.end;
+        let active_text = source.get(start..end).unwrap_or("");
+        if active_text.trim().is_empty() {
+            return false;
+        }
+        let contained: Vec<&EditableBlock> = editable
+            .iter()
+            .filter(|block| block.range.start >= start && block.range.end <= end)
+            .collect();
+        let Some(last) = contained.last() else {
+            self.close();
+            return false;
+        };
+        if is_pending_trailing_gap(source, active, last, contained.len()) {
+            // A trailing blank line after the single contained block stays in the active
+            // editor so the caret can begin the next paragraph; once text appears the next
+            // reconcile retargets to the newly scanned block.
+            return false;
+        }
+        let gap = source.get(last.range.end..end).unwrap_or("");
+        if !gap.chars().all(char::is_whitespace) {
+            self.close();
+            return false;
+        }
+        self.retarget_active(source, last, focus_src, focus_src);
+        true
+    }
+
+    fn retarget_active(
+        &mut self,
+        source: &str,
+        block: &EditableBlock,
+        anchor_src: usize,
+        focus_src: usize,
+    ) {
+        let anchor = local_selection_offset(block, anchor_src);
+        let focus = local_selection_offset(block, focus_src);
+        self.open(
+            source,
+            block.range.clone(),
+            block.kind,
+            Some((anchor, focus)),
+        );
+    }
+
     /// Ends an active IME composition, committing its preedit text into the local field model.
     /// Returns whether a composition was finished.
     pub fn finish_composition(&mut self) -> bool {
@@ -342,8 +545,9 @@ impl InstantPreview {
     }
 
     /// Re-seeds the active block and selection after the shared source changed underneath it
-    /// (shared undo/redo). Maps the old block start and selection offsets through `change`,
-    /// selects the editable block containing the mapped start, and clamps the selection into it.
+    /// (shared undo/redo). Maps the old block/selection offsets through `change`, selects the
+    /// editable block containing the mapped caret, retargets split blocks, preserves a pending
+    /// blank trailing gap when undoing new-block text, and clamps the selection into it.
     /// Returns false and resets instant state when no editable standard block remains.
     pub fn resync_after_source_change(
         &mut self,
@@ -353,11 +557,69 @@ impl InstantPreview {
         old_active: &ActiveBlock,
         old_selection: (usize, usize),
     ) -> bool {
-        let map = |offset: usize| change.map_or(offset, |change| change.map_offset(offset, true));
-        let mapped_start = map(old_active.range.start);
-        let mapped_anchor = map(old_selection.0);
-        let mapped_focus = map(old_selection.1);
-        let Some(block) = block_at_offset(editable, mapped_start, source.len()).cloned() else {
+        let map = |offset: usize, prefer_right: bool| {
+            change.map_or(offset, |change| change.map_offset(offset, prefer_right))
+        };
+        let mapped_start = map(old_active.range.start, false);
+        let mapped_end = map(old_active.range.end, true);
+        let mapped_anchor = floor_char_boundary(source, map(old_selection.0, true));
+        let mapped_focus = floor_char_boundary(source, map(old_selection.1, true));
+        let containing = |pos: usize| {
+            editable
+                .iter()
+                .find(|block| pos >= block.range.start && pos <= block.range.end)
+        };
+        if let Some(block) = containing(mapped_focus)
+            .or_else(|| containing(mapped_anchor))
+            .or_else(|| containing(mapped_start))
+        {
+            let anchor = local_selection_offset(block, mapped_anchor);
+            let focus = local_selection_offset(block, mapped_focus);
+            self.open(
+                source,
+                block.range.clone(),
+                block.kind,
+                Some((anchor, focus)),
+            );
+            return true;
+        }
+        // Undoing new-block text can leave the caret in a whitespace gap right after the
+        // preceding editable block. Re-open that block plus the trailing gap so the next edit
+        // (or redo) continues in the new paragraph rather than collapsing into the old block.
+        let pos = mapped_focus.min(source.len());
+        let preceding = editable.iter().rev().find(|block| {
+            block.range.end <= pos
+                && source
+                    .get(block.range.end..pos)
+                    .is_some_and(|gap| gap.chars().all(char::is_whitespace))
+        });
+        if let Some(block) = preceding {
+            let mut end = pos;
+            if mapped_end > end
+                && mapped_end <= source.len()
+                && source
+                    .get(block.range.end..mapped_end)
+                    .is_some_and(|gap| gap.chars().all(char::is_whitespace))
+            {
+                end = mapped_end;
+            }
+            if end > block.range.end {
+                let anchor = local_offset_in_range(block.range.start, end, mapped_anchor);
+                let focus = local_offset_in_range(block.range.start, end, mapped_focus);
+                let pending = EditableBlock {
+                    range: block.range.start..end,
+                    kind: block.kind,
+                };
+                self.open(
+                    source,
+                    pending.range.clone(),
+                    pending.kind,
+                    Some((anchor, focus)),
+                );
+                return true;
+            }
+        }
+        let Some(block) = block_at_offset(editable, mapped_focus, source.len()).cloned() else {
             self.reset();
             return false;
         };
@@ -984,13 +1246,232 @@ pub fn floor_char_boundary(source: &str, offset: usize) -> usize {
 
 /// Local selection offset of `source_offset` inside `block`, clamped to the block boundaries.
 pub fn local_selection_offset(block: &EditableBlock, source_offset: usize) -> usize {
-    if source_offset <= block.range.start {
+    local_offset_in_range(block.range.start, block.range.end, source_offset)
+}
+
+fn local_offset_in_range(start: usize, end: usize, source_offset: usize) -> usize {
+    if source_offset <= start {
         0
-    } else if source_offset >= block.range.end {
-        block.range.end - block.range.start
+    } else if source_offset >= end {
+        end - start
     } else {
-        source_offset - block.range.start
+        source_offset - start
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListLineKind {
+    Bullet(char),
+    Task(char),
+    Ordered(u64, char),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ListLinePrefix {
+    indent_end: usize,
+    content_start: usize,
+    kind: ListLineKind,
+}
+
+impl ListLinePrefix {
+    /// The next list marker to insert after Enter, keeping leading indentation and list kind.
+    /// Ordered lists increment their number; task items continue unchecked.
+    fn next_line_prefix(&self, line: &str) -> String {
+        let indent = &line[..self.indent_end];
+        match self.kind {
+            ListLineKind::Bullet(marker) => format!("{indent}{marker} "),
+            ListLineKind::Task(_) => format!("{indent}- [ ] "),
+            ListLineKind::Ordered(number, delimiter) => {
+                format!("{indent}{}{delimiter} ", number.saturating_add(1))
+            }
+        }
+    }
+}
+
+/// Parses one list/task/ordered marker line prefix (`- `, `* [x] `, `1. `) and returns the byte
+/// offsets where indentation ends and content starts.
+fn parse_list_line_prefix(line: &str) -> Option<ListLinePrefix> {
+    let indent_end = whitespace_len(line);
+    let rest = &line[indent_end..];
+    if rest.is_empty() {
+        return None;
+    }
+    let (kind, offset) = parse_list_line_marker(rest)?;
+    Some(ListLinePrefix {
+        indent_end,
+        content_start: indent_end + offset,
+        kind,
+    })
+}
+
+fn parse_list_line_marker(rest: &str) -> Option<(ListLineKind, usize)> {
+    let first = *rest.as_bytes().first()?;
+    if matches!(first, b'-' | b'+' | b'*') {
+        return parse_bullet_marker(rest);
+    }
+    if first.is_ascii_digit() {
+        return parse_ordered_marker(rest);
+    }
+    None
+}
+
+fn parse_bullet_marker(rest: &str) -> Option<(ListLineKind, usize)> {
+    let first = rest.as_bytes()[0] as char;
+    let after = rest.get(1..)?;
+    if !starts_with_space(after) {
+        return None;
+    }
+    let content_offset = 1 + whitespace_len(after);
+    let tail = &rest[content_offset..];
+    if let Some(task_len) = task_marker_len(tail) {
+        return Some((ListLineKind::Task(first), content_offset + task_len));
+    }
+    Some((ListLineKind::Bullet(first), content_offset))
+}
+
+fn parse_ordered_marker(rest: &str) -> Option<(ListLineKind, usize)> {
+    let bytes = rest.as_bytes();
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    let delimiter = *bytes.get(digits)?;
+    if !matches!(delimiter, b'.' | b')') {
+        return None;
+    }
+    let number = rest[..digits].parse::<u64>().ok()?;
+    let after = rest.get(digits + 1..)?;
+    if !starts_with_space(after) {
+        return None;
+    }
+    Some((
+        ListLineKind::Ordered(number, delimiter as char),
+        digits + 1 + whitespace_len(after),
+    ))
+}
+
+fn task_marker_len(rest: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    if bytes.len() < 3 || bytes[0] != b'[' || !matches!(bytes[1], b' ' | b'x' | b'X') {
+        return None;
+    }
+    if bytes[2] != b']' {
+        return None;
+    }
+    let tail = &rest[3..];
+    if !tail.is_empty() && !starts_with_space(tail) {
+        return None;
+    }
+    Some(3 + whitespace_len(tail))
+}
+
+fn starts_with_space(text: &str) -> bool {
+    matches!(text.as_bytes().first(), Some(b' ' | b'\t'))
+}
+
+fn whitespace_len(text: &str) -> usize {
+    text.bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count()
+}
+
+fn is_spaces_only(text: &str) -> bool {
+    text.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+}
+
+fn valid_active_range(range: &Range<usize>, source: &str) -> bool {
+    range.start <= range.end
+        && range.end <= source.len()
+        && source.is_char_boundary(range.start)
+        && source.is_char_boundary(range.end)
+}
+
+fn block_containing(editable: &[EditableBlock], pos: usize) -> Option<&EditableBlock> {
+    editable
+        .iter()
+        .find(|block| pos >= block.range.start && pos <= block.range.end)
+}
+
+fn is_pending_trailing_gap(
+    source: &str,
+    active: &ActiveBlock,
+    last: &EditableBlock,
+    contained_len: usize,
+) -> bool {
+    let gap = source.get(last.range.end..active.range.end).unwrap_or("");
+    contained_len == 1
+        && last.range.start == active.range.start
+        && !gap.is_empty()
+        && gap.chars().all(char::is_whitespace)
+}
+
+/// If `prefix` (the active line text before the caret) consists solely of leading indentation
+/// plus a Markdown block prefix, returns the leading indentation byte length so the whole marker
+/// can be removed while preserving indentation.
+fn matching_block_prefix_len(prefix: &str) -> Option<usize> {
+    let indent_len = whitespace_len(prefix);
+    let rest = &prefix[indent_len..];
+    let first = *rest.as_bytes().first()?;
+    let matched = match first {
+        b'#' => is_heading_prefix(rest),
+        b'>' => is_quote_prefix(rest),
+        b'-' | b'+' | b'*' => is_bullet_or_task_prefix(rest),
+        b'`' | b'~' => is_fence_prefix(rest),
+        byte => byte.is_ascii_digit() && is_ordered_prefix(rest),
+    };
+    matched.then_some(indent_len)
+}
+
+fn is_heading_prefix(rest: &str) -> bool {
+    let hashes = rest.bytes().take_while(|&byte| byte == b'#').count();
+    let tail = rest.get(hashes..).unwrap_or("");
+    (1..=6).contains(&hashes) && !tail.is_empty() && is_spaces_only(tail)
+}
+
+fn is_quote_prefix(rest: &str) -> bool {
+    rest.bytes().all(|byte| matches!(byte, b'>' | b' ' | b'\t')) && rest.contains(' ')
+}
+
+fn is_bullet_or_task_prefix(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    if bytes.len() < 2 {
+        return false;
+    }
+    let after = &rest[1..];
+    if is_spaces_only(after) {
+        return true;
+    }
+    let spaces = whitespace_len(after);
+    if spaces == 0 {
+        return false;
+    }
+    let tail = &after[spaces..];
+    is_task_tail(tail)
+}
+
+fn is_task_tail(tail: &str) -> bool {
+    let bytes = tail.as_bytes();
+    bytes.len() >= 3
+        && bytes[0] == b'['
+        && matches!(bytes[1], b' ' | b'x' | b'X')
+        && bytes[2] == b']'
+        && is_spaces_only(&tail[3..])
+}
+
+fn is_ordered_prefix(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || digits + 2 > bytes.len() {
+        return false;
+    }
+    if !matches!(bytes[digits], b'.' | b')') {
+        return false;
+    }
+    let tail = &rest[digits + 1..];
+    !tail.is_empty() && is_spaces_only(tail)
+}
+
+fn is_fence_prefix(rest: &str) -> bool {
+    let fence = rest.as_bytes()[0];
+    let count = rest.bytes().take_while(|&byte| byte == fence).count();
+    count >= 3 && rest.bytes().all(|byte| byte == fence)
 }
 
 #[cfg(test)]
@@ -1235,6 +1716,154 @@ mod tests {
         assert_eq!(found[1].1, InstantBlockKind::Paragraph);
         assert_eq!(&doc[found[1].0.clone()], "[ref]: destination");
         assert_eq!(found[2].1, InstantBlockKind::Paragraph);
+    }
+
+    #[test]
+    fn parses_list_and_block_prefixes_for_smart_keys() {
+        let bullet = parse_list_line_prefix("- 甲").unwrap();
+        assert_eq!(bullet.content_start, 2);
+        assert_eq!(bullet.next_line_prefix("- 甲"), "- ");
+        let indented = parse_list_line_prefix("  * 甲").unwrap();
+        assert_eq!(indented.indent_end, 2);
+        assert_eq!(indented.next_line_prefix("  * 甲"), "  * ");
+        let ordered = parse_list_line_prefix(" 12) 项").unwrap();
+        assert_eq!(ordered.content_start, 5);
+        assert_eq!(ordered.next_line_prefix(" 12) 项"), " 13) ");
+        let task = parse_list_line_prefix("- [x] 完成").unwrap();
+        assert_eq!(task.content_start, 6);
+        assert_eq!(task.next_line_prefix("- [x] 完成"), "- [ ] ");
+        assert_eq!(parse_list_line_prefix("- [x] 完成").unwrap().indent_end, 0);
+        assert_eq!(parse_list_line_prefix("- [x]").unwrap().content_start, 5);
+        assert!(parse_list_line_prefix("").is_none());
+        assert!(parse_list_line_prefix("   ").is_none());
+        assert!(parse_list_line_prefix("-甲").is_none());
+        assert!(parse_list_line_prefix("1.甲").is_none());
+        assert!(parse_list_line_prefix("1: 甲").is_none());
+        assert!(parse_list_line_prefix("1").is_none());
+        assert_eq!(
+            parse_list_line_prefix("- [x]tail").unwrap().content_start,
+            2
+        );
+        assert!(parse_list_line_prefix("普通").is_none());
+
+        assert_eq!(matching_block_prefix_len("## "), Some(0));
+        assert_eq!(matching_block_prefix_len("  > "), Some(2));
+        assert_eq!(matching_block_prefix_len("- [ ] "), Some(0));
+        assert_eq!(matching_block_prefix_len("  12. "), Some(2));
+        assert_eq!(matching_block_prefix_len("```"), Some(0));
+        assert_eq!(matching_block_prefix_len("~~~"), Some(0));
+        assert_eq!(matching_block_prefix_len("#"), None);
+        assert_eq!(matching_block_prefix_len(">"), None);
+        assert_eq!(matching_block_prefix_len("- [  ] "), None);
+        assert_eq!(matching_block_prefix_len("```rust"), None);
+        assert_eq!(matching_block_prefix_len(""), None);
+        assert_eq!(matching_block_prefix_len("  "), None);
+        assert_eq!(matching_block_prefix_len("-"), None);
+        assert_eq!(matching_block_prefix_len("-x"), None);
+        assert_eq!(matching_block_prefix_len("1"), None);
+        assert_eq!(matching_block_prefix_len("1x "), None);
+        assert_eq!(matching_block_prefix_len("普通"), None);
+    }
+
+    #[test]
+    fn smart_enter_backspace_format_insert_and_reconcile_active_work_locally() {
+        let mut preview = InstantPreview::default();
+        assert!(!preview.smart_enter());
+        assert!(!preview.smart_backspace());
+        assert!(!preview.apply_format_local(FormatAction::Bold));
+        assert!(!preview.insert_local("x"));
+
+        let source = "- 甲";
+        preview.open(source, 0..source.len(), InstantBlockKind::List, None);
+        assert!(preview.smart_enter());
+        assert_eq!(preview.editor().text, "- 甲\n- ");
+        // Empty list item Enter removes its marker.
+        let empty = "- ";
+        preview.open(empty, 0..empty.len(), InstantBlockKind::List, None);
+        assert!(preview.smart_enter());
+        assert_eq!(preview.editor().text, "");
+
+        // Smart Backspace removes a heading prefix only when the caret is after the prefix.
+        let heading = "# 标题";
+        preview.open(
+            heading,
+            0..heading.len(),
+            InstantBlockKind::Heading,
+            Some((2, 2)),
+        );
+        assert!(preview.smart_backspace());
+        assert_eq!(preview.editor().text, "标题");
+        preview.open(heading, 0..heading.len(), InstantBlockKind::Heading, None);
+        assert!(!preview.smart_backspace());
+
+        // Toolbar format and slash insertion operate on the active local selection/caret.
+        let doc = "word";
+        preview.open(doc, 0..doc.len(), InstantBlockKind::Paragraph, Some((0, 4)));
+        assert!(preview.apply_format_local(FormatAction::Bold));
+        assert_eq!(preview.editor().text, "**word**");
+        assert_eq!(preview.local_selection(), Some((2, 6)));
+        preview.editor_mut().set_selection(2, 6);
+        assert!(preview.insert_local("X"));
+        assert_eq!(preview.editor().text, "**X**");
+
+        // Reconcile retargets the caret's block after a paragraph split.
+        let old = "甲乙";
+        let mut split = InstantPreview::default();
+        split.open(old, 0..old.len(), InstantBlockKind::Paragraph, None);
+        split.editor.replace_text("甲\n\n乙");
+        split.editor.set_selection(5, 5);
+        split.active.as_mut().unwrap().range.end = 8;
+        let editable = scan_markdown_blocks("甲\n\n乙", 0);
+        assert!(split.reconcile_active("甲\n\n乙", &editable));
+        assert_eq!(split.active_range(), Some(5..8));
+        assert_eq!(split.editor().text, "乙");
+
+        // Trailing blank lines stay open as a pending active block until text appears.
+        split.editor.replace_text("甲\n\n");
+        split.editor.set_selection(5, 5);
+        split.active.as_mut().unwrap().range = 0..5;
+        let one = scan_markdown_blocks("甲\n\n", 0);
+        assert!(!split.reconcile_active("甲\n\n", &one));
+        assert_eq!(split.active_range(), Some(0..5));
+
+        // Custom/unknown non-whitespace content closes the inline editor cleanly.
+        let custom = "甲\n\n<!-- tabs -->\n# | 标签\n- x\n<!-- /tabs -->";
+        split.editor.replace_text(custom);
+        split.editor.set_selection(custom.len(), custom.len());
+        split.active.as_mut().unwrap().range = 0..custom.len();
+        let mut view = BlockView::default();
+        view.sync(custom);
+        let editable_custom = editable_blocks(custom, view.blocks());
+        assert!(!split.reconcile_active(custom, &editable_custom));
+        assert!(split.active().is_none());
+
+        // An out-of-range active block resets cleanly instead of panicking.
+        split.open("x", 0..1, InstantBlockKind::Paragraph, None);
+        split.active.as_mut().unwrap().range = 100..200;
+        assert!(!split.reconcile_active("x", &scan_markdown_blocks("x", 0)));
+        assert!(split.active().is_none());
+    }
+
+    #[test]
+    fn resync_preserves_pending_blank_gap_and_block_at_selection() {
+        let old = "abc\n\n新";
+        let new_source = "abc\n\n";
+        let change = source_change(old, new_source).unwrap();
+        let editable = scan_markdown_blocks(new_source, 0);
+        let mut preview = InstantPreview::default();
+        assert!(preview.resync_after_source_change(
+            new_source,
+            &editable,
+            Some(&change),
+            &ActiveBlock {
+                range: 5..8,
+                kind: InstantBlockKind::Paragraph,
+            },
+            (8, 8),
+        ));
+        assert_eq!(preview.active_range(), Some(0..5));
+        assert_eq!(preview.editor().text, "abc\n\n");
+        assert_eq!(preview.local_selection(), Some((5, 5)));
     }
 
     #[test]

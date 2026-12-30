@@ -14,8 +14,8 @@ use rune_kit::{Markdown, MissingImage, TextArea};
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
 use crate::frame::{
-    FAB_HEIGHT, FLOATING_BOTTOM_GAP, FLOATING_MARGIN_X, NOTICE_LEFT_GAP, ROUND_BUTTON_SIZE,
-    ScreenFrame, TOPBAR_PT, TOPBAR_PX,
+    FAB_HEIGHT, FLOATING_BOTTOM_GAP, FLOATING_MARGIN_X, FORMAT_BAR_HEIGHT, NOTICE_LEFT_GAP,
+    ROUND_BUTTON_SIZE, ScreenFrame, TOPBAR_PT, TOPBAR_PX,
 };
 use crate::instant::{self, EditableBlock, InstantBlockKind};
 use crate::library;
@@ -225,24 +225,12 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let card = card.child(doc);
 
     let meta_row = preview_meta_row(s, theme);
-
-    let mut content = col()
-        .key("preview-scroll")
-        .role("main")
-        .label(strings::PREVIEW_MAIN)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .px(20.0)
-        .pt(8.0)
-        .pb(24.0);
-    if !reading {
-        content = content.child(meta_row);
-    }
-    let content = content.child(card);
+    let content = preview_content(s, theme, reading, meta_row, card);
 
     let floating = preview_floating(theme, bottom_inset, reading);
+    let mut palette_layers: Vec<El> = Vec::new();
+    let preview_actions =
+        preview_actions(s, theme, &frame, reading, bottom_inset, &mut palette_layers);
 
     let mut body = col()
         .key("app")
@@ -266,6 +254,9 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     if !reading {
         body = body.child(topbar);
     }
+    if let Some(actions) = preview_actions {
+        body = body.child(actions);
+    }
     if let Some(floating) = floating {
         body = body.child(floating);
     }
@@ -274,9 +265,56 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     }
 
     crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
+        layer.extend(palette_layers);
         outline_sheet(s, theme, cx, layer);
         share_sheet(s, theme, cx, layer);
     })
+}
+
+fn preview_content(s: &State, theme: &StudyTheme, reading: bool, meta_row: El, card: El) -> El {
+    let mut content = col()
+        .key("preview-scroll")
+        .role("main")
+        .label(strings::PREVIEW_MAIN)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .px(20.0)
+        .pt(8.0)
+        .pb(24.0);
+    if !reading {
+        content = content.child(meta_row);
+        if let Some(banner) = crate::editor::image_error_banner(s, theme) {
+            content = content.child(col().w_full().pb(8.0).child(banner));
+        }
+    }
+    content.child(card)
+}
+
+fn preview_actions(
+    s: &State,
+    theme: &StudyTheme,
+    frame: &ScreenFrame,
+    reading: bool,
+    bottom_inset: f32,
+    palette_layers: &mut Vec<El>,
+) -> Option<El> {
+    if reading || s.instant.active().is_none() {
+        return None;
+    }
+    let slash = crate::editor::slash_trigger(s, theme, frame, None, palette_layers);
+    Some(
+        row()
+            .key("preview-actions")
+            .pin(
+                None,
+                None,
+                Some(FLOATING_MARGIN_X),
+                Some(bottom_inset + FLOATING_BOTTOM_GAP),
+            )
+            .child(slash),
+    )
 }
 
 fn preview_notice(s: &State, theme: &StudyTheme, frame: &ScreenFrame, reading: bool) -> Option<El> {
@@ -765,7 +803,7 @@ fn active_block_item(
         .unwrap_or(InstantBlockKind::Paragraph);
     let label = strings::editing_block_label(ordinal + 1, kind.label());
     let editor_text = s.instant.editor().text.clone();
-    let max_h = (frame.available_height(120.0) * 0.42).clamp(72.0, 280.0);
+    let max_h = (frame.available_height(120.0 + FORMAT_BAR_HEIGHT) * 0.42).clamp(72.0, 280.0);
     let k = theme.editor_kit.clone();
     let editor = TextArea::new(s.instant.editor())
         .label(strings::BLOCK_EDITOR_LABEL)
@@ -778,6 +816,11 @@ fn active_block_item(
         .reveal_caret_on_focus(true)
         .on_edit(|s: &mut State| s.instant.editor_mut())
         .on_change(|s: &mut State, tx: &mut Tx| s.on_block_editor_change(tx))
+        .on_input_paste(
+            |s: &mut State, content: &rune::ClipboardContent, tx: &mut Tx| {
+                s.on_editor_paste(content, tx)
+            },
+        )
         .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
             s.on_block_editor_key_preview(ev, tx)
         })
@@ -841,6 +884,7 @@ fn active_block_item(
         .fill(p.paper)
         .border(1.0, p.accent)
         .child(header)
+        .child(crate::editor::format_toolbar(theme))
         .child(editor)
         .child(
             text(strings::BLOCK_LIVE_PREVIEW_HINT)
