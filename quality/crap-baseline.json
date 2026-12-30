@@ -4797,10 +4797,10 @@
     {
       "file": "./src/library.rs",
       "function": "theme_selector_dialog",
-      "line": 2097,
-      "cyclomatic": 8.0,
+      "line": 2112,
+      "cyclomatic": 10.0,
       "coverage": 100.0,
-      "crap": 8.0
+      "crap": 10.0
     },
     {
       "file": "./src/library.rs",
@@ -4930,13 +4930,17 @@
       "file": "./src/library_session.rs",
       "function": "LibrarySession::confirm_dialog",
       "line": 542,
-      "cyclomatic": 4.0,
+      "cyclomatic": 6.0,
       "coverage": 90.0,
-      "crap": 4.016,
+      "crap": 6.036,
       "uncovered": [
         {
-          "start": 553,
-          "end": 553
+          "start": 554,
+          "end": 554
+        },
+        {
+          "start": 565,
+          "end": 565
         }
       ]
     },
@@ -6857,10 +6861,10 @@
     {
       "file": "./src/sheet.rs",
       "function": "settings_gear_layer",
-      "line": 171,
-      "cyclomatic": 2.0,
+      "line": 172,
+      "cyclomatic": 3.0,
       "coverage": 100.0,
-      "crap": 2.0
+      "crap": 3.0
     },
     {
       "file": "./src/stats.rs",
@@ -7429,10 +7433,10 @@
     {
       "file": "./src/surface.rs",
       "function": "AppSurface::open_exclusive",
-      "line": 314,
-      "cyclomatic": 5.0,
+      "line": 328,
+      "cyclomatic": 6.0,
       "coverage": 100.0,
-      "crap": 5.0
+      "crap": 6.0
     },
     {
       "file": "./src/surface.rs",
@@ -7469,10 +7473,10 @@
     {
       "file": "./src/surface.rs",
       "function": "AppSurface::open_theme_selector",
-      "line": 267,
-      "cyclomatic": 4.0,
+      "line": 268,
+      "cyclomatic": 5.0,
       "coverage": 100.0,
-      "crap": 4.0
+      "crap": 5.0
     },
     {
       "file": "./src/surface.rs",
