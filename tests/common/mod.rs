@@ -228,6 +228,8 @@ pub struct TestBackendControl {
     denied_lists: Arc<Mutex<HashSet<String>>>,
     revoke_on_create: Arc<AtomicBool>,
     read_errors: Arc<Mutex<HashMap<String, FileError>>>,
+    rename_calls: Arc<AtomicUsize>,
+    delete_calls: Arc<AtomicUsize>,
 }
 
 impl TestBackendControl {
@@ -237,7 +239,19 @@ impl TestBackendControl {
             denied_lists: Arc::new(Mutex::new(HashSet::new())),
             revoke_on_create: Arc::new(AtomicBool::new(false)),
             read_errors: Arc::new(Mutex::new(HashMap::new())),
+            rename_calls: Arc::new(AtomicUsize::new(0)),
+            delete_calls: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Number of provider `rename` calls attempted (including rejected revoked-access calls).
+    pub fn rename_calls(&self) -> usize {
+        self.rename_calls.load(Ordering::SeqCst)
+    }
+
+    /// Number of provider `delete` calls attempted (including rejected revoked-access calls).
+    pub fn delete_calls(&self) -> usize {
+        self.delete_calls.load(Ordering::SeqCst)
     }
 
     pub fn set_state(&self, state: FolderState) {
@@ -348,11 +362,13 @@ impl FileProvider for TestBackend {
     }
 
     fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
+        self.control.rename_calls.fetch_add(1, Ordering::SeqCst);
         self.check_ready()?;
         FileProvider::rename(&self.dir, from, to)
     }
 
     fn delete(&self, name: &str) -> Result<(), FileError> {
+        self.control.delete_calls.fetch_add(1, Ordering::SeqCst);
         self.check_ready()?;
         FileProvider::delete(&self.dir, name)
     }
