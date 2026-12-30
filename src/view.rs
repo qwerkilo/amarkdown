@@ -1342,7 +1342,7 @@ fn source_entry_button(
     theme: &StudyTheme,
     id: usize,
     kind: &str,
-    range: std::ops::Range<usize>,
+    source_kind: instant::CustomSourceKind,
 ) -> El {
     let p = theme.palette;
     let scale = theme.font_scale;
@@ -1363,7 +1363,9 @@ fn source_entry_button(
                 .font(TextStyle::new(11.0 * scale, 700.0).lh(15.0 * scale))
                 .color(p.accent),
         )
-        .on_press(move |s: &mut State, tx: &mut Tx| s.enter_custom_block_source(tx, range.clone()))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.enter_custom_block_source(tx, id, source_kind)
+        })
 }
 
 /// An enhanced code block in 书房 style: a deep ink-green rounded card with a header band
@@ -1451,7 +1453,10 @@ fn code_header(
                 .grow(1.0)
                 .wrap(),
         );
-    } else {
+    } else if source.is_some() {
+        // Keep the untitled header's language tag left-aligned when no source button exists
+        // (reading mode/no-source paths); the spacer is only needed to right-align the tools
+        // row beside an added 源码 button.
         header = header.child(row().grow(1.0));
     }
     let mut tools = row()
@@ -1473,8 +1478,13 @@ fn code_header(
                         .color(p.code_muted),
                 ),
         );
-    if let Some(range) = source {
-        tools = tools.child(source_entry_button(theme, id, strings::BLOCK_CODE, range));
+    if source.is_some() {
+        tools = tools.child(source_entry_button(
+            theme,
+            id,
+            strings::BLOCK_CODE,
+            instant::CustomSourceKind::Code,
+        ));
     }
     header.child(tools)
 }
@@ -1726,16 +1736,44 @@ fn tabs_strip_row(
     strip: El,
     source: Option<std::ops::Range<usize>>,
 ) -> El {
-    if let Some(range) = source {
+    if source.is_some() {
         row()
             .key(format!("tabs-strip-row-{id}"))
             .w_full()
             .items_center()
             .gap(8.0)
             .child(strip.grow(1.0).min_w(0.0))
-            .child(source_entry_button(theme, id, strings::TABLIST, range))
+            .child(source_entry_button(
+                theme,
+                id,
+                strings::TABLIST,
+                instant::CustomSourceKind::Tabs,
+            ))
     } else {
         strip.w_full()
+    }
+}
+
+fn fold_header(
+    theme: &StudyTheme,
+    id: usize,
+    toggle: El,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
+    if source.is_some() {
+        row()
+            .key(format!("fold-header-{id}"))
+            .w_full()
+            .items_center()
+            .child(toggle.grow(1.0).min_w(0.0))
+            .child(row().pr(12.0).child(source_entry_button(
+                theme,
+                id,
+                strings::FOLD,
+                instant::CustomSourceKind::Fold,
+            )))
+    } else {
+        toggle.w_full()
     }
 }
 
@@ -1855,28 +1893,6 @@ fn fold_block(
         .pt(4.0)
         .pb(14.0)
         .child(card)
-}
-
-fn fold_header(
-    theme: &StudyTheme,
-    id: usize,
-    toggle: El,
-    source: Option<std::ops::Range<usize>>,
-) -> El {
-    if let Some(range) = source {
-        row()
-            .key(format!("fold-header-{id}"))
-            .w_full()
-            .items_center()
-            .child(toggle.grow(1.0).min_w(0.0))
-            .child(
-                row()
-                    .pr(12.0)
-                    .child(source_entry_button(theme, id, strings::FOLD, range)),
-            )
-    } else {
-        toggle.w_full()
-    }
 }
 
 /// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls

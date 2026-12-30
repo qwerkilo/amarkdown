@@ -556,13 +556,13 @@ fn emit_custom_block(
     }
     items.push(ParsedItem::Block {
         kind,
-        range: open_start..custom_block_end(source, open_start, close_end),
+        range: open_start..trim_custom_block_end(source, open_start, close_end),
     });
     *next_custom_id += 1;
     *markdown_start = close_end;
 }
 
-fn custom_block_end(source: &str, open_start: usize, close_end: usize) -> usize {
+fn trim_custom_block_end(source: &str, open_start: usize, close_end: usize) -> usize {
     let mut range_end = close_end;
     while range_end > open_start
         && matches!(source.as_bytes().get(range_end - 1), Some(b'\n' | b'\r'))
@@ -2008,6 +2008,113 @@ mod tests {
         );
         assert_eq!(reference_definition_label("    [ref]: dest"), None);
         assert_eq!(reference_definition_label("[not a ref]"), None);
+    }
+
+    #[test]
+    fn custom_block_ranges_preserve_crlf_bom_blank_lines_and_indentation() {
+        // CRLF tabs block with leading blank lines and indentation: the range starts at the
+        // opening line's leading spaces, keeps CRLF inside, and strips the closing line's CRLF.
+        let source = "\n\n  <!-- tabs -->\r\n# | 甲\r\n正文\r\n  <!-- /tabs -->\r\n\r\n";
+        let view = synced(source);
+        let tabs = view
+            .blocks()
+            .iter()
+            .find(|block| matches!(block.kind, BlockKind::Tabs { .. }))
+            .expect("crlf tabs block");
+        let expected = "  <!-- tabs -->\r\n# | 甲\r\n正文\r\n  <!-- /tabs -->";
+        assert_eq!(&source[tabs.range.clone()], expected);
+        assert_eq!(tabs.range.start, source.find(expected).unwrap());
+        assert_eq!(tabs.range.end, tabs.range.start + expected.len());
+
+        // BOM elsewhere in the document shifts byte offsets; a BOM directly before a first-line
+        // delimiter remains the documented pre-existing unsupported form.
+        let bom_elsewhere = format!("\u{feff}# 标题\n\n{expected}\n");
+        let view = synced(&bom_elsewhere);
+        let tabs = view
+            .blocks()
+            .iter()
+            .find(|block| matches!(block.kind, BlockKind::Tabs { .. }))
+            .expect("bom elsewhere tabs block");
+        assert_eq!(&bom_elsewhere[tabs.range.clone()], expected);
+        assert_eq!(
+            tabs.range.start,
+            bom_elsewhere.find("  <!-- tabs -->").unwrap()
+        );
+        let bom_at_start = "\u{feff}<!-- tabs -->\n# | 甲\n正文\n<!-- /tabs -->";
+        let view = synced(bom_at_start);
+        assert!(
+            view.blocks()
+                .iter()
+                .all(|block| matches!(block.kind, BlockKind::Markdown { .. })),
+            "BOM directly before a custom delimiter is pre-existing unsupported"
+        );
+
+        // Enhanced fence at EOF without newline and with trailing blank lines: indentation is
+        // included; closing newline/trailing blank lines are excluded.
+        let fence = "   ```rust title=\"a.rs\"\r\nfn x() {}\r\n   ```";
+        let view = synced(fence);
+        let code = view
+            .blocks()
+            .iter()
+            .find(|block| matches!(block.kind, BlockKind::Code { .. }))
+            .expect("indented crlf code at EOF");
+        assert_eq!(&fence[code.range.clone()], fence);
+        let trailing = format!("{fence}\r\n\r\n\n");
+        let view = synced(&trailing);
+        let code = view
+            .blocks()
+            .iter()
+            .find(|block| matches!(block.kind, BlockKind::Code { .. }))
+            .expect("code with trailing blank lines");
+        assert_eq!(&trailing[code.range.clone()], fence);
+
+        // Fold at EOF without newline has an exact delimiter-to-delimiter range.
+        let fold = "<!-- fold -->\n**摘要**\n正文\n<!-- /fold -->";
+        let view = synced(fold);
+        let block = view
+            .blocks()
+            .iter()
+            .find(|block| matches!(block.kind, BlockKind::Fold { .. }))
+            .expect("fold at EOF");
+        assert_eq!(&fold[block.range.clone()], fold);
+    }
+
+    #[test]
+    fn custom_block_ranges_cover_adjacent_and_nested_blocks() {
+        let tabs = "<!-- tabs -->\n# | 甲\n甲\n<!-- /tabs -->";
+        let fold = "<!-- fold -->\n**摘要**\n正文\n<!-- /fold -->";
+        let code = "```rust title=\"a.rs\"\nfn x() {}\n```";
+        let source = format!("{tabs}\n{fold}\n{code}\n");
+        let view = synced(&source);
+        let custom: Vec<&Block> = view
+            .blocks()
+            .iter()
+            .filter(|block| !matches!(block.kind, BlockKind::Markdown { .. }))
+            .collect();
+        assert_eq!(custom.len(), 3);
+        assert!(matches!(custom[0].kind, BlockKind::Tabs { .. }));
+        assert!(matches!(custom[1].kind, BlockKind::Fold { .. }));
+        assert!(matches!(custom[2].kind, BlockKind::Code { .. }));
+        assert_eq!(&source[custom[0].range.clone()], tabs);
+        assert_eq!(&source[custom[1].range.clone()], fold);
+        assert_eq!(&source[custom[2].range.clone()], code);
+        assert_eq!(custom[1].range.start, custom[0].range.end + 1);
+        assert_eq!(custom[2].range.start, custom[1].range.end + 1);
+
+        // Nested tabs/fold/code markers inside a custom block stay inside the outer block's one
+        // range and do not create additional blocks.
+        let nested = "<!-- tabs -->\n# | 甲\n<!-- fold -->\n**嵌套**\n<!-- /fold -->\n```rust title=\"inner.rs\"\nfn inner() {}\n```\n<!-- /tabs -->";
+        let view = synced(nested);
+        assert_eq!(view.blocks().len(), 1);
+        assert!(matches!(view.blocks()[0].kind, BlockKind::Tabs { .. }));
+        assert_eq!(&nested[view.blocks()[0].range.clone()], nested);
+
+        // Markers inside an enhanced code body never create nested custom blocks.
+        let fenced = "```rust title=\"outer.rs\"\n<!-- tabs -->\n# | 假\n<!-- /tabs -->\n```";
+        let view = synced(fenced);
+        assert_eq!(view.blocks().len(), 1);
+        assert!(matches!(view.blocks()[0].kind, BlockKind::Code { .. }));
+        assert_eq!(&fenced[view.blocks()[0].range.clone()], fenced);
     }
 
     #[test]
