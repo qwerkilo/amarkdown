@@ -540,6 +540,18 @@ impl LibrarySession {
 
     /// Confirms the current form or delete-confirmation dialog.
     pub fn confirm_dialog(&mut self) -> LibraryEffect {
+        // Re-check authorization before confirming a mutating dialog so revoked access enters
+        // the folder gate without invoking the provider's rename/delete/create operation.
+        if self.dialog.is_some() {
+            let _ = self.root.sync();
+            if self.folder_state() != FolderState::Ready {
+                self.reset_unauthorized();
+                return LibraryEffect {
+                    folder_sync: true,
+                    ..LibraryEffect::default()
+                };
+            }
+        }
         match self.dialog.take() {
             Some(LibraryDialog::Form {
                 kind,
