@@ -8,7 +8,7 @@ use common::*;
 
 use amarkdown::State;
 use amarkdown::files::LocalDir;
-use amarkdown::root::NotesRoot;
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::settings::{FontSize, KEY_WRAP_CODE, MemorySettings, SettingsStore};
 use amarkdown::strings;
 use amarkdown::theme::{STUDY_LIGHT_ID, StudyTheme, ThemeCategory, builtin_presets};
@@ -466,6 +466,119 @@ fn inline_selection_delete_copy_paste_and_ime_compose_update_shared_source() {
 }
 
 #[test]
+fn active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing() {
+    // Ticket 01 regression: active-block inline text + IME preedit must be committed into the
+    // clipboard/share snapshot without closing the active block or losing the draft/focus.
+    let root = TempRoot::new("instant-pending-copy");
+    root.file("note.md", "# 标题\n\n原段落。\n\n尾段\n");
+    let state = amarkdown::State::new(root.path()).with_sharer(FakeSharer::ok());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "甲");
+    advance(&mut rt, 0.05);
+    rt.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt.frame(0.0);
+    advance(&mut rt, 0.05);
+    assert_eq!(root.read_text("note.md"), "# 标题\n\n原段落。\n\n尾段\n");
+
+    rt.click_by_role("button", strings::SHARE);
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_ok(),
+        "share sheet opens over the active block"
+    );
+    rt.click_by_role("button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some("# 标题\n\n原段落。甲日本語\n\n尾段\n"),
+        "copy includes typed text and pending IME composition"
+    );
+    assert!(
+        rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_err()
+    );
+    assert_active_block_present(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "原段落。甲日本語");
+    assert!(
+        rt.find_by_role("button", strings::SHARE)
+            .expect("share trigger")
+            .focused,
+        "closing the sheet keeps a valid focus target"
+    );
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n原段落。\n\n尾段\n",
+        "copy does not force an immediate disk write"
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n原段落。甲日本語\n\n尾段\n",
+        "the committed draft still autosaves"
+    );
+    rt.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
+    advance(&mut rt, 0.1);
+    type_text(&mut rt, "续");
+    advance(&mut rt, 0.1);
+    assert_eq!(block_textbox_text(&rt), "原段落。甲日本語续");
+    advance(&mut rt, 0.8);
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n原段落。甲日本語续\n\n尾段\n"
+    );
+
+    // Same guarantee for Share Markdown through the injected platform share seam.
+    let root_share = TempRoot::new("instant-pending-share");
+    root_share.file("分享.md", "原段落。");
+    let sharer = FakeSharer::ok();
+    let state = amarkdown::State::new(root_share.path()).with_sharer(sharer.clone());
+    let mut rt_share = launch_state(state, false);
+    open_doc(&mut rt_share, "分享.md");
+    click_block(&mut rt_share, 1, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt_share, "乙");
+    advance(&mut rt_share, 0.05);
+    rt_share.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt_share.frame(0.0);
+    advance(&mut rt_share, 0.05);
+    rt_share.click_by_role("button", strings::SHARE);
+    advance(&mut rt_share, 0.2);
+    rt_share.click_by_role("button", strings::SHARE_MARKDOWN);
+    advance(&mut rt_share, 0.1);
+    let calls = sharer.calls();
+    assert_eq!(calls.len(), 1, "one share hand-off");
+    assert_eq!(calls[0].0, "分享.md");
+    assert_eq!(
+        calls[0].1, "原段落。乙日本語",
+        "share receives typed text and pending IME composition"
+    );
+    assert!(
+        rt_share
+            .find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_err()
+    );
+    assert_active_block_present(&rt_share, 1, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt_share), "原段落。乙日本語");
+    assert!(
+        rt_share
+            .find_by_role("button", strings::SHARE)
+            .expect("share trigger")
+            .focused,
+        "closing the share sheet keeps a valid focus target"
+    );
+    assert_eq!(root_share.read_text("分享.md"), "原段落。");
+    advance(&mut rt_share, 0.8);
+    assert_eq!(root_share.read_text("分享.md"), "原段落。乙日本語");
+    rt_share.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
+    advance(&mut rt_share, 0.1);
+    type_text(&mut rt_share, "续");
+    advance(&mut rt_share, 0.1);
+    assert_eq!(block_textbox_text(&rt_share), "原段落。乙日本語续");
+}
+
+#[test]
 fn inline_undo_redo_and_source_editor_share_one_history() {
     let root = TempRoot::new("instant-undo");
     root.file("note.md", "# 标题\n\n段落。\n\n尾段。\n");
@@ -729,6 +842,222 @@ fn instant_preview_edit_autosaves_fails_keeps_draft_retries_and_blocks_navigatio
     tap_button(&mut rt, strings::BLOCK_DONE);
     advance(&mut rt, 0.15);
     assert!(has_text_containing(&rt.elements(), "不可丢失。一二"));
+}
+
+#[test]
+fn permission_revoked_during_instant_pending_autosave_preserves_draft_and_recovers() {
+    let root = TempRoot::new("instant-revoked-pending-autosave");
+    let original = "# 原文\n\n草稿不能丢。\n";
+    root.file("note.md", original);
+    let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
+    let app = State::with_root(NotesRoot::new(backend));
+    let mut rt = launch_state(app, false);
+
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "未保存");
+    let edited = "# 原文\n\n草稿不能丢。未保存\n";
+    assert_eq!(block_textbox_text(&rt), "草稿不能丢。未保存");
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+
+    // Revoke authorization after typing but before the 600 ms autosave debounce fires.
+    control.set_state(FolderState::Revoked);
+    advance(&mut rt, 0.8);
+    let elements = rt.elements();
+    assert!(
+        has_text(&elements, strings::REVOKED_TITLE),
+        "revoked folder gate takes over after the failed instant autosave"
+    );
+    assert_eq!(
+        root.bytes("note.md"),
+        original.as_bytes(),
+        "failed PermissionLost save from the active block must not touch disk"
+    );
+    assert!(
+        rt.find_by_role("navigation", strings::DOC_NAV).is_err(),
+        "the revoked gate replaces the instant preview screen"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err(),
+        "the active inline block editor is not shown over the revoked gate"
+    );
+
+    // Restoring authorization re-enters the library with the dirty draft preserved, 保存失败
+    // visible and retry available; losing focus while still revoked cannot flush and clear it.
+    rt.window_focus(false);
+    rt.frame(0.0);
+    control.set_state(FolderState::Ready);
+    rt.window_focus(true);
+    pump(&mut rt);
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::LIB_TITLE));
+    assert!(has_text(&elements, strings::SAVE_FAILED));
+    assert!(
+        rt.find_by_role("button", strings::RETRY_SAVE).is_ok(),
+        "failed inline draft retry stays available after reauthorization"
+    );
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    pump(&mut rt);
+    assert_eq!(root.bytes("note.md"), edited.as_bytes());
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::SAVED));
+    assert!(!has_text(&elements, strings::SAVE_FAILED));
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_err());
+
+    // The saved draft is the document content when the note is opened again.
+    open_doc(&mut rt, "note.md");
+    assert!(has_text_containing(&rt.elements(), "草稿不能丢。未保存"));
+}
+
+fn delete_library_note(rt: &mut rune::Runtime<State>, name: &str) {
+    tap_button(rt, &strings::action_label(name));
+    tap_button(rt, strings::MENU_DELETE);
+    tap_button(rt, strings::DELETE);
+    pump(rt);
+}
+
+fn assert_clean_instant_preview_after_delete(
+    rt: &mut rune::Runtime<State>,
+    old_text: &str,
+    new_text: &str,
+    source: &str,
+) {
+    let elements = rt.elements();
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert!(rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok());
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err(),
+        "another note must not inherit an old active inline block editor"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
+        "another note opens in instant preview, not the old Source editor"
+    );
+    assert!(
+        rt.find_by_role("group", &active_label(2, strings::BLOCK_PARAGRAPH))
+            .is_err(),
+        "another note exposes no inherited active block card"
+    );
+    assert!(
+        rt.find_by_role("article", &article_label(1, strings::BLOCK_HEADING))
+            .is_ok()
+    );
+    assert!(
+        rt.find_by_role("article", &article_label(2, strings::BLOCK_PARAGRAPH))
+            .is_ok()
+    );
+    assert!(has_text_containing(&elements, new_text));
+    assert!(!has_text_containing(&elements, old_text));
+    let custom_button = rt
+        .find_by_role("button", &strings::custom_source_label(1, strings::TABLIST))
+        .expect("custom block source button on the new note");
+    assert!(
+        !custom_button.focused,
+        "another note does not inherit old custom-source focus or return state"
+    );
+
+    // Entering Source from the clean preview starts with no inherited selection.
+    tap_button(rt, strings::SOURCE);
+    advance(rt, 0.2);
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("Source editor for the new note");
+    assert_eq!(editor.text.as_deref(), Some(source));
+    let selection = editor_selection_range(&editor);
+    assert!(
+        selection.is_empty(),
+        "another note starts Source with a collapsed caret, not the old selection: {selection:?}"
+    );
+}
+
+#[test]
+fn deleting_current_note_after_inline_edit_opens_clean_instant_preview() {
+    let root = TempRoot::new("instant-delete-after-inline");
+    root.file(
+        "甲.md",
+        "# 甲标题\n\n甲旧段落。\n\n<!-- tabs -->\n# | 甲标签\n甲标签内容\n<!-- /tabs -->\n\n甲尾段。\n",
+    );
+    root.file(
+        "乙.md",
+        "# 乙标题\n\n乙新段落。\n\n<!-- tabs -->\n# | 乙标签\n乙标签内容\n<!-- /tabs -->\n",
+    );
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "甲.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "草稿");
+    advance(&mut rt, 0.05);
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "甲旧段落。草稿");
+
+    // Back to library commits and saves the inline draft before deleting the current note.
+    tap_button(&mut rt, strings::BACK);
+    assert_eq!(
+        root.read_text("甲.md"),
+        "# 甲标题\n\n甲旧段落。草稿\n\n<!-- tabs -->\n# | 甲标签\n甲标签内容\n<!-- /tabs -->\n\n甲尾段。\n"
+    );
+    delete_library_note(&mut rt, "甲.md");
+    assert!(!root.path().join("甲.md").exists());
+
+    open_doc(&mut rt, "乙.md");
+    assert_eq!(
+        root.read_text("乙.md"),
+        "# 乙标题\n\n乙新段落。\n\n<!-- tabs -->\n# | 乙标签\n乙标签内容\n<!-- /tabs -->\n"
+    );
+    assert_clean_instant_preview_after_delete(
+        &mut rt,
+        "甲旧段落。",
+        "乙新段落。",
+        "# 乙标题\n\n乙新段落。\n\n<!-- tabs -->\n# | 乙标签\n乙标签内容\n<!-- /tabs -->\n",
+    );
+}
+
+#[test]
+fn deleting_current_note_after_custom_source_entry_clears_return_and_selection() {
+    let root = TempRoot::new("instant-delete-after-custom-source");
+    let old_source =
+        "# 甲标题\n\n甲旧段落。\n\n<!-- tabs -->\n# | 甲标签\n甲标签内容\n<!-- /tabs -->\n";
+    root.file("甲.md", old_source);
+    root.file(
+        "乙.md",
+        "# 乙标题\n\n乙新段落。\n\n<!-- tabs -->\n# | 乙标签\n乙标签内容\n<!-- /tabs -->\n",
+    );
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "甲.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "草稿");
+    advance(&mut rt, 0.05);
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    let tabs_name = strings::custom_source_label(1, strings::TABLIST);
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.15);
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("Source editor from custom block");
+    let committed = old_source.replace("甲旧段落。", "甲旧段落。草稿");
+    assert_eq!(
+        editor_selection_range(&editor),
+        custom_range(
+            &committed,
+            "<!-- tabs -->\n# | 甲标签\n甲标签内容\n<!-- /tabs -->"
+        )
+    );
+
+    // Leaving the custom-source Source editor, deleting the current note, then opening another
+    // note must not restore the old active block/selection/source-return target.
+    tap_button(&mut rt, strings::BACK);
+    delete_library_note(&mut rt, "甲.md");
+    assert!(!root.path().join("甲.md").exists());
+
+    open_doc(&mut rt, "乙.md");
+    assert_clean_instant_preview_after_delete(
+        &mut rt,
+        "甲旧段落。",
+        "乙新段落。",
+        "# 乙标题\n\n乙新段落。\n\n<!-- tabs -->\n# | 乙标签\n乙标签内容\n<!-- /tabs -->\n",
+    );
 }
 
 #[test]

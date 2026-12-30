@@ -406,7 +406,8 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     let root = fixture();
     let store = MemorySettings::new();
     let io = FakeThemeFileIo::new();
-    let imported = fixture_theme("custom:pending", "异步主题", ThemeCategory::Dark);
+    let stale = fixture_theme("custom:stale", "旧结果主题", ThemeCategory::Dark);
+    let imported = fixture_theme("custom:fresh", "新结果主题", ThemeCategory::Dark);
     io.queue_open_deferred();
     let mut rt = launch_with(&root, store.clone(), &io, false, WINDOW);
     open_settings(&mut rt);
@@ -420,52 +421,97 @@ fn pending_theme_file_results_are_polled_without_losing_in_memory_state() {
     );
     assert!(rt.find_by_role("radio", &imported.name).is_err());
 
+    // Repeated import/export triggers while the picker is pending neither start another picker
+    // nor overwrite/discard the in-flight operation.
+    tap_button(&mut rt, strings::THEME_IMPORT);
+    tap_button(&mut rt, strings::THEME_IMPORT);
+    assert_eq!(io.open_calls(), 1);
+    assert!(io.save_calls().is_empty());
+    assert!(stored_themes_opt(&store).is_none());
+
     // Closing the selector cancels the in-flight pending op; a late platform result is ignored.
     close_selector(&mut rt);
     io.complete_open(ThemeFileOpenOutcome::Opened(
-        theme_file_to_json(&imported).into_bytes(),
+        theme_file_to_json(&stale).into_bytes(),
     ));
     pump(&mut rt);
     assert!(stored_themes_opt(&store).is_none());
     open_picker(&mut rt);
     pump(&mut rt);
     assert!(
-        rt.find_by_role("radio", &imported.name).is_err(),
+        rt.find_by_role("radio", &stale.name).is_err(),
         "stale completed result is not applied after the selector reopens"
     );
-    assert!(
-        rt.find_by_role("status", &strings::theme_imported(&imported.name))
-            .is_err()
-    );
+    expect_no_notice(&rt, &strings::theme_imported(&stale.name));
 
-    // A fresh import after reopening works normally.
+    // A fresh import after reopening starts a new pending op; the stale completed result is not
+    // reused to satisfy it, and repeated triggers while pending still do not overlap.
     io.queue_open_deferred();
     tap_button(&mut rt, strings::THEME_IMPORT);
     pump(&mut rt);
+    assert_eq!(io.open_calls(), 2);
+    assert!(
+        stored_themes_opt(&store).is_none(),
+        "stale completed result must not be applied to the new pending import"
+    );
+    assert!(rt.find_by_role("radio", &stale.name).is_err());
+    assert!(rt.find_by_role("radio", &imported.name).is_err());
+    expect_no_notice(&rt, &strings::theme_imported(&stale.name));
+    tap_button(&mut rt, strings::THEME_IMPORT);
     assert_eq!(io.open_calls(), 2);
     io.complete_open(ThemeFileOpenOutcome::Opened(
         theme_file_to_json(&imported).into_bytes(),
     ));
     pump(&mut rt);
     assert!(rt.find_by_role("radio", &imported.name).is_ok());
+    assert!(rt.find_by_role("radio", &stale.name).is_err());
     let success = strings::theme_imported(&imported.name);
     assert!(rt.find_by_role("status", &success).is_ok());
+    assert_eq!(stored_themes(&store), vec![imported.clone()]);
 
-    reveal_picker_element(
-        &mut rt,
-        "button",
-        &strings::theme_export_label(&imported.name),
-        WINDOW,
-    );
+    // Pending export keeps handling its original save result even if import/export are clicked.
+    let export_label = strings::theme_export_label(&imported.name);
+    reveal_picker_element(&mut rt, "button", &export_label, WINDOW);
     io.queue_save_deferred();
-    tap_button(&mut rt, &strings::theme_export_label(&imported.name));
+    tap_button(&mut rt, &export_label);
     pump(&mut rt);
     assert_eq!(io.save_calls().len(), 1);
+    let open_calls_before = io.open_calls();
+    tap_button(&mut rt, &export_label);
+    tap_button(&mut rt, strings::THEME_IMPORT);
+    assert_eq!(io.save_calls().len(), 1);
+    assert_eq!(io.open_calls(), open_calls_before);
     let exported = strings::theme_exported(&imported.name);
     expect_no_notice(&rt, &exported);
     io.complete_save(ThemeFileSaveOutcome::Saved);
     pump(&mut rt);
     assert!(rt.find_by_role("status", &exported).is_ok());
+    assert_eq!(stored_themes(&store), vec![imported.clone()]);
+
+    // Closing the selector while an export is pending ignores the late save result too.
+    reveal_picker_element(&mut rt, "button", &export_label, WINDOW);
+    io.queue_save_deferred();
+    tap_button(&mut rt, &export_label);
+    pump(&mut rt);
+    assert_eq!(io.save_calls().len(), 2);
+    close_selector(&mut rt);
+    io.complete_save(ThemeFileSaveOutcome::Saved);
+    pump(&mut rt);
+    expect_no_notice(&rt, &exported);
+    open_picker(&mut rt);
+    pump(&mut rt);
+    expect_no_notice(&rt, &exported);
+
+    // A new export after reopening discards the stale completed save result and waits for its own.
+    reveal_picker_element(&mut rt, "button", &export_label, WINDOW);
+    io.queue_save_deferred();
+    tap_button(&mut rt, &export_label);
+    pump(&mut rt);
+    assert_eq!(io.save_calls().len(), 3);
+    expect_no_notice(&rt, &exported);
+    io.complete_save(ThemeFileSaveOutcome::Cancelled);
+    pump(&mut rt);
+    expect_no_notice(&rt, &exported);
     assert_eq!(stored_themes(&store), vec![imported]);
 }
 
