@@ -101,7 +101,7 @@ def ndk_compiler_wrappers(build_dir: Path) -> tuple[Path, Path, Path]:
     if not clang.is_file() or not llvm_ar.is_file():
         raise SystemExit(f"[apk] NDK clang/llvm-ar missing under {bin_dir}")
     host = platform.machine().lower()
-    use_box64 = bin_dir.name == "linux-x86_64" and host in ("aarch64", "arm64") and shutil.which("box64") is not None
+    use_box64 = bin_dir.parent.name == "linux-x86_64" and host in ("aarch64", "arm64") and shutil.which("box64") is not None
     if use_box64:
         wrapper_dir = build_dir / "ndk-wrapper"
         wrapper_dir.mkdir(parents=True, exist_ok=True)
@@ -112,7 +112,7 @@ def ndk_compiler_wrappers(build_dir: Path) -> tuple[Path, Path, Path]:
         cc.chmod(0o755)
         ar.chmod(0o755)
         log(f"NDK compiler via box64: {clang}")
-        return cc, ar, clang
+        return cc, ar, cc
     log(f"NDK compiler native: {clang}")
     return clang, llvm_ar, clang
 
@@ -614,13 +614,13 @@ def main() -> None:
             chosen_pad = None
             for pad in (16384, 12288, 20480, 8192, 24576, 4096, 28672, 0, 32768, 40960):
                 build_unsigned_zip(base_apk, out, dex, lib, pad)
-                off, method, _size = so_layout(out)
+                method, off, _size = so_layout(out)
                 if off % P16K == 0 and method == 0:
                     chosen_pad = pad
                     break
             if chosen_pad is None:
                 raise SystemExit("[apk] no pad aligned libamarkdown.so (unsigned)")
-            log(f"unsigned pad={chosen_pad} aligned .so at {so_layout(out)[0]}")
+            log(f"unsigned pad={chosen_pad} aligned .so at {so_layout(out)[1]}")
             verify_final_apk(out, lib_sha, None, args.version_name, args.version_code, False)
             return
 
@@ -628,7 +628,7 @@ def main() -> None:
         for pad in (16384, 12288, 20480, 8192, 24576, 4096, 28672, 0, 32768, 40960, 49152, 57344):
             build_unsigned_zip(base_apk, staging, dex, lib, pad)
             sign_with_np(staging, output)
-            off, method, _size = so_layout(output)
+            method, off, _size = so_layout(output)
             log(f"pad {pad}: signed size={output.stat().st_size} so_offset={off} mod16k={off % P16K}")
             if off % P16K == 0 and method == 0:
                 chosen = pad
