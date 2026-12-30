@@ -13,13 +13,13 @@ use std::ops::Range;
 use rune::TextEdit;
 
 use crate::blocks::{
-    Block, BlockKind, instant_atx_heading_content as atx_heading_content,
+    Block, BlockKind, ListKind, ListPrefix, instant_atx_heading_content as atx_heading_content,
     instant_block_starter_line as block_starter_line, instant_is_closing_fence as is_closing_fence,
     instant_is_html_comment_start as is_html_comment_start, instant_is_quote_line as is_quote_line,
     instant_leading_indent_columns as leading_indent_columns,
-    instant_opening_fence as opening_fence_raw, instant_parse_list_marker as parse_list_marker_raw,
+    instant_opening_fence as opening_fence_raw,
     instant_setext_underline_level as setext_underline_level,
-    instant_thematic_break as thematic_break,
+    instant_thematic_break as thematic_break, parse_list_prefix,
 };
 use crate::format::{self, FormatAction};
 use crate::session::{EditOutcome, EditingSession};
@@ -81,11 +81,11 @@ struct ListMarker {
 }
 
 fn parse_list_marker(line: &str) -> Option<ListMarker> {
-    let (marker_indent, content_indent, has_content) = parse_list_marker_raw(line)?;
+    let prefix = parse_list_prefix(line)?;
     Some(ListMarker {
-        marker_indent,
-        content_indent,
-        has_content,
+        marker_indent: prefix.marker_indent,
+        content_indent: prefix.content_indent,
+        has_content: prefix.has_content,
     })
 }
 
@@ -155,6 +155,8 @@ pub struct InstantPreview {
     editor: TextEdit,
     /// Last known block/selection source byte offset for preview <-> Source editor positioning.
     anchor: Option<usize>,
+    /// Whether the active document uses CRLF line endings for inserted structure lines.
+    crlf: bool,
     /// Pending return target while the Source editor was opened from a custom block's 源码 button.
     source_return: Option<CustomSourceReturn>,
 }
@@ -195,6 +197,7 @@ impl InstantPreview {
         self.active = None;
         self.editor = TextEdit::default();
         self.anchor = None;
+        self.crlf = false;
         self.source_return = None;
     }
 
@@ -292,6 +295,7 @@ impl InstantPreview {
         }
         editor.clear_history();
         self.editor = editor;
+        self.crlf = source.contains("\r\n");
         self.active = Some(ActiveBlock {
             range: start..end,
             kind,
@@ -345,9 +349,9 @@ impl InstantPreview {
         replacement: &str,
         selection: Range<usize>,
     ) -> bool {
-        let Some(active) = self.active.as_ref() else {
+        if self.active.is_none() {
             return false;
-        };
+        }
         let len = self.editor.text.len();
         let start = floor_char_boundary(&self.editor.text, range.start.min(len));
         let end = floor_char_boundary(&self.editor.text, range.end.max(range.start).min(len));
@@ -362,7 +366,6 @@ impl InstantPreview {
         let max_sel = next.len();
         let sel_start = floor_char_boundary(&next, selection.start.min(max_sel));
         let sel_end = floor_char_boundary(&next, selection.end.max(selection.start).min(max_sel));
-        let _ = active;
         self.editor.replace_text(next);
         self.editor.set_selection(sel_start, sel_end);
         true
@@ -388,66 +391,120 @@ impl InstantPreview {
         };
         let start = anchor.min(focus);
         let end = anchor.max(focus);
+        let snippet = self.local_line_endings(snippet);
         let caret = start.saturating_add(snippet.len());
-        self.replace_local(start..end, snippet, caret..caret)
+        self.replace_local(start..end, &snippet, caret..caret)
+    }
+
+    fn local_line_endings(&self, text: &str) -> String {
+        if !self.crlf {
+            return text.to_owned();
+        }
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    }
+
+    fn line_ending(&self) -> &'static str {
+        if self.crlf { "\r\n" } else { "\n" }
     }
 
     /// Smart Enter inside the active block: on a list/task/ordered list line with content it
     /// inserts a newline plus the next list marker (continuation); on an empty list item it
-    /// removes the marker (exits the list). Returns false for ordinary lines so the TextArea
-    /// inserts a normal newline and the live reparsing handles paragraph splits and previews.
+    /// exits the list into a new paragraph context. Literal blocks keep plain newlines. Returns
+    /// false for ordinary lines so the TextArea inserts a normal newline and live reparsing
+    /// handles soft breaks and previews.
     pub fn smart_enter(&mut self) -> bool {
-        if self.active.is_none() {
+        let Some(kind) = self.active.as_ref().map(|active| active.kind) else {
             return false;
-        }
+        };
         let Some((anchor, focus)) = self.local_selection() else {
             return false;
         };
         if anchor != focus {
-            return false;
+            return self.crlf && self.insert_plain_newline(anchor, focus);
         }
-        let caret = focus;
+        if !allows_smart_list_structure(kind) {
+            return self.crlf && self.insert_plain_newline(anchor, focus);
+        }
         let text = self.editor.text.clone();
-        let line_start = text[..caret].rfind('\n').map_or(0, |index| index + 1);
-        let line_end = text[caret..]
-            .find('\n')
-            .map_or(text.len(), |offset| caret + offset);
-        let line = &text[line_start..line_end];
+        let (line_start, content_end, _) = line_bounds(&text, focus);
+        let line = &text[line_start..content_end];
         let Some(prefix) = parse_list_line_prefix(line) else {
-            return false;
+            return self.crlf && self.insert_plain_newline(anchor, focus);
         };
+        let caret = focus.min(content_end);
         if caret < line_start + prefix.content_start {
-            return false;
+            return self.crlf && self.insert_plain_newline(anchor, focus);
         }
         let content = &line[prefix.content_start..];
-        if content.trim_matches([' ', '\t', '\r']).is_empty() {
-            return self.replace_local(line_start..line_end, "", line_start..line_start);
+        if content.trim_matches([' ', '\t']).is_empty() {
+            return self.exit_empty_list_item(&text, line_start, content_end);
         }
-        let insertion = format!("\n{}", prefix.next_line_prefix(line));
+        let ending = self.line_ending();
+        let insertion = format!("{ending}{}", prefix.next_line_prefix(line));
         let next_caret = caret + insertion.len();
         self.replace_local(caret..caret, &insertion, next_caret..next_caret)
     }
 
+    fn insert_plain_newline(&mut self, anchor: usize, focus: usize) -> bool {
+        let start = anchor.min(focus);
+        let end = anchor.max(focus);
+        let ending = self.line_ending();
+        let caret = start + ending.len();
+        self.replace_local(start..end, ending, caret..caret)
+    }
+
+    fn exit_empty_list_item(&mut self, text: &str, line_start: usize, content_end: usize) -> bool {
+        if line_start == 0 && content_end == text.len() {
+            return self.replace_local(0..content_end, "", 0..0);
+        }
+        let ending = self.line_ending();
+        let caret = line_start + ending.len();
+        self.replace_local(line_start..content_end, ending, caret..caret)
+    }
+
     /// Smart Backspace inside the active block: immediately after a line-leading Markdown block
     /// prefix (`# `, `> `, `- `, `- [ ] `, `1. `, ``` etc.) it removes the whole prefix (preserving
-    /// leading indentation) so block structure changes cleanly under live re-parsing. Returns false
-    /// for ordinary backspaces so the TextArea deletes one character.
+    /// leading indentation) so block structure changes cleanly under live re-parsing. Inside
+    /// literal blocks it only removes a fenced block's own opening/closing fence prefix, and
+    /// otherwise returns false so the TextArea deletes one character.
     pub fn smart_backspace(&mut self) -> bool {
-        if self.active.is_none() {
+        let Some(kind) = self.active.as_ref().map(|active| active.kind) else {
             return false;
-        }
+        };
         let Some((anchor, focus)) = self.local_selection() else {
             return false;
         };
         if anchor != focus || focus == 0 {
             return false;
         }
-        let caret = focus;
         let text = self.editor.text.clone();
-        let line_start = text[..caret].rfind('\n').map_or(0, |index| index + 1);
-        let prefix = &text[line_start..caret];
-        let Some(indent_len) = matching_block_prefix_len(prefix) else {
+        let (line_start, content_end, _) = line_bounds(&text, focus);
+        let caret = focus.min(content_end);
+        if caret <= line_start {
             return false;
+        }
+        let prefix = &text[line_start..caret];
+        let indent_len = match kind {
+            InstantBlockKind::Paragraph
+            | InstantBlockKind::Heading
+            | InstantBlockKind::Quote
+            | InstantBlockKind::List
+            | InstantBlockKind::TaskList => {
+                let Some(indent_len) = matching_block_prefix_len(prefix) else {
+                    return false;
+                };
+                indent_len
+            }
+            InstantBlockKind::Code => {
+                if !is_active_fence_line(&text, line_start) {
+                    return false;
+                }
+                let Some(indent_len) = matching_fence_prefix_len(prefix) else {
+                    return false;
+                };
+                indent_len
+            }
+            _ => return false,
         };
         let remove_start = line_start + indent_len;
         self.replace_local(remove_start..caret, "", remove_start..remove_start)
@@ -469,6 +526,14 @@ impl InstantPreview {
         }
         if let Some(block) = editable.iter().find(|block| block.range == active.range) {
             self.set_active_kind(block.kind);
+            return false;
+        }
+        if source
+            .get(active.range.clone())
+            .is_some_and(|text| !text.trim().is_empty())
+            && !standard_content_covers(source, &active.range, editable)
+        {
+            self.close();
             return false;
         }
         let Some((anchor_local, focus_local)) = self.local_selection() else {
@@ -510,6 +575,11 @@ impl InstantPreview {
             // A trailing blank line after the single contained block stays in the active
             // editor so the caret can begin the next paragraph; once text appears the next
             // reconcile retargets to the newly scanned block.
+            return false;
+        }
+        if focus_in_leading_or_internal_gap(source, &active.range, &contained, focus_src) {
+            // Exiting an empty list item between list blocks leaves the caret in the blank gap;
+            // keep the region open until typing creates the new standard block there.
             return false;
         }
         let gap = source.get(last.range.end..end).unwrap_or("");
@@ -804,11 +874,11 @@ fn scan_block(lines: &[BlockLine<'_>], i: usize) -> (usize, InstantBlockKind) {
     if is_quote_line(lines[i].text) {
         return (consume_blockquote(lines, i), InstantBlockKind::Quote);
     }
-    if parse_list_marker(lines[i].text).is_some() {
-        return scan_list(lines, i);
-    }
     if let Some(last) = scan_indented_code(lines, i) {
         return (last, InstantBlockKind::Code);
+    }
+    if parse_list_marker(lines[i].text).is_some() {
+        return scan_list(lines, i);
     }
     scan_paragraph(lines, i)
 }
@@ -1033,31 +1103,12 @@ fn pop_list_stack(stack: &mut Vec<ListMarker>, marker: &ListMarker) {
 }
 
 fn is_task_line(line: &str) -> bool {
-    if parse_list_marker(line).is_none() {
-        return false;
-    }
-    let rest = line.trim_start_matches([' ', '\t']);
-    let content = if let Some(after) = rest.strip_prefix(['-', '+', '*']) {
-        after
-    } else {
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let Some(after_marker) = rest.get(digits..).and_then(|s| s.strip_prefix(['.', ')'])) else {
-            return false;
-        };
-        after_marker
-    };
-    let content = content.trim_start_matches([' ', '\t']);
-    let Some(after) = content.strip_prefix('[') else {
-        return false;
-    };
-    let mut chars = after.chars();
-    let Some(mark) = chars.next() else {
-        return false;
-    };
-    if !matches!(mark, ' ' | 'x' | 'X') || chars.next() != Some(']') {
-        return false;
-    }
-    matches!(chars.next(), None | Some(' ' | '\t'))
+    parse_list_prefix(line).is_some_and(|prefix| {
+        matches!(
+            prefix.kind,
+            ListKind::Task { .. } | ListKind::OrderedTask { .. }
+        )
+    })
 }
 
 fn is_link_definition_only(lines: &[BlockLine<'_>]) -> bool {
@@ -1259,121 +1310,72 @@ fn local_offset_in_range(start: usize, end: usize, source_offset: usize) -> usiz
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ListLineKind {
-    Bullet(char),
-    Task(char),
-    Ordered(u64, char),
+/// Parses one list/task/ordered line prefix for smart keys, requiring the marker's separating
+/// whitespace while sharing the canonical grammar with the block scanner.
+fn parse_list_line_prefix(line: &str) -> Option<ListPrefix> {
+    let prefix = parse_list_prefix(line)?;
+    prefix.marker_spaced.then_some(prefix)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ListLinePrefix {
-    indent_end: usize,
-    content_start: usize,
-    kind: ListLineKind,
+fn allows_smart_list_structure(kind: InstantBlockKind) -> bool {
+    matches!(
+        kind,
+        InstantBlockKind::Paragraph
+            | InstantBlockKind::Heading
+            | InstantBlockKind::Quote
+            | InstantBlockKind::List
+            | InstantBlockKind::TaskList
+    )
 }
 
-impl ListLinePrefix {
-    /// The next list marker to insert after Enter, keeping leading indentation and list kind.
-    /// Ordered lists increment their number; task items continue unchecked.
-    fn next_line_prefix(&self, line: &str) -> String {
-        let indent = &line[..self.indent_end];
-        match self.kind {
-            ListLineKind::Bullet(marker) => format!("{indent}{marker} "),
-            ListLineKind::Task(_) => format!("{indent}- [ ] "),
-            ListLineKind::Ordered(number, delimiter) => {
-                format!("{indent}{}{delimiter} ", number.saturating_add(1))
-            }
+/// Byte offsets of the line containing `offset`: start, content end excluding `\r`/`\n`, and the
+/// raw line break position (or text end).
+fn line_bounds(text: &str, offset: usize) -> (usize, usize, usize) {
+    let offset = offset.min(text.len());
+    let line_start = text[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = text[line_start..]
+        .find('\n')
+        .map_or(text.len(), |index| line_start + index);
+    let content_end = if line_end > line_start && text.as_bytes()[line_end - 1] == b'\r' {
+        line_end - 1
+    } else {
+        line_end
+    };
+    (line_start, content_end, line_end)
+}
+
+/// Whether `line_start` belongs to the opening or first closing fence of the active fenced block
+/// (always false for indented code and code body lines).
+fn is_active_fence_line(text: &str, line_start: usize) -> bool {
+    let target = text[..line_start.min(text.len())].matches('\n').count();
+    let mut lines = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line));
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    let Some((marker, len, _)) = opening_fence_raw(first) else {
+        return false;
+    };
+    if target == 0 {
+        return true;
+    }
+    for (index, line) in lines.enumerate() {
+        let line_index = index + 1;
+        if line_index == target {
+            return is_closing_fence(line, marker, len);
+        }
+        if is_closing_fence(line, marker, len) {
+            return false;
         }
     }
-}
-
-/// Parses one list/task/ordered marker line prefix (`- `, `* [x] `, `1. `) and returns the byte
-/// offsets where indentation ends and content starts.
-fn parse_list_line_prefix(line: &str) -> Option<ListLinePrefix> {
-    let indent_end = whitespace_len(line);
-    let rest = &line[indent_end..];
-    if rest.is_empty() {
-        return None;
-    }
-    let (kind, offset) = parse_list_line_marker(rest)?;
-    Some(ListLinePrefix {
-        indent_end,
-        content_start: indent_end + offset,
-        kind,
-    })
-}
-
-fn parse_list_line_marker(rest: &str) -> Option<(ListLineKind, usize)> {
-    let first = *rest.as_bytes().first()?;
-    if matches!(first, b'-' | b'+' | b'*') {
-        return parse_bullet_marker(rest);
-    }
-    if first.is_ascii_digit() {
-        return parse_ordered_marker(rest);
-    }
-    None
-}
-
-fn parse_bullet_marker(rest: &str) -> Option<(ListLineKind, usize)> {
-    let first = rest.as_bytes()[0] as char;
-    let after = rest.get(1..)?;
-    if !starts_with_space(after) {
-        return None;
-    }
-    let content_offset = 1 + whitespace_len(after);
-    let tail = &rest[content_offset..];
-    if let Some(task_len) = task_marker_len(tail) {
-        return Some((ListLineKind::Task(first), content_offset + task_len));
-    }
-    Some((ListLineKind::Bullet(first), content_offset))
-}
-
-fn parse_ordered_marker(rest: &str) -> Option<(ListLineKind, usize)> {
-    let bytes = rest.as_bytes();
-    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-    let delimiter = *bytes.get(digits)?;
-    if !matches!(delimiter, b'.' | b')') {
-        return None;
-    }
-    let number = rest[..digits].parse::<u64>().ok()?;
-    let after = rest.get(digits + 1..)?;
-    if !starts_with_space(after) {
-        return None;
-    }
-    Some((
-        ListLineKind::Ordered(number, delimiter as char),
-        digits + 1 + whitespace_len(after),
-    ))
-}
-
-fn task_marker_len(rest: &str) -> Option<usize> {
-    let bytes = rest.as_bytes();
-    if bytes.len() < 3 || bytes[0] != b'[' || !matches!(bytes[1], b' ' | b'x' | b'X') {
-        return None;
-    }
-    if bytes[2] != b']' {
-        return None;
-    }
-    let tail = &rest[3..];
-    if !tail.is_empty() && !starts_with_space(tail) {
-        return None;
-    }
-    Some(3 + whitespace_len(tail))
-}
-
-fn starts_with_space(text: &str) -> bool {
-    matches!(text.as_bytes().first(), Some(b' ' | b'\t'))
+    false
 }
 
 fn whitespace_len(text: &str) -> usize {
     text.bytes()
         .take_while(|byte| matches!(byte, b' ' | b'\t'))
         .count()
-}
-
-fn is_spaces_only(text: &str) -> bool {
-    text.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
 }
 
 fn valid_active_range(range: &Range<usize>, source: &str) -> bool {
@@ -1389,6 +1391,25 @@ fn block_containing(editable: &[EditableBlock], pos: usize) -> Option<&EditableB
         .find(|block| pos >= block.range.start && pos <= block.range.end)
 }
 
+fn standard_content_covers(source: &str, range: &Range<usize>, editable: &[EditableBlock]) -> bool {
+    let mut cursor = range.start;
+    for block in editable
+        .iter()
+        .filter(|block| block.range.start >= range.start && block.range.end <= range.end)
+    {
+        let gap = source.get(cursor..block.range.start).unwrap_or("");
+        if !gap.chars().all(char::is_whitespace) {
+            return false;
+        }
+        cursor = cursor.max(block.range.end);
+    }
+    source
+        .get(cursor..range.end)
+        .unwrap_or("")
+        .chars()
+        .all(char::is_whitespace)
+}
+
 fn is_pending_trailing_gap(
     source: &str,
     active: &ActiveBlock,
@@ -1402,76 +1423,67 @@ fn is_pending_trailing_gap(
         && gap.chars().all(char::is_whitespace)
 }
 
+fn focus_in_leading_or_internal_gap(
+    source: &str,
+    range: &Range<usize>,
+    contained: &[&EditableBlock],
+    focus_src: usize,
+) -> bool {
+    let mut cursor = range.start;
+    for block in contained {
+        if focus_src >= cursor
+            && focus_src < block.range.start
+            && source
+                .get(cursor..block.range.start)
+                .unwrap_or("")
+                .chars()
+                .all(char::is_whitespace)
+        {
+            return true;
+        }
+        cursor = cursor.max(block.range.end);
+    }
+    false
+}
+
 /// If `prefix` (the active line text before the caret) consists solely of leading indentation
 /// plus a Markdown block prefix, returns the leading indentation byte length so the whole marker
-/// can be removed while preserving indentation.
+/// can be removed while preserving indentation. List/task/ordered prefixes require their full
+/// shared grammar plus trailing whitespace.
 fn matching_block_prefix_len(prefix: &str) -> Option<usize> {
     let indent_len = whitespace_len(prefix);
     let rest = &prefix[indent_len..];
     let first = *rest.as_bytes().first()?;
     let matched = match first {
-        b'#' => is_heading_prefix(rest),
+        b'#' => atx_heading_content(rest).is_some_and(str::is_empty),
         b'>' => is_quote_prefix(rest),
-        b'-' | b'+' | b'*' => is_bullet_or_task_prefix(rest),
+        b'-' | b'+' | b'*' => is_full_list_prefix(prefix),
         b'`' | b'~' => is_fence_prefix(rest),
-        byte => byte.is_ascii_digit() && is_ordered_prefix(rest),
+        byte => byte.is_ascii_digit() && is_full_list_prefix(prefix),
     };
     matched.then_some(indent_len)
 }
 
-fn is_heading_prefix(rest: &str) -> bool {
-    let hashes = rest.bytes().take_while(|&byte| byte == b'#').count();
-    let tail = rest.get(hashes..).unwrap_or("");
-    (1..=6).contains(&hashes) && !tail.is_empty() && is_spaces_only(tail)
+fn is_full_list_prefix(prefix: &str) -> bool {
+    parse_list_prefix(prefix).is_some_and(|parsed| {
+        parsed.marker_spaced && parsed.trailing_space && parsed.content_start == prefix.len()
+    })
 }
 
 fn is_quote_prefix(rest: &str) -> bool {
-    rest.bytes().all(|byte| matches!(byte, b'>' | b' ' | b'\t')) && rest.contains(' ')
+    is_quote_line(rest)
+        && rest.bytes().all(|byte| matches!(byte, b'>' | b' ' | b'\t'))
+        && rest.contains(' ')
 }
 
-fn is_bullet_or_task_prefix(rest: &str) -> bool {
-    let bytes = rest.as_bytes();
-    if bytes.len() < 2 {
-        return false;
-    }
-    let after = &rest[1..];
-    if is_spaces_only(after) {
-        return true;
-    }
-    let spaces = whitespace_len(after);
-    if spaces == 0 {
-        return false;
-    }
-    let tail = &after[spaces..];
-    is_task_tail(tail)
-}
-
-fn is_task_tail(tail: &str) -> bool {
-    let bytes = tail.as_bytes();
-    bytes.len() >= 3
-        && bytes[0] == b'['
-        && matches!(bytes[1], b' ' | b'x' | b'X')
-        && bytes[2] == b']'
-        && is_spaces_only(&tail[3..])
-}
-
-fn is_ordered_prefix(rest: &str) -> bool {
-    let bytes = rest.as_bytes();
-    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || digits + 2 > bytes.len() {
-        return false;
-    }
-    if !matches!(bytes[digits], b'.' | b')') {
-        return false;
-    }
-    let tail = &rest[digits + 1..];
-    !tail.is_empty() && is_spaces_only(tail)
+fn matching_fence_prefix_len(prefix: &str) -> Option<usize> {
+    let indent_len = whitespace_len(prefix);
+    let rest = &prefix[indent_len..];
+    is_fence_prefix(rest).then_some(indent_len)
 }
 
 fn is_fence_prefix(rest: &str) -> bool {
-    let fence = rest.as_bytes()[0];
-    let count = rest.bytes().take_while(|&byte| byte == fence).count();
-    count >= 3 && rest.bytes().all(|byte| byte == fence)
+    opening_fence_raw(rest).is_some_and(|(_, _, info)| info.is_empty())
 }
 
 #[cfg(test)]
@@ -1734,12 +1746,35 @@ mod tests {
         assert_eq!(task.next_line_prefix("- [x] 完成"), "- [ ] ");
         assert_eq!(parse_list_line_prefix("- [x] 完成").unwrap().indent_end, 0);
         assert_eq!(parse_list_line_prefix("- [x]").unwrap().content_start, 5);
+        assert_eq!(
+            parse_list_line_prefix("* [x] 待办")
+                .unwrap()
+                .next_line_prefix("* [x] 待办"),
+            "* [ ] "
+        );
+        assert_eq!(
+            parse_list_line_prefix("+ [ ] 待办")
+                .unwrap()
+                .next_line_prefix("+ [ ] 待办"),
+            "+ [ ] "
+        );
+        let ordered_task = parse_list_line_prefix("1. [x] 项").unwrap();
+        assert_eq!(ordered_task.content_start, 7);
+        assert_eq!(ordered_task.next_line_prefix("1. [x] 项"), "2. [ ] ");
+        assert_eq!(
+            parse_list_line_prefix("1) [ ] 项")
+                .unwrap()
+                .next_line_prefix("1) [ ] 项"),
+            "2) [ ] "
+        );
         assert!(parse_list_line_prefix("").is_none());
         assert!(parse_list_line_prefix("   ").is_none());
         assert!(parse_list_line_prefix("-甲").is_none());
         assert!(parse_list_line_prefix("1.甲").is_none());
         assert!(parse_list_line_prefix("1: 甲").is_none());
         assert!(parse_list_line_prefix("1").is_none());
+        assert!(parse_list_line_prefix("-").is_none());
+        assert!(parse_list_line_prefix("1234567890. 项").is_none());
         assert_eq!(
             parse_list_line_prefix("- [x]tail").unwrap().content_start,
             2
@@ -1749,11 +1784,16 @@ mod tests {
         assert_eq!(matching_block_prefix_len("## "), Some(0));
         assert_eq!(matching_block_prefix_len("  > "), Some(2));
         assert_eq!(matching_block_prefix_len("- [ ] "), Some(0));
+        assert_eq!(matching_block_prefix_len("* [x] "), Some(0));
+        assert_eq!(matching_block_prefix_len("1. [ ] "), Some(0));
         assert_eq!(matching_block_prefix_len("  12. "), Some(2));
         assert_eq!(matching_block_prefix_len("```"), Some(0));
         assert_eq!(matching_block_prefix_len("~~~"), Some(0));
         assert_eq!(matching_block_prefix_len("#"), None);
         assert_eq!(matching_block_prefix_len(">"), None);
+        assert_eq!(matching_block_prefix_len("- [ ]"), None);
+        assert_eq!(matching_block_prefix_len("- [x]"), None);
+        assert_eq!(matching_block_prefix_len("1. [ ]"), None);
         assert_eq!(matching_block_prefix_len("- [  ] "), None);
         assert_eq!(matching_block_prefix_len("```rust"), None);
         assert_eq!(matching_block_prefix_len(""), None);
@@ -1761,8 +1801,121 @@ mod tests {
         assert_eq!(matching_block_prefix_len("-"), None);
         assert_eq!(matching_block_prefix_len("-x"), None);
         assert_eq!(matching_block_prefix_len("1"), None);
+        assert_eq!(matching_block_prefix_len("1234567890. "), None);
         assert_eq!(matching_block_prefix_len("1x "), None);
         assert_eq!(matching_block_prefix_len("普通"), None);
+    }
+
+    #[test]
+    fn smart_keys_guard_literal_blocks_crlf_task_markers_and_empty_exit() {
+        let fenced = "```rust\n- item\n# literal\n```";
+        let mut preview = InstantPreview::default();
+        preview.open(
+            fenced,
+            0..fenced.len(),
+            InstantBlockKind::Code,
+            Some((
+                fenced.find("- item").unwrap() + "- item".len(),
+                fenced.find("- item").unwrap() + 6,
+            )),
+        );
+        assert!(!preview.smart_enter());
+        assert_eq!(preview.editor().text, fenced);
+        let hash_caret = fenced.find("# literal").unwrap() + 2;
+        preview.editor_mut().set_selection(hash_caret, hash_caret);
+        assert!(!preview.smart_backspace());
+        assert_eq!(preview.editor().text, fenced);
+        let closing_caret = fenced.rfind("```").unwrap() + 3;
+        preview
+            .editor_mut()
+            .set_selection(closing_caret, closing_caret);
+        assert!(preview.smart_backspace());
+        assert_eq!(preview.editor().text, "```rust\n- item\n# literal\n");
+
+        let indented = "    - item";
+        preview.open(
+            indented,
+            0..indented.len(),
+            InstantBlockKind::Code,
+            Some((indented.len(), indented.len())),
+        );
+        assert!(!preview.smart_enter());
+        let indented_hash = "    # ";
+        preview.open(
+            indented_hash,
+            0..indented_hash.len(),
+            InstantBlockKind::Code,
+            Some((indented_hash.len(), indented_hash.len())),
+        );
+        assert!(!preview.smart_backspace());
+        assert_eq!(preview.editor().text, indented_hash);
+
+        let math = "$$\n- item\n$$";
+        preview.open(math, 0..math.len(), InstantBlockKind::Math, Some((3, 3)));
+        assert!(!preview.smart_enter());
+        assert!(!preview.smart_backspace());
+        assert_eq!(preview.editor().text, math);
+
+        let opening = "```rust";
+        preview.open(
+            opening,
+            0..opening.len(),
+            InstantBlockKind::Code,
+            Some((3, 3)),
+        );
+        assert!(preview.smart_backspace());
+        assert_eq!(preview.editor().text, "rust");
+
+        let task = "* [x] 待办";
+        preview.open(
+            task,
+            0..task.len(),
+            InstantBlockKind::TaskList,
+            Some((task.len(), task.len())),
+        );
+        assert!(preview.smart_enter());
+        assert_eq!(preview.editor().text, "* [x] 待办\n* [ ] ");
+        let ordered_task = "1. [ ] 项";
+        preview.open(
+            ordered_task,
+            0..ordered_task.len(),
+            InstantBlockKind::TaskList,
+            Some((ordered_task.len(), ordered_task.len())),
+        );
+        assert!(preview.smart_enter());
+        assert_eq!(preview.editor().text, "1. [ ] 项\n2. [ ] ");
+
+        let crlf = "- 甲\r\n";
+        preview.open(
+            crlf,
+            0..crlf.trim_end_matches("\r\n").len(),
+            InstantBlockKind::List,
+            Some((5, 5)),
+        );
+        assert!(preview.smart_enter());
+        assert_eq!(preview.editor().text, "- 甲\r\n- ");
+        assert_eq!(preview.local_selection(), Some((9, 9)));
+
+        let empty = "- 甲\n- ";
+        preview.open(
+            empty,
+            0..empty.len(),
+            InstantBlockKind::List,
+            Some((empty.len(), empty.len())),
+        );
+        assert!(preview.smart_enter());
+        assert_eq!(preview.editor().text, "- 甲\n\n");
+        assert_eq!(preview.local_selection(), Some((7, 7)));
+
+        let sole_empty = "- ";
+        preview.open(
+            sole_empty,
+            0..sole_empty.len(),
+            InstantBlockKind::List,
+            Some((sole_empty.len(), sole_empty.len())),
+        );
+        assert!(preview.smart_enter());
+        assert_eq!(preview.editor().text, "");
     }
 
     #[test]

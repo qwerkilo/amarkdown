@@ -334,7 +334,7 @@ pub(crate) fn slash_trigger(
 }
 
 /// Selection formatting toolbar: an always-visible horizontally scrollable strip of 38pt icon
-/// buttons directly below the edit top bar and below the preview top bar while a block is active.
+/// buttons directly below the edit top bar and inside the active block card in instant preview.
 pub(crate) fn format_toolbar(theme: &StudyTheme) -> El {
     let p = theme.palette;
     let mut strip = row()

@@ -1685,17 +1685,7 @@ fn tabs_block(
                 )
                 .on_press(move |s: &mut State| s.blocks.select_tab(id, index))
         }));
-    let strip = if let Some(range) = source {
-        row()
-            .key(format!("tabs-strip-row-{id}"))
-            .w_full()
-            .items_center()
-            .gap(8.0)
-            .child(strip.grow(1.0).min_w(0.0))
-            .child(source_entry_button(theme, id, strings::TABLIST, range))
-    } else {
-        strip.w_full()
-    };
+    let strip = tabs_strip_row(theme, id, strip, source);
     let body = tabs
         .sections
         .get(selected)
@@ -1728,6 +1718,25 @@ fn tabs_block(
         ));
     }
     block.child(strip).child(panel)
+}
+
+fn tabs_strip_row(
+    theme: &StudyTheme,
+    id: usize,
+    strip: El,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
+    if let Some(range) = source {
+        row()
+            .key(format!("tabs-strip-row-{id}"))
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .child(strip.grow(1.0).min_w(0.0))
+            .child(source_entry_button(theme, id, strings::TABLIST, range))
+    } else {
+        strip.w_full()
+    }
 }
 
 /// Maximum number of Unicode scalar values kept in a collapsed fold summary before appending
@@ -1813,20 +1822,7 @@ fn fold_block(
                 .truncate(),
         )
         .on_press(move |s: &mut State| s.blocks.toggle_fold(id));
-    let header = if let Some(range) = source {
-        row()
-            .key(format!("fold-header-{id}"))
-            .w_full()
-            .items_center()
-            .child(toggle.grow(1.0).min_w(0.0))
-            .child(
-                row()
-                    .pr(12.0)
-                    .child(source_entry_button(theme, id, strings::FOLD, range)),
-            )
-    } else {
-        toggle.w_full()
-    };
+    let header = fold_header(theme, id, toggle, source);
     let mut card = col()
         .key(format!("fold-block-{id}"))
         .w_full()
@@ -1859,6 +1855,28 @@ fn fold_block(
         .pt(4.0)
         .pb(14.0)
         .child(card)
+}
+
+fn fold_header(
+    theme: &StudyTheme,
+    id: usize,
+    toggle: El,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
+    if let Some(range) = source {
+        row()
+            .key(format!("fold-header-{id}"))
+            .w_full()
+            .items_center()
+            .child(toggle.grow(1.0).min_w(0.0))
+            .child(
+                row()
+                    .pr(12.0)
+                    .child(source_entry_button(theme, id, strings::FOLD, range)),
+            )
+    } else {
+        toggle.w_full()
+    }
 }
 
 /// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls
