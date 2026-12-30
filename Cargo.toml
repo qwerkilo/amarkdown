@@ -10,11 +10,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 libc = "0.2.192"
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["jpeg-encode"] }
-rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["syntax", "markdown", "mermaid", "math"] }
-rune-json = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
-rune-core = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344", features = ["jpeg-encode"] }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344", default-features = false, features = ["syntax", "markdown", "mermaid", "math"] }
+rune-json = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344" }
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344" }
 
 [profile.dev]
 debug = 0
