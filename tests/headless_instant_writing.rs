@@ -1470,6 +1470,106 @@ fn crlf_structure_edits_preserve_crlf_line_endings() {
 }
 
 #[test]
+fn crlf_bom_multi_line_format_and_slash_undo_redo_preserve_exact_bytes() {
+    // Ticket 01 regression (red -> green): before the fix, the leading UTF-8 BOM was included in
+    // the editable block source (`block_source` was "\u{feff}第一行\r\n第二行" instead of
+    // "第一行\r\n第二行"), so formatting/slash edits moved or replaced the BOM. After excluding the
+    // document-leading BOM from editable blocks, BOM stays first, every inserted newline in a
+    // CRLF document keeps CRLF, and undo/redo restore exact bytes.
+    let original = "\u{feff}第一行\r\n第二行\r\n\r\n尾段\r\n";
+    let root = TempRoot::new("instant-crlf-bom-format");
+    root.file("note.md", original);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 1, strings::BLOCK_PARAGRAPH);
+    assert_eq!(
+        block_source(&rt),
+        "第一行\r\n第二行",
+        "leading BOM stays outside the editable block source"
+    );
+    select_all(&mut rt);
+    tap_format(&mut rt, WINDOW, strings::FORMAT_QUOTE);
+    advance(&mut rt, 0.1);
+    let quoted = "\u{feff}> 第一行\r\n> 第二行\r\n\r\n尾段\r\n";
+    assert_active(&rt, 1, strings::BLOCK_QUOTE, "> 第一行\r\n> 第二行");
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), quoted);
+    assert!(!root.read_text("note.md").replace("\r\n", "").contains('\n'));
+    press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_active(&rt, 1, strings::BLOCK_PARAGRAPH, "第一行\r\n第二行");
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), original);
+    press_key_mods(
+        &mut rt,
+        Key::Command('z'),
+        Mods {
+            cmd: true,
+            shift: true,
+            ..Mods::NONE
+        },
+    );
+    advance(&mut rt, 0.1);
+    assert_active(&rt, 1, strings::BLOCK_QUOTE, "> 第一行\r\n> 第二行");
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), quoted);
+
+    // Multi-line slash snippet at the very start of a CRLF+BOM document: BOM stays first and
+    // every inserted line uses CRLF; undo/redo restore exact source bytes.
+    let slash_original = "\u{feff}正文\r\n\r\n尾段\r\n";
+    let root_slash = TempRoot::new("instant-crlf-bom-slash");
+    root_slash.file("note.md", slash_original);
+    let mut rt_slash = launch_in(root_slash.path());
+    open_doc(&mut rt_slash, "note.md");
+    click_block(&mut rt_slash, 1, strings::BLOCK_PARAGRAPH);
+    move_caret_start(&mut rt_slash);
+    tap_button(&mut rt_slash, strings::PALETTE_OPEN);
+    advance(&mut rt_slash, 0.4);
+    reveal_palette_command(&mut rt_slash, WINDOW, strings::PALETTE_TABLE_NAME);
+    rt_slash.click_by_role("button", strings::PALETTE_TABLE_NAME);
+    advance(&mut rt_slash, 0.15);
+    let snippet_crlf = strings::SNIPPET_TABLE.replace('\n', "\r\n");
+    let expected = format!("\u{feff}{snippet_crlf}正文\r\n\r\n尾段\r\n");
+    advance(&mut rt_slash, 0.8);
+    assert_eq!(
+        root_slash.read_text("note.md"),
+        expected,
+        "slash snippet keeps BOM first and uses CRLF inside multi-line template"
+    );
+    assert!(
+        !root_slash
+            .read_text("note.md")
+            .replace("\r\n", "")
+            .contains('\n'),
+        "no bare LF introduced by slash snippet"
+    );
+    rt_slash.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
+    advance(&mut rt_slash, 0.1);
+    press_key_mods(&mut rt_slash, Key::Command('z'), Mods::CMD);
+    advance(&mut rt_slash, 0.8);
+    assert_eq!(
+        root_slash.read_text("note.md"),
+        slash_original,
+        "undo restores exact BOM/CRLF bytes"
+    );
+    press_key_mods(
+        &mut rt_slash,
+        Key::Command('z'),
+        Mods {
+            cmd: true,
+            shift: true,
+            ..Mods::NONE
+        },
+    );
+    advance(&mut rt_slash, 0.8);
+    assert_eq!(
+        root_slash.read_text("note.md"),
+        expected,
+        "redo restores exact inserted bytes"
+    );
+}
+
+#[test]
 fn preview_format_and_slash_actions_finish_pending_ime_composition_first() {
     let (root_format, mut rt_format) =
         open_active("instant-ime-format", "word", 1, strings::BLOCK_PARAGRAPH);
@@ -1542,4 +1642,129 @@ fn clipboard_image_paste_embeds_into_active_preview_block_and_autosaves() {
     advance(&mut rt, 0.8);
     assert_eq!(root.read_text("note.md"), source);
     assert!(has_text(&rt.elements(), strings::SAVED));
+}
+
+#[test]
+fn corrupt_clipboard_image_paste_in_active_preview_block_shows_error_and_changes_nothing() {
+    let root = TempRoot::new("instant-preview-corrupt-paste");
+    root.file("note.md", "甲乙");
+    let mut rt = launch_in(root.path());
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 1, strings::BLOCK_PARAGRAPH);
+    // Structurally valid PNG signature + IHDR dimensions (accepted by Rune's clipboard image
+    // type) followed by truncated/corrupt body bytes that the image decoder must reject.
+    let mut corrupt_png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    corrupt_png.extend_from_slice(&2u32.to_be_bytes());
+    corrupt_png.extend_from_slice(&2u32.to_be_bytes());
+    corrupt_png.extend_from_slice(&[0, 0, 0, 0]);
+    let corrupt =
+        rune::ClipboardImage::from_png(corrupt_png).expect("corrupt PNG header reaches decoder");
+    board.set_content(rune::ClipboardContent::new("忽略文本").with_image(corrupt));
+    rt.update(|_, tx| tx.request_paste());
+    rt.frame(0.0);
+    let elements = pump_until_elements(&mut rt, "corrupt pasted preview image error", |elements| {
+        elements.iter().any(|element| {
+            !element.exiting
+                && element.role == "alert"
+                && element.accessible_name.as_deref() == Some(strings::IMAGE_ERROR_INVALID)
+        })
+    });
+    assert!(
+        has_text(&elements, strings::IMAGE_ERROR_INVALID),
+        "readable error copy is visible in the preview"
+    );
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains(strings::IMAGE_ERROR_INVALID),
+        "error is exposed to accessibility services"
+    );
+    assert_eq!(
+        block_source(&rt),
+        "甲乙",
+        "active block source is unchanged"
+    );
+    assert!(
+        rt.find_by_role("image", strings::IMAGE_ALT_DEFAULT)
+            .is_err()
+    );
+    assert_eq!(
+        root.read_text("note.md"),
+        "甲乙",
+        "disk bytes are unchanged"
+    );
+    assert!(
+        rt.find_by_role("group", &active_label(1, strings::BLOCK_PARAGRAPH))
+            .is_ok(),
+        "active block stays open"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .expect("active block editor")
+            .focused,
+        "active editor keeps focus after the failed paste"
+    );
+    assert!(!has_text(&rt.elements(), strings::SAVING));
+    advance(&mut rt, 1.0);
+    assert_eq!(root.read_text("note.md"), "甲乙", "no extra autosave write");
+    assert_eq!(block_source(&rt), "甲乙");
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert!(
+        rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_err()
+    );
+    assert!(!has_text(&rt.elements(), strings::SAVING));
+    // Subsequent editing remains normal.
+    type_text(&mut rt, "续");
+    advance(&mut rt, 0.1);
+    assert_eq!(block_source(&rt), "甲乙续");
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), "甲乙续");
+
+    // A failed paste also preserves an existing unsaved draft and its pending autosave.
+    let root_draft = TempRoot::new("instant-preview-corrupt-paste-draft");
+    root_draft.file("note.md", "甲乙");
+    let mut rt_draft = launch_in(root_draft.path());
+    let board_draft = rune::clipboard::memory();
+    rt_draft.use_clipboard(&board_draft);
+    open_doc(&mut rt_draft, "note.md");
+    click_block(&mut rt_draft, 1, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt_draft, "丙");
+    advance(&mut rt_draft, 0.05);
+    assert_eq!(block_source(&rt_draft), "甲乙丙");
+    assert_eq!(root_draft.read_text("note.md"), "甲乙");
+    let mut corrupt_png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    corrupt_png.extend_from_slice(&2u32.to_be_bytes());
+    corrupt_png.extend_from_slice(&2u32.to_be_bytes());
+    corrupt_png.extend_from_slice(&[0, 0, 0, 0]);
+    let corrupt =
+        rune::ClipboardImage::from_png(corrupt_png).expect("corrupt PNG header reaches decoder");
+    board_draft.set_content(rune::ClipboardContent::new("").with_image(corrupt));
+    rt_draft.update(|_, tx| tx.request_paste());
+    rt_draft.frame(0.0);
+    let _ = pump_until_elements(
+        &mut rt_draft,
+        "corrupt paste error over draft",
+        |elements| {
+            elements.iter().any(|element| {
+                !element.exiting
+                    && element.role == "alert"
+                    && element.accessible_name.as_deref() == Some(strings::IMAGE_ERROR_INVALID)
+            })
+        },
+    );
+    assert_eq!(
+        block_source(&rt_draft),
+        "甲乙丙",
+        "draft survives failed paste"
+    );
+    assert_eq!(root_draft.read_text("note.md"), "甲乙");
+    advance(&mut rt_draft, 1.0);
+    assert_eq!(
+        root_draft.read_text("note.md"),
+        "甲乙丙",
+        "the pre-existing draft still autosaves normally"
+    );
 }

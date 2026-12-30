@@ -466,6 +466,119 @@ fn inline_selection_delete_copy_paste_and_ime_compose_update_shared_source() {
 }
 
 #[test]
+fn active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing() {
+    // Ticket 01 regression: active-block inline text + IME preedit must be committed into the
+    // clipboard/share snapshot without closing the active block or losing the draft/focus.
+    let root = TempRoot::new("instant-pending-copy");
+    root.file("note.md", "# 标题\n\n原段落。\n\n尾段\n");
+    let state = amarkdown::State::new(root.path()).with_sharer(FakeSharer::ok());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "甲");
+    advance(&mut rt, 0.05);
+    rt.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt.frame(0.0);
+    advance(&mut rt, 0.05);
+    assert_eq!(root.read_text("note.md"), "# 标题\n\n原段落。\n\n尾段\n");
+
+    rt.click_by_role("button", strings::SHARE);
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_ok(),
+        "share sheet opens over the active block"
+    );
+    rt.click_by_role("button", strings::COPY_MARKDOWN);
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some("# 标题\n\n原段落。甲日本語\n\n尾段\n"),
+        "copy includes typed text and pending IME composition"
+    );
+    assert!(
+        rt.find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_err()
+    );
+    assert_active_block_present(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "原段落。甲日本語");
+    assert!(
+        rt.find_by_role("button", strings::SHARE)
+            .expect("share trigger")
+            .focused,
+        "closing the sheet keeps a valid focus target"
+    );
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n原段落。\n\n尾段\n",
+        "copy does not force an immediate disk write"
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n原段落。甲日本語\n\n尾段\n",
+        "the committed draft still autosaves"
+    );
+    rt.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
+    advance(&mut rt, 0.1);
+    type_text(&mut rt, "续");
+    advance(&mut rt, 0.1);
+    assert_eq!(block_textbox_text(&rt), "原段落。甲日本語续");
+    advance(&mut rt, 0.8);
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n原段落。甲日本語续\n\n尾段\n"
+    );
+
+    // Same guarantee for Share Markdown through the injected platform share seam.
+    let root_share = TempRoot::new("instant-pending-share");
+    root_share.file("分享.md", "原段落。");
+    let sharer = FakeSharer::ok();
+    let state = amarkdown::State::new(root_share.path()).with_sharer(sharer.clone());
+    let mut rt_share = launch_state(state, false);
+    open_doc(&mut rt_share, "分享.md");
+    click_block(&mut rt_share, 1, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt_share, "乙");
+    advance(&mut rt_share, 0.05);
+    rt_share.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt_share.frame(0.0);
+    advance(&mut rt_share, 0.05);
+    rt_share.click_by_role("button", strings::SHARE);
+    advance(&mut rt_share, 0.2);
+    rt_share.click_by_role("button", strings::SHARE_MARKDOWN);
+    advance(&mut rt_share, 0.1);
+    let calls = sharer.calls();
+    assert_eq!(calls.len(), 1, "one share hand-off");
+    assert_eq!(calls[0].0, "分享.md");
+    assert_eq!(
+        calls[0].1, "原段落。乙日本語",
+        "share receives typed text and pending IME composition"
+    );
+    assert!(
+        rt_share
+            .find_by_role("dialog", strings::SHARE_SHEET_TITLE)
+            .is_err()
+    );
+    assert_active_block_present(&rt_share, 1, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt_share), "原段落。乙日本語");
+    assert!(
+        rt_share
+            .find_by_role("button", strings::SHARE)
+            .expect("share trigger")
+            .focused,
+        "closing the share sheet keeps a valid focus target"
+    );
+    assert_eq!(root_share.read_text("分享.md"), "原段落。");
+    advance(&mut rt_share, 0.8);
+    assert_eq!(root_share.read_text("分享.md"), "原段落。乙日本語");
+    rt_share.focus_by_role("textbox", strings::BLOCK_EDITOR_LABEL);
+    advance(&mut rt_share, 0.1);
+    type_text(&mut rt_share, "续");
+    advance(&mut rt_share, 0.1);
+    assert_eq!(block_textbox_text(&rt_share), "原段落。乙日本語续");
+}
+
+#[test]
 fn inline_undo_redo_and_source_editor_share_one_history() {
     let root = TempRoot::new("instant-undo");
     root.file("note.md", "# 标题\n\n段落。\n\n尾段。\n");
