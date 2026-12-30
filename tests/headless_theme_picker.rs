@@ -8,7 +8,7 @@ use common::*;
 
 use amarkdown::State;
 use amarkdown::files::LocalDir;
-use amarkdown::root::NotesRoot;
+use amarkdown::root::{FolderState, NotesRoot};
 use amarkdown::settings::{
     KEY_APPEARANCE, KEY_CUSTOM_THEMES, KEY_THEME_DARK, KEY_THEME_LIGHT, MemorySettings,
     SettingsError, SettingsStore,
@@ -1288,4 +1288,61 @@ fn custom_theme_slot_applies_to_library_preview_editor_and_slash_palette() {
     tap_button(&mut rt, strings::READING);
     assert_canvas_fill(&rt, &aurora.palette, WINDOW, "custom light reading canvas");
     tap_button(&mut rt, strings::READING_EXIT);
+}
+
+#[test]
+fn first_run_folder_gate_exposes_settings_and_theme_picker() {
+    let root = TempRoot::new("gate-theme-picker");
+    let (backend, _control) = TestBackend::new(root.path(), FolderState::Unselected);
+    let store = MemorySettings::new();
+    let state = State::with_settings(NotesRoot::new(backend), store.clone());
+    let mut rt = launch_state_in(state, false, WINDOW);
+    assert!(
+        has_text(&rt.elements(), strings::ONBOARD_TITLE),
+        "fresh install starts on the folder onboarding gate"
+    );
+
+    let gear = rt
+        .find_by_role("button", strings::SETTINGS)
+        .expect("first-run folder gate must expose the settings entry");
+    assert!(
+        gear.focusable,
+        "settings entry on the gate must be focusable"
+    );
+    assert!(
+        gear.rect[0] >= 0.0
+            && gear.rect[1] >= 0.0
+            && gear.rect[0] + gear.rect[2] <= WINDOW.0 + 0.5
+            && gear.rect[1] + gear.rect[3] <= WINDOW.1 + 0.5,
+        "settings entry must be fully inside the viewport: {:?}",
+        gear.rect
+    );
+
+    open_settings(&mut rt);
+    open_picker(&mut rt);
+    let light = builtin_presets()
+        .into_iter()
+        .find(|preset| preset.name == strings::THEME_AYU_LIGHT)
+        .expect("Ayu Light preset");
+    assert_eq!(light.category, ThemeCategory::Light);
+    reveal_picker_card(&mut rt, &light.name, WINDOW);
+    tap_role(&mut rt, "radio", &light.name);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_eq!(
+        store.get(KEY_THEME_LIGHT).as_deref(),
+        Some(light.id.as_str()),
+        "theme choice on the folder gate must persist without a notes folder"
+    );
+
+    press_escape(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
+    assert!(has_text(&rt.elements(), strings::ONBOARD_TITLE));
+    assert_canvas_fill(
+        &rt,
+        &light.palette,
+        WINDOW,
+        "gate uses the selected light theme",
+    );
 }

@@ -899,7 +899,12 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
         .child(header)
         .child(scroller);
 
-    crate::sheet::app_root(s, theme, cx, body, |_, _| {})
+    crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
+        settings_dialog(s, theme, cx, layer);
+        theme_selector_dialog(s, theme, cx, layer);
+        theme_editor_dialog(s, theme, cx, layer);
+        theme_delete_dialog(s, theme, cx, layer);
+    })
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
