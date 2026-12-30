@@ -850,8 +850,17 @@ fn block_lines(source: &str) -> Vec<BlockLine<'_>> {
 /// Scans one top-level ordinary Markdown chunk into editable top-level blocks. Fenced/indented
 /// code, headings, lists/task lists, blockquotes, tables, display math, standalone images,
 /// thematic breaks and HTML comments stay whole; every returned range is a contiguous slice of
-/// the chunk excluding surrounding blank separator lines.
+/// the chunk excluding surrounding blank separator lines. A UTF-8 BOM at the start of the
+/// document is an encoding prefix, not editable content, so ranges begin after it.
 pub fn scan_markdown_blocks(text: &str, base: usize) -> Vec<EditableBlock> {
+    let (text, base) = if base == 0 {
+        match text.strip_prefix('\u{feff}') {
+            Some(rest) => (rest, base + '\u{feff}'.len_utf8()),
+            None => (text, base),
+        }
+    } else {
+        (text, base)
+    };
     let lines = block_lines(text);
     let mut out = Vec::new();
     let mut i = 0usize;
