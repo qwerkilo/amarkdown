@@ -524,7 +524,7 @@ fn settings_theme_entry_opens_grouped_study_picker_and_closes_with_focus_return(
 }
 
 #[test]
-fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
+fn follow_system_resolves_slots_and_category_selection_applies_immediately() {
     let root = fixture();
     let aurora = aurora_light();
     let midnight = midnight_dark();
@@ -569,7 +569,7 @@ fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
         "custom dark card unselected",
     );
 
-    // Selecting the active light slot repaints immediately and closes back to settings.
+    // Selecting the active light category applies immediately and keeps follow-system.
     reveal_picker_card(&mut rt, &aurora.name, WINDOW);
     tap_role(&mut rt, "radio", &aurora.name);
     pump(&mut rt);
@@ -582,18 +582,25 @@ fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
         WINDOW,
         "immediate light slot selection",
     );
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_SYSTEM,
+        "checked"
+    ));
     assert_eq!(
         store.get(KEY_THEME_LIGHT).as_deref(),
         Some(aurora.id.as_str())
     );
     assert_eq!(store.get(KEY_THEME_DARK), None);
+    assert_eq!(store.get(KEY_APPEARANCE), None);
 
     open_picker(&mut rt);
     assert_checked(&rt, &aurora.name, true);
     assert_checked(&rt, &ThemePreset::study(ThemeCategory::Light).name, false);
     assert_checked(&rt, &midnight.name, false);
     assert_checked(&rt, &ThemePreset::study(ThemeCategory::Dark).name, true);
-    // Selecting the inactive dark slot stores it without repainting the light surface.
+    // Selecting dark from the light category switches fixed appearance to dark immediately.
     reveal_picker_card(&mut rt, &midnight.name, WINDOW);
     tap_role(&mut rt, "radio", &midnight.name);
     pump(&mut rt);
@@ -601,10 +608,17 @@ fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
     assert_entry_focused(&rt, "dark selection while light");
     assert_settings_palette(
         &rt,
-        &aurora.palette,
+        &midnight.palette,
         WINDOW,
-        "deferred dark slot keeps light theme",
+        "dark category selection applies immediately",
     );
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_DARK,
+        "checked"
+    ));
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
     assert_eq!(
         store.get(KEY_THEME_DARK).as_deref(),
         Some(midnight.id.as_str())
@@ -614,25 +628,35 @@ fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
         Some(aurora.id.as_str())
     );
 
-    // Follow-system dark now resolves the stored dark slot; light again restores light slot.
-    rt.set_system_dark(true);
-    pump(&mut rt);
-    assert_settings_palette(
-        &rt,
-        &midnight.palette,
-        WINDOW,
-        "follow-system dark uses dark slot",
-    );
-    rt.set_system_dark(false);
-    pump(&mut rt);
-    assert_settings_palette(
-        &rt,
+    // Follow-system with both stored slots still tracks the system appearance.
+    let follow_store = seeded_themes(&[aurora.clone(), midnight.clone()]);
+    follow_store.set(KEY_THEME_LIGHT, &aurora.id).unwrap();
+    follow_store.set(KEY_THEME_DARK, &midnight.id).unwrap();
+    let mut follow = launch_with_store(&root, follow_store, false, WINDOW);
+    assert_library_palette(
+        &follow,
         &aurora.palette,
         WINDOW,
         "follow-system light uses light slot",
     );
+    follow.set_system_dark(true);
+    pump(&mut follow);
+    assert_library_palette(
+        &follow,
+        &midnight.palette,
+        WINDOW,
+        "follow-system dark uses dark slot",
+    );
+    follow.set_system_dark(false);
+    pump(&mut follow);
+    assert_library_palette(
+        &follow,
+        &aurora.palette,
+        WINDOW,
+        "follow-system light restores light slot",
+    );
 
-    // Selecting the 书房 light card again applies immediately.
+    // Selecting a light theme while fixed dark switches appearance to fixed light.
     open_picker(&mut rt);
     reveal_picker_card(&mut rt, strings::THEME_STUDY_LIGHT, WINDOW);
     tap_role(&mut rt, "radio", strings::THEME_STUDY_LIGHT);
@@ -643,15 +667,30 @@ fn follow_system_resolves_both_slots_and_selection_applies_or_defers_by_slot() {
         WINDOW,
         "revert to study light immediately",
     );
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_LIGHT,
+        "checked"
+    ));
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("light"));
     assert_eq!(store.get(KEY_THEME_LIGHT).as_deref(), Some(STUDY_LIGHT_ID));
     assert_eq!(
         store.get(KEY_THEME_DARK).as_deref(),
         Some(midnight.id.as_str())
     );
+    rt.set_system_dark(true);
+    pump(&mut rt);
+    assert_settings_palette(
+        &rt,
+        &StudyPalette::light(),
+        WINDOW,
+        "fixed light ignores dark system",
+    );
 }
 
 #[test]
-fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later() {
+fn selecting_other_category_theme_switches_fixed_appearance_and_applies_immediately() {
     let root = fixture();
     let aurora = aurora_light();
     let midnight = midnight_dark();
@@ -666,7 +705,7 @@ fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later(
     );
     open_settings(&mut rt);
 
-    // Active fixed-dark slot selection repaints immediately.
+    // Active fixed-dark slot selection repaints immediately and keeps fixed dark.
     open_picker(&mut rt);
     reveal_picker_card(&mut rt, &midnight.name, WINDOW);
     tap_role(&mut rt, "radio", &midnight.name);
@@ -677,22 +716,30 @@ fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later(
         WINDOW,
         "fixed dark active slot immediate",
     );
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
     assert_eq!(
         store.get(KEY_THEME_DARK).as_deref(),
         Some(midnight.id.as_str())
     );
 
-    // Selecting a light preset under fixed dark stores only the light slot.
+    // Selecting a light preset under fixed dark switches appearance to light and applies it.
     open_picker(&mut rt);
     reveal_picker_card(&mut rt, &aurora.name, WINDOW);
     tap_role(&mut rt, "radio", &aurora.name);
     pump(&mut rt);
     assert_settings_palette(
         &rt,
-        &midnight.palette,
+        &aurora.palette,
         WINDOW,
-        "fixed dark defers light slot selection",
+        "fixed dark selecting light theme applies immediately",
     );
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_LIGHT,
+        "checked"
+    ));
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("light"));
     assert_eq!(
         store.get(KEY_THEME_LIGHT).as_deref(),
         Some(aurora.id.as_str())
@@ -702,15 +749,6 @@ fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later(
         Some(midnight.id.as_str())
     );
 
-    // Switching appearance to fixed light activates the stored light slot immediately.
-    tap_role(&mut rt, "radio", strings::APPEARANCE_LIGHT);
-    pump(&mut rt);
-    assert_settings_palette(
-        &rt,
-        &aurora.palette,
-        WINDOW,
-        "fixed light uses stored light slot",
-    );
     rt.set_system_dark(true);
     pump(&mut rt);
     assert_settings_palette(
@@ -720,28 +758,25 @@ fn fixed_appearance_uses_only_matching_slot_and_stores_other_category_for_later(
         "fixed light ignores dark system",
     );
 
-    // Selecting a dark preset under fixed light stores only the dark slot.
+    // Selecting a dark preset under fixed light switches appearance to dark and applies it.
     open_picker(&mut rt);
     reveal_picker_card(&mut rt, strings::THEME_STUDY_DARK, WINDOW);
     tap_role(&mut rt, "radio", strings::THEME_STUDY_DARK);
     pump(&mut rt);
     assert_settings_palette(
         &rt,
-        &aurora.palette,
-        WINDOW,
-        "fixed light defers dark slot selection",
-    );
-    assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(STUDY_DARK_ID));
-
-    // Switching appearance to dark activates the newly stored dark slot.
-    tap_role(&mut rt, "radio", strings::APPEARANCE_DARK);
-    pump(&mut rt);
-    assert_settings_palette(
-        &rt,
         &StudyPalette::dark(),
         WINDOW,
-        "fixed dark uses newly stored dark slot",
+        "fixed light selecting dark theme applies immediately",
     );
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_DARK,
+        "checked"
+    ));
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
+    assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(STUDY_DARK_ID));
 }
 
 #[test]
@@ -1087,7 +1122,7 @@ fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard(
         rt.focus_by_role("radio", &last.name);
         rt.frame(0.0);
         press_key(&mut rt, Key::Enter);
-        advance(&mut rt, 0.35);
+        pump(&mut rt);
         assert!(
             rt.find_by_role("dialog", strings::THEME).is_err(),
             "keyboard selection closes selector {viewport:?} keyboard {keyboard}"
@@ -1095,11 +1130,12 @@ fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard(
         assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
         assert_entry_focused(&rt, "scrolled keyboard selection");
         assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(last.id.as_str()));
+        assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
         assert_settings_palette(
             &rt,
-            &StudyPalette::light(),
+            &last.palette,
             viewport,
-            "deferred dark selection keeps light palette",
+            &format!("dark category selection {viewport:?} keyboard {keyboard}"),
         );
 
         // Ticket 09 cards: both a new light and a new dark featured theme are reachable by
@@ -1122,7 +1158,7 @@ fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard(
         rt.focus_by_role("radio", &new_dark.name);
         rt.frame(0.0);
         press_key(&mut rt, Key::Enter);
-        advance(&mut rt, 0.35);
+        pump(&mut rt);
         assert!(
             rt.find_by_role("dialog", strings::THEME).is_err(),
             "new featured dark keyboard selection closes selector {viewport:?} keyboard {keyboard}"
@@ -1132,11 +1168,18 @@ fn picker_fits_390x844_and_360x640_scrolls_to_all_cards_and_selects_by_keyboard(
             store.get(KEY_THEME_DARK).as_deref(),
             Some(new_dark.id.as_str())
         );
+        assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
+        assert_settings_palette(
+            &rt,
+            &new_dark.palette,
+            viewport,
+            "same-category dark selection keeps fixed dark appearance",
+        );
     }
 }
 
 #[test]
-fn upstream_builtin_cards_select_light_immediately_and_defer_dark_by_slot() {
+fn upstream_builtin_cards_apply_immediately_and_switch_category_appearance() {
     let root = fixture();
     let store = MemorySettings::new();
     let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
@@ -1164,6 +1207,12 @@ fn upstream_builtin_cards_select_light_immediately_and_defer_dark_by_slot() {
         WINDOW,
         "upstream light slot selection applies immediately",
     );
+    assert_eq!(
+        store.get(KEY_THEME_LIGHT).as_deref(),
+        Some(light.id.as_str())
+    );
+    assert_eq!(store.get(KEY_THEME_DARK), None);
+    assert_eq!(store.get(KEY_APPEARANCE), None);
 
     open_picker(&mut rt);
     assert_checked(&rt, &light.name, true);
@@ -1175,27 +1224,25 @@ fn upstream_builtin_cards_select_light_immediately_and_defer_dark_by_slot() {
     pump(&mut rt);
     assert!(rt.find_by_role("dialog", strings::THEME).is_err());
     assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
-    assert_entry_focused(&rt, "upstream dark deferred selection");
+    assert_entry_focused(&rt, "upstream dark category switch");
     assert_settings_palette(
         &rt,
-        &light.palette,
+        &dark.palette,
         WINDOW,
-        "deferred upstream dark slot keeps the active light theme",
+        "upstream dark selection applies immediately",
     );
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_DARK,
+        "checked"
+    ));
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
     assert_eq!(
         store.get(KEY_THEME_LIGHT).as_deref(),
         Some(light.id.as_str())
     );
     assert_eq!(store.get(KEY_THEME_DARK).as_deref(), Some(dark.id.as_str()));
-
-    rt.set_system_dark(true);
-    pump(&mut rt);
-    assert_settings_palette(
-        &rt,
-        &dark.palette,
-        WINDOW,
-        "system dark activates the stored upstream dark slot",
-    );
 }
 
 #[test]
@@ -1409,5 +1456,52 @@ fn preview_and_edit_topbars_open_theme_picker_directly_and_return_focus() {
             .expect("edit theme entry after Escape")
             .focused,
         "closing from edit returns focus to the edit theme entry"
+    );
+}
+
+#[test]
+fn fixed_light_selecting_dark_theme_switches_appearance_and_applies_immediately() {
+    let root = fixture();
+    let midnight = midnight_dark();
+    let store = seeded_themes(std::slice::from_ref(&midnight));
+    store.set(KEY_APPEARANCE, "light").unwrap();
+    let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+    open_settings(&mut rt);
+    assert!(states_has(
+        &rt,
+        "radio-button",
+        strings::APPEARANCE_LIGHT,
+        "checked"
+    ));
+
+    open_picker(&mut rt);
+    reveal_picker_card(&mut rt, &midnight.name, WINDOW);
+    tap_role(&mut rt, "radio", &midnight.name);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_ok());
+    assert_entry_focused(&rt, "fixed light dark theme selection");
+    assert_settings_palette(
+        &rt,
+        &midnight.palette,
+        WINDOW,
+        "selecting a dark theme under fixed light applies it immediately",
+    );
+    assert!(
+        states_has(&rt, "radio-button", strings::APPEARANCE_DARK, "checked"),
+        "choosing a dark theme switches the appearance radio to dark"
+    );
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
+    assert_eq!(
+        store.get(KEY_THEME_DARK).as_deref(),
+        Some(midnight.id.as_str())
+    );
+
+    let restarted = launch_with_store(&root, store.clone(), false, WINDOW);
+    assert_library_palette(
+        &restarted,
+        &midnight.palette,
+        WINDOW,
+        "selected dark theme remains active after restart",
     );
 }

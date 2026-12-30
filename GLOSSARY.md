@@ -89,7 +89,7 @@ A named light- or dark-category color scheme (one of the 50 upstream themes — 
 _Avoid_: skin, color scheme, theme bundle, CSS theme.
 
 **Theme slot**:
-The light or dark selection position that holds one matching-category theme preset; follow-system uses both slots, forced light/dark uses its matching slot, and custom themes belong only to their chosen category.
+The light or dark selection position that holds one matching-category theme preset; follow-system uses both slots, forced light/dark uses its matching slot, and custom themes belong only to their chosen category. Choosing a picker card from the other category switches the appearance mode to that category (fixed light or fixed dark) so it takes effect immediately; choosing the currently active category keeps the existing mode, including follow-system.
 _Avoid_: theme variant, mode pair, light/dark switch.
 
 **Custom theme**:

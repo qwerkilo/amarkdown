@@ -1864,6 +1864,7 @@ fn theme_card(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key: Stri
     }
     let id = preset.id.clone();
     let category = preset.category;
+    let current_dark = theme.kit.dark;
     let mut card = row()
         .key(key)
         .role("radio")
@@ -1913,7 +1914,7 @@ fn theme_card(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key: Stri
         // Close the selector first so its transient cleanup cannot discard a fresh slot-write
         // failure notice shown in the settings dialog behind it.
         s.surface.close_theme_selector();
-        s.set_theme_slot(category, &id);
+        s.select_theme_card(category, &id, current_dark);
     })
 }
 
