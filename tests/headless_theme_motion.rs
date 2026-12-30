@@ -7,8 +7,6 @@
 
 mod common;
 
-use std::time::Duration;
-
 use common::*;
 
 use amarkdown::State;
@@ -27,7 +25,7 @@ use amarkdown::theme::{
     builtin_presets, study_kit,
 };
 use amarkdown::theme_motion::{EDGE_PARTICLES, TITLE_PETALS};
-use rune::{ElementInfo, Key, KeyEvent, Runtime};
+use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 
 const BLOCKS_DOC: &str = r#"# 山间小记
 
@@ -85,26 +83,201 @@ fn launch_motion(
     launch_state_in(state, dark, size)
 }
 
+fn assert_preview_screen(rt: &Runtime<State>, what: &str) {
+    assert!(
+        rt.find_by_role("navigation", strings::DOC_NAV).is_ok(),
+        "{what}: document toolbar is visible"
+    );
+    assert!(
+        rt.find_by_role("main", strings::PREVIEW_MAIN).is_ok(),
+        "{what}: preview main is visible"
+    );
+    assert!(
+        rt.find_by_role("button", strings::READING_EXIT).is_err(),
+        "{what}: reading exit is not shown"
+    );
+}
+
+fn assert_library_screen(rt: &Runtime<State>) {
+    assert!(
+        rt.find_by_role("button", strings::NEW).is_ok(),
+        "library exposes the 新建 action"
+    );
+    assert!(
+        rt.find_by_role("button", strings::SETTINGS).is_ok(),
+        "library exposes the 设置 action"
+    );
+    assert!(
+        rt.find_by_role("navigation", strings::DOC_NAV).is_err(),
+        "library hides the document toolbar"
+    );
+}
+
+fn assert_reading_screen(rt: &Runtime<State>) {
+    assert!(
+        rt.find_by_role("button", strings::READING_EXIT).is_ok(),
+        "reading mode exposes 退出阅读"
+    );
+    assert!(
+        rt.find_by_role("navigation", strings::DOC_NAV).is_err(),
+        "reading mode hides the document toolbar"
+    );
+}
+
 fn open_preview(rt: &mut Runtime<State>) {
     open_card(rt, "山间小记.md");
-    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
+    assert_preview_screen(rt, "open preview");
 }
 
 fn back_to_library(rt: &mut Runtime<State>) {
     tap_button(rt, strings::BACK);
     pump(rt);
-    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Library);
+    assert_library_screen(rt);
 }
 
-fn loop_elements(rt: &Runtime<State>) -> Vec<ElementInfo> {
-    rt.elements()
-        .into_iter()
-        .filter(|element| !element.exiting && element.loop_phase.is_some())
+fn area(rect: [f32; 4]) -> f32 {
+    rect[2] * rect[3]
+}
+
+fn belongs_to(elements: &[ElementInfo], mut index: usize, root: usize) -> bool {
+    loop {
+        if index == root {
+            return true;
+        }
+        match elements[index].parent {
+            Some(parent) => index = parent,
+            None => return false,
+        }
+    }
+}
+
+/// Live elements of the preview decoration subtree, located through its accessible
+/// `presentation` role and parent links rather than internal element keys.
+fn decor_subtree(rt: &Runtime<State>) -> Vec<ElementInfo> {
+    let elements = rt.elements();
+    let presentation =
+        |index: usize| elements[index].role == "presentation" && !elements[index].exiting;
+    let has_presentation_ancestor = |mut index: usize| {
+        while let Some(parent) = elements[index].parent {
+            if presentation(parent) {
+                return true;
+            }
+            index = parent;
+        }
+        false
+    };
+    let Some(root) = elements
+        .iter()
+        .enumerate()
+        .filter(|(index, element)| {
+            !element.exiting && element.role == "presentation" && !has_presentation_ancestor(*index)
+        })
+        .max_by(|(_, a), (_, b)| {
+            area(a.rect)
+                .partial_cmp(&area(b.rect))
+                .expect("finite decoration rect")
+        })
+        .map(|(index, _)| index)
+    else {
+        return Vec::new();
+    };
+    elements
+        .iter()
+        .enumerate()
+        .filter(|(index, element)| !element.exiting && belongs_to(&elements, *index, root))
+        .map(|(_, element)| element.clone())
         .collect()
 }
 
-fn loop_count(rt: &Runtime<State>) -> usize {
-    loop_elements(rt).len()
+/// Decoration elements that only exist while the motion layer is mounted: the static ornament
+/// is `role="presentation"` while the animated layer's children are ordinary groups.
+fn motion_elements(rt: &Runtime<State>) -> Vec<ElementInfo> {
+    decor_subtree(rt)
+        .into_iter()
+        .filter(|element| element.role != "presentation")
+        .collect()
+}
+
+fn motion_count(rt: &Runtime<State>) -> usize {
+    motion_elements(rt).len()
+}
+
+fn ornament_present(rt: &Runtime<State>) -> bool {
+    decor_subtree(rt).iter().any(|element| {
+        element.role == "presentation" && element.rect[2] > 50.0 && element.rect[3] < 120.0
+    })
+}
+
+fn assert_poses_advance(rt: &mut Runtime<State>, what: &str) {
+    let before = pose_signature(rt);
+    advance(rt, 0.05);
+    assert!(
+        poses_differ(&before, &pose_signature(rt)),
+        "{what}: decoration poses advance within 50 ms"
+    );
+}
+
+fn assert_motion_running(rt: &mut Runtime<State>, what: &str) {
+    assert!(motion_count(rt) > 0, "{what}: motion layer is mounted");
+    assert!(
+        ornament_present(rt),
+        "{what}: static featured ornament remains"
+    );
+    let before = pose_signature(rt);
+    advance(rt, 0.45);
+    assert!(
+        poses_differ(&before, &pose_signature(rt)),
+        "{what}: motion poses advance over time"
+    );
+}
+
+fn assert_motion_static(rt: &mut Runtime<State>, what: &str) {
+    assert_eq!(motion_count(rt), 0, "{what}: looping motion is unmounted");
+    assert!(
+        ornament_present(rt),
+        "{what}: static featured ornament remains"
+    );
+    let before = pose_signature(rt);
+    advance(rt, 0.45);
+    assert!(
+        !poses_differ(&before, &pose_signature(rt)),
+        "{what}: decoration stays static"
+    );
+}
+
+fn inline_block_text(rt: &Runtime<State>) -> String {
+    rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+        .ok()
+        .and_then(|element| element.text)
+        .unwrap_or_default()
+}
+
+fn click_inline_block(rt: &mut Runtime<State>, ordinal: usize, kind: &str) {
+    let label = strings::edit_block_label(ordinal, kind);
+    rt.click_by_role("article", &label);
+    advance(rt, 0.15);
+    let editor = rt
+        .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+        .expect("active inline block editor");
+    assert!(editor.focused, "active inline block editor holds focus");
+}
+
+fn move_caret_to_end(rt: &mut Runtime<State>) {
+    select_all(rt);
+    press_key(rt, Key::Right);
+    advance(rt, 0.05);
+}
+
+fn open_inline_paragraph(rt: &mut Runtime<State>, name: &str, expected_text: &str) {
+    open_card(rt, name);
+    assert_preview_screen(rt, name);
+    click_inline_block(rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(
+        inline_block_text(rt),
+        expected_text,
+        "{name}: active inline block source"
+    );
+    move_caret_to_end(rt);
 }
 
 fn preview_card_rect(rt: &Runtime<State>, palette: &StudyPalette) -> [f32; 4] {
@@ -182,13 +355,6 @@ fn custom_dark_store() -> MemorySettings {
     store
 }
 
-fn presentation_count(rt: &Runtime<State>) -> usize {
-    rt.elements()
-        .into_iter()
-        .filter(|element| !element.exiting && element.role == "presentation")
-        .count()
-}
-
 fn canvas_matches(rt: &Runtime<State>, palette: &StudyPalette, viewport: (f32, f32)) -> bool {
     rt.elements().into_iter().any(|element| {
         !element.exiting
@@ -202,7 +368,7 @@ fn canvas_matches(rt: &Runtime<State>, palette: &StudyPalette, viewport: (f32, f
 }
 
 fn pose_signature(rt: &Runtime<State>) -> Vec<(f32, f32, [f32; 4])> {
-    loop_elements(rt)
+    decor_subtree(rt)
         .into_iter()
         .map(|element| (element.opacity, element.scale, element.rect))
         .collect()
@@ -544,12 +710,12 @@ fn settings_motion_persist_across_reopen_and_invalid_values_fall_back_per_field(
     press_escape(&mut rt);
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    let full_loops = loop_count(&rt);
+    let full_loops = motion_count(&rt);
     assert!(
         full_loops >= EDGE_PARTICLES,
         "restored Full intensity mounts the bounded edge particles (got {full_loops})"
     );
-    assert!(rt.animating(), "restored Full intensity animates");
+    assert_motion_running(&mut rt, "restored Full intensity");
 
     // Invalid/missing fields fall back independently without discarding valid siblings.
     let partial = settings_seed(&[
@@ -665,7 +831,7 @@ fn settings_motion_persist_across_reopen_and_invalid_values_fall_back_per_field(
 }
 
 fn set_motion_via_settings(rt: &mut Runtime<State>, radio: &str, off_switches: &[&str]) {
-    if rt.state.surface.screen() == amarkdown::app::Screen::Preview {
+    if rt.find_by_role("navigation", strings::DOC_NAV).is_ok() {
         back_to_library(rt);
     }
     open_settings(rt);
@@ -687,49 +853,39 @@ fn featured_motion_runs_on_preview_and_reading_with_gentle_full_and_static_artwo
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
 
-    assert!(rt.animating(), "Gentle preview motion is active");
-    let gentle_loops = loop_count(&rt);
+    let gentle_loops = motion_count(&rt);
     assert!(
         gentle_loops >= TITLE_PETALS,
         "Gentle mounts title decoration loops (got {gentle_loops})"
     );
     assert!(
-        presentation_count(&rt) >= 2,
-        "featured preview draws the static ornament plus motion layer"
+        ornament_present(&rt),
+        "featured preview draws the static ornament"
     );
-    let wake = rt.next_wake().expect("30 fps motion schedules a wake");
-    assert!(
-        wake <= Duration::from_millis(60),
-        "30 fps motion wake is bounded, got {wake:?}"
-    );
+    assert_poses_advance(&mut rt, "Gentle preview motion");
     let before = pose_signature(&rt);
     advance(&mut rt, 0.45);
     assert!(
         poses_differ(&before, &pose_signature(&rt)),
         "renderer-driven loops advance decoration poses over time"
     );
-    assert!(rt.animating());
 
     // Reading mode is a rendered document surface and keeps playing motion.
     tap_button(&mut rt, strings::READING);
     advance(&mut rt, 0.2);
-    assert!(rt.state.surface.is_reading());
-    assert!(loop_count(&rt) >= TITLE_PETALS);
-    assert!(presentation_count(&rt) >= 2);
-    assert!(rt.animating());
-    let reading_before = pose_signature(&rt);
-    advance(&mut rt, 0.45);
-    assert!(poses_differ(&reading_before, &pose_signature(&rt)));
+    assert_reading_screen(&rt);
+    assert!(motion_count(&rt) >= TITLE_PETALS);
+    assert!(ornament_present(&rt));
+    assert_poses_advance(&mut rt, "reading mode motion");
     tap_button(&mut rt, strings::READING_EXIT);
     advance(&mut rt, 0.2);
-    assert!(!rt.state.surface.is_reading());
+    assert_preview_screen(&rt, "after leaving reading mode");
 
     // Full adds bounded document-edge particles.
     set_motion_via_settings(&mut rt, strings::MOTION_FULL, &[]);
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    let full_loops = loop_count(&rt);
-    assert!(rt.animating(), "Full preview motion is active");
+    let full_loops = motion_count(&rt);
     assert!(
         full_loops >= gentle_loops + EDGE_PARTICLES,
         "Full mounts bounded edge particles beyond Gentle (gentle={gentle_loops}, full={full_loops})"
@@ -738,24 +894,13 @@ fn featured_motion_runs_on_preview_and_reading_with_gentle_full_and_static_artwo
         full_loops <= gentle_loops + EDGE_PARTICLES + 8,
         "Full edge particle count stays bounded (got {full_loops})"
     );
+    assert_motion_running(&mut rt, "Full preview motion");
 
     // Off unmounts loops but preserves the static ornament.
     set_motion_via_settings(&mut rt, strings::MOTION_OFF, &[]);
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert_eq!(
-        loop_count(&rt),
-        0,
-        "Off removes all looping motion elements"
-    );
-    assert!(!rt.animating(), "Off is static");
-    assert!(
-        presentation_count(&rt) >= 2,
-        "Off keeps the static featured ornament"
-    );
-    let static_sig = pose_signature(&rt);
-    advance(&mut rt, 0.5);
-    assert!(static_sig.is_empty() && pose_signature(&rt).is_empty());
+    assert_motion_static(&mut rt, "Off preview");
 }
 
 #[test]
@@ -771,53 +916,72 @@ fn motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces() {
     );
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert!(loop_count(&rt) > 0, "featured preview runs");
+    assert!(motion_count(&rt) > 0, "featured preview runs");
 
     // Library, settings sheet and theme picker/thumbnails stay static.
     back_to_library(&mut rt);
-    assert_eq!(loop_count(&rt), 0, "library stays static");
-    assert!(!rt.animating());
-    assert_eq!(presentation_count(&rt), 0);
+    assert_eq!(motion_count(&rt), 0, "library stays static");
+    assert!(
+        decor_subtree(&rt).is_empty(),
+        "library mounts no theme decor"
+    );
     open_settings(&mut rt);
-    assert_eq!(loop_count(&rt), 0, "settings sheet stays static");
-    assert!(!rt.animating());
-    assert_eq!(presentation_count(&rt), 0);
+    assert_eq!(motion_count(&rt), 0, "settings sheet stays static");
+    assert!(
+        decor_subtree(&rt).is_empty(),
+        "settings mounts no theme decor"
+    );
     tap_button(&mut rt, strings::THEME);
     assert!(rt.find_by_role("dialog", strings::THEME).is_ok());
     advance(&mut rt, 0.5);
-    assert_eq!(loop_count(&rt), 0, "theme selector/thumbnails stay static");
-    assert!(!rt.animating());
-    assert_eq!(presentation_count(&rt), 0);
+    assert_eq!(
+        motion_count(&rt),
+        0,
+        "theme selector/thumbnails stay static"
+    );
+    assert!(
+        decor_subtree(&rt).is_empty(),
+        "theme selector mounts no theme decor"
+    );
     press_escape(&mut rt);
     press_escape(&mut rt);
 
     // Source editor stays static and still accepts input; preview returns to motion.
     open_preview(&mut rt);
-    assert!(loop_count(&rt) > 0);
+    assert!(motion_count(&rt) > 0);
     tap_button(&mut rt, strings::SOURCE);
     advance(&mut rt, 0.2);
-    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
-    assert_eq!(loop_count(&rt), 0, "source editor stays static");
-    assert_eq!(presentation_count(&rt), 0);
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok(),
+        "source editor is visible"
+    );
+    assert_eq!(motion_count(&rt), 0, "source editor stays static");
+    assert!(
+        decor_subtree(&rt).is_empty(),
+        "source editor mounts no theme decor"
+    );
     advance(&mut rt, 0.4);
-    assert_eq!(loop_count(&rt), 0, "source editor stays loop-free");
+    assert_eq!(motion_count(&rt), 0, "source editor stays loop-free");
     ensure_editor_focused(&mut rt);
     let before_text = textbox_text(&rt);
     type_text(&mut rt, "新");
     advance(&mut rt, 0.1);
-    assert!(
-        textbox_text(&rt).starts_with(&before_text) || textbox_text(&rt).contains('新'),
-        "source input remains editable while theme motion is disabled"
+    let edited = format!("{before_text}新");
+    assert_eq!(
+        textbox_text(&rt),
+        edited,
+        "source input appends exactly at the caret while theme motion is disabled"
     );
-    assert!(
-        rt.state.session.source().contains('新'),
-        "source buffer updated from real input"
+    advance(&mut rt, 0.7);
+    assert_eq!(
+        root.read_text("山间小记.md"),
+        edited,
+        "edited source is written to disk while theme motion is disabled"
     );
     tap_button(&mut rt, strings::PREVIEW);
     advance(&mut rt, 0.2);
-    assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
-    assert!(loop_count(&rt) > 0, "returning to preview resumes motion");
-    assert!(rt.animating());
+    assert_preview_screen(&rt, "returning to preview");
+    assert_motion_running(&mut rt, "returning to preview resumes motion");
 
     // Study light/dark remain static palettes.
     for (dark, preset_id) in [(false, theme::STUDY_LIGHT_ID), (true, theme::STUDY_DARK_ID)] {
@@ -825,9 +989,11 @@ fn motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces() {
         let mut rt = launch_motion(&root, store, Some(preset_id), dark, (390.0, 844.0));
         open_preview(&mut rt);
         advance(&mut rt, 0.2);
-        assert_eq!(loop_count(&rt), 0, "{preset_id} stays static");
-        assert!(!rt.animating());
-        assert_eq!(presentation_count(&rt), 0, "{preset_id} draws no ornament");
+        assert_eq!(motion_count(&rt), 0, "{preset_id} stays static");
+        assert!(
+            decor_subtree(&rt).is_empty(),
+            "{preset_id} draws no ornament"
+        );
     }
 
     // Non-featured built-in presets stay static under matching appearance; assert the canvas
@@ -852,9 +1018,11 @@ fn motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces() {
             canvas_matches(&rt, &preset.palette, (390.0, 844.0)),
             "{preset_id} preview resolves its own palette, not {study_id}"
         );
-        assert_eq!(loop_count(&rt), 0, "{preset_id} stays static");
-        assert!(!rt.animating());
-        assert_eq!(presentation_count(&rt), 0);
+        assert_eq!(motion_count(&rt), 0, "{preset_id} stays static");
+        assert!(
+            decor_subtree(&rt).is_empty(),
+            "{preset_id} draws no ornament or motion"
+        );
     }
 
     // Custom themes are static palettes in both categories.
@@ -862,9 +1030,11 @@ fn motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces() {
     let mut rt = launch_motion(&root, custom, None, false, (390.0, 844.0));
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert_eq!(loop_count(&rt), 0, "custom light theme stays static");
-    assert!(!rt.animating());
-    assert_eq!(presentation_count(&rt), 0);
+    assert_eq!(motion_count(&rt), 0, "custom light theme stays static");
+    assert!(
+        decor_subtree(&rt).is_empty(),
+        "custom light theme draws no decor"
+    );
 
     let preset = builtin_preset(theme::STUDY_DARK_ID).expect("study dark preset");
     let custom_dark = CustomTheme::new(
@@ -887,18 +1057,10 @@ fn motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces() {
     let mut rt = launch_motion(&root, store, None, true, (390.0, 844.0));
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert_eq!(loop_count(&rt), 0, "custom dark theme stays static");
-    assert!(!rt.animating());
-    assert_eq!(presentation_count(&rt), 0);
-
-    // Featured descriptor isolation is also checked on the model itself.
-    assert!(builtin_preset("pine-ink").unwrap().has_featured_motion());
-    assert!(!builtin_preset("ayu-light").unwrap().has_featured_motion());
-    assert!(!builtin_preset("dracula").unwrap().has_featured_motion());
+    assert_eq!(motion_count(&rt), 0, "custom dark theme stays static");
     assert!(
-        !builtin_preset(theme::STUDY_LIGHT_ID)
-            .unwrap()
-            .has_featured_motion()
+        decor_subtree(&rt).is_empty(),
+        "custom dark theme draws no decor"
     );
 }
 
@@ -915,21 +1077,11 @@ fn reduced_motion_defaults_static_and_disabling_protection_resumes_loops() {
     );
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert!(loop_count(&rt) > 0);
-    assert!(rt.animating());
+    assert_motion_running(&mut rt, "initial preview");
 
     rt.set_system_reduced_motion(true);
     advance(&mut rt, 0.2);
-    assert_eq!(
-        loop_count(&rt),
-        0,
-        "reduced motion unmounts animation by default"
-    );
-    assert!(!rt.animating());
-    assert!(
-        presentation_count(&rt) >= 2,
-        "reduced motion keeps the static featured ornament"
-    );
+    assert_motion_static(&mut rt, "reduced motion");
 
     // Unchecking the protection resumes loops even while the system requests reduced motion.
     back_to_library(&mut rt);
@@ -957,17 +1109,7 @@ fn reduced_motion_defaults_static_and_disabling_protection_resumes_loops() {
     press_escape(&mut rt);
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert!(
-        loop_count(&rt) > 0,
-        "unchecking reduced-motion protection restores the motion layer"
-    );
-    assert!(
-        rt.animating(),
-        "loops run under system reduced motion when the protection is off"
-    );
-    let before = pose_signature(&rt);
-    advance(&mut rt, 0.45);
-    assert!(poses_differ(&before, &pose_signature(&rt)));
+    assert_motion_running(&mut rt, "reduced-motion protection off");
 
     // Re-enabling the protection returns to static while reduced motion is still requested.
     back_to_library(&mut rt);
@@ -995,16 +1137,7 @@ fn reduced_motion_defaults_static_and_disabling_protection_resumes_loops() {
     press_escape(&mut rt);
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert_eq!(
-        loop_count(&rt),
-        0,
-        "re-enabling reduced-motion protection returns to static"
-    );
-    assert!(!rt.animating());
-    assert!(
-        presentation_count(&rt) >= 2,
-        "re-enabled reduced motion keeps the static featured ornament"
-    );
+    assert_motion_static(&mut rt, "re-enabled reduced-motion protection");
 }
 
 #[test]
@@ -1015,22 +1148,20 @@ fn typing_pauses_only_motion_resumes_after_1_5s_and_resets_deadline() {
     let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert!(rt.animating());
+    assert_poses_advance(&mut rt, "preview before typing");
 
     send_text_key(&mut rt, "a");
     advance(&mut rt, 0.05);
     assert!(
-        loop_count(&rt) > 0,
+        motion_count(&rt) > 0,
         "typing freezes, never unmounts, motion"
     );
     let frozen = pose_signature(&rt);
-    assert!(!rt.animating(), "typing freezes the motion subtree");
     advance(&mut rt, 0.4);
     assert!(
         !poses_differ(&frozen, &pose_signature(&rt)),
         "frozen motion keeps its exact pose while typing"
     );
-    assert!(!rt.animating());
 
     // Unhandled keys are not consumed (the hook returns false) and UI buttons stay usable while
     // only the motion subtree is frozen; the read-only preview has no text editor, while the
@@ -1040,7 +1171,7 @@ fn typing_pauses_only_motion_resumes_after_1_5s_and_resets_deadline() {
         rt.find_by_role("dialog", strings::OUTLINE).is_ok(),
         "buttons stay interactive while motion is frozen"
     );
-    assert!(loop_count(&rt) > 0);
+    assert!(motion_count(&rt) > 0);
     press_escape(&mut rt);
     assert!(rt.find_by_role("dialog", strings::OUTLINE).is_err());
     assert!(
@@ -1053,12 +1184,14 @@ fn typing_pauses_only_motion_resumes_after_1_5s_and_resets_deadline() {
     send_text_key(&mut rt, "b");
     advance(&mut rt, 1.0);
     assert!(
-        !rt.animating(),
+        !poses_differ(&frozen, &pose_signature(&rt)),
         "new input resets the 1.5 s deadline; still paused at +1.0 s"
     );
-    assert!(!poses_differ(&frozen, &pose_signature(&rt)));
     advance(&mut rt, 0.6);
-    assert!(rt.animating(), "motion resumes 1.5 s after the last input");
+    assert!(
+        motion_count(&rt) > 0,
+        "motion resumes 1.5 s after the last input"
+    );
     let resumed = pose_signature(&rt);
     advance(&mut rt, 0.45);
     assert!(poses_differ(&resumed, &pose_signature(&rt)));
@@ -1068,15 +1201,14 @@ fn typing_pauses_only_motion_resumes_after_1_5s_and_resets_deadline() {
     let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert!(rt.animating());
+    assert_poses_advance(&mut rt, "pause-typing off before input");
     let before = pose_signature(&rt);
     send_text_key(&mut rt, "a");
     advance(&mut rt, 0.3);
     assert!(
-        rt.animating(),
+        motion_count(&rt) > 0 && poses_differ(&before, &pose_signature(&rt)),
         "pause-while-typing off keeps motion running on input"
     );
-    assert!(poses_differ(&before, &pose_signature(&rt)));
 
     // Switching to another document clears the typing pause so the new note is not frozen by
     // the previous document's input deadline.
@@ -1086,14 +1218,16 @@ fn typing_pauses_only_motion_resumes_after_1_5s_and_resets_deadline() {
     advance(&mut rt, 0.2);
     send_text_key(&mut rt, "x");
     advance(&mut rt, 0.05);
-    assert!(!rt.animating(), "typing pauses before switching notes");
+    let paused = pose_signature(&rt);
+    advance(&mut rt, 0.05);
+    assert!(
+        !poses_differ(&paused, &pose_signature(&rt)),
+        "typing pauses before switching notes"
+    );
     back_to_library(&mut rt);
     open_card(&mut rt, "另一篇.md");
     advance(&mut rt, 0.2);
-    assert!(
-        loop_count(&rt) > 0 && rt.animating(),
-        "switching documents clears the typing pause"
-    );
+    assert_motion_running(&mut rt, "switching documents clears the typing pause");
 }
 
 #[test]
@@ -1103,35 +1237,43 @@ fn background_focus_and_visibility_pause_and_resume_motion() {
     let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
     open_preview(&mut rt);
     advance(&mut rt, 0.2);
-    assert!(rt.animating());
+    assert_motion_running(&mut rt, "initial preview motion");
 
     rt.window_focus(false);
     advance(&mut rt, 0.15);
-    assert!(loop_count(&rt) > 0, "focus loss freezes mounted motion");
-    assert!(!rt.animating(), "focus loss pauses motion");
+    assert!(motion_count(&rt) > 0, "focus loss freezes mounted motion");
     let focused_sig = pose_signature(&rt);
     advance(&mut rt, 0.5);
-    assert!(!poses_differ(&focused_sig, &pose_signature(&rt)));
+    assert!(
+        !poses_differ(&focused_sig, &pose_signature(&rt)),
+        "focus loss pauses motion"
+    );
     rt.window_focus(true);
     advance(&mut rt, 0.2);
-    assert!(rt.animating(), "focus restore resumes motion");
     let resumed = pose_signature(&rt);
     advance(&mut rt, 0.45);
-    assert!(poses_differ(&resumed, &pose_signature(&rt)));
+    assert!(
+        poses_differ(&resumed, &pose_signature(&rt)),
+        "focus restore resumes motion"
+    );
 
     rt.set_live_visible(false);
     advance(&mut rt, 0.15);
-    assert!(loop_count(&rt) > 0);
-    assert!(!rt.animating(), "background visibility loss pauses motion");
+    assert!(motion_count(&rt) > 0);
     let hidden_sig = pose_signature(&rt);
     advance(&mut rt, 0.5);
-    assert!(!poses_differ(&hidden_sig, &pose_signature(&rt)));
+    assert!(
+        !poses_differ(&hidden_sig, &pose_signature(&rt)),
+        "background visibility loss pauses motion"
+    );
     rt.set_live_visible(true);
     advance(&mut rt, 0.2);
-    assert!(rt.animating(), "visibility restore resumes motion");
     let visible_sig = pose_signature(&rt);
     advance(&mut rt, 0.45);
-    assert!(poses_differ(&visible_sig, &pose_signature(&rt)));
+    assert!(
+        poses_differ(&visible_sig, &pose_signature(&rt)),
+        "visibility restore resumes motion"
+    );
 
     // With pause-in-background off, losing focus leaves loops running.
     let store = settings_seed(&[(KEY_THEME_MOTION_PAUSE_BACKGROUND, "false")]);
@@ -1140,13 +1282,12 @@ fn background_focus_and_visibility_pause_and_resume_motion() {
     advance(&mut rt, 0.2);
     rt.window_focus(false);
     advance(&mut rt, 0.2);
-    assert!(
-        rt.animating(),
-        "pause-in-background off keeps motion running after focus loss"
-    );
     let before = pose_signature(&rt);
     advance(&mut rt, 0.45);
-    assert!(poses_differ(&before, &pose_signature(&rt)));
+    assert!(
+        motion_count(&rt) > 0 && poses_differ(&before, &pose_signature(&rt)),
+        "pause-in-background off keeps motion running after focus loss"
+    );
 }
 
 #[test]
@@ -1188,24 +1329,12 @@ fn large_files_disable_motion_at_byte_and_character_thresholds_and_below_run() {
         ("over-chars.md", false),
     ] {
         open_card(&mut rt, name);
-        assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
+        assert_preview_screen(&rt, name);
         advance(&mut rt, 0.2);
         if expected_motion {
-            assert!(
-                loop_count(&rt) > 0 && rt.animating(),
-                "{name} below the thresholds keeps motion running"
-            );
+            assert_motion_running(&mut rt, name);
         } else {
-            assert_eq!(
-                loop_count(&rt),
-                0,
-                "{name} at/above the thresholds disables motion"
-            );
-            assert!(!rt.animating(), "{name} is static");
-            assert!(
-                presentation_count(&rt) >= 2,
-                "{name} keeps static featured artwork"
-            );
+            assert_motion_static(&mut rt, name);
         }
         back_to_library(&mut rt);
     }
@@ -1215,10 +1344,107 @@ fn large_files_disable_motion_at_byte_and_character_thresholds_and_below_run() {
     let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
     open_card(&mut rt, "over-bytes.md");
     advance(&mut rt, 0.2);
-    assert!(
-        loop_count(&rt) > 0 && rt.animating(),
-        "large-file protection off permits motion on a 64 KiB document"
-    );
+    assert_motion_running(&mut rt, "large-file protection off");
+}
+
+#[test]
+fn inline_edit_across_motion_thresholds_and_undo_updates_protection() {
+    let root = TempRoot::new("motion-inline-thresholds");
+    let header = "# 大文件\n\n";
+    let under_bytes_large = "€".repeat(21_839);
+    let under_bytes = format!("{header}ab\n\n{under_bytes_large}\n");
+    assert_eq!(under_bytes.len(), 65_535);
+    assert!(under_bytes.chars().count() < 30_000);
+    let over_bytes_large = "€".repeat(21_838);
+    let over_bytes = format!("{header}abc€\n\n{over_bytes_large}\n");
+    assert_eq!(over_bytes.len(), 65_536);
+    assert!(over_bytes.chars().count() < 30_000);
+    let under_chars_large = "é".repeat(29_987);
+    let under_chars = format!("{header}ab\n\n{under_chars_large}\n");
+    assert_eq!(under_chars.chars().count(), 29_999);
+    assert!(under_chars.len() < 65_536);
+    let over_chars_large = "é".repeat(29_987);
+    let over_chars = format!("{header}abc\n\n{over_chars_large}\n");
+    assert_eq!(over_chars.chars().count(), 30_000);
+    assert!(over_chars.len() < 65_536);
+    root.file("under-bytes.md", &under_bytes);
+    root.file("over-bytes.md", &over_bytes);
+    root.file("under-chars.md", &under_chars);
+    root.file("over-chars.md", &over_chars);
+
+    let store = MemorySettings::new();
+    let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
+
+    // Cross upward over 64 KiB bytes in the active inline block, then undo back below.
+    open_inline_paragraph(&mut rt, "under-bytes.md", "ab");
+    type_text(&mut rt, "€");
+    advance(&mut rt, 0.1);
+    assert_eq!(inline_block_text(&rt), "ab€");
+    let edited_bytes = format!("{header}ab€\n\n{under_bytes_large}\n");
+    assert_eq!(edited_bytes.len(), 65_538);
+    advance(&mut rt, 1.6);
+    assert_eq!(root.read_text("under-bytes.md"), edited_bytes);
+    assert_motion_static(&mut rt, "inline edit over 64 KiB bytes");
+    press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(inline_block_text(&rt), "ab");
+    advance(&mut rt, 1.6);
+    assert_eq!(root.read_text("under-bytes.md"), under_bytes);
+    assert_motion_running(&mut rt, "undo back below 64 KiB bytes");
+    back_to_library(&mut rt);
+
+    // Delete back below 64 KiB bytes in the active inline block, then undo over it again.
+    open_inline_paragraph(&mut rt, "over-bytes.md", "abc€");
+    press_key(&mut rt, Key::Backspace);
+    advance(&mut rt, 0.1);
+    assert_eq!(inline_block_text(&rt), "abc");
+    let dropped_bytes = format!("{header}abc\n\n{over_bytes_large}\n");
+    assert_eq!(dropped_bytes.len(), 65_533);
+    advance(&mut rt, 1.6);
+    assert_eq!(root.read_text("over-bytes.md"), dropped_bytes);
+    assert_motion_running(&mut rt, "inline delete below 64 KiB bytes");
+    press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(inline_block_text(&rt), "abc€");
+    advance(&mut rt, 1.6);
+    assert_eq!(root.read_text("over-bytes.md"), over_bytes);
+    assert_motion_static(&mut rt, "undo back to 64 KiB bytes");
+    back_to_library(&mut rt);
+
+    // Cross upward over 30,000 Unicode chars in the active inline block, then undo below.
+    open_inline_paragraph(&mut rt, "under-chars.md", "ab");
+    type_text(&mut rt, "x");
+    advance(&mut rt, 0.1);
+    assert_eq!(inline_block_text(&rt), "abx");
+    let edited_chars = format!("{header}abx\n\n{under_chars_large}\n");
+    assert_eq!(edited_chars.chars().count(), 30_000);
+    advance(&mut rt, 1.6);
+    assert_eq!(root.read_text("under-chars.md"), edited_chars);
+    assert_motion_static(&mut rt, "inline edit at 30,000 chars");
+    press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(inline_block_text(&rt), "ab");
+    advance(&mut rt, 1.6);
+    assert_eq!(root.read_text("under-chars.md"), under_chars);
+    assert_motion_running(&mut rt, "undo back below 30,000 chars");
+    back_to_library(&mut rt);
+
+    // Delete back below 30,000 Unicode chars in the active inline block, then undo over it.
+    open_inline_paragraph(&mut rt, "over-chars.md", "abc");
+    press_key(&mut rt, Key::Backspace);
+    advance(&mut rt, 0.1);
+    assert_eq!(inline_block_text(&rt), "ab");
+    let dropped_chars = format!("{header}ab\n\n{over_chars_large}\n");
+    assert_eq!(dropped_chars.chars().count(), 29_999);
+    advance(&mut rt, 1.6);
+    assert_eq!(root.read_text("over-chars.md"), dropped_chars);
+    assert_motion_running(&mut rt, "inline delete below 30,000 chars");
+    press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(inline_block_text(&rt), "abc");
+    advance(&mut rt, 1.6);
+    assert_eq!(root.read_text("over-chars.md"), over_chars);
+    assert_motion_static(&mut rt, "undo back to 30,000 chars");
 }
 
 #[test]
@@ -1261,8 +1487,8 @@ fn all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes()
                 preset.id
             );
             assert!(
-                rt.animating(),
-                "{} at {viewport:?}: Gentle motion runs on the blocks preview",
+                motion_count(&rt) >= TITLE_PETALS,
+                "{} at {viewport:?}: Gentle motion loops are mounted on the blocks preview",
                 preset.id
             );
             for (font_size, font_name) in [
@@ -1273,14 +1499,13 @@ fn all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes()
                 rt.update(|state, _| state.set_font_size(font_size));
                 advance(&mut rt, 0.08);
                 assert!(
-                    loop_count(&rt) >= TITLE_PETALS,
+                    motion_count(&rt) >= TITLE_PETALS,
                     "{} at {viewport:?} {font_name}: Gentle title loops mounted",
                     preset.id
                 );
-                assert!(
-                    rt.animating(),
-                    "{} at {viewport:?} {font_name}: motion stays active",
-                    preset.id
+                assert_poses_advance(
+                    &mut rt,
+                    &format!("{} at {viewport:?} {font_name}", preset.id),
                 );
                 assert_decor_within_preview_card(
                     &rt,
@@ -1289,12 +1514,6 @@ fn all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes()
                     &format!("{} {viewport:?} {font_name}", preset.id),
                 );
             }
-            let wake = rt.next_wake().expect("30 fps motion schedules a wake");
-            assert!(
-                wake <= Duration::from_millis(60),
-                "{} at {viewport:?}: 30 fps wake bounded, got {wake:?}",
-                preset.id
-            );
             let before = pose_signature(&rt);
             advance(&mut rt, 0.4);
             assert!(
@@ -1304,12 +1523,13 @@ fn all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes()
             );
             tap_button(&mut rt, strings::READING);
             advance(&mut rt, 0.15);
-            assert!(rt.state.surface.is_reading());
+            assert_reading_screen(&rt);
             assert!(
-                loop_count(&rt) >= TITLE_PETALS && rt.animating(),
+                motion_count(&rt) >= TITLE_PETALS,
                 "{} at {viewport:?}: reading mode keeps motion active",
                 preset.id
             );
+            assert_poses_advance(&mut rt, &format!("{} at {viewport:?} reading", preset.id));
             assert_decor_within_preview_card(
                 &rt,
                 &preset.palette,
@@ -1318,7 +1538,7 @@ fn all_featured_themes_decode_and_run_on_preview_blocks_reading_and_font_sizes()
             );
             tap_button(&mut rt, strings::READING_EXIT);
             advance(&mut rt, 0.1);
-            assert!(!rt.state.surface.is_reading());
+            assert_preview_screen(&rt, &format!("{} at {viewport:?} after reading", preset.id));
         }
     }
 }
@@ -1355,46 +1575,33 @@ fn all_non_featured_upstream_study_and_custom_themes_stay_static_at_both_viewpor
                 preset.id
             );
             assert_eq!(
-                loop_count(&rt),
+                motion_count(&rt),
                 0,
                 "{} at {viewport:?}: stays loop-free",
                 preset.id
             );
             assert!(
-                !rt.animating(),
-                "{} at {viewport:?}: stays static",
-                preset.id
-            );
-            assert_eq!(
-                presentation_count(&rt),
-                0,
+                decor_subtree(&rt).is_empty(),
                 "{} at {viewport:?}: mounts no ornament or motion layer",
                 preset.id
             );
             tap_button(&mut rt, strings::READING);
             advance(&mut rt, 0.8);
-            assert!(rt.state.surface.is_reading());
+            assert_reading_screen(&rt);
             assert_eq!(
-                loop_count(&rt),
+                motion_count(&rt),
                 0,
                 "{} at {viewport:?}: reading mode stays loop-free",
                 preset.id
             );
             assert!(
-                !rt.animating(),
-                "{} at {viewport:?}: reading mode stays non-animating (next_wake={:?})",
-                preset.id,
-                rt.next_wake()
-            );
-            assert_eq!(
-                presentation_count(&rt),
-                0,
+                decor_subtree(&rt).is_empty(),
                 "{} at {viewport:?}: reading mode mounts no ornament",
                 preset.id
             );
             tap_button(&mut rt, strings::READING_EXIT);
             advance(&mut rt, 0.05);
-            assert!(!rt.state.surface.is_reading());
+            assert_preview_screen(&rt, &format!("{} at {viewport:?} after reading", preset.id));
         }
         for (dark, palette, store) in [
             (false, StudyPalette::light(), custom_light_store()),
@@ -1405,21 +1612,22 @@ fn all_non_featured_upstream_study_and_custom_themes_stay_static_at_both_viewpor
             advance(&mut rt, 0.08);
             assert!(canvas_matches(&rt, &palette, viewport));
             assert_eq!(
-                loop_count(&rt),
+                motion_count(&rt),
                 0,
                 "custom theme at {viewport:?} stays loop-free"
             );
-            assert!(!rt.animating());
-            assert_eq!(presentation_count(&rt), 0);
+            assert!(
+                decor_subtree(&rt).is_empty(),
+                "custom theme at {viewport:?} mounts no decor"
+            );
             tap_button(&mut rt, strings::READING);
             advance(&mut rt, 0.8);
-            assert!(rt.state.surface.is_reading());
-            assert_eq!(loop_count(&rt), 0);
-            assert!(!rt.animating());
-            assert_eq!(presentation_count(&rt), 0);
+            assert_reading_screen(&rt);
+            assert_eq!(motion_count(&rt), 0);
+            assert!(decor_subtree(&rt).is_empty());
             tap_button(&mut rt, strings::READING_EXIT);
             advance(&mut rt, 0.05);
-            assert!(!rt.state.surface.is_reading());
+            assert_preview_screen(&rt, &format!("custom theme at {viewport:?} after reading"));
         }
     }
 }
@@ -1447,101 +1655,162 @@ fn all_featured_themes_share_intensity_and_four_protection_rules() {
         open_preview(&mut rt);
         advance(&mut rt, 0.1);
         assert!(canvas_matches(&rt, &preset.palette, (390.0, 844.0)));
-        assert!(rt.animating(), "{}: Gentle active", preset.id);
-        let gentle = loop_count(&rt);
+        let gentle = motion_count(&rt);
         assert!(gentle >= TITLE_PETALS, "{}: Gentle loops", preset.id);
+        assert!(
+            ornament_present(&rt),
+            "{}: Gentle keeps static ornament",
+            preset.id
+        );
+        assert_poses_advance(&mut rt, &format!("{} Gentle", preset.id));
 
         rt.update(|state, _| state.set_theme_motion_intensity(ThemeMotionIntensity::Full));
         advance(&mut rt, 0.1);
-        let full = loop_count(&rt);
-        assert!(rt.animating(), "{}: Full active", preset.id);
+        let full = motion_count(&rt);
         assert!(
             full >= gentle + EDGE_PARTICLES && full <= gentle + EDGE_PARTICLES + 8,
             "{}: Full adds bounded edge particles (gentle={gentle}, full={full})",
             preset.id
         );
+        assert_poses_advance(&mut rt, &format!("{} Full", preset.id));
 
         rt.update(|state, _| state.set_theme_motion_intensity(ThemeMotionIntensity::Off));
         advance(&mut rt, 0.1);
-        assert_eq!(loop_count(&rt), 0, "{}: Off unmounts loops", preset.id);
-        assert!(!rt.animating(), "{}: Off is static", preset.id);
+        assert_eq!(motion_count(&rt), 0, "{}: Off unmounts loops", preset.id);
         assert!(
-            presentation_count(&rt) >= 2,
+            ornament_present(&rt),
             "{}: Off keeps the static ornament",
+            preset.id
+        );
+        let off_before = pose_signature(&rt);
+        advance(&mut rt, 0.1);
+        assert!(
+            !poses_differ(&off_before, &pose_signature(&rt)),
+            "{}: Off is static",
             preset.id
         );
 
         rt.update(|state, _| state.set_theme_motion_intensity(ThemeMotionIntensity::Gentle));
         advance(&mut rt, 0.1);
-        assert!(rt.animating(), "{}: Gentle resumes", preset.id);
+        assert!(
+            motion_count(&rt) >= TITLE_PETALS,
+            "{}: Gentle resumes",
+            preset.id
+        );
+        assert_poses_advance(&mut rt, &format!("{} Gentle resume", preset.id));
 
         send_text_key(&mut rt, "a");
         advance(&mut rt, 0.05);
         assert!(
-            loop_count(&rt) > 0 && !rt.animating(),
+            motion_count(&rt) > 0,
             "{}: typing freezes mounted loops",
             preset.id
         );
-        advance(&mut rt, 1.62);
-        assert!(rt.animating(), "{}: typing resumes after 1.5 s", preset.id);
+        let frozen = pose_signature(&rt);
+        advance(&mut rt, 0.2);
+        assert!(
+            !poses_differ(&frozen, &pose_signature(&rt)),
+            "{}: typing freezes poses",
+            preset.id
+        );
+        advance(&mut rt, 1.42);
+        assert!(
+            motion_count(&rt) > 0,
+            "{}: typing resumes after 1.5 s",
+            preset.id
+        );
+        let resumed = pose_signature(&rt);
+        advance(&mut rt, 0.05);
+        assert!(
+            poses_differ(&resumed, &pose_signature(&rt)),
+            "{}: typing resume advances poses",
+            preset.id
+        );
 
         rt.window_focus(false);
         advance(&mut rt, 0.1);
         assert!(
-            loop_count(&rt) > 0 && !rt.animating(),
+            motion_count(&rt) > 0,
             "{}: focus loss freezes loops",
+            preset.id
+        );
+        let focus_frozen = pose_signature(&rt);
+        advance(&mut rt, 0.2);
+        assert!(
+            !poses_differ(&focus_frozen, &pose_signature(&rt)),
+            "{}: focus loss freezes poses",
             preset.id
         );
         rt.window_focus(true);
         advance(&mut rt, 0.1);
-        assert!(rt.animating(), "{}: focus restore resumes", preset.id);
+        assert_poses_advance(&mut rt, &format!("{} focus restore", preset.id));
 
         rt.set_live_visible(false);
         advance(&mut rt, 0.1);
         assert!(
-            loop_count(&rt) > 0 && !rt.animating(),
+            motion_count(&rt) > 0,
             "{}: visibility loss freezes loops",
+            preset.id
+        );
+        let hidden_frozen = pose_signature(&rt);
+        advance(&mut rt, 0.2);
+        assert!(
+            !poses_differ(&hidden_frozen, &pose_signature(&rt)),
+            "{}: visibility loss freezes poses",
             preset.id
         );
         rt.set_live_visible(true);
         advance(&mut rt, 0.1);
-        assert!(rt.animating(), "{}: visibility restore resumes", preset.id);
+        assert_poses_advance(&mut rt, &format!("{} visibility restore", preset.id));
 
         rt.set_system_reduced_motion(true);
         advance(&mut rt, 0.1);
         assert_eq!(
-            loop_count(&rt),
+            motion_count(&rt),
             0,
             "{}: reduced motion unmounts loops",
             preset.id
         );
-        assert!(!rt.animating(), "{}: reduced motion static", preset.id);
         assert!(
-            presentation_count(&rt) >= 2,
+            ornament_present(&rt),
             "{}: reduced motion keeps static ornament",
+            preset.id
+        );
+        let reduced_before = pose_signature(&rt);
+        advance(&mut rt, 0.1);
+        assert!(
+            !poses_differ(&reduced_before, &pose_signature(&rt)),
+            "{}: reduced motion static",
             preset.id
         );
         rt.set_system_reduced_motion(false);
         advance(&mut rt, 0.1);
         assert!(
-            rt.animating(),
+            motion_count(&rt) >= TITLE_PETALS,
             "{}: motion resumes without reduced flag",
             preset.id
         );
+        assert_poses_advance(&mut rt, &format!("{} reduced flag cleared", preset.id));
 
         back_to_library(&mut rt);
         open_card(&mut rt, "大文件.md");
         advance(&mut rt, 0.1);
         assert_eq!(
-            loop_count(&rt),
+            motion_count(&rt),
             0,
             "{}: large file disables loops by default",
             preset.id
         );
-        assert!(!rt.animating(), "{}: large file static", preset.id);
         assert!(
-            presentation_count(&rt) >= 2,
+            ornament_present(&rt),
             "{}: large file keeps static ornament",
+            preset.id
+        );
+        let large_before = pose_signature(&rt);
+        advance(&mut rt, 0.1);
+        assert!(
+            !poses_differ(&large_before, &pose_signature(&rt)),
+            "{}: large file static",
             preset.id
         );
     }

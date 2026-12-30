@@ -12,8 +12,8 @@ use amarkdown::theme::{
     ThemeOrnament, ThemeSyntaxPalette, builtin_preset, builtin_presets, study_kit,
 };
 use amarkdown::theme_motion::{
-    MotionContext, PINE_BRANCH_SVG, ThemeMotionAssets, ThemeMotionPlan, ThemeMotionRuntime,
-    TypingPoll, is_large_document, ornament_svg, plan,
+    MOTION_FPS, MotionContext, PINE_BRANCH_SVG, ThemeMotionAssets, ThemeMotionPlan,
+    ThemeMotionRuntime, TypingPoll, is_large_document, ornament_svg, plan,
 };
 
 fn featured() -> Option<ThemeFeaturedMotion> {
@@ -87,6 +87,19 @@ fn runtime_caches_document_counts_and_typing_deadline() {
     assert!(!runtime.large_document());
     runtime.sync_document(&"é".repeat(30_000));
     assert!(runtime.large_document());
+    let under_bytes = format!("{}abc", "€".repeat(21_844));
+    let over_bytes = format!("{}abcd", "€".repeat(21_844));
+    assert_eq!(under_bytes.len(), 65_535);
+    assert_eq!(over_bytes.len(), 65_536);
+    runtime.sync_document(&under_bytes);
+    assert!(!runtime.large_document());
+    runtime.sync_document(&over_bytes);
+    assert!(runtime.large_document());
+    runtime.sync_document(&under_bytes);
+    assert!(
+        !runtime.large_document(),
+        "sync_document clears the byte gate when the latest source shrinks"
+    );
     runtime.clear_document();
     assert!(!runtime.large_document());
 
@@ -162,6 +175,10 @@ fn runtime_caches_document_counts_and_typing_deadline() {
 
 #[test]
 fn motion_plan_covers_intensity_protections_and_surfaces() {
+    assert_eq!(
+        MOTION_FPS, 30.0,
+        "decorative loops share the 30 fps cadence"
+    );
     let featured = featured();
     let mut settings = ThemeMotionSettings::default();
     let ctx = active_context();
