@@ -554,18 +554,22 @@ fn emit_custom_block(
     if !source[*markdown_start..open_start].trim().is_empty() {
         items.push(ParsedItem::Markdown(*markdown_start..open_start));
     }
+    items.push(ParsedItem::Block {
+        kind,
+        range: open_start..custom_block_end(source, open_start, close_end),
+    });
+    *next_custom_id += 1;
+    *markdown_start = close_end;
+}
+
+fn custom_block_end(source: &str, open_start: usize, close_end: usize) -> usize {
     let mut range_end = close_end;
     while range_end > open_start
         && matches!(source.as_bytes().get(range_end - 1), Some(b'\n' | b'\r'))
     {
         range_end -= 1;
     }
-    items.push(ParsedItem::Block {
-        kind,
-        range: open_start..range_end,
-    });
-    *next_custom_id += 1;
-    *markdown_start = close_end;
+    range_end
 }
 
 /// Standalone paragraph marker recognised as a table-of-contents block.
@@ -895,7 +899,11 @@ fn block_starter_line(line: &str) -> bool {
         || is_quote_line(line)
         || is_html_comment_start(line)
         || thematic_break(line)
-        || parse_list_marker(line).is_some()
+        || is_list_starter_line(line)
+}
+
+fn is_list_starter_line(line: &str) -> bool {
+    leading_indent_columns(line) <= 3 && parse_list_marker(line).is_some()
 }
 
 /// Dispatches a closed top-level fence by its info string. Only enhanced code blocks are
@@ -1345,38 +1353,182 @@ fn leading_indent_columns(line: &str) -> usize {
     columns
 }
 
-/// Parses a CommonMark list item marker line (`- `, `* `, `+ `, `1. ` or `1) `) and returns the
-/// item's marker/content indentation. Thematic breaks and non-list lines return `None`.
-fn parse_list_marker(line: &str) -> Option<ListItemIndent> {
-    let marker_indent = leading_indent_columns(line);
-    let rest = line.trim_start_matches([' ', '\t']);
-    let bytes = rest.as_bytes();
-    let marker_len = match bytes.first()? {
-        b'-' | b'+' | b'*' => 1,
-        first if first.is_ascii_digit() => {
-            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-            if digits > 9 {
-                return None;
+/// Marker kind of one list line, including task checkboxes and the original bullet/delimiter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListKind {
+    Bullet(char),
+    Task {
+        marker: char,
+        checked: bool,
+    },
+    Ordered {
+        number: u64,
+        delimiter: char,
+    },
+    OrderedTask {
+        number: u64,
+        delimiter: char,
+        checked: bool,
+    },
+}
+
+/// One shared parse of a list/task line prefix used by both the block scanner and the instant
+/// preview smart structure keys, so the two grammars cannot drift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ListPrefix {
+    pub indent_end: usize,
+    pub marker_indent: usize,
+    pub content_indent: usize,
+    pub content_start: usize,
+    pub kind: ListKind,
+    pub has_content: bool,
+    pub marker_spaced: bool,
+    pub trailing_space: bool,
+}
+
+impl ListPrefix {
+    /// Next-line marker after Enter, preserving indentation and bullet/delimiter style while
+    /// incrementing ordered numbers and resetting task checkboxes to unchecked.
+    pub(crate) fn next_line_prefix(&self, line: &str) -> String {
+        let indent = &line[..self.indent_end];
+        match self.kind {
+            ListKind::Bullet(marker) => format!("{indent}{marker} "),
+            ListKind::Task { marker, .. } => format!("{indent}{marker} [ ] "),
+            ListKind::Ordered { number, delimiter } => {
+                format!("{indent}{}{delimiter} ", number.saturating_add(1))
             }
-            match bytes.get(digits)? {
-                b'.' | b')' => digits + 1,
-                _ => return None,
-            }
+            ListKind::OrderedTask {
+                number, delimiter, ..
+            } => format!("{indent}{}{delimiter} [ ] ", number.saturating_add(1)),
         }
+    }
+}
+
+fn parse_list_marker(line: &str) -> Option<ListItemIndent> {
+    parse_list_prefix(line).map(|prefix| ListItemIndent {
+        marker_indent: prefix.marker_indent,
+        content_indent: prefix.content_indent,
+        has_content: prefix.has_content,
+    })
+}
+
+fn list_marker_base(rest: &str) -> Option<(ListMarkerBase, usize)> {
+    match *rest.as_bytes().first()? {
+        marker @ (b'-' | b'+' | b'*') => Some((ListMarkerBase::Bullet(marker as char), 1)),
+        b'0'..=b'9' => ordered_marker_base(rest),
+        _ => None,
+    }
+}
+
+fn ordered_marker_base(rest: &str) -> Option<(ListMarkerBase, usize)> {
+    let bytes = rest.as_bytes();
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits > 9 {
+        return None;
+    }
+    let delimiter = match bytes.get(digits)? {
+        b'.' => '.',
+        b')' => ')',
         _ => return None,
     };
+    let number = rest[..digits].parse::<u64>().ok()?;
+    Some((ListMarkerBase::Ordered(number, delimiter), digits + 1))
+}
+
+#[derive(Clone, Copy)]
+enum ListMarkerBase {
+    Bullet(char),
+    Ordered(u64, char),
+}
+
+impl ListMarkerBase {
+    fn kind(self, task: Option<bool>) -> ListKind {
+        match (self, task) {
+            (Self::Bullet(marker), Some(checked)) => ListKind::Task { marker, checked },
+            (Self::Bullet(marker), None) => ListKind::Bullet(marker),
+            (Self::Ordered(number, delimiter), Some(checked)) => ListKind::OrderedTask {
+                number,
+                delimiter,
+                checked,
+            },
+            (Self::Ordered(number, delimiter), None) => ListKind::Ordered { number, delimiter },
+        }
+    }
+}
+
+/// Parses one list line (including task checkboxes) with CommonMark-compatible indentation,
+/// marker limits and spacing rules. Non-list lines return `None`.
+pub(crate) fn parse_list_prefix(line: &str) -> Option<ListPrefix> {
+    let indent_end = line
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
+    let rest = &line[indent_end..];
+    let marker_indent = leading_indent_columns(line);
+    let (base, marker_len) = list_marker_base(rest)?;
     let after = &rest[marker_len..];
-    let has_content = !after.trim().is_empty();
     if after.is_empty() {
-        return Some(ListItemIndent {
+        return Some(bare_list_prefix(
+            indent_end,
             marker_indent,
-            content_indent: marker_indent + marker_len + 1,
-            has_content,
-        });
+            marker_len,
+            base,
+        ));
     }
     if !after.starts_with([' ', '\t']) {
         return None;
     }
+    Some(spaced_list_prefix(
+        indent_end,
+        marker_indent,
+        rest,
+        base,
+        marker_len,
+    ))
+}
+
+fn bare_list_prefix(
+    indent_end: usize,
+    marker_indent: usize,
+    marker_len: usize,
+    base: ListMarkerBase,
+) -> ListPrefix {
+    ListPrefix {
+        indent_end,
+        marker_indent,
+        content_indent: marker_indent + marker_len + 1,
+        content_start: indent_end + marker_len,
+        kind: base.kind(None),
+        has_content: false,
+        marker_spaced: false,
+        trailing_space: false,
+    }
+}
+
+fn spaced_list_prefix(
+    indent_end: usize,
+    marker_indent: usize,
+    rest: &str,
+    base: ListMarkerBase,
+    marker_len: usize,
+) -> ListPrefix {
+    let after = &rest[marker_len..];
+    let marker_space_end = marker_len + whitespace_len(after);
+    let tail = &rest[marker_space_end..];
+    let (task, content_start, trailing_space) = list_task_info(indent_end, marker_space_end, tail);
+    ListPrefix {
+        indent_end,
+        marker_indent,
+        content_indent: list_content_indent(after, marker_indent, marker_len),
+        content_start,
+        kind: base.kind(task),
+        has_content: !after.trim().is_empty(),
+        marker_spaced: true,
+        trailing_space,
+    }
+}
+
+fn list_content_indent(after: &str, marker_indent: usize, marker_len: usize) -> usize {
     let mut columns = marker_indent + marker_len;
     let after_start = columns;
     for byte in after.bytes() {
@@ -1388,11 +1540,44 @@ fn parse_list_marker(line: &str) -> Option<ListItemIndent> {
     }
     let spacing = columns - after_start;
     let spacing = if spacing > 4 { 1 } else { spacing };
-    Some(ListItemIndent {
-        marker_indent,
-        content_indent: marker_indent + marker_len + spacing,
-        has_content,
-    })
+    marker_indent + marker_len + spacing
+}
+
+fn list_task_info(
+    indent_end: usize,
+    marker_space_end: usize,
+    tail: &str,
+) -> (Option<bool>, usize, bool) {
+    match parse_task_tail(tail) {
+        Some((checked, task_len, trailing_space)) => (
+            Some(checked),
+            indent_end + marker_space_end + task_len,
+            trailing_space,
+        ),
+        None => (None, indent_end + marker_space_end, true),
+    }
+}
+
+fn parse_task_tail(tail: &str) -> Option<(bool, usize, bool)> {
+    let bytes = tail.as_bytes();
+    if bytes.len() < 3 || bytes[0] != b'[' || !matches!(bytes[1], b' ' | b'x' | b'X') {
+        return None;
+    }
+    if bytes[2] != b']' {
+        return None;
+    }
+    let after = &tail[3..];
+    if !after.is_empty() && !after.starts_with([' ', '\t']) {
+        return None;
+    }
+    let spaces = whitespace_len(after);
+    Some((bytes[1] != b' ', 3 + spaces, spaces > 0))
+}
+
+fn whitespace_len(text: &str) -> usize {
+    text.bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count()
 }
 
 /// Returns the trimmed content of an ATX heading line (1–6 `#`, up to 3 leading spaces, required
@@ -1554,9 +1739,6 @@ pub(crate) fn instant_block_starter_line(line: &str) -> bool {
 }
 pub(crate) fn instant_leading_indent_columns(line: &str) -> usize {
     leading_indent_columns(line)
-}
-pub(crate) fn instant_parse_list_marker(line: &str) -> Option<(usize, usize, bool)> {
-    parse_list_marker(line).map(|m| (m.marker_indent, m.content_indent, m.has_content))
 }
 pub(crate) fn instant_atx_heading_content(line: &str) -> Option<&str> {
     atx_heading_content(line)
@@ -1852,5 +2034,51 @@ mod tests {
         let view = synced("<!-- tabs -->\n# | 甲\n正文\n<!-- /tabs -->");
         assert_eq!(view.blocks().len(), 1);
         assert!(matches!(view.blocks()[0].kind, BlockKind::Tabs { .. }));
+    }
+
+    #[test]
+    fn shared_list_prefix_grammar_covers_tasks_markers_limits_and_spacing() {
+        let bullet = parse_list_prefix("- 甲").unwrap();
+        assert_eq!(bullet.kind, ListKind::Bullet('-'));
+        assert_eq!(bullet.content_start, 2);
+        assert_eq!(bullet.next_line_prefix("- 甲"), "- ");
+        let asterisk_task = parse_list_prefix("* [x] 完").unwrap();
+        assert_eq!(
+            asterisk_task.kind,
+            ListKind::Task {
+                marker: '*',
+                checked: true
+            }
+        );
+        assert_eq!(asterisk_task.content_start, 6);
+        assert_eq!(asterisk_task.next_line_prefix("* [x] 完"), "* [ ] ");
+        assert!(asterisk_task.trailing_space);
+        let bare_task = parse_list_prefix("+ [ ]").unwrap();
+        assert_eq!(
+            bare_task.kind,
+            ListKind::Task {
+                marker: '+',
+                checked: false
+            }
+        );
+        assert!(!bare_task.trailing_space);
+        let ordered_task = parse_list_prefix("1) [x] 项").unwrap();
+        assert_eq!(
+            ordered_task.kind,
+            ListKind::OrderedTask {
+                number: 1,
+                delimiter: ')',
+                checked: true
+            }
+        );
+        assert_eq!(ordered_task.content_start, 7);
+        assert_eq!(ordered_task.next_line_prefix("1) [x] 项"), "2) [ ] ");
+        let bare = parse_list_prefix("-").unwrap();
+        assert!(!bare.marker_spaced);
+        assert!(!bare.trailing_space);
+        assert_eq!(parse_list_prefix("- [x]tail").unwrap().content_start, 2);
+        assert!(parse_list_prefix("1234567890. 项").is_none());
+        assert!(block_starter_line("- 甲"));
+        assert!(!block_starter_line("    - 甲"));
     }
 }

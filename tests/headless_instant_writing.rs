@@ -88,6 +88,10 @@ fn move_caret_end(rt: &mut Runtime<State>) {
     advance(rt, 0.05);
 }
 
+fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
 fn reveal_toolbar_action(rt: &mut Runtime<State>, viewport: (f32, f32), name: &str) {
     for _ in 0..6 {
         let toolbar = rt
@@ -357,7 +361,7 @@ fn enter_splits_paragraph_and_continues_lists_and_tasks_with_undo_redo() {
     advance(&mut rt_task, 0.8);
     assert_eq!(root_task.read_text("note.md"), "- [ ] 待办\n- [ ] 完成");
 
-    // Enter on an empty list item removes the marker and keeps the editor on the same block.
+    // Enter on an empty list item removes the marker and leaves a blank paragraph gap.
     let (root_exit, mut rt_exit) = open_active("instant-list-exit", "- 甲", 1, strings::BLOCK_LIST);
     move_caret_end(&mut rt_exit);
     press_key(&mut rt_exit, Key::Enter);
@@ -365,9 +369,9 @@ fn enter_splits_paragraph_and_continues_lists_and_tasks_with_undo_redo() {
     assert_eq!(block_source(&rt_exit), "- 甲\n- ");
     press_key(&mut rt_exit, Key::Enter);
     advance(&mut rt_exit, 0.1);
-    assert_active(&rt_exit, 1, strings::BLOCK_LIST, "- 甲\n");
+    assert_active(&rt_exit, 1, strings::BLOCK_LIST, "- 甲\n\n");
     advance(&mut rt_exit, 0.8);
-    assert_eq!(root_exit.read_text("note.md"), "- 甲\n");
+    assert_eq!(root_exit.read_text("note.md"), "- 甲\n\n");
     // Backspace removes a full leading marker after content: list becomes paragraph.
     let (root_prefix, mut rt_prefix) =
         open_active("instant-prefix-remove", "- 标题", 1, strings::BLOCK_LIST);
@@ -418,13 +422,46 @@ fn format_toolbar_inline_actions_apply_to_active_block_selection_and_live_render
         advance(&mut rt, 0.8);
         assert_eq!(root.read_text("note.md"), expected.replace("word", "X"));
 
-        // Undo/redo on the active block cover the toolbar edit.
+        // Undo twice: first the typed replacement, then the toolbar format itself; redo restores
+        // the format action through the shared history.
         press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
         advance(&mut rt, 0.1);
         assert_eq!(
             block_source(&rt),
             expected,
-            "{name} undo restores inner word"
+            "{name} undo restores the formatted word before undoing typing"
+        );
+        press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+        advance(&mut rt, 0.1);
+        assert_eq!(
+            block_source(&rt),
+            "word",
+            "{name} undo removes the toolbar format action"
+        );
+        assert!(
+            rendered_has_text(&rt, "word"),
+            "{name} live render restores the unformatted word"
+        );
+        press_key_mods(
+            &mut rt,
+            Key::Command('z'),
+            Mods {
+                cmd: true,
+                shift: true,
+                ..Mods::NONE
+            },
+        );
+        advance(&mut rt, 0.1);
+        assert_eq!(
+            block_source(&rt),
+            expected,
+            "{name} redo reapplies the toolbar format action"
+        );
+        advance(&mut rt, 0.8);
+        assert_eq!(
+            root.read_text("note.md"),
+            expected,
+            "{name} autosaves the redone format"
         );
     }
 
@@ -665,6 +702,56 @@ fn slash_palette_all_twelve_commands_insert_in_instant_preview_with_live_render_
         }
         assert!(has_text(&rt.elements(), "正文"));
     }
+
+    // Inserting a custom block before trailing text still creates the rendered custom block,
+    // closes the inline editor and preserves the trailing text without retargeting it.
+    for (name, snippet, expected_block) in custom_cases {
+        let (root, mut rt) = open_active(
+            "instant-slash-custom-middle",
+            "前文后文",
+            1,
+            strings::BLOCK_PARAGRAPH,
+        );
+        move_caret_start(&mut rt);
+        press_key(&mut rt, Key::Right);
+        press_key(&mut rt, Key::Right);
+        advance(&mut rt, 0.05);
+        tap_button(&mut rt, strings::PALETTE_OPEN);
+        advance(&mut rt, 0.4);
+        rt.click_by_role("button", name);
+        advance(&mut rt, 0.2);
+        assert!(
+            rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+                .is_err(),
+            "{name} custom block closes the inline editor even before trailing text"
+        );
+        assert!(rt.find_by_role("toolbar", strings::FORMAT_BAR).is_err());
+        assert!(rt.find_by_role("button", strings::PALETTE_OPEN).is_err());
+        advance(&mut rt, 0.8);
+        assert_eq!(
+            root.read_text("note.md"),
+            format!("前文{snippet}后文"),
+            "{name} preserves trailing text bytes"
+        );
+        assert!(rendered_has_text(&rt, "前文"));
+        assert!(rendered_has_text(&rt, "后文"));
+        match expected_block {
+            "tabs" => {
+                assert!(rt.find_by_role("tablist", strings::TABLIST).is_ok());
+                assert!(rt.find_by_role("tab", "标签一").is_ok());
+            }
+            "fold" => {
+                assert!(rt.find_by_role("button", "补充备注…").is_ok());
+            }
+            "code" => {
+                assert!(
+                    rt.find_by_role("code", &strings::code_block_label("rust", Some("demo.rs")))
+                        .is_ok()
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
 }
 
 fn small_png() -> Vec<u8> {
@@ -694,6 +781,14 @@ fn slash_image_embed_inserts_into_empty_active_block_and_renders_as_new_image_bl
     let image_path = root.bytes_file("holiday]photo.png", &small_png());
     let mut rt = launch_with_picker(root.path(), FileImagePicker::new(&image_path));
     open_doc(&mut rt, "empty.md");
+    assert!(
+        rt.find_by_role("toolbar", strings::FORMAT_BAR).is_err(),
+        "idle preview hides the format toolbar"
+    );
+    assert!(
+        rt.find_by_role("button", strings::PALETTE_OPEN).is_err(),
+        "idle preview hides the slash trigger"
+    );
     click_block(&mut rt, 1, strings::BLOCK_PARAGRAPH);
     assert_eq!(block_source(&rt), "");
     tap_button(&mut rt, strings::PALETTE_OPEN);
@@ -751,6 +846,20 @@ fn slash_image_embed_inserts_into_empty_active_block_and_renders_as_new_image_bl
         .is_ok()
     );
 
+    // Reading mode hides the active tools and editor while keeping the rendered image.
+    click_block(&mut rt, 1, strings::BLOCK_IMAGE);
+    tap_button(&mut rt, strings::READING);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("toolbar", strings::FORMAT_BAR).is_err());
+    assert!(rt.find_by_role("button", strings::PALETTE_OPEN).is_err());
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err()
+    );
+    assert!(rt.find_by_role("image", "holiday photo.png").is_ok());
+    tap_button(&mut rt, strings::READING_EXIT);
+    advance(&mut rt, 0.25);
+
     // Cancelling the picker leaves the active block source, disk and autosave untouched.
     let cancel_root = TempRoot::new("instant-image-cancel");
     cancel_root.file("note.md", "原文");
@@ -779,6 +888,36 @@ fn slash_image_embed_inserts_into_empty_active_block_and_renders_as_new_image_bl
     assert_eq!(block_source(&cancel_rt), "原文续");
     advance(&mut cancel_rt, 0.8);
     assert_eq!(cancel_root.read_text("note.md"), "原文续");
+
+    // A failing picker shows the non-blocking alert banner and leaves source/disk untouched.
+    let fail_root = TempRoot::new("instant-image-fail");
+    fail_root.file("note.md", "原文");
+    let missing = fail_root.path().join("missing-photo.png");
+    let mut fail_rt = launch_with_picker(fail_root.path(), FileImagePicker::new(&missing));
+    open_doc(&mut fail_rt, "note.md");
+    click_block(&mut fail_rt, 1, strings::BLOCK_PARAGRAPH);
+    tap_button(&mut fail_rt, strings::PALETTE_OPEN);
+    advance(&mut fail_rt, 0.4);
+    fail_rt.click_by_role("button", strings::PALETTE_IMAGE_NAME);
+    advance(&mut fail_rt, 0.2);
+    assert!(
+        fail_rt
+            .find_by_role("alert", strings::IMAGE_ERROR_READ)
+            .is_ok(),
+        "failed picker shows a readable alert in preview"
+    );
+    assert_eq!(block_source(&fail_rt), "原文");
+    assert_eq!(fail_root.read_text("note.md"), "原文");
+    assert!(
+        fail_rt
+            .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .expect("active editor after failed picker")
+            .focused
+    );
+    type_text(&mut fail_rt, "续");
+    assert_eq!(block_source(&fail_rt), "原文续");
+    advance(&mut fail_rt, 0.8);
+    assert_eq!(fail_root.read_text("note.md"), "原文续");
 }
 
 #[test]
@@ -788,6 +927,8 @@ fn slash_palette_keyboard_touch_scroll_geometry_and_a11y_in_instant_preview() {
         root.file("note.md", "正文内容。\n\n第二段。\n");
         let mut rt = launch_in_viewport(root.path(), viewport);
         open_doc(&mut rt, "note.md");
+        assert!(rt.find_by_role("toolbar", strings::FORMAT_BAR).is_err());
+        assert!(rt.find_by_role("button", strings::PALETTE_OPEN).is_err());
         click_block(&mut rt, 1, strings::BLOCK_PARAGRAPH);
         let visible = (viewport.0, viewport.1 - keyboard);
 
@@ -824,6 +965,32 @@ fn slash_palette_keyboard_touch_scroll_geometry_and_a11y_in_instant_preview() {
             .find_by_role("button", strings::PALETTE_OPEN)
             .expect("preview slash button");
         assert_rect_inside_viewport(slash.rect, visible, "preview slash button above keyboard");
+        let toolbar = rt
+            .find_by_role("toolbar", strings::FORMAT_BAR)
+            .expect("format toolbar above keyboard");
+        assert_rect_inside_viewport(toolbar.rect, visible, "format toolbar above keyboard");
+        let done = rt
+            .find_by_role("button", strings::BLOCK_DONE)
+            .expect("block done button above keyboard");
+        assert_rect_inside_viewport(done.rect, visible, "block done button above keyboard");
+        let card = rt
+            .find_by_role("group", &active_label(1, strings::BLOCK_PARAGRAPH))
+            .expect("active card above keyboard");
+        assert_rect_inside_viewport(card.rect, visible, "active card above keyboard");
+        let controls = [
+            ("toolbar", toolbar.rect),
+            ("editor", editor.rect),
+            ("done", done.rect),
+            ("slash", slash.rect),
+        ];
+        for (index, (first_name, first)) in controls.iter().enumerate() {
+            for (second_name, second) in &controls[index + 1..] {
+                assert!(
+                    !rects_overlap(*first, *second),
+                    "{first_name} overlaps {second_name} at {viewport:?}: {first:?} vs {second:?}"
+                );
+            }
+        }
 
         // Typing `/` opens the palette without inserting the slash.
         type_text(&mut rt, "/");
@@ -1088,4 +1255,291 @@ fn long_document_structure_edit_keeps_active_editor_visible_and_other_blocks_ren
     advance(&mut rt, 0.8);
     let disk = root.read_text("long.md");
     assert!(disk.contains("> 第 1 段正文内容。\n\n新增段"));
+}
+
+#[test]
+fn smart_structure_keys_stay_literal_inside_fenced_and_indented_code() {
+    let (root, mut rt) = open_active(
+        "instant-code-body-enter",
+        "```text\n- item\n",
+        1,
+        strings::BLOCK_CODE,
+    );
+    move_caret_end(&mut rt);
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        block_source(&rt),
+        "```text\n- item\n",
+        "Enter inside a fenced code body inserts a plain newline, not a list marker"
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), "```text\n- item\n\n");
+
+    let (root_hash, mut rt_hash) = open_active(
+        "instant-code-body-backspace",
+        "```\n# ",
+        1,
+        strings::BLOCK_CODE,
+    );
+    move_caret_end(&mut rt_hash);
+    press_key(&mut rt_hash, Key::Backspace);
+    advance(&mut rt_hash, 0.1);
+    assert_eq!(
+        block_source(&rt_hash),
+        "```\n#",
+        "Backspace inside a fenced code body deletes one character"
+    );
+    advance(&mut rt_hash, 0.8);
+    assert_eq!(root_hash.read_text("note.md"), "```\n#");
+
+    let (root_indented, mut rt_indented) = open_active(
+        "instant-indented-enter",
+        "    - item",
+        1,
+        strings::BLOCK_CODE,
+    );
+    move_caret_end(&mut rt_indented);
+    press_key(&mut rt_indented, Key::Enter);
+    advance(&mut rt_indented, 0.1);
+    assert_eq!(
+        block_source(&rt_indented),
+        "    - item\n",
+        "Enter inside indented code inserts a plain newline"
+    );
+    advance(&mut rt_indented, 0.8);
+    assert_eq!(root_indented.read_text("note.md"), "    - item\n");
+
+    let (root_indented_hash, mut rt_indented_hash) = open_active(
+        "instant-indented-backspace",
+        "    # ",
+        1,
+        strings::BLOCK_CODE,
+    );
+    move_caret_end(&mut rt_indented_hash);
+    press_key(&mut rt_indented_hash, Key::Backspace);
+    advance(&mut rt_indented_hash, 0.1);
+    assert_eq!(
+        block_source(&rt_indented_hash),
+        "    #",
+        "Backspace inside indented code deletes one character"
+    );
+    advance(&mut rt_indented_hash, 0.8);
+    assert_eq!(root_indented_hash.read_text("note.md"), "    #");
+}
+
+#[test]
+fn empty_list_item_enter_exits_to_a_new_paragraph_for_unordered_ordered_and_task() {
+    for (tag, initial, kind, continued, before_new) in [
+        (
+            "instant-exit-unordered",
+            "- 甲",
+            strings::BLOCK_LIST,
+            "- 甲\n- ",
+            "- 甲\n",
+        ),
+        (
+            "instant-exit-ordered",
+            "1. 甲",
+            strings::BLOCK_LIST,
+            "1. 甲\n2. ",
+            "1. 甲\n",
+        ),
+        (
+            "instant-exit-task",
+            "- [ ] 待办",
+            strings::BLOCK_TASK_LIST,
+            "- [ ] 待办\n- [ ] ",
+            "- [ ] 待办\n",
+        ),
+        (
+            "instant-exit-star-task",
+            "* [x] 待办",
+            strings::BLOCK_TASK_LIST,
+            "* [x] 待办\n* [ ] ",
+            "* [x] 待办\n",
+        ),
+        (
+            "instant-exit-ordered-task",
+            "1. [ ] 待办",
+            strings::BLOCK_TASK_LIST,
+            "1. [ ] 待办\n2. [ ] ",
+            "1. [ ] 待办\n",
+        ),
+    ] {
+        let (root, mut rt) = open_active(tag, initial, 1, kind);
+        move_caret_end(&mut rt);
+        press_key(&mut rt, Key::Enter);
+        advance(&mut rt, 0.1);
+        assert_eq!(
+            block_source(&rt),
+            continued,
+            "{tag} continues its list marker"
+        );
+        press_key(&mut rt, Key::Enter);
+        advance(&mut rt, 0.1);
+        assert_eq!(
+            block_source(&rt),
+            format!("{before_new}\n"),
+            "{tag} exits the empty item into a blank line"
+        );
+        type_text(&mut rt, "新段");
+        advance(&mut rt, 0.15);
+        assert_active(&rt, 2, strings::BLOCK_PARAGRAPH, "新段");
+        assert!(rendered_has_text(&rt, "新段"));
+        assert!(
+            rt.find_by_role("article", &strings::edit_block_label(1, kind))
+                .is_ok(),
+            "{tag} renders the original list as an inactive block"
+        );
+        advance(&mut rt, 0.8);
+        assert_eq!(
+            root.read_text("note.md"),
+            format!("{before_new}\n新段"),
+            "{tag} types a new paragraph outside the list"
+        );
+    }
+
+    // A task checkbox without its required trailing space is not a removable full prefix.
+    let (root_trunc, mut rt_trunc) = open_active(
+        "instant-task-partial-backspace",
+        "- [ ]",
+        1,
+        strings::BLOCK_TASK_LIST,
+    );
+    move_caret_end(&mut rt_trunc);
+    press_key(&mut rt_trunc, Key::Backspace);
+    advance(&mut rt_trunc, 0.1);
+    assert_eq!(
+        block_source(&rt_trunc),
+        "- [ ",
+        "Backspace deletes one character instead of stripping a partial task prefix"
+    );
+    advance(&mut rt_trunc, 0.8);
+    assert_eq!(root_trunc.read_text("note.md"), "- [ ");
+}
+
+#[test]
+fn crlf_structure_edits_preserve_crlf_line_endings() {
+    let root = TempRoot::new("instant-crlf-structure");
+    root.file("note.md", "- 甲\r\n");
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 1, strings::BLOCK_LIST);
+    move_caret_end(&mut rt);
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.1);
+    assert_eq!(block_source(&rt), "- 甲\r\n- ");
+    type_text(&mut rt, "乙");
+    advance(&mut rt, 0.1);
+    assert_eq!(block_source(&rt), "- 甲\r\n- 乙");
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.1);
+    assert_eq!(block_source(&rt), "- 甲\r\n- 乙\r\n- ");
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.1);
+    assert_eq!(block_source(&rt), "- 甲\r\n- 乙\r\n\r\n");
+    type_text(&mut rt, "新段");
+    advance(&mut rt, 0.15);
+    assert_active(&rt, 2, strings::BLOCK_PARAGRAPH, "新段");
+    advance(&mut rt, 0.8);
+    let disk = root.read_text("note.md");
+    assert_eq!(disk, "- 甲\r\n- 乙\r\n\r\n新段\r\n");
+    assert!(
+        !disk.replace("\r\n", "").contains('\n'),
+        "structure edits never insert a bare LF into a CRLF document"
+    );
+
+    // Ordinary paragraph structure Enters also keep CRLF.
+    let para_root = TempRoot::new("instant-crlf-paragraph");
+    para_root.file("note.md", "甲乙\r\n");
+    let mut para_rt = launch_in(para_root.path());
+    open_doc(&mut para_rt, "note.md");
+    click_block(&mut para_rt, 1, strings::BLOCK_PARAGRAPH);
+    move_caret_end(&mut para_rt);
+    press_key(&mut para_rt, Key::Enter);
+    press_key(&mut para_rt, Key::Enter);
+    advance(&mut para_rt, 0.1);
+    type_text(&mut para_rt, "新段");
+    advance(&mut para_rt, 0.15);
+    assert_active(&para_rt, 2, strings::BLOCK_PARAGRAPH, "新段");
+    advance(&mut para_rt, 0.8);
+    let para_disk = para_root.read_text("note.md");
+    assert_eq!(para_disk, "甲乙\r\n\r\n新段\r\n");
+    assert!(!para_disk.replace("\r\n", "").contains('\n'));
+}
+
+#[test]
+fn preview_format_and_slash_actions_finish_pending_ime_composition_first() {
+    let (root_format, mut rt_format) =
+        open_active("instant-ime-format", "word", 1, strings::BLOCK_PARAGRAPH);
+    move_caret_end(&mut rt_format);
+    rt_format.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt_format.frame(0.0);
+    advance(&mut rt_format, 0.05);
+    assert_eq!(root_format.read_text("note.md"), "word");
+    tap_format(&mut rt_format, WINDOW, strings::FORMAT_HEADING);
+    advance(&mut rt_format, 0.1);
+    assert_active(&rt_format, 1, strings::BLOCK_HEADING, "## word日本語");
+    assert!(rendered_has_text(&rt_format, "word日本語"));
+    advance(&mut rt_format, 0.8);
+    assert_eq!(root_format.read_text("note.md"), "## word日本語");
+
+    let (root_slash, mut rt_slash) =
+        open_active("instant-ime-slash", "word", 1, strings::BLOCK_PARAGRAPH);
+    move_caret_end(&mut rt_slash);
+    rt_slash.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt_slash.frame(0.0);
+    advance(&mut rt_slash, 0.05);
+    assert_eq!(root_slash.read_text("note.md"), "word");
+    tap_button(&mut rt_slash, strings::PALETTE_OPEN);
+    advance(&mut rt_slash, 0.4);
+    rt_slash.click_by_role("button", strings::PALETTE_QUOTE_NAME);
+    advance(&mut rt_slash, 0.2);
+    assert_active(&rt_slash, 2, strings::BLOCK_QUOTE, "> 引用");
+    assert!(rendered_has_text(&rt_slash, "引用"));
+    advance(&mut rt_slash, 0.8);
+    assert_eq!(root_slash.read_text("note.md"), "word日本語\n\n> 引用\n");
+}
+
+#[test]
+fn clipboard_image_paste_embeds_into_active_preview_block_and_autosaves() {
+    let root = TempRoot::new("instant-preview-paste");
+    root.file("note.md", "甲乙");
+    let mut rt = launch_in(root.path());
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 1, strings::BLOCK_PARAGRAPH);
+    let clip = rune::ClipboardImage::from_png(small_png()).expect("valid PNG clipboard image");
+    board.set_content(rune::ClipboardContent::new("").with_image(clip));
+    rt.update(|_, tx| tx.request_paste());
+    rt.frame(0.0);
+    let _ = pump_until_elements(&mut rt, "pasted preview image", |elements| {
+        elements.iter().any(|element| {
+            !element.exiting
+                && element.role == "textbox"
+                && element.accessible_name.as_deref() == Some(strings::BLOCK_EDITOR_LABEL)
+                && element
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("![图片]("))
+        })
+    });
+    let source = block_source(&rt);
+    let open = "甲乙![图片](";
+    assert!(
+        source.starts_with(open) && source.ends_with(')'),
+        "clipboard image inserted at the active block caret: {source:?}"
+    );
+    let data_url = &source[open.len()..source.len() - 1];
+    assert!(data_url.starts_with("data:image/jpeg;base64,"));
+    let encoded =
+        amarkdown::images::decode_base64_data_url(data_url).expect("valid embedded JPEG data URL");
+    assert_eq!(&encoded[..3], &[0xFF, 0xD8, 0xFF]);
+    assert!(rt.find_by_role("image", strings::IMAGE_ALT_DEFAULT).is_ok());
+    assert!(has_text(&rt.elements(), strings::SAVING));
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), source);
+    assert!(has_text(&rt.elements(), strings::SAVED));
 }

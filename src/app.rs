@@ -1318,10 +1318,13 @@ impl State {
                 tx.focus("source-editor", false);
             }
             Screen::Preview if !self.surface.is_reading() && self.instant.active().is_some() => {
-                if self.instant.apply_format_local(action) {
+                self.commit_block_editor_state(tx);
+                if self.instant.active().is_some() && self.instant.apply_format_local(action) {
                     self.commit_instant_local_edit(tx);
                 }
-                tx.focus_when_shown("block-editor", false);
+                if self.instant.active().is_some() {
+                    tx.focus_when_shown("block-editor", false);
+                }
             }
             _ => {}
         }
@@ -1362,7 +1365,11 @@ impl State {
 
     /// Inserts `snippet` into the active inline block's local selection/caret and commits it, or
     /// appends it at the end of the document as a new block when no inline block is active.
+    /// Pending IME composition is committed first so the snippet applies to the resulting source.
     fn insert_snippet_on_preview(&mut self, snippet: &str, tx: &mut Tx) {
+        if self.instant.active().is_some() {
+            self.commit_block_editor_state(tx);
+        }
         if self.instant.active().is_some() && self.instant.insert_local(snippet) {
             self.commit_instant_local_edit(tx);
         } else {
