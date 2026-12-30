@@ -995,15 +995,25 @@ impl State {
     /// Opens the full-page Source editor from a custom block's 源码 button: selects and reveals the
     /// custom block's exact source range while remembering the custom target and any active inline
     /// block so returning to instant preview restores them (and the shared draft/autosave state).
-    pub fn enter_custom_block_source(&mut self, tx: &mut Tx, range: std::ops::Range<usize>) {
+    pub fn enter_custom_block_source(
+        &mut self,
+        tx: &mut Tx,
+        id: usize,
+        kind: instant::CustomSourceKind,
+    ) {
         if self.session.doc().is_none() {
             return;
         }
+        // A pending local edit/IME composition can commit in the click's blur/focus transition
+        // before this callback or in `commit_block_editor_state` below, shifting the clicked
+        // custom block when the active standard block lies before it. Resolve the clicked block's
+        // exact post-commit range from the current parsed blocks by stable id + kind; if the block
+        // no longer exists, leave preview unchanged instead of selecting stale bytes.
         self.commit_block_editor_state(tx);
+        let Some(range) = instant::source_entry_range(self.blocks.blocks(), id, kind) else {
+            return;
+        };
         let source = self.session.source().to_owned();
-        let start = instant::floor_char_boundary(&source, range.start.min(source.len()));
-        let end = instant::floor_char_boundary(&source, range.end.clamp(start, source.len()));
-        let range = start..end;
         self.instant
             .begin_custom_source_return(&source, range.clone());
         let _ = self.find.close();

@@ -226,9 +226,15 @@ impl InstantPreview {
     }
 
     /// Restores the preview target captured by [`Self::begin_custom_source_return`] against the
-    /// current source/block view, mapping byte ranges through any edits made in Source. Returns
-    /// `None` when the custom block or a previously active block no longer exists, after consuming
-    /// the return state so the caller can fall back to ordinary source-position restoration.
+    /// current source/block view, mapping byte ranges through any edits made in Source. The return
+    /// state is always consumed. If a previously active standard block was deleted in Source,
+    /// `block_at_offset` deterministically reopens the containing/next/first/last remaining
+    /// editable block with a clamped selection, or clears active state and returns `None` when no
+    /// editable standard block remains. For a custom-block visit without an active standard block,
+    /// the mapped range resolves to an overlapping source-entry custom block or, if the original
+    /// block was deleted/moved, to the nearest remaining source-entry custom block (document-order
+    /// tie-break); when no source-entry custom block remains it returns `None` so the caller falls
+    /// back to ordinary source-position restoration.
     pub fn finish_custom_source_return(
         &mut self,
         source: &str,
@@ -958,18 +964,59 @@ pub fn custom_source_keys(kind: &BlockKind) -> Option<(String, String)> {
     }
 }
 
-/// Finds the source-entry custom block whose current range still covers the mapped range.
+/// Which source-entry custom block kind a 源码 button belongs to; used to re-resolve the clicked
+/// block's live range after any pending edit/composition commits at click time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CustomSourceKind {
+    Tabs,
+    Fold,
+    Code,
+}
+
+/// Resolves a source-entry custom block's live byte range by its stable custom-block ordinal and
+/// kind from the current parsed blocks; returns `None` when that block no longer exists.
+pub fn source_entry_range(
+    blocks: &[Block],
+    id: usize,
+    kind: CustomSourceKind,
+) -> Option<Range<usize>> {
+    blocks.iter().find_map(|block| match (&block.kind, kind) {
+        (BlockKind::Tabs { id: block_id, .. }, CustomSourceKind::Tabs)
+        | (BlockKind::Fold { id: block_id, .. }, CustomSourceKind::Fold)
+        | (BlockKind::Code { id: block_id, .. }, CustomSourceKind::Code)
+            if *block_id == id =>
+        {
+            Some(block.range.clone())
+        }
+        _ => None,
+    })
+}
+
+/// Finds the source-entry custom block that overlaps the mapped non-empty range; if the original
+/// custom block was deleted/moved and no block overlaps, falls back to the nearest remaining
+/// source-entry custom block by byte distance from `range.start` (earlier block wins ties); returns
+/// `None` only when the document has no source-entry custom block left.
 fn find_custom_source_block(blocks: &[Block], range: Range<usize>) -> Option<&Block> {
-    blocks.iter().find(|block| {
-        if !matches!(
+    let start = range.start.min(range.end);
+    let end = range.start.max(range.end);
+    let is_custom = |block: &&Block| {
+        matches!(
             block.kind,
             BlockKind::Tabs { .. } | BlockKind::Fold { .. } | BlockKind::Code { .. }
-        ) {
-            return false;
-        }
-        let overlaps = range.start < block.range.end && block.range.start < range.end;
-        let contains_start = block.range.start <= range.start && range.start <= block.range.end;
-        overlaps || contains_start
+        )
+    };
+    if start < end
+        && let Some(direct) = blocks
+            .iter()
+            .filter(is_custom)
+            .find(|block| start < block.range.end && block.range.start < end)
+    {
+        return Some(direct);
+    }
+    blocks.iter().filter(is_custom).min_by_key(|block| {
+        let before = block.range.start.saturating_sub(start);
+        let after = start.saturating_sub(block.range.end);
+        before.max(after)
     })
 }
 

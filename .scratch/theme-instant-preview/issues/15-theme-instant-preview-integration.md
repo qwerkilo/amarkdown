@@ -10,5 +10,5 @@
 - [ ] 全链路 headless 回归覆盖：即时预览默认页、全部主题/外观/字号、featured 动效静态与保护开关、长文档/小屏/软键盘/键盘/无障碍、失败草稿/重试/阻止导航、阅读模式、模式切换定位与查找重置
 - [ ] 主题切片与即时预览切片交互无回归（包括分享/复制、大纲/TOC、统计、设置、阅读模式、格式工具栏、斜杠与图片嵌入）
 - [ ] 同步 README、设计文档、上游对齐、审计、wire 协议、Android 手动验证清单、GLOSSARY 与 snapshot README；真机、CI 与上游 CSS/canvas 动效未还原项诚实标注 UNVERIFIED
-- [ ] `bash scripts/check.sh`、Android target 检查、Kotlin 类型检查、覆盖率门禁与 CRAP 门禁通过；不新增网络权限/依赖；`offline_audit` 保持通过（工单 10 后：52 preset、208 golden PNG、5,980 文字 / 3,172 边框区域、全量 410 项；工单 09 历史为 6,084/3,068、387 项；工单 15 仍为 ready-for-agent，完成整合后关闭）
+- [ ] `bash scripts/check.sh`、Android target 检查、Kotlin 类型检查、覆盖率门禁与 CRAP 门禁通过；不新增网络权限/依赖；`offline_audit` 保持通过（工单 14 后当前：52 preset、208 golden PNG、6,136 文字 / 3,172 边框区域、全量 431 项测试；工单 10 历史为 5,980/3,172、418 项；工单 09 历史为 6,084/3,068、387 项；工单 15 仍为 ready-for-agent，完成整合后关闭）
 - [ ] 无内部 key 断言、无硬编码期望主题 hex（自定义主题 fixture 输入色值除外）、所有 zh-CN 文案在 strings 模块；测试总数与审计区域计数同步

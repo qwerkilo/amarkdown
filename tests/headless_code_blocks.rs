@@ -434,6 +434,108 @@ fn multiple_highlighted_lines_and_both_metadata_orders() {
 }
 
 #[test]
+fn titled_and_untitled_code_headers_align_with_and_without_source_entry() {
+    let root = TempRoot::new("code-header-alignment");
+    let doc = "# 代码\n\n```rust title=\"demo.rs\"\nfn titled() {}\n```\n\n```rust {1}\nfn untitled() {}\n```\n";
+    root.file("note.md", doc);
+    let mut rt = open_in(root.path(), "note.md");
+    let elements = rt.elements();
+    let titled_card = code_card(&elements, "fn titled() {}").rect;
+    let untitled_card = code_card(&elements, "fn untitled() {}").rect;
+    let titled_title = text_exact(&elements, "demo.rs").rect;
+    let titled_tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("rust"))
+        .find(|element| rect_contains(titled_card, element.rect))
+        .expect("titled language tag");
+    let untitled_tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("rust"))
+        .find(|element| rect_contains(untitled_card, element.rect))
+        .expect("untitled language tag");
+    let titled_source = rt
+        .find_by_role(
+            "button",
+            &strings::custom_source_label(1, strings::BLOCK_CODE),
+        )
+        .expect("titled source button");
+    let untitled_source = rt
+        .find_by_role(
+            "button",
+            &strings::custom_source_label(2, strings::BLOCK_CODE),
+        )
+        .expect("untitled source button");
+    assert!(rect_contains(titled_card, titled_source.rect));
+    assert!(rect_contains(untitled_card, untitled_source.rect));
+    assert!(titled_title[0] < titled_tag.rect[0]);
+    assert!(titled_tag.rect[0] < titled_source.rect[0]);
+    assert!(
+        titled_source.rect[0] + titled_source.rect[2] >= titled_card[0] + titled_card[2] - 24.0,
+        "titled source button stays right-aligned in preview: button={:?} card={titled_card:?}",
+        titled_source.rect
+    );
+    assert!(
+        untitled_tag.rect[0] < untitled_source.rect[0],
+        "untitled preview keeps language tag left of the right-aligned source button"
+    );
+    assert!(
+        untitled_source.rect[0] + untitled_source.rect[2]
+            >= untitled_card[0] + untitled_card[2] - 24.0,
+        "untitled source button stays right-aligned in preview: button={:?} card={untitled_card:?}",
+        untitled_source.rect
+    );
+    let preview_untitled_tag_x = untitled_tag.rect[0];
+
+    tap_button(&mut rt, strings::READING);
+    advance(&mut rt, 0.15);
+    assert!(
+        rt.find_by_role(
+            "button",
+            &strings::custom_source_label(1, strings::BLOCK_CODE)
+        )
+        .is_err()
+    );
+    assert!(
+        rt.find_by_role(
+            "button",
+            &strings::custom_source_label(2, strings::BLOCK_CODE)
+        )
+        .is_err()
+    );
+    let elements = rt.elements();
+    let titled_card = code_card(&elements, "fn titled() {}").rect;
+    let untitled_card = code_card(&elements, "fn untitled() {}").rect;
+    let titled_title = text_exact(&elements, "demo.rs").rect;
+    let titled_tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("rust"))
+        .find(|element| rect_contains(titled_card, element.rect))
+        .expect("titled reading language tag");
+    let untitled_tag = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("rust"))
+        .find(|element| rect_contains(untitled_card, element.rect))
+        .expect("untitled reading language tag");
+    assert!(titled_title[0] < titled_tag.rect[0]);
+    assert!(
+        titled_tag.rect[0] + titled_tag.rect[2] >= titled_card[0] + titled_card[2] - 24.0,
+        "titled reading header keeps tag right-aligned: tag={:?} card={titled_card:?}",
+        titled_tag.rect
+    );
+    assert!(
+        untitled_tag.rect[0] - untitled_card[0] <= 24.0,
+        "untitled reading header keeps language tag left-aligned: tag={:?} card={untitled_card:?}",
+        untitled_tag.rect
+    );
+    assert!(
+        untitled_tag.rect[0] < preview_untitled_tag_x - 20.0,
+        "removing the source entry restores the prior left-aligned untitled tag: reading={} preview={}",
+        untitled_tag.rect[0],
+        preview_untitled_tag_x
+    );
+}
+
+#[test]
 fn language_only_block_shows_tag_without_filename_and_plain_fence_stays_builtin() {
     let rt = open_fixture("code-block-language.md");
     let on_disk = fixture_text("code-block-language.md");
