@@ -1050,3 +1050,11 @@ cargo test --offline --test offline_audit
 - **行为**：跟随系统时选择当前已生效类别保持跟随系统；选择其他类别会固定到该类别并立即应用；固定浅/深时选择同类别保持固定模式；选择另一类别切换固定外观并立即应用；同类别卡片与主题编辑器等既有槽位行为保持。写入失败时内存槽与外观切换仍生效并显示既有非阻塞提示。
 - **测试与文档同步**：`tests/headless_theme_picker.rs` 更新旧“延迟生效”断言并新增上述回归（11 项）；`tests/settings_protocol.rs` 新增 `select_theme_card_switches_appearance_when_category_differs` 覆盖同类别保持跟随系统、跨类别切换并持久化、双向切换与写失败保留内存（11 项）。同步 `README.md`、`GLOSSARY.md`、`docs/amarkdown-design.md`、`docs/amarkdown-theme-instant-preview-design.md`、`docs/amarkdown-upstream-alignment.md`、`docs/android-saf-manual-verification.md`（§11 真机项仍 UNVERIFIED）与 `tests/snapshots/theme/README.md` 当前计数；未改动任何 golden PNG/布局/权限/依赖/网络/Kotlin/wire 协议。
 - **验证**：`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-main CARGO_BUILD_JOBS=5 bash scripts/check.sh` 为 **RC=0**：455 项测试全部通过（含 208 张 golden 快照逐字节校验、`headless_theme_picker` 11 项、`settings_protocol` 14 项）、fmt、clippy `-D warnings`、Android target check、Kotlin 6 应用 + 23 Rune 宿主源 → 135 classes；另以 `--fast` 跑过同一套检查（454 通过 + 跳过 1 项 golden snapshot）。`git diff --check` 干净；未改动任何 golden PNG、布局默认值、权限、依赖、网络、Kotlin 或 wire 协议。Android 真机主题卡片触摸/键盘/持久化仍 **UNVERIFIED**。
+
+## 37. 工单 05：动效阈值回归与弱断言清理
+
+- **新回归（单一 headless 接缝）**：`tests/headless_theme_motion.rs::inline_edit_across_motion_thresholds_and_undo_updates_protection` 在即时预览内联编辑小段落，分别让真实源码跨过/降回 64 KiB（UTF-8 字节）与 30,000 Unicode 字符阈值并撤销，断言活动块文本与磁盘写入字节精确、动效层挂载/卸载及 50/450ms 可观察姿态变化/静止、静态 featured 装饰保留。未发现实现缺陷，无需源码修复。
+- **弱断言修正**：`motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces` 的原 `starts_with(before) || contains('新')` 改为断言源码编辑器与磁盘字节精确等于追加后的完整文本（返回预览前落盘），未输入或输入错位都会失败。
+- **清理引擎 metadata/私有状态耦合**：`tests/headless_theme_motion.rs` 移除 `loop_phase`、`animating()`、`presentation_count`、`rt.state.surface`、`rt.state.session`、`next_wake` 断言；改用元素树 `presentation` 角色与父子几何定位装饰子树，断言动效元素挂载数量、装饰姿态在 50ms/450ms 内的可观察变化或冻结、静态装饰仍在预览卡片内，以及工具栏/阅读退出/源码编辑器等可观察角色与焦点；开关/持久化仍经设置 UI 与重开观察。
+- **补充协议断言（既有 `tests/theme_motion_protocol.rs`，无新接缝）**：`motion_plan_covers_intensity_protections_and_surfaces` 固定 `MOTION_FPS == 30.0`；`runtime_caches_document_counts_and_typing_deadline` 增加 64 KiB 字节阈值上下切换与缩回后 `large_document()` 清除的同步断言，配合既有 30,000 字符与阈值边界纯逻辑矩阵。
+- **边界**：未改生产源码、默认布局、主题/纹理、208 张 golden PNG、权限/依赖/网络/Kotlin/wire；完整检查与全局计数同步由工单 07 收尾。
