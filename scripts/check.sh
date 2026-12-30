@@ -6,9 +6,26 @@
 # Build artifacts go to a per-worktree target dir under /tmp/opencode because
 # /mnt/sdcard is mounted noexec on the primary dev host.
 # Set CHECK_ONLINE=1 to let cargo fetch (e.g. on a fresh machine).
+# Pass --fast to skip the 208-PNG golden snapshot test for the inner loop; full check (and CI)
+# must still run before merge.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+fast=0
+for arg in "$@"; do
+  case "$arg" in
+    --fast) fast=1 ;;
+    -h|--help)
+      echo "usage: bash scripts/check.sh [--fast]"
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $arg (usage: bash scripts/check.sh [--fast])" >&2
+      exit 2
+      ;;
+  esac
+done
 
 if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
   name="$(basename "$PWD")"
@@ -24,10 +41,20 @@ cargo fmt --check
 
 if [[ "${CHECK_ONLINE:-0}" == "1" ]]; then
   cargo clippy --all-targets -- -D warnings
-  cargo test
+  if [[ "$fast" == "1" ]]; then
+    printf '[fast] skipping theme_snapshot_baselines_match_png_and_tree (use full check before merge/CI)\n'
+    cargo test -- --skip theme_snapshot_baselines_match_png_and_tree
+  else
+    cargo test
+  fi
 else
   cargo clippy --offline --all-targets -- -D warnings
-  cargo test --offline
+  if [[ "$fast" == "1" ]]; then
+    printf '[fast] skipping theme_snapshot_baselines_match_png_and_tree (use full check before merge/CI)\n'
+    cargo test --offline -- --skip theme_snapshot_baselines_match_png_and_tree
+  else
+    cargo test --offline
+  fi
 fi
 
 if [[ "${SKIP_ANDROID_CHECK:-0}" == "1" ]]; then

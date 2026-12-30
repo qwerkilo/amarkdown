@@ -44,6 +44,13 @@ diff.
   platform-agnostic; anything requiring Android types/JNI is gated (`cfg(target_os = "android")`
   or the `RootBackend`/`SafTransport`/`ImagePicker` seams). Document what is device-unverified
   in `docs/android-saf-manual-verification.md` instead of claiming local verification.
+- **Preference entry points are reachable from the surfaces they affect.** When adding a
+  user preference that changes document reading or editing (theme, typography, wrapping,
+  motion), verify its entry point from the screens a user actually dwells on: first-run /
+  revoked folder gate, authorized library, preview, and edit (or document the intended
+  navigation path and test it in the manual checklist). Do not let a test that asserts an
+  entry is hidden off the library encode a missing document-surface entry; exercise the real
+  path (for example library -> open note -> switch theme).
 - **Docs claims are executable.** Every audit/README sentence claiming a behaviour is "tested",
   "covered", or "unchanged" must name a concrete test in the same diff whose assertions actually
   prove it (or be labelled device/manual UNVERIFIED). Do not write coverage claims from intended

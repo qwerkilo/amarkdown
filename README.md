@@ -417,12 +417,27 @@ Android behavior):
 `LocalDir::set_writable(false/true)` is a test-support hook used only by headless tests to
 simulate a read-only target (tests run as root so chmod alone cannot exercise failure).
 
+## Local debug APK
+
+```sh
+bash scripts/build-apk-debug.sh
+# signed output: /sdcard/Download/amarkdown-debug.apk (versionName 0.1.0+<short sha>)
+```
+
+On this host the script runs the working local pipeline: Rust cdylib (16 KiB ELF alignment,
+box64 link retry), Kotlin + D8 **including Kotlin stdlib**, aapt2 resources, 16 KiB-aligned ZIP,
+NP Manager `np_sign_apk`, and hard verification (DEX contains `Intrinsics`/`MainActivity`,
+`resources.arsc` 4-byte aligned, `.so` stored 16 KiB aligned, V2/V3 signature). `--no-sign`
+builds only the unsigned APK; `--keep-build` keeps `/tmp/opencode/apkbuild-debug`. See
+[`docs/android-build.md`](docs/android-build.md) for prerequisites, logs and device checklists.
+
 ## Verification
 
 The one-shot local check is:
 
 ```sh
-bash scripts/check.sh
+bash scripts/check.sh        # full: includes the ~5-minute 208-PNG golden snapshot test
+bash scripts/check.sh --fast # inner loop: skips only theme_snapshot_baselines_match_png_and_tree
 ```
 
 It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber

@@ -3,116 +3,138 @@
 This is the host-side checklist for producing an installable AMarkdown APK. It is split from
 the on-device behavioural checklist in [`android-saf-manual-verification.md`](android-saf-manual-verification.md).
 
-## Current status (2026-12-24 host)
+## Current status (2026-12-30 host)
 
-What ran successfully here:
+- **Local debug APK build works via `bash scripts/build-apk-debug.sh`.** The script builds the
+  Rust `cdylib` for `aarch64-linux-android` (retrying box64 linker crashes and probing the
+  NDK toolchain), compiles the Kotlin shell plus pinned Rune Android host sources, packages
+  `classes.dex` **with Kotlin stdlib**, builds/aligns the APK (16 KiB `.so` ZIP/ELF alignment,
+  4-byte `resources.arsc`), signs through NP Manager `np_sign_apk`, and verifies the result.
+- `bash scripts/kotlin-check.sh` still type-checks the Kotlin shell alone against
+  `android-34/android.jar` and the pinned Rune host sources (6 app + 23 Rune host sources →
+  135 classes with the current Rune `0fd8df2`).
+- `bash scripts/check.sh --fast` skips only the ~5-minute 208-PNG golden snapshot test for the
+  inner loop; run full `bash scripts/check.sh` before merge/CI.
+- Device install and every checklist item in `android-saf-manual-verification.md` remain
+  **UNVERIFIED** formally (the device was installed manually by the user; no `adb` device is
+  attached on this host).
 
-- `cargo check --target aarch64-linux-android --offline` (Rust Android target type-check).
-- Kotlin shell type-check with `bash scripts/kotlin-check.sh`: compiles `MainActivity.kt`,
-  `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt`, `ShareBridge.kt`, `Wire.kt` plus the
-  pinned Rune Android host Kotlin sources via Gradle's embedded
-  `kotlin-compiler-embeddable-2.0.21.jar` against `android-34/android.jar` (prefers `kotlinc`
-  when installed; skips loudly when prerequisites are absent unless `KOTLIN_CHECK_STRICT=1`).
-
-What did **not** run here (so APK build/install and every on-device flow remain UNVERIFIED):
-
-- No `adb` device or emulator attached.
-- `rune` CLI not installed; an offline build of `rune-cli` from the source snapshot failed on
-  an uncached workspace dependency (`psychoscript`) and a missing wasm target.
-- Standalone `kotlinc` / `KOTLIN_HOME` not installed, so `scripts/android-doctor.sh` reports the
-  Gradle embedded compiler path instead; `rune android build` still expects a Kotlin compiler on
-  its own PATH.
-- Installed build-tools `34.0.0` `zipalign` lacks `-P 16` (Rune requires build-tools 35.0.0+).
-- NDK 27 prebuilt is `linux-x86_64` on an `aarch64` host and its clang cannot execute under
-  box64 here; Rust Android linking therefore failed even though `cargo check` passed.
-
-Run `bash scripts/android-doctor.sh` to get the current PASS/WARN/FAIL report for this machine.
-It is read-only and installs nothing.
+Historical blockers that led to the script (still relevant to `rune android build` fixes):
+`rune` CLI is not installed/runnable offline on this host; standalone `kotlinc` is absent so
+the script uses Gradle's embedded compiler; build-tools 34.0.0's `zipalign` lacks `-P 16` and
+`aapt2`/box64 emits a harmless `nftw` symbol message; NDK 27's `linux-x86_64` clang runs under
+box64 and intermittently crashes while linking large cdylibs (the script retries). Run
+`bash scripts/android-doctor.sh` for the current PASS/WARN/FAIL report (read-only).
 
 ## Prerequisites
 
-1. **Rust** 1.99.1 (pinned by `rust-toolchain.toml`) with Android targets:
-   `aarch64-linux-android` (and `armv7-linux-androideabi` only if building 32-bit ARM).
-2. **Rune CLI** at the pinned rev — `cargo install --git https://github.com/anomalyco/rune --rev 0fd8df2c22868b647138cae634ff9f9911ac6344 rune-cli`
-   (see Rune's `crates/rune-cli/README.md`; `rune android build` drives cargo → NDK clang →
-   `aapt2` → `kotlinc` → `d8` → `zipalign -P 16 4` → signing).
-3. **Android SDK** with a platform (`android-34` works with `--compile-sdk 34`; targetSdk 35
-   needs platform 35), plus **build-tools ≥ 35.0.0** (for `zipalign -P 16`; 34.0.0 fails).
-4. **Android NDK** whose clang can execute on this host (native `linux-aarch64` prebuilt, or
-   usable foreign emulation), and **JDK 17+**.
-5. **Kotlin compiler** 2.0.21: `kotlinc` via `KOTLIN_HOME` (e.g. `kotlin-compiler-2.0.21.zip`)
-   for `rune android build`, or Gradle's embedded
-   `kotlin-compiler-embeddable-2.0.21.jar` for the local `scripts/kotlin-check.sh` type-check
-   (it needs the Android platform `android.jar` and the pinned Rune Android host Kotlin sources
-   under the cargo git checkout; override with `RUNE_ANDROID_JAVA` if needed).
-6. **A connected device** (`adb devices` lists it) for install and the manual checklist.
-7. **NP Manager** running on the device for signing — its MCP endpoint
-   `http://127.0.0.1:8787/mcp` must answer (see below).
+1. **Rust** 1.99.1 (pinned by `rust-toolchain.toml`) with the `aarch64-linux-android` target.
+2. **Android SDK** with a platform (`android-34` works with `--compile-sdk 34`; targetSdk 35
+   needs platform 35), build-tools providing `aapt2`, `d8` and (for verification) `apksigner`.
+3. **Android NDK** (local `/root/Android/Sdk/ndk/*` detected automatically; override with
+   `ANDROID_NDK_HOME`). On an aarch64 host with an x86_64 NDK prebuilt, `box64` must be on PATH
+   (the script creates temporary clang/ar wrappers automatically).
+4. **JDK 17+ / `java`** and **Python 3** for the build script and ZIP/dex/ELF verification.
+5. **Kotlin compiler** 2.0.21: preferred Gradle embedded
+   `kotlin-compiler-embeddable-2.0.21.jar` + `kotlin-stdlib-2.0.21.jar` (detected from
+   `GRADLE_HOME/lib` or `/opt/gradle-*/lib`), or `kotlinc` with a `kotlin-stdlib` beside it.
+   The pinned Rune Android host Kotlin sources come from the cargo git checkout
+   (`RUNE_ANDROID_JAVA` overrides).
+6. **NP Manager** running on the device with its MCP endpoint
+   `http://127.0.0.1:8787/mcp` answering (`np_sign_apk`).
+7. Optional: a connected device (`adb devices`) for install and manual verification.
+
+For the upstream `rune android build` path you additionally need Rune CLI at the pinned rev
+(`cargo install --git https://github.com/anomalyco/rune --rev 0fd8df2c22868b647138cae634ff9f9911ac6344 rune-cli`)
+and build-tools ≥ 35.0.0 for `zipalign -P 16`.
 
 ## Local verification
 
 ```sh
-bash scripts/check.sh              # fmt + clippy + offline tests + Android target check + Kotlin shell type-check
+bash scripts/check.sh              # full: fmt + clippy + offline tests + Android check + Kotlin check
+bash scripts/check.sh --fast       # inner loop: skips only theme_snapshot_baselines_match_png_and_tree
 bash scripts/kotlin-check.sh       # Kotlin shell only (kotlinc or Gradle embedded compiler)
 bash scripts/clean-targets.sh      # inspect stale /tmp/opencode/amarkdown-target-* dirs
 bash scripts/clean-targets.sh --yes # remove non-active targets and prune vanished worktrees
 ```
 
-`check.sh` runs `cargo check --target aarch64-linux-android --offline` (fixed by
-`rustup target add aarch64-linux-android --toolchain 1.99.1`) and calls `kotlin-check.sh` at the end
-unless `SKIP_KOTLIN_CHECK=1`. A missing Android target or Kotlin/Android toolchain prints an explicit
-`[skip]` line; set `STRICT=1` / `ANDROID_CHECK_STRICT=1` (or `KOTLIN_CHECK_STRICT=1`) to fail instead.
-Stale per-worktree cargo targets can grow to tens of GB: `clean-targets.sh` reports them read-only by
-default, honors `CARGO_TARGET_DIR` as the active target to keep with `--yes`, and `--all` removes
-every `amarkdown-target-*` directory including the active one. Restore any registered worktree
-still on disk with `git worktree remove <path>`.
+`check.sh` runs `cargo check --target aarch64-linux-android --offline` and calls
+`kotlin-check.sh` unless `SKIP_KOTLIN_CHECK=1`. Missing prerequisites print explicit `[skip]`
+lines; set `STRICT=1` / `ANDROID_CHECK_STRICT=1` / `KOTLIN_CHECK_STRICT=1` to fail instead.
+`--fast` still runs every other test, clippy, Android and Kotlin check; it is only for local
+iteration and is never a substitute for the full check before merge or CI.
 
-## Build (outline)
+## Build, sign and verify a debug APK (local host path)
+
+```sh
+bash scripts/build-apk-debug.sh
+# signed output: /sdcard/Download/amarkdown-debug.apk  (also /mnt/sdcard/Download/...)
+bash scripts/build-apk-debug.sh --no-sign --output /tmp/opencode/amarkdown-debug-unsigned.apk
+bash scripts/build-apk-debug.sh --keep-build --version-name 0.1.0+manual
+```
+
+The script prints each stage and fails loudly on packaging mistakes that previously crashed the
+device at startup:
+
+- Rust `cdylib` build with `-Wl,-z,max-page-size=0x4000` (16 KiB ELF LOAD alignment) and up to
+  8 retries for the box64 clang `free(): invalid next size` link crash.
+- Kotlin compile + D8 **with `kotlin-stdlib`**, then a DEX check requiring
+  `Ldev/amarkdown/MainActivity;` and `Lkotlin/jvm/internal/Intrinsics;` (the first APK crashed
+  because stdlib was omitted).
+- ZIP builder: stored `resources.arsc` (4 KiB aligned), stored `.png` (4-byte aligned), stored
+  `lib/arm64-v8a/libamarkdown.so` (16 KiB aligned); sign via NP MCP `np_sign_apk`; retry pad
+  sizes until NP's re-layout keeps `.so` at a 16 KiB-aligned offset.
+- Final gate: `zipfile.testzip`, ELF `PT_LOAD` alignment ≥ `0x4000`, stored-entry alignment,
+  `apksigner verify --verbose --print-certs` (V2/V3) and SHA-256/size printout. Default
+  `versionName` is `0.1.0+<short git sha>`; `--version-code` defaults to 1. Scratch files live
+  under `/tmp/opencode/apkbuild-debug` unless `--keep-build`; the Android target dir defaults to
+  `/tmp/opencode/amarkdown-target-apk` (`APK_CARGO_TARGET_DIR` overrides).
+- `--no-sign` builds and verifies the unsigned APK locally (must be under `/sdcard` only when
+  signing). Signing requires the NP MCP endpoint to be reachable; if unreachable, start NP
+  Manager first (the script exits with that message).
+
+### Upstream `rune android build` outline
 
 The project follows Rune's Android conventions (`rune.toml` `[android]` block,
-`AndroidManifest.xml`, `android/src/dev/amarkdown/`). From the repo root on a ready host:
+`AndroidManifest.xml`, `android/src/dev/amarkdown/`). On a host with a working Rune CLI and
+native NDK/Kotlin toolchain:
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-android
 rune android build --release --abi arm64-v8a -o /tmp/opencode/amarkdown-apk
 ```
 
-`rune android build` compiles the Rust cdylib/UI, Kotlin shell sources and resources, runs
-`zipalign` and produces APK(s) in the output directory. See Rune's `ANDROID.md` and
-`crates/rune-cli/README.md` for all flags (`--compile-sdk`, `--minify`, `--compact`, ABIs,
-`build --abi` vs `run`). Exact flag availability is tied to the pinned Rune rev.
+See Rune's `ANDROID.md` and `crates/rune-cli/README.md` for all flags.
 
 ## Signing: use NP Manager (decided 2026-12-24)
 
 **APK signing is done with NP Manager, not a repo keystore or ad-hoc `apksigner` invocation.**
-Rune's build output is handed to the NP MCP tool `np_sign_apk`, which validates the APK,
-signs it with the configured NP key and verifies the result (V1/V2/V3 signatures, sha256).
+`scripts/build-apk-debug.sh` automates the MCP flow; the manual steps are:
 
 1. Open NP Manager on the device and make sure the MCP endpoint is up:
    `curl -s -m 3 -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/mcp` → `200`.
-2. In an agent session with the `np` MCP tools available, call:
+2. In an agent session with the `np` MCP tools available, call
+   `np_sign_apk({ "apk_path": "<path NP can read>", "outputPath": "<target>", "overwrite": true })`.
+   Input/output paths must be under `/sdcard` for NP to read/write.
+3. The script verifies `apksigner verify --verbose --print-certs` (V2/V3) and records the
+   final SHA-256/size. If NP is unreachable (`ECONNREFUSED`), start NP Manager first.
 
-   ```
-   np_sign_apk({ "apk_path": "<path to built apk on a path NP can read>" })
-   ```
+## Device logs and real-device feedback
 
-   Optional parameters: `outputPath` (exact target, lowercased `.apk`), `outputName` (file
-   name only, published into NP's MCP output directory), `overwrite: true` (otherwise an
-   existing output returns `OUTPUT_EXISTS`). Do not pass `outputName` and `outputPath` together.
-   With no output option the signed file is written beside the input as `<inputBase>_sign.apk`.
-   The tool returns input/output paths, size, sha256, duration and the signature summary.
-3. Install the signed output: `adb install -r <name>_sign.apk` (or replace via NP/adb as
-   appropriate).
-4. Record the returned sha256 in the verification note for that build.
-
-If `np` MCP is unreachable (`ECONNREFUSED`), start NP Manager first; this is expected when the
-app is not running. The NP signing flow has not been exercised end-to-end here because no APK
-could be built on this host — treat it as **UNVERIFIED** until a built APK is signed and
-installed on a device.
+- Export device logs into the gitignored `logs/` directory (e.g.
+  `logs/30_12-20-19-07_021.log`). For a real-device behaviour report, inspect the newest
+  exported log first: `bash scripts/android-log-summary.sh` (or pass a path). It prints the
+  device header and bounded app/crash/input lines.
+- Direct device reads via NP tools (`np_device_crash_report`, `np_device_logcat`) require
+  **explicit user confirmation** for each call (`confirm=true`); explain what will be read and
+  wait for the user before calling them. `np_device_status` is read-only and needs no confirm.
+- Include the `versionName` (now `0.1.0+<short sha>`) and APK SHA-256 when reporting a result
+  so the exact build is identifiable.
 
 ## After install
 
 Walk through [`android-saf-manual-verification.md`](android-saf-manual-verification.md) on the
 device (SAF first-run grant/persistence/revocation, list/read/write, editor/autosave flush,
 soft keyboard/IME, back gesture, dark `uiMode`, gallery picker, clipboard paste image,
-non-truncating SAF write). Each item is currently unchecked.
+non-truncating SAF write, theme entries on gate/library/preview/edit). Each item is currently
+UNVERIFIED until checked on hardware.

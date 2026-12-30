@@ -176,3 +176,6 @@ LocalDir canonical-root symlink containment（含 dangling symlink 拒绝与 `co
 - [ ] Android 真机项按 `docs/android-saf-manual-verification.md` 逐条执行并在发布记录标注结果；未执行前保持 **UNVERIFIED**，不要据本地模拟宣称已验证。
 - [ ] CI 工作流（test/quality/mutation）需在 GitHub Actions 实际跑过一次；本地仅能验证 YAML 语法与命令。
 - [ ] 确认没有把密钥/凭据加入仓库（当前无自动密钥扫描，人工/评审负责）。
+
+
+`bash scripts/check.sh --fast` 仅跳过约 5 分钟的 208 张 golden snapshot 测试用于内循环，合并/CI 前必须运行完整 `bash scripts/check.sh`。
