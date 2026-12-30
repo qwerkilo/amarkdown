@@ -554,6 +554,25 @@ impl SafTransport for JniSafTransport {
         call_string_method(c"delete", SIG_ONE_STRING, &[path])
             .unwrap_or_else(|| saf_wire::ERROR_UNWRITABLE.to_owned())
     }
+
+    fn roots_json(&self) -> String {
+        call_string(c"rootsJson", SIG_STRING)
+            .unwrap_or_else(|| saf_wire::JSON_UNREADABLE.to_owned())
+    }
+
+    fn roots_revision(&self) -> String {
+        call_string(c"rootsRevision", SIG_STRING).unwrap_or_else(|| "0".to_owned())
+    }
+
+    fn select_root(&self, id: &str) -> String {
+        call_string_method(c"selectRoot", SIG_ONE_STRING, &[id])
+            .unwrap_or_else(|| saf_wire::ERROR_UNREADABLE.to_owned())
+    }
+
+    fn remove_root(&self, id: &str) -> String {
+        call_string_method(c"removeRoot", SIG_ONE_STRING, &[id])
+            .unwrap_or_else(|| saf_wire::ERROR_UNREADABLE.to_owned())
+    }
 }
 
 /// The Android notes-root backend: SAF folder status and file operations through Kotlin's bridge.

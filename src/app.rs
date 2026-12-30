@@ -633,11 +633,44 @@ impl State {
         self.apply_library_outcome(outcome);
     }
 
-    /// Applies a library lifecycle outcome; entering the library or losing folder authorization
-    /// returns the surface to the library gate and clears overlays, reading mode and notice.
-    /// Returns whether the surface changed.
+    /// Opens the directory manager when the library or folder gate has authorized roots to show.
+    pub fn open_directory_manager(&mut self) {
+        if self.library.folder_state() != FolderState::Ready && self.library.roots().is_empty() {
+            return;
+        }
+        self.surface.open_directory_manager();
+    }
+
+    /// Closes the directory manager sheet.
+    pub fn close_directory_manager(&mut self) {
+        self.surface.close_directory_manager();
+    }
+
+    /// Switches the active notes directory from the manager, reloading the library for it.
+    pub fn select_directory_root(&mut self, id: &str) {
+        let outcome = self.library.select_root(id);
+        self.apply_library_outcome(outcome);
+    }
+
+    /// Removes a stored directory authorization (never deletes files) from the manager.
+    pub fn remove_directory_root(&mut self, id: &str) {
+        let outcome = self.library.remove_root(id);
+        self.apply_library_outcome(outcome);
+    }
+
+    /// Applies a library lifecycle outcome; changing the active root clears the open document and
+    /// returns to the library, while entering the library or losing folder authorization clears
+    /// overlays, reading mode and notice. Returns whether the surface changed.
     fn apply_library_outcome(&mut self, outcome: LibraryOutcome) -> bool {
-        if outcome.entered_library || self.library.folder_state() != FolderState::Ready {
+        if outcome.root_changed {
+            self.clear_current_document();
+            return true;
+        }
+        self.apply_surface_authorization(outcome)
+    }
+
+    fn apply_surface_authorization(&mut self, outcome: LibraryOutcome) -> bool {
+        if outcome.entered_library || outcome.authorization_changed {
             self.surface.show_library();
             self.instant.reset();
             true
@@ -1707,6 +1740,7 @@ fn on_back_gesture(s: &mut State, event: BackGestureEvent, tx: &mut Tx) -> bool 
 fn system_back_available(s: &State) -> bool {
     matches!(s.surface.screen(), Screen::Preview | Screen::Edit)
         || s.surface.settings_open()
+        || s.surface.directory_manager_open()
         || s.surface.theme_selector_open()
         || s.surface.outline_open()
         || s.surface.share_sheet_open()
@@ -1723,6 +1757,10 @@ fn system_back_committed(s: &mut State, tx: &mut Tx) -> bool {
     }
     if s.surface.theme_selector_open() {
         s.surface.close_theme_selector();
+        return true;
+    }
+    if s.surface.directory_manager_open() {
+        s.surface.close_directory_manager();
         return true;
     }
     if s.surface.settings_open() {

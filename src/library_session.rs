@@ -10,7 +10,7 @@ use rune_kit::search::Fold;
 
 use crate::files::{Entry, FileError, FileProvider};
 use crate::library::{self, Library, LibraryRow, NameError, Note};
-use crate::root::{FolderError, FolderState, NotesRoot};
+use crate::root::{FolderError, FolderState, NotesRoot, RootInfo};
 use crate::strings;
 
 /// A file that could not be opened from its library card.
@@ -28,6 +28,10 @@ pub struct LibraryOutcome {
     pub changed: bool,
     /// True when the app should enter the library screen (fresh folder authorization).
     pub entered_library: bool,
+    /// True when the active directory changed, so the open document belongs to another root.
+    pub root_changed: bool,
+    /// True when the folder authorization state changed (Ready/Unselected/Revoked transition).
+    pub authorization_changed: bool,
 }
 
 /// Rename effect carried to the app coordinator so the open document can follow its path.
@@ -219,6 +223,76 @@ impl LibrarySession {
         self.root.state()
     }
 
+    /// Persisted authorized directories and their active marker.
+    pub fn roots(&self) -> &[RootInfo] {
+        self.root.roots()
+    }
+
+    /// Selects a persisted directory as the active root, reloading the library listing for it.
+    pub fn select_root(&mut self, id: &str) -> LibraryOutcome {
+        let prev_active = self.root.active_root_id().map(str::to_owned);
+        let prev_state = self.folder_state();
+        if !self.root.select_root(id) {
+            return LibraryOutcome {
+                changed: false,
+                entered_library: false,
+                root_changed: false,
+                authorization_changed: false,
+            };
+        }
+        let active_changed = prev_active.as_deref() != self.root.active_root_id();
+        let state = self.folder_state();
+        if state == FolderState::Ready {
+            self.folder_error = None;
+            self.dialog = None;
+            self.clear_search_query();
+            self.load_listing();
+        } else {
+            self.reset_unauthorized();
+        }
+        LibraryOutcome {
+            changed: true,
+            entered_library: state == FolderState::Ready,
+            root_changed: active_changed,
+            authorization_changed: prev_state != state,
+        }
+    }
+
+    /// Removes a persisted directory authorization without deleting its files. Removing the active
+    /// root switches to another remaining root or returns to the folder gate when none remain;
+    /// removing an inactive root leaves the current library/manager state intact.
+    pub fn remove_root(&mut self, id: &str) -> LibraryOutcome {
+        let prev_active = self.root.active_root_id().map(str::to_owned);
+        let prev_state = self.folder_state();
+        if !self.root.remove_root(id) {
+            return LibraryOutcome {
+                changed: false,
+                entered_library: false,
+                root_changed: false,
+                authorization_changed: false,
+            };
+        }
+        let removed_active = prev_active.as_deref() == Some(id);
+        let active_changed = prev_active.as_deref() != self.root.active_root_id();
+        let state = self.folder_state();
+        if removed_active {
+            if state == FolderState::Ready {
+                self.folder_error = None;
+                self.dialog = None;
+                self.clear_search_query();
+                self.load_listing();
+            } else {
+                self.reset_unauthorized();
+            }
+        }
+        LibraryOutcome {
+            changed: true,
+            entered_library: removed_active && state == FolderState::Ready,
+            root_changed: active_changed,
+            authorization_changed: prev_state != state,
+        }
+    }
+
     /// One-shot folder-picker/permission error shown on the folder gate, if any.
     pub fn folder_error(&self) -> Option<FolderError> {
         self.folder_error
@@ -312,36 +386,60 @@ impl LibrarySession {
         LibraryOutcome {
             changed: changed || sync.changed,
             entered_library: sync.entered_library,
+            root_changed: sync.root_changed,
+            authorization_changed: sync.authorization_changed,
         }
     }
 
     /// Re-checks folder authorization (explicit lifecycle/error sync, never a timer poll). When
     /// it changes, enters the library on a fresh grant or stops showing a stale listing when
-    /// access was revoked. Also picks up one-shot platform picker failures.
+    /// access was revoked. Also picks up one-shot platform picker failures and persisted-root
+    /// revision changes (for example an async Android folder-picker result becoming active).
     pub fn sync_folder(&mut self) -> LibraryOutcome {
-        let root_changed = self.root.sync();
+        let prev_state = self.folder_state();
+        let prev_active = self.root.active_root_id().map(str::to_owned);
+        let synced = self.root.sync();
+        let state = self.folder_state();
+        let active_changed = prev_active.as_deref() != self.root.active_root_id();
         let error = self.root.take_folder_error();
         if let Some(error) = error {
             self.folder_error = Some(error);
         }
-        let mut entered_library = false;
-        if root_changed {
-            match self.folder_state() {
-                FolderState::Ready => {
+        let entered_library = if synced {
+            self.apply_synced_folder(prev_state, state, active_changed)
+        } else {
+            false
+        };
+        LibraryOutcome {
+            changed: synced || error.is_some(),
+            entered_library,
+            root_changed: active_changed,
+            authorization_changed: prev_state != state,
+        }
+    }
+
+    fn apply_synced_folder(
+        &mut self,
+        prev_state: FolderState,
+        state: FolderState,
+        active_changed: bool,
+    ) -> bool {
+        match state {
+            FolderState::Ready => {
+                if prev_state != FolderState::Ready || active_changed {
                     self.folder_error = None;
-                    entered_library = true;
                     self.dialog = None;
                     self.clear_search_query();
                     self.load_listing();
-                }
-                FolderState::Unselected | FolderState::Revoked => {
-                    self.reset_unauthorized();
+                    true
+                } else {
+                    false
                 }
             }
-        }
-        LibraryOutcome {
-            changed: root_changed || error.is_some(),
-            entered_library,
+            FolderState::Unselected | FolderState::Revoked => {
+                self.reset_unauthorized();
+                false
+            }
         }
     }
 
@@ -351,6 +449,8 @@ impl LibrarySession {
         LibraryOutcome {
             changed: true,
             entered_library: false,
+            root_changed: false,
+            authorization_changed: false,
         }
     }
 
@@ -361,6 +461,8 @@ impl LibrarySession {
         LibraryOutcome {
             changed: self.sync_after_error(),
             entered_library: false,
+            root_changed: false,
+            authorization_changed: false,
         }
     }
 
@@ -379,6 +481,8 @@ impl LibrarySession {
         LibraryOutcome {
             changed,
             entered_library: false,
+            root_changed: false,
+            authorization_changed: false,
         }
     }
 

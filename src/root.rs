@@ -26,6 +26,19 @@ pub enum FolderError {
     PermissionDenied,
 }
 
+/// One persisted authorized notes directory shown in the directory manager.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RootInfo {
+    /// Stable platform identifier (SAF tree URI on Android; host path on LocalDir).
+    pub id: String,
+    /// User-visible directory name.
+    pub name: String,
+    /// Whether this is the directory currently backing the library.
+    pub active: bool,
+    /// Whether the directory manager may remove this entry (host LocalDir is fixed single-root).
+    pub removable: bool,
+}
+
 /// Platform actions and file access behind [`NotesRoot`]. Implementations are platform-agnostic
 /// behind this trait: [`LocalDir`] on the host and the SAF provider on Android.
 pub trait RootBackend: FileProvider {
@@ -44,6 +57,23 @@ pub trait RootBackend: FileProvider {
     fn local_path(&self) -> Option<&Path> {
         None
     }
+    /// Persisted authorized directories (including the active marker) for the directory manager.
+    fn roots(&self) -> Vec<RootInfo> {
+        Vec::new()
+    }
+    /// Revision/signature of the persisted directory list and active selection.
+    fn roots_revision(&self) -> u64 {
+        0
+    }
+    /// Selects a persisted directory as the active root. Returns whether the backend accepted it.
+    fn select_root(&mut self, _id: &str) -> bool {
+        false
+    }
+    /// Removes a persisted directory authorization (never deletes its files). Returns whether the
+    /// entry was removed.
+    fn remove_root(&mut self, _id: &str) -> bool {
+        false
+    }
 }
 
 impl RootBackend for LocalDir {
@@ -54,21 +84,37 @@ impl RootBackend for LocalDir {
     fn local_path(&self) -> Option<&Path> {
         Some(self.root())
     }
+
+    fn roots(&self) -> Vec<RootInfo> {
+        vec![RootInfo {
+            id: self.root().to_string_lossy().into_owned(),
+            name: crate::strings::DEFAULT_ROOT_NAME.to_owned(),
+            active: true,
+            removable: false,
+        }]
+    }
 }
 
-/// The app's notes root: a platform backend plus the last observed authorization state.
+/// The app's notes root: a platform backend plus the last observed authorization state and
+/// persisted-directory snapshot.
 pub struct NotesRoot {
     backend: Box<dyn RootBackend>,
     state: FolderState,
+    roots: Vec<RootInfo>,
+    revision: u64,
 }
 
 impl NotesRoot {
-    /// Wraps a platform backend, recording its initial authorization state.
+    /// Wraps a platform backend, recording its initial authorization state and roots snapshot.
     pub fn new(backend: impl RootBackend + 'static) -> Self {
         let state = backend.root_state();
+        let roots = backend.roots();
+        let revision = backend.roots_revision();
         Self {
             backend: Box::new(backend),
             state,
+            roots,
+            revision,
         }
     }
 
@@ -80,6 +126,19 @@ impl NotesRoot {
     /// Last observed authorization state of the notes folder.
     pub fn state(&self) -> FolderState {
         self.state
+    }
+
+    /// Persisted authorized directories and their active marker.
+    pub fn roots(&self) -> &[RootInfo] {
+        &self.roots
+    }
+
+    /// Identifier of the active directory, when one is selected.
+    pub fn active_root_id(&self) -> Option<&str> {
+        self.roots
+            .iter()
+            .find(|root| root.active)
+            .map(|root| root.id.as_str())
     }
 
     /// Local directory path for host providers; empty for platform providers. Test-only seam:
@@ -98,14 +157,46 @@ impl NotesRoot {
         self.backend.take_folder_error()
     }
 
-    /// Re-reads authorization from the backend. Returns true when the state changed.
-    pub fn sync(&mut self) -> bool {
-        let next = self.backend.root_state();
-        if next == self.state {
+    /// Selects a persisted directory as the active root and refreshes the cached snapshot.
+    pub fn select_root(&mut self, id: &str) -> bool {
+        if !self.backend.select_root(id) {
             return false;
         }
-        self.state = next;
+        self.refresh_after_root_change();
         true
+    }
+
+    /// Removes a persisted directory authorization (never deletes files) and refreshes the cache.
+    pub fn remove_root(&mut self, id: &str) -> bool {
+        if !self.backend.remove_root(id) {
+            return false;
+        }
+        self.refresh_after_root_change();
+        true
+    }
+
+    /// Re-reads authorization and the persisted directory snapshot from the backend. Returns
+    /// true when the folder state, directory list, active selection or revision changed.
+    pub fn sync(&mut self) -> bool {
+        let next = self.backend.root_state();
+        let next_roots = self.backend.roots();
+        let next_revision = self.backend.roots_revision();
+        self.record_snapshot(next, next_roots, next_revision)
+    }
+
+    fn record_snapshot(&mut self, state: FolderState, roots: Vec<RootInfo>, revision: u64) -> bool {
+        let state_changed = state != self.state;
+        let roots_changed = roots != self.roots || revision != self.revision;
+        self.state = state;
+        self.roots = roots;
+        self.revision = revision;
+        state_changed || roots_changed
+    }
+
+    fn refresh_after_root_change(&mut self) {
+        self.state = self.backend.root_state();
+        self.roots = self.backend.roots();
+        self.revision = self.backend.roots_revision();
     }
 }
 

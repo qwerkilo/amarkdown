@@ -5,8 +5,8 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾与测试质量跟进收尾段落（§23–§40）与 `tests/snapshots/theme/README.md`：
-> **468 项测试、208 张主题 golden PNG（2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史；测试质量跟进工单 01–05 新增 13 项测试（455→468）、工单 06 实测扩围覆盖率至 24 个核心模块，均未改动任何 PNG，208 张逐字节不变，详见 §37–§40）、
+> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾与测试质量跟进收尾段落（§23–§41）与 `tests/snapshots/theme/README.md`：
+> **482 项测试、208 张主题 golden PNG（2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史；测试质量跟进工单 01–05 新增 13 项测试（455→468）、base e6599ef 的 Android 系统返回 `headless_back_gesture` 4 项（468→472）、多目录浏览新增 10 项（472→482：`headless_directories` 7 + `saf_protocol` +2 + `wire_protocol` +1）、工单 06 实测扩围覆盖率至 24 个核心模块，均未改动任何 PNG，208 张逐字节不变，详见 §37–§41）、
 > 6,136 个文字区域 / 3,328 个边框区域**（其中书房子集 8 张 / 236 文字·128 边框；工单 10 历史 5,980/3,172、230/122；工单 14 历史 6,136/3,172、236/122）；
 > （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），评审修复新增 1 项 `src/theme_motion.rs` 单元测试至 **387**，并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 387 项全部通过，详见 §27–§30；工单 10 新增 14 项集成 + 9 项 `src/instant.rs` 单元测试至 **410**；两轴评审修复再新增 5 项集成 + 3 项 `src/instant.rs` 单元测试至 **418**，刷新 104 张 preview/blocks 并保持 104 张 library/edit-palette 不变，审计保持 5,980/3,172（§31）；工单 14 新增 6 项集成测试至 **424**，仅刷新 52 张 blocks（2 张书房根文件 + 50 张上游），保持 156 张 preview/library/edit-palette 逐字节不变，审计 6,136/3,172、书房 236/122（§32）；工单 11 初次落地新增 10 项 `tests/headless_instant_writing.rs` 集成 + 3 项 `src/instant.rs` 单元测试至 **431**（分支快照；与工单 14 合并后 437 = 424 + 13），两轴评审修复再新增 5 项 `headless_instant_writing` 集成（10→15）与 2 项单元（`src/instant.rs` 15→16、`src/blocks.rs` 7→8）至当前合并树 **444**（424 + 13 + 7），208 张主题 golden 逐字节不变，当前审计保持 6,136/3,172、书房 236/122（工单 11 分支 5,980/3,172、书房 230/122；§33）；工单 14 两轴评审修复新增 4 项 `headless_instant_preview` + 1 项 `headless_code_blocks` 集成测试与 2 项 `src/blocks.rs` 单元测试至工单 14 分支 **431**，208 张 golden 与 `8b5ce90` 逐字节一致，审计保持 6,136/3,172、书房 236/122；合并工单 14 评审修复后当前合并树 **451**（444 + 7），随后首次引导/授权失效页主题入口修复 +1 至 **452**、文档顶栏主题入口修复 +1 至 **453**（§35）；工单 14 初始 424、工单 11 初次分支 431、工单 11 评审修复后合并树 444（§32/§33））。
 
@@ -1266,3 +1266,66 @@ cargo test --offline --test offline_audit
   `scripts/crap-gate.sh`（本次仅测试/文档改动，未改 `src/`、脚本或基线；按既有
   `/tmp/opencode/tq-07-crap.log` 与基线 diff 复核，回退那 4 条非分支刷新会重现 4 regressed 失败，故保留
   并记录本节例外）。
+
+## 41. 多目录浏览（2026-12-30）
+
+- **范围与实现**：在既有单笔记根库上支持多个持久化已授权目录（Android SAF tree URI），一个活动目录驱动
+  整个库（文件夹树、搜索、CRUD 保持原语义且只作用于活动根）；Host `LocalDir` 保持单根不可移除。
+  `src/root.rs` 新增 `RootInfo { id, name, active, removable }` 与 `RootBackend::{roots,
+  roots_revision, select_root, remove_root}` 默认实现；`NotesRoot` 缓存根列表/revision，`sync()` 在
+  状态、根列表或 revision 变化时返回 true；`src/saf.rs` 新增 `SafTransport::{roots_json,
+  roots_revision, select_root, remove_root}` 默认实现与 `SafProvider` 多根 JSON 解析（容错重复/空 id/
+  缺名/畸形信封）；`src/android.rs` JNI 适配新增 `rootsJson`/`rootsRevision`/`selectRoot`/`removeRoot`。
+  `LibrarySession` 新增 `roots`/`select_root`/`remove_root`，`LibraryOutcome` 增加 `root_changed` 与
+  `authorization_changed`；活动根变化或首次授权时重载列表并清空搜索/展开/打开错误/对话框，非活动根变化
+  保留当前库状态。`State` 应用 outcome 时在活动根变化时清除当前文档与派生状态并回库，`AppSurface` 新增
+  互斥 `directory_manager_open` 覆盖层（切屏/撤销/系统返回/其他覆盖层均清理）。
+- **管理器与平台行为**：库页/门禁页路径胶囊「设备 · 我的笔记」保持原可见文字/填充/圆角/内边距/几何不变，
+  增加 `role=button`、可聚焦、无障碍名同文字、帮助「管理已授权的笔记目录」与按压回调打开书房
+  `StudySheet`「目录」；设置面板顶部与「主题」并排新增「目录」入口（仅授权库或已有根时显示，其他控件
+  纵向位置不变）。管理器列出根名称与活动「当前」标记、非活动项「切换」（无障碍名「切换到『name』」）、
+  每项「移除」（「移除『name』」）、说明「仅移除授权，不删除文件」与「添加目录」；空根门禁不暴露入口/
+  空面板。`android/src/dev/amarkdown/SafBridge.kt` 以 `roots_json`/`active_root_uri`/
+  `roots_revision` 持久化并首次迁移旧 `tree_uri`（显式空 `roots_json` 不复活），选目录/迁移经树文档
+  `COLUMN_DISPLAY_NAME` 解析显示名并回退树文档 id 可读名（Kotlin 无 CJK 文案）；新增四个 `@JvmStatic`
+  方法，复用既有 `ok`/`not_found`/`unreadable` 错误码；`selectRoot`/`removeRoot`/选目录/前台/列表/变更/
+  错误路径清空 doc-id 缓存与可达性，`removeRoot` 尽力 `releasePersistableUriPermission` 且不删除任何
+  文件，移除活动根切到首个剩余根或清空活动选择；`docs/android-wire-protocol.md` 同步。
+- **新增/迁移测试**：新增 `tests/headless_directories.rs`（7 项，单一 headless seam + 多根 fake，仅断言
+  可观察 role/名称/文本/几何/焦点/键盘/真实磁盘字节）：`first_pick_creates_active_root_and_empty_gate_has_no_manager_entry`、
+  `add_second_root_keeps_first_switches_roots_and_isolates_search_crud`（含添加第二根、切换、搜索/CRUD
+  隔离、同名共享文件当前标记清除、磁盘持久化、移除非活动/最后根与文件保留）、
+  `removing_active_root_switches_to_remaining_root_and_keeps_files`、
+  `picker_cancel_and_errors_preserve_roots_and_show_manager_error`、
+  `revoked_active_root_gate_exposes_manager_and_can_switch_or_remove_to_other_root`、
+  `host_local_dir_stays_single_root_in_the_directory_manager`、
+  `directory_manager_a11y_focus_geometry_and_surface_cleanup`（390×844 与 360×640 a11y/几何/焦点归还/
+  系统返回/覆盖层互斥/切屏与撤销清理）。`tests/saf_protocol.rs` 新增 2 项
+  `maps_multi_root_envelopes_selection_removal_and_revision` 与
+  `notes_root_revision_detects_picker_result_and_root_mutations`；`tests/wire_protocol.rs` 新增 1 项
+  `kotlin_saf_bridge_multi_root_methods_and_migration_match_rust_transport`；迁移既有
+  `tests/headless_theme.rs::theme_controls_exist_only_in_the_settings_dialog`（库页 header 按钮计数
+  1→2，断言路径胶囊为可聚焦目录按钮且仍无主题控件）。全量 **482** 项测试（base e6599ef 472 =
+  原审计 468 + Android 系统返回 `headless_back_gesture` 4；本分支新增 10 → 482）。
+- **验证**（`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-multidir CARGO_BUILD_JOBS=4`）：
+  - 完整 `bash scripts/check.sh`（日志 `/tmp/opencode/multidir-full-check2.log`）→ **RC=0**：
+    **482 passed / 0 failed / 0 ignored**（44 个结果行含 doc-tests 0；含
+    `theme_snapshot_baselines_match_png_and_tree ... ok`，208 张 golden 不带
+    `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节校验通过），`cargo fmt --check`、`cargo clippy --offline
+    --all-targets -- -D warnings`、`cargo check --target aarch64-linux-android --offline` →
+    `[android] OK` 与 `bash scripts/kotlin-check.sh` → `[kotlin] OK: 6 app sources + 23 Rune host
+    sources -> 137 classes`（Gradle embedded `kotlin-compiler-embeddable-2.0.21.jar` +
+    `platforms/android-34/android.jar`）全部通过。首次运行（`/tmp/opencode/multidir-full-check.log`）
+    仅因并发主机负载下 `headless_edge_cases::long_document_renders_within_budget_with_bounded_tree_and_scrolls`
+    的 15s 墙钟阈值测得 15.23s 失败；该测试单独复跑通过，第二次完整运行通过，未改测试阈值。
+  - 定向验证：`headless_directories` 7、`saf_protocol` 11、`wire_protocol` 2、`headless_settings` 12、
+    `headless_android_shell` 7、`headless_app_surface` 4 等全部通过；`cargo fmt --check`、
+    `cargo clippy --offline --all-targets -- -D warnings`、Android target check 通过。
+  - 视觉/权限/依赖：`git diff e6599ef -- 'tests/snapshots/theme/**/*.png'` 为空，208 张主题 golden PNG
+    未重新生成且不带 `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节通过；路径胶囊仅新增无障碍/交互属性不改变绘制；
+    `AndroidManifest.xml`/`Cargo.toml`/`Cargo.lock`/`assets`/`res` 无改动，无新权限/网络/依赖/资产。
+  - 质量门禁（覆盖率/CRAP）：本轮**未完成**（可选项；覆盖率运行在完整 `scripts/check.sh` 通过后按
+    指示中止，未生成 LCOV、未运行 `scripts/crap-gate.sh`，未修改 `quality/crap-baseline.json` 或脚本）。
+- **真机项仍全部 UNVERIFIED**：多目录添加/切换/移除、SharedPreferences 根列表与活动根持久化、旧
+  `tree_uri` 迁移、显示名解析、失效活动根在门禁管理器切换/移除、权限释放、缓存/可达性刷新与 TalkBack/
+  键盘/几何按 `docs/android-saf-manual-verification.md` §20 手工验证；本机 headless 结果不代表真机通过。

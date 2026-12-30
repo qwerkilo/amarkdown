@@ -27,6 +27,10 @@ struct FakeData {
     create_dir_result: String,
     rename_result: String,
     delete_result: String,
+    roots_json: String,
+    roots_revision: String,
+    select_result: String,
+    remove_result: String,
     calls: Vec<String>,
 }
 
@@ -46,6 +50,9 @@ impl FakeTransport {
                 create_dir_result: "ok".to_owned(),
                 rename_result: "ok".to_owned(),
                 delete_result: "ok".to_owned(),
+                roots_revision: "0".to_owned(),
+                select_result: "ok".to_owned(),
+                remove_result: "ok".to_owned(),
                 ..FakeData::default()
             }),
         }
@@ -101,6 +108,22 @@ impl FakeTransport {
 
     fn set_delete_result(&self, result: &str) {
         self.data.lock().unwrap().delete_result = result.to_owned();
+    }
+
+    fn set_roots_json(&self, json: &str) {
+        self.data.lock().unwrap().roots_json = json.to_owned();
+    }
+
+    fn set_roots_revision(&self, revision: &str) {
+        self.data.lock().unwrap().roots_revision = revision.to_owned();
+    }
+
+    fn set_select_result(&self, result: &str) {
+        self.data.lock().unwrap().select_result = result.to_owned();
+    }
+
+    fn set_remove_result(&self, result: &str) {
+        self.data.lock().unwrap().remove_result = result.to_owned();
     }
 
     fn calls(&self) -> Vec<String> {
@@ -183,6 +206,30 @@ impl SafTransport for FakeTransport {
         data.calls.push(format!("delete:{path}"));
         data.delete_result.clone()
     }
+
+    fn roots_json(&self) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push("roots_json".to_owned());
+        data.roots_json.clone()
+    }
+
+    fn roots_revision(&self) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push("roots_revision".to_owned());
+        data.roots_revision.clone()
+    }
+
+    fn select_root(&self, id: &str) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("select:{id}"));
+        data.select_result.clone()
+    }
+
+    fn remove_root(&self, id: &str) -> String {
+        let mut data = self.data.lock().unwrap();
+        data.calls.push(format!("remove:{id}"));
+        data.remove_result.clone()
+    }
 }
 
 /// Lets tests keep a handle on the fake after handing it to the provider.
@@ -222,6 +269,18 @@ impl SafTransport for SharedFake {
     }
     fn delete(&self, path: &str) -> String {
         self.0.delete(path)
+    }
+    fn roots_json(&self) -> String {
+        self.0.roots_json()
+    }
+    fn roots_revision(&self) -> String {
+        self.0.roots_revision()
+    }
+    fn select_root(&self, id: &str) -> String {
+        self.0.select_root(id)
+    }
+    fn remove_root(&self, id: &str) -> String {
+        self.0.remove_root(id)
     }
 }
 
@@ -615,6 +674,138 @@ fn theme_file_wire_status_codes_map_known_and_unknown_safely() {
             "save status {status:?}"
         );
     }
+}
+
+#[test]
+fn maps_multi_root_envelopes_selection_removal_and_revision() {
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    fake.set_roots_json(
+        r#"{"ok":true,"active":"tree://b","roots":[
+            {"uri":"tree://a","name":"甲","active":false},
+            {"uri":"tree://b","name":"乙","active":true},
+            {"uri":"tree://a","name":"重复"},
+            {"uri":""},
+            {"name":"缺少标识"},
+            {"uri":"tree://c"}
+        ]}"#,
+    );
+    fake.set_roots_revision("7");
+    let mut provider = SafProvider::new(SharedFake(Arc::clone(&fake)));
+
+    let roots = provider.roots();
+    assert_eq!(roots.len(), 3);
+    assert_eq!(roots[0].id, "tree://a");
+    assert_eq!(roots[0].name, "甲");
+    assert!(!roots[0].active);
+    assert!(roots[0].removable);
+    assert_eq!(roots[1].id, "tree://b");
+    assert_eq!(roots[1].name, "乙");
+    assert!(roots[1].active);
+    assert_eq!(roots[2].id, "tree://c");
+    assert_eq!(
+        roots[2].name, "tree://c",
+        "missing display name falls back to id"
+    );
+    assert!(!roots[2].active);
+    assert_eq!(provider.roots_revision(), 7);
+
+    fake.set_select_result("ok");
+    assert!(provider.select_root("tree://a"));
+    fake.set_select_result("not_found");
+    assert!(!provider.select_root("missing"));
+    fake.set_remove_result("ok");
+    assert!(provider.remove_root("tree://a"));
+    fake.set_remove_result("revoked");
+    assert!(!provider.remove_root("tree://a"));
+    let calls = fake.calls();
+    assert_eq!(
+        calls[calls.len() - 4..],
+        [
+            "select:tree://a",
+            "select:missing",
+            "remove:tree://a",
+            "remove:tree://a"
+        ]
+    );
+
+    // Top-level active marker is honored when per-item active flags are absent.
+    fake.set_roots_json(
+        r#"{"ok":true,"active":"tree://a","roots":[{"uri":"tree://a","name":"甲"},{"uri":"tree://b","name":"乙"}]}"#,
+    );
+    let roots = provider.roots();
+    assert!(roots[0].active);
+    assert!(!roots[1].active);
+
+    // Malformed or error envelopes fail safely as an empty root list.
+    for malformed in [
+        "",
+        "not json",
+        r#"{"ok":false,"error":"unreadable"}"#,
+        r#"{"ok":true}"#,
+        r#"{"ok":true,"roots":{}}"#,
+    ] {
+        fake.set_roots_json(malformed);
+        assert!(
+            provider.roots().is_empty(),
+            "malformed roots envelope {malformed:?}"
+        );
+    }
+    fake.set_roots_revision("not-a-number");
+    assert_eq!(provider.roots_revision(), 0);
+}
+
+#[test]
+fn notes_root_revision_detects_picker_result_and_root_mutations() {
+    use amarkdown::root::NotesRoot;
+
+    let fake = std::sync::Arc::new(FakeTransport::new());
+    fake.set_status("ready");
+    fake.set_roots_json(
+        r#"{"ok":true,"active":"tree://a","roots":[{"uri":"tree://a","name":"甲","active":true}]}"#,
+    );
+    fake.set_roots_revision("1");
+    let mut root = NotesRoot::new(SafProvider::new(SharedFake(Arc::clone(&fake))));
+    assert_eq!(root.state(), FolderState::Ready);
+    assert_eq!(root.active_root_id(), Some("tree://a"));
+    assert!(!root.sync(), "unchanged snapshot is not a transition");
+
+    // Async picker result: status stays ready, active root and revision change.
+    fake.set_roots_json(
+        r#"{"ok":true,"active":"tree://b","roots":[
+            {"uri":"tree://a","name":"甲","active":false},
+            {"uri":"tree://b","name":"乙","active":true}
+        ]}"#,
+    );
+    fake.set_roots_revision("2");
+    assert!(root.sync());
+    assert_eq!(root.state(), FolderState::Ready);
+    assert_eq!(root.active_root_id(), Some("tree://b"));
+    assert_eq!(root.roots().len(), 2);
+    assert!(!root.sync());
+
+    // Selecting and removing roots refresh the cached snapshot through the same seam.
+    fake.set_roots_json(
+        r#"{"ok":true,"active":"tree://a","roots":[
+            {"uri":"tree://a","name":"甲","active":true},
+            {"uri":"tree://b","name":"乙","active":false}
+        ]}"#,
+    );
+    fake.set_roots_revision("3");
+    fake.set_select_result("ok");
+    assert!(root.select_root("tree://a"));
+    assert_eq!(root.active_root_id(), Some("tree://a"));
+    fake.set_select_result("not_found");
+    assert!(!root.select_root("missing"));
+    assert_eq!(root.active_root_id(), Some("tree://a"));
+
+    fake.set_roots_json(
+        r#"{"ok":true,"active":"tree://b","roots":[{"uri":"tree://b","name":"乙","active":true}]}"#,
+    );
+    fake.set_roots_revision("4");
+    fake.set_remove_result("ok");
+    assert!(root.remove_root("tree://a"));
+    assert_eq!(root.active_root_id(), Some("tree://b"));
+    assert_eq!(root.roots().len(), 1);
 }
 
 #[test]

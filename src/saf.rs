@@ -6,7 +6,7 @@
 //! the Android-only `crate::android` module implements the transport with JNI calls.
 
 use crate::files::{Entry, FileError, FileProvider, valid_entry_name, valid_relative_path};
-use crate::root::{FolderError, FolderState, RootBackend};
+use crate::root::{FolderError, FolderState, RootBackend, RootInfo};
 use crate::wire::saf as wire;
 
 /// JNI-shaped operations provided by the Kotlin `SafBridge` object.
@@ -36,6 +36,22 @@ pub trait SafTransport {
     fn rename(&self, from: &str, to: &str) -> String;
     /// `"ok"` or an error code. Deletes a file or directory recursively.
     fn delete(&self, path: &str) -> String;
+    /// UTF-8 JSON root-list envelope: `{"ok":true,"active":"<id>","roots":[{"uri":"…","name":"…","active":true}]}`.
+    fn roots_json(&self) -> String {
+        String::new()
+    }
+    /// Decimal revision/signature of the persisted root list and active selection.
+    fn roots_revision(&self) -> String {
+        String::new()
+    }
+    /// `"ok"` or an error code. Selects a persisted root as active.
+    fn select_root(&self, _id: &str) -> String {
+        String::new()
+    }
+    /// `"ok"` or an error code. Removes a persisted root authorization without deleting files.
+    fn remove_root(&self, _id: &str) -> String {
+        String::new()
+    }
 }
 
 /// Android SAF-backed [`RootBackend`] / [`FileProvider`] talking to a [`SafTransport`].
@@ -99,6 +115,56 @@ fn json_str<'a>(value: &'a rune_json::Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(rune_json::Value::as_str)
 }
 
+fn parse_root_entry(item: &rune_json::Value, top_active: Option<&str>) -> Option<RootInfo> {
+    let id = json_str(item, "uri")
+        .or_else(|| json_str(item, "id"))?
+        .trim();
+    if id.is_empty() {
+        return None;
+    }
+    let name = json_str(item, "name")
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(id);
+    let active = item
+        .get("active")
+        .and_then(rune_json::Value::as_bool)
+        .unwrap_or(false)
+        || top_active == Some(id);
+    Some(RootInfo {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        active,
+        removable: true,
+    })
+}
+
+fn parse_roots(json: &str) -> Vec<RootInfo> {
+    let Ok(value) = rune_json::parse_owned(json) else {
+        return Vec::new();
+    };
+    if !value
+        .get("ok")
+        .and_then(rune_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Vec::new();
+    }
+    let Some(raw_roots) = value.get("roots").and_then(rune_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let top_active = json_str(&value, "active");
+    let mut roots: Vec<RootInfo> = Vec::with_capacity(raw_roots.len());
+    for item in raw_roots {
+        if let Some(root) = parse_root_entry(item, top_active)
+            && !roots.iter().any(|existing| existing.id == root.id)
+        {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
 fn parse_listing(json: &str) -> Result<Vec<Entry>, FileError> {
     let value = rune_json::parse_owned(json).map_err(|_| FileError::Unreadable)?;
     if !value
@@ -157,6 +223,22 @@ impl RootBackend for SafProvider {
             .take_pick_error()
             .as_deref()
             .and_then(parse_pick_error)
+    }
+
+    fn roots(&self) -> Vec<RootInfo> {
+        parse_roots(&self.transport.roots_json())
+    }
+
+    fn roots_revision(&self) -> u64 {
+        self.transport.roots_revision().trim().parse().unwrap_or(0)
+    }
+
+    fn select_root(&mut self, id: &str) -> bool {
+        self.transport.select_root(id).trim() == wire::RESULT_OK
+    }
+
+    fn remove_root(&mut self, id: &str) -> bool {
+        self.transport.remove_root(id).trim() == wire::RESULT_OK
     }
 }
 

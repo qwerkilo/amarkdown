@@ -182,6 +182,77 @@ fn wire_constants_match_kotlin_sources_and_input_cap() {
     assert_eq!(wire::MAX_ANDROID_INPUT_BYTES, 32 * 1024 * 1024);
 }
 
+#[test]
+fn kotlin_saf_bridge_multi_root_methods_and_migration_match_rust_transport() {
+    let saf_kt = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/android/src/dev/amarkdown/SafBridge.kt"
+    ))
+    .expect("read SafBridge.kt");
+    let android_rs =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/android.rs"))
+            .expect("read android.rs");
+
+    for method in ["rootsJson", "rootsRevision", "selectRoot", "removeRoot"] {
+        assert!(
+            saf_kt.contains(&format!("fun {method}(")),
+            "SafBridge.kt exposes {method}"
+        );
+        assert!(
+            android_rs.contains(&format!("c\"{method}\"")),
+            "JNI transport calls SafBridge.{method}"
+        );
+    }
+    for method in ["rootsJson", "rootsRevision", "selectRoot", "removeRoot"] {
+        let index = saf_kt
+            .find(&format!("fun {method}("))
+            .unwrap_or_else(|| panic!("missing {method}"));
+        let prefix = &saf_kt[..index];
+        let last_jvm = prefix.rfind("@JvmStatic").unwrap_or(0);
+        assert!(
+            prefix[last_jvm..].trim_start().starts_with("@JvmStatic"),
+            "SafBridge.{method} is a @JvmStatic JNI method"
+        );
+    }
+    for key in [
+        "tree_uri",
+        "roots_json",
+        "active_root_uri",
+        "roots_revision",
+    ] {
+        assert!(
+            saf_kt.contains(&format!("\"{key}\"")),
+            "SafBridge.kt persists/migrates SharedPreferences key {key}"
+        );
+    }
+    assert!(
+        saf_kt.contains("releasePersistableUriPermission"),
+        "removeRoot releases persisted URI permission best-effort"
+    );
+    let remove_start = saf_kt
+        .find("fun removeRoot(uri: String): String {")
+        .expect("removeRoot method");
+    let remove_rest = &saf_kt[remove_start..];
+    let remove_end = remove_rest
+        .find("\n    @JvmStatic")
+        .unwrap_or(remove_rest.len());
+    let remove_body = &remove_rest[..remove_end];
+    assert!(
+        !remove_body.contains("deleteDocument") && !remove_body.contains("delete("),
+        "removeRoot must not delete files"
+    );
+    for field in ["\"ok\"", "\"active\"", "\"roots\"", "\"uri\"", "\"name\""] {
+        assert!(
+            saf_kt.contains(field),
+            "SafBridge.kt roots JSON uses field {field}"
+        );
+    }
+    assert!(
+        saf_kt.contains("\"ok\", false") || saf_kt.contains("\"ok\", true"),
+        "SafBridge.kt builds JSON envelopes with ok status"
+    );
+}
+
 fn kotlin_int_constant(source: &str, name: &str) -> u32 {
     let needle = format!("const val {name}");
     let line = source

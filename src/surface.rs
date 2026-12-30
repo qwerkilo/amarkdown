@@ -68,6 +68,7 @@ pub struct AppSurface {
     outline_open: bool,
     palette_open: bool,
     settings_open: bool,
+    directory_manager_open: bool,
     theme_selector_open: bool,
     share_sheet_open: bool,
     document_notice: Option<DocumentNotice>,
@@ -100,6 +101,11 @@ impl AppSurface {
     /// Whether the 书房 settings dialog is showing over the library.
     pub fn settings_open(&self) -> bool {
         self.settings_open
+    }
+
+    /// Whether the 书房 directory manager sheet is showing over the library or folder gate.
+    pub fn directory_manager_open(&self) -> bool {
+        self.directory_manager_open
     }
 
     /// Whether the theme selector sheet is showing above the settings dialog.
@@ -169,6 +175,7 @@ impl AppSurface {
         self.outline_open = false;
         self.palette_open = false;
         self.settings_open = false;
+        self.directory_manager_open = false;
         self.theme_selector_open = false;
         self.share_sheet_open = false;
         self.clear_theme_transients();
@@ -263,6 +270,18 @@ impl AppSurface {
         self.clear_theme_transients();
     }
 
+    /// Opens the directory manager sheet on the library or folder gate, closing other overlays.
+    pub fn open_directory_manager(&mut self) {
+        if self.screen == Screen::Library && !self.reading_mode {
+            self.open_exclusive(Overlay::DirectoryManager);
+        }
+    }
+
+    /// Closes the directory manager sheet.
+    pub fn close_directory_manager(&mut self) {
+        self.directory_manager_open = false;
+    }
+
     /// Opens the theme selector sheet: above the open settings dialog on the library, or
     /// directly from an uncluttered preview/edit top bar.
     pub fn open_theme_selector(&mut self) {
@@ -327,13 +346,7 @@ impl AppSurface {
 
     fn open_exclusive(&mut self, overlay: Overlay) {
         self.close_all_overlays();
-        match overlay {
-            Overlay::Outline => self.outline_open = true,
-            Overlay::Palette => self.palette_open = true,
-            Overlay::Settings => self.settings_open = true,
-            Overlay::ThemeSelector => self.theme_selector_open = true,
-            Overlay::ShareSheet => self.share_sheet_open = true,
-        }
+        overlay.open(self);
     }
 }
 
@@ -342,6 +355,20 @@ enum Overlay {
     Outline,
     Palette,
     Settings,
+    DirectoryManager,
     ThemeSelector,
     ShareSheet,
+}
+
+impl Overlay {
+    fn open(self, surface: &mut AppSurface) {
+        match self {
+            Overlay::Outline => surface.outline_open = true,
+            Overlay::Palette => surface.palette_open = true,
+            Overlay::Settings => surface.settings_open = true,
+            Overlay::DirectoryManager => surface.directory_manager_open = true,
+            Overlay::ThemeSelector => surface.theme_selector_open = true,
+            Overlay::ShareSheet => surface.share_sheet_open = true,
+        }
+    }
 }

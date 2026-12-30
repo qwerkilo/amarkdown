@@ -2,7 +2,7 @@
 
 The Rust core talks to the thin Kotlin shell only through four JNI bridge objects:
 
-- `dev.amarkdown.SafBridge` — persisted SAF folder status, listing, read, write and file-management operations (create file/folder, rename, delete) plus single-document theme JSON import/export (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`).
+- `dev.amarkdown.SafBridge` — persisted SAF folder roots (multiple authorized tree URIs with one active root), root status/list/select/remove, listing, read, write and file-management operations (create file/folder, rename, delete) plus single-document theme JSON import/export (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`).
 - `dev.amarkdown.ImageBridge` — system image picker launch and one-shot picked bytes.
 - `dev.amarkdown.SettingsBridge` — private SharedPreferences key/value settings persistence (appearance, font size, code wrap, theme slots, custom themes and theme-motion settings).
 - `dev.amarkdown.ShareBridge` — system text share chooser launch.
@@ -20,8 +20,12 @@ succeed (settings writes report `failed`, share reports `failed`).
 
 | JNI static method | Returns | Meaning |
 | --- | --- | --- |
-| `rootStatus(): String` | `"none"`, `"ready"`, `"revoked"` | No folder stored / authorized and reachable / permission lost, invalid URI or unreachable. Reachability is cached in Kotlin, invalidated on app foreground (`onAppForeground`, which also clears the doc-id cache), tree pick, listings and every SAF error (including early validation/missing/unwritable mutation returns). Called only on lifecycle sync/error sync, never on a timer poll. |
-| `pickFolder(): String` | `"ok"`, `"unavailable"`, `"failed"` | Launch request for `ACTION_OPEN_DOCUMENT_TREE`. Launch failure also records a `takePickError` code and is surfaced non-blockingly on the folder gate. |
+| `rootStatus(): String` | `"none"`, `"ready"`, `"revoked"` | Status of the active persisted root: `"none"` when no root is stored, `"ready"` when the active tree is authorized and reachable, `"revoked"` when permission was lost, the URI is invalid or the provider is unreachable. Reachability is cached per active tree URI and invalidated on app foreground (`onAppForeground`, which also clears the doc-id cache), tree pick, root select/remove, listings and every SAF error (including early validation/missing/unwritable mutation returns). Called only on lifecycle sync/error sync, never on a timer poll. |
+| `rootsJson(): String` | UTF-8 JSON envelope | `{"ok":true,"active":"<uri>"\|null,"roots":[{"uri":"…","name":"…","active":true\|false}]}` for the persisted directory manager. Display names are resolved from the tree document's `COLUMN_DISPLAY_NAME` when a root is picked or migrated, falling back to a readable name derived from the tree document id (never failing the pick). Malformed persisted data degrades to an empty list; unexpected failures return `{"ok":false,"error":"unreadable"}`. Read-only (no file IO). |
+| `rootsRevision(): String` | decimal revision | Revision of the persisted root list and active selection, bumped after a successful tree pick, `selectRoot` or `removeRoot` (`"0"` when unavailable). Rust `NotesRoot` compares it during lifecycle sync so an async picker result reloads the active listing even when `rootStatus` stays `"ready"`. |
+| `selectRoot(uri): String` | `"ok"` or error code | Sets a persisted root as active (`not_found` when unknown, `unreadable` when no context). Bumps the roots revision and clears doc-id cache/reachability; all subsequent SAF operations use the newly active tree. Does not probe provider reachability immediately: the next `rootStatus` reports `revoked` if the selected root's permission is gone or unreachable. |
+| `removeRoot(uri): String` | `"ok"` or error code | Removes a persisted root (`not_found` when unknown, `unreadable` when no context), best-effort releasing its persistable URI permission (`releasePersistableUriPermission` with read/write flags; failures ignored) and **never deleting any files**. Removing the active root switches to the first remaining root or clears the active selection when none remain. Bumps the roots revision and clears cache/reachability. |
+| `pickFolder(): String` | `"ok"`, `"unavailable"`, `"failed"` | Launch request for `ACTION_OPEN_DOCUMENT_TREE`. On a successful pick result, the chosen tree URI is added to (or updated in) the persisted root list, becomes active, and bumps the roots revision; cancel/error leaves existing roots, active selection and revision unchanged. Launch failure also records a `takePickError` code and is surfaced non-blockingly on the folder gate/manager. |
 | `takePickError(): String` | `"none"`, `"permission_denied"`, `"failed"` | One-shot folder-picker failure recorded by `onTreePicked` (e.g. `takePersistableUriPermission` threw `SecurityException`). Consumed once by Rust and shown on the gate. |
 | `listDir(path): ByteArray` | UTF-8 JSON envelope | `{"ok":true,"entries":[{"name":"…","is_dir":false,"size":123,"modified":1700000000}]}` or `{"ok":false,"error":"<code>"}`. Every listing starts from a fresh doc-id cache (`childCache` cleared), then repopulates only observed children, so paths that disappeared from the provider cannot leave stale resolutions behind. `modified` is seconds or `null`; `size` is 0 for directories and when the provider omits `COLUMN_SIZE`. Missing optional columns are tolerated via `getColumnIndex`; malformed rows are skipped. Any error invalidates cache and reachability. |
 | `readFile(path): ByteArray?` | bytes or `null` | `null` failure code is recorded in `lastError()`. Reads are bounded to 32 MiB (`too_large`). |
@@ -47,11 +51,20 @@ Path arguments are `/`-separated, root-relative UTF-8 strings; `""` names the ro
 segment rule (reject empty segments, `.` and `..`); Rust's `LocalDir` and `SafProvider` both use
 `files::valid_relative_path` before touching disk/JNI. Kotlin resolves document ids through a
 small cache populated by fresh listings/child queries and cleared on foreground, tree pick,
-listings, mutations and every error, to avoid repeated path-walk `ContentResolver` queries while
-never trusting stale deleted paths; mutations also start from a fresh cache so prechecks reflect
-live provider children. Lost permissions are surfaced as `revoked`. Cleanup of temp/auto-renamed
-documents is best-effort on providers that reject `deleteDocument`; all real-SAF behavior remains
-device-UNVERIFIED (see `docs/android-saf-manual-verification.md`).
+root select/remove, listings, mutations and every error, to avoid repeated path-walk
+`ContentResolver` queries while never trusting stale deleted paths; mutations also start from a
+fresh cache so prechecks reflect live provider children. Lost permissions are surfaced as
+`revoked`. Cleanup of temp/auto-renamed documents is best-effort on providers that reject
+`deleteDocument`; all real-SAF behavior remains device-UNVERIFIED (see
+`docs/android-saf-manual-verification.md`).
+
+Multi-root persistence uses the private `amarkdown` SharedPreferences file: `roots_json` stores
+the JSON array of `{uri,name}` entries, `active_root_uri` stores the active tree URI (absent when
+none) and `roots_revision` stores the decimal revision. Legacy single-root `tree_uri` is migrated
+once into a one-entry root list on first load and then removed; an explicit empty `roots_json`
+(`"[]"`) is never resurrected from the legacy key. Removing a root never deletes files or
+documents, only its stored entry and (best-effort) persisted URI permission; the active root's
+tree is used unchanged by every existing SAF operation.
 
 Theme-file request codes are `SafBridge.REQUEST_THEME_OPEN = 0x5242` and
 `SafBridge.REQUEST_THEME_SAVE = 0x5243` (existing `REQUEST_PICK_TREE = 0x5240`,

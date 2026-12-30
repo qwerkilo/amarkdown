@@ -313,3 +313,8 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   与固定外观跨类别选主题回归 `headless_theme_picker::fixed_light_selecting_dark_theme_switches_appearance_and_applies_immediately`、`settings_protocol::select_theme_card_switches_appearance_when_category_differs`）；
   测试质量跟进工单 01–05 再新增 13 项至当前 **468 项静态测试**，未改动任何 golden PNG，208 张与
   `f229c64`/`81b5070` 基线逐字节一致（见 `docs/amarkdown-audit.md` §37–§40）。
+- 多目录浏览（2026-12-30）未改动任何 golden PNG：路径胶囊「设备 · 我的笔记」仅在既有行容器上增加
+  `role=button`/无障碍名称/帮助/可聚焦与按压回调，可见文字、字体、填充、圆角、内边距与位置不变；设置面板
+  顶部并排的「目录」入口与目录管理器浮层不在 4 屏 golden 场景中。新增 10 项测试至 **482 项静态测试**（base 472 + 10），
+  `theme_snapshot_baselines_match_png_and_tree` 不带 `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节验证全部 208 张
+  通过（见 `docs/amarkdown-audit.md` §41）。
