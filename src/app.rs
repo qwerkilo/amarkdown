@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rune::{AppSpec, Ime, Key, KeyEvent, Mods, TextEdit, Tx, WakeKey};
+use rune::{AppSpec, BackGestureEvent, Ime, Key, KeyEvent, Mods, TextEdit, Tx, WakeKey};
 
 use crate::blocks::BlockView;
 use crate::files::LocalDir;
@@ -1687,6 +1687,66 @@ pub fn app_with_state(state: State) -> rune::App<State> {
                 let _ = s.apply_library_failure();
             }
         })
+        .on_back_gesture(on_back_gesture)
+}
+
+/// System back gesture on Android: behave like the in-app back button on document screens
+/// (preview/edit -> library), while overlays/reading mode fall through to Rune's Escape
+/// dismissal and the library itself declines so the system can exit the app.
+fn on_back_gesture(s: &mut State, event: BackGestureEvent, tx: &mut Tx) -> bool {
+    match event {
+        BackGestureEvent::Started { .. }
+        | BackGestureEvent::Progressed { .. }
+        | BackGestureEvent::Cancelled => system_back_available(s),
+        BackGestureEvent::Committed => system_back_committed(s, tx),
+    }
+}
+
+/// Whether a system back gesture on the current surface has an in-app target (a document screen
+/// or an open surface overlay). The bare library lets Android handle Back itself.
+fn system_back_available(s: &State) -> bool {
+    matches!(s.surface.screen(), Screen::Preview | Screen::Edit)
+        || s.surface.settings_open()
+        || s.surface.theme_selector_open()
+        || s.surface.outline_open()
+        || s.surface.share_sheet_open()
+        || s.surface.palette_open()
+        || s.surface.is_reading()
+}
+
+/// System back first dismisses reading mode or the topmost overlay; otherwise a document screen
+/// behaves like its in-app back button (flush draft, then return to the library).
+fn system_back_committed(s: &mut State, tx: &mut Tx) -> bool {
+    if s.surface.is_reading() {
+        s.surface.exit_reading();
+        return true;
+    }
+    if s.surface.theme_selector_open() {
+        s.surface.close_theme_selector();
+        return true;
+    }
+    if s.surface.settings_open() {
+        s.surface.close_settings();
+        return true;
+    }
+    if s.surface.outline_open() {
+        s.surface.close_outline();
+        return true;
+    }
+    if s.surface.share_sheet_open() {
+        s.surface.close_share_sheet();
+        return true;
+    }
+    if s.surface.palette_open() {
+        s.surface.close_palette();
+        return true;
+    }
+    if !matches!(s.surface.screen(), Screen::Preview | Screen::Edit) {
+        return false;
+    }
+    s.back_to_library(tx);
+    tx.scroll_to_instant_f64("library-scroll", 0.0, s.library.scroll() as f64);
+    true
 }
 
 /// Entry point used by Rune's Android host (`rune::android_main!`) and the desktop binary.
