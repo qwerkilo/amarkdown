@@ -85,7 +85,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   stay byte-identical; ticket 11 changed no default static scene so all 208 baselines remain
   byte-identical. Static test counts: ticket 14 initial 424, ticket 14 review branch 431, ticket 11
   initial branch 431, ticket 11 review-fix merged tree 444, merged tree with ticket 14 review
-  fixes 451. Android touch/IME/performance remain UNVERIFIED (manual checklists §17/§18/§19).
+  fixes 451, plus first-run folder-gate theme entry fix 452. Android touch/IME/performance remain UNVERIFIED (manual checklists §17/§18/§19).
 - **Editor & autosave**: instant-preview inline block editing (with active-block format toolbar and
   slash tools) ↔ full-page Source editor (preview top bar 「源码」; edit screen 「预览」 FAB),
   monospace `TextArea` (Enter inserts newline or continues lists in instant preview),
@@ -468,7 +468,7 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **451 tests,
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **452 tests,
 208 theme golden PNGs, 6,136 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§34);
 historical snapshots: ticket 14 initial had 424 tests / 6,136 / 3,172 and refreshed 52 `blocks.png`
 baselines with 156 unchanged; ticket 14's two-axis review fixes added 4 `headless_instant_preview`
@@ -476,7 +476,7 @@ baselines with 156 unchanged; ticket 14's two-axis review fixes added 4 `headles
 change; ticket 11 initially landed 431 branch tests / 5,980 / 3,172 / 208 unchanged, then two-axis
 review fixes added 7 tests (5 `headless_instant_writing` integration + 1 `src/instant.rs` + 1
 `src/blocks.rs` unit test; ticket 11 review-fix merged tree 444 = 424 + 13 + 7) with no visual
-change; merged tree with ticket 14 review fixes is 451 = 444 + 7; on 2026-12-30 the Rune pin was upgraded
+change; merged tree with ticket 14 review fixes is 451 = 444 + 7; the first-run folder-gate theme entry fix added 1 headless_theme_picker test (452); on 2026-12-30 the Rune pin was upgraded
 from `fe9b5cf` to `0fd8df2` (official Rune skill adopted) and all 208 golden PNGs were intentionally
 refreshed for Rune's unhinted bundled Inter rasterization and default 8-bit TPDF dithering while
 keeping 6,136 text / 3,172 border regions (208 PNGs total 18,019,026 bytes; see audit §34 and snapshot

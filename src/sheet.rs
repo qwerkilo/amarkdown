@@ -165,16 +165,20 @@ fn search_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
 
 /// Persistent settings gear layer shared by every screen root: it is mounted across screen
 /// transitions (so Rune never parks/unmounts the header control mid-transition, the same
-/// pattern as the persistent search field) and is visible/interactive only on the authorized
-/// library screen. Visually positioned in the title row to the left of the primary 「新建」
-/// button.
+/// pattern as the persistent search field) and is visible/interactive on the authorized
+/// library screen and both folder gates (onboarding and revoked), hidden on preview/edit.
+/// On the library it sits to the left of 「新建」; on a gate it is right-aligned as the sole
+/// title-row action.
 fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El {
     let frame = ScreenFrame::read(cx);
     let [top, right, _, _] = frame.safe_area;
-    let visible =
-        s.library.folder_state() == FolderState::Ready && s.surface.screen() == Screen::Library;
-    let left = (frame.window.0 - right - LIB_HEADER_PX - 2.0 * ROUND_BUTTON_SIZE - LIB_HEADER_GAP)
-        .max(0.0);
+    let gate = s.library.folder_state() != FolderState::Ready;
+    let visible = gate || s.surface.screen() == Screen::Library;
+    let left = if gate {
+        (frame.window.0 - right - LIB_HEADER_PX - ROUND_BUTTON_SIZE).max(0.0)
+    } else {
+        (frame.window.0 - right - LIB_HEADER_PX - 2.0 * ROUND_BUTTON_SIZE - LIB_HEADER_GAP).max(0.0)
+    };
     app_view::round_button(
         theme,
         "library-settings",

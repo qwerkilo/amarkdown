@@ -907,7 +907,7 @@ fn document_font_size_scales_preview_content_and_editor_text() {
 }
 
 #[test]
-fn settings_gear_stays_hidden_noninteractive_and_unfocusable_off_library() {
+fn settings_gear_stays_hidden_off_library_and_is_available_on_the_folder_gate() {
     let root = settings_fixture();
     let (backend, control) = TestBackend::new(root.path(), FolderState::Ready);
     let state = State::with_settings(NotesRoot::new(backend), MemorySettings::new());
@@ -955,7 +955,8 @@ fn settings_gear_stays_hidden_noninteractive_and_unfocusable_off_library() {
         "library restored"
     );
 
-    // Authorization loss transitions to the folder gate; the gear stays hidden there too.
+    // Authorization loss transitions to the folder gate, which still keeps appearance settings
+    // and theme selection reachable without a notes folder.
     control.set_state(FolderState::Revoked);
     rt.window_focus(false);
     rt.window_focus(true);
@@ -964,13 +965,31 @@ fn settings_gear_stays_hidden_noninteractive_and_unfocusable_off_library() {
         has_text(&rt.elements(), strings::REVOKED_TITLE),
         "revoked folder gate shown"
     );
-    assert_gear_hidden(&mut rt, "folder gate");
-    let point = unhit_point_inside(&rt, gear_rect);
-    click_at(&mut rt, point);
+    let gate_gear = rt
+        .find_by_role("button", strings::SETTINGS)
+        .expect("revoked folder gate must expose settings");
+    assert!(gate_gear.focusable);
     assert!(
-        rt.find_by_role("dialog", strings::SETTINGS).is_err(),
-        "clicking the hidden gear rect on the folder gate must not open settings"
+        gate_gear.rect[0] + gate_gear.rect[2] <= 390.0 + 0.5
+            && gate_gear.rect[1] + gate_gear.rect[3] <= 844.0 + 0.5,
+        "gate settings gear must stay inside the viewport: {:?}",
+        gate_gear.rect
     );
+    tap_button(&mut rt, strings::SETTINGS);
+    assert!(
+        rt.find_by_role("dialog", strings::SETTINGS).is_ok(),
+        "settings dialog opens from the revoked folder gate"
+    );
+    let settings = rt
+        .find_by_role("dialog", strings::SETTINGS)
+        .expect("settings dialog");
+    assert!(
+        rt.find_by_role_in(&settings.path, "button", strings::THEME)
+            .is_ok(),
+        "theme entry is reachable from the revoked folder gate"
+    );
+    press_escape(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
     assert!(
         has_text(&rt.elements(), strings::REVOKED_TITLE),
         "folder gate remains visible"
