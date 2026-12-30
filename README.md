@@ -395,7 +395,7 @@ gear placement).
 ## Toolchain and build
 
 `rust-toolchain.toml` pins Rust 1.99.1 (Rune's manifest needs Cargo ≥ 1.99). Rune and Rune kit are
-pinned to `anomalyco/rune` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`; `Cargo.lock` is committed.
+pinned to `anomalyco/rune` rev `0fd8df2c22868b647138cae634ff9f9911ac6344`; `Cargo.lock` is committed. The official Rune workflow/API checklist is [`anomalyco/rune/skills/rune/SKILL.md`](https://github.com/anomalyco/rune/blob/dev/skills/rune/SKILL.md).
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target   # /mnt/sdcard is noexec on this host
@@ -469,14 +469,18 @@ runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
 locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **451 tests,
-208 theme golden PNGs, 6,136 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§33);
+208 theme golden PNGs, 6,136 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§34);
 historical snapshots: ticket 14 initial had 424 tests / 6,136 / 3,172 and refreshed 52 `blocks.png`
 baselines with 156 unchanged; ticket 14's two-axis review fixes added 4 `headless_instant_preview`
 + 1 `headless_code_blocks` + 2 `src/blocks.rs` unit tests (431 on the review branch) with no visual
 change; ticket 11 initially landed 431 branch tests / 5,980 / 3,172 / 208 unchanged, then two-axis
 review fixes added 7 tests (5 `headless_instant_writing` integration + 1 `src/instant.rs` + 1
 `src/blocks.rs` unit test; ticket 11 review-fix merged tree 444 = 424 + 13 + 7) with no visual
-change; merged tree with ticket 14 review fixes is 451 = 444 + 7; ticket 10 had 418 tests / 5,980 / 3,172
+change; merged tree with ticket 14 review fixes is 451 = 444 + 7; on 2026-12-30 the Rune pin was upgraded
+from `fe9b5cf` to `0fd8df2` (official Rune skill adopted) and all 208 golden PNGs were intentionally
+refreshed for Rune's unhinted bundled Inter rasterization and default 8-bit TPDF dithering while
+keeping 6,136 text / 3,172 border regions (208 PNGs total 18,019,026 bytes; see audit §34 and snapshot
+README); ticket 10 had 418 tests / 5,980 / 3,172
 with 104+104 baselines refreshed (all 52 `preview.png` + 52 `blocks.png`:
 4 Study root + 100 upstream) and unchanged (all 52 `library.png` + 52 `edit-palette.png`: 4 Study
 root + 100 upstream); ticket 09 had 387 tests / 6,084 / 3,068. Of the 208 golden PNGs, ticket 14

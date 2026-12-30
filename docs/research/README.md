@@ -1,10 +1,15 @@
 # Rune research notes
 
 Verified notes from the initial AMarkdown build (2026-12-24) against `anomalyco/rune`
-`dev` @ `fe9b5cfd5409a32d66958d3ecad4645197ae2c75` — the rev pinned by `Cargo.toml` /
-`Cargo.lock`. The Rune source snapshot used for reading lived outside the repo at
-`/mnt/sdcard/Download/rune-src` (plain archive extract, no `.git`); the notes are kept here so
-future sessions do not have to re-derive the framework behaviour or lose it with `/tmp`.
+`dev` @ `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`. The current pin was upgraded to
+`0fd8df2c22868b647138cae634ff9f9911ac6344` (2026-12-30); the historical API notes below are kept as
+starting points and must be re-checked against the latest `dev` source (source first, compiled
+examples second, generated API indexes third, prose fourth) per the official Rune skill
+[`anomalyco/rune/skills/rune/SKILL.md`](https://github.com/anomalyco/rune/blob/dev/skills/rune/SKILL.md)
+(local skill copy at `~/.config/opencode/skills/rune/SKILL.md`). The original Rune source snapshot
+used for the first reading lived outside the repo at `/mnt/sdcard/Download/rune-src` (plain archive
+extract, no `.git`); the notes are kept here so future sessions do not have to re-derive the
+framework behaviour or lose it with `/tmp`.
 
 - [`rune-setup-headless.md`](rune-setup-headless.md) — toolchain requirements (Rust 1.99.1),
   building a downstream app against Rune, offline/cached cargo setup, the headless CLI flags

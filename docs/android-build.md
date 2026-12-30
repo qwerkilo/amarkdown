@@ -33,7 +33,7 @@ It is read-only and installs nothing.
 
 1. **Rust** 1.99.1 (pinned by `rust-toolchain.toml`) with Android targets:
    `aarch64-linux-android` (and `armv7-linux-androideabi` only if building 32-bit ARM).
-2. **Rune CLI** at the pinned rev — `cargo install --git https://github.com/anomalyco/rune --rev fe9b5cfd5409a32d66958d3ecad4645197ae2c75 rune-cli`
+2. **Rune CLI** at the pinned rev — `cargo install --git https://github.com/anomalyco/rune --rev 0fd8df2c22868b647138cae634ff9f9911ac6344 rune-cli`
    (see Rune's `crates/rune-cli/README.md`; `rune android build` drives cargo → NDK clang →
    `aapt2` → `kotlinc` → `d8` → `zipalign -P 16 4` → signing).
 3. **Android SDK** with a platform (`android-34` works with `--compile-sdk 34`; targetSdk 35

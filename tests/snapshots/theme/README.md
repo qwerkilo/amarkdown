@@ -1,4 +1,4 @@
-# 主题快照回归基线（TICKET 14；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题，工单 10 刷新 104 张即时预览基线，工单 14 仅刷新 52 张 `blocks` 基线）
+# 主题快照回归基线（TICKET 14；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题，工单 10 刷新 104 张即时预览基线，工单 14 仅刷新 52 张 `blocks` 基线，2026-12-30 Rune `0fd8df2` 升级刷新全部 208 张）
 
 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` 用真实 headless CLI
 （`amarkdown --snap … --tree … --theme light|dark --scale 1`，经宿主/headless 专用
@@ -294,3 +294,8 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   逐字节不变，联合审计为 **6,136 文字 / 3,172 边框区域**（书房 236/122，见 §32）。合并工单 14 两轴
   评审修复（`fix/14-review`，工单 14 分支 431 项测试）后当前合并树静态 **451 项测试**，视觉不变；
   合并树全量复验与最终刷新待工单 15 的最终全量整合/刷新。
+
+- Rune 升级（2026-12-30，`anomalyco/rune` `fe9b5cfd5409a32d66958d3ecad4645197ae2c75` → `0fd8df2c22868b647138cae634ff9f9911ac6344`，官方 skill：`https://github.com/anomalyco/rune/blob/dev/skills/rune/SKILL.md`）有意重新生成 **全部 208 张基线**（8 张书房根文件 + 200 张上游；每场景 52 张）。精确像素原因（Rune changelog / 本机 Python 逐像素对照 `6d76e7b`）：
+  1. **Bundled Inter 改用 unhinted 设计轮廓（Rune `2026-12-29-unhinted-bundled-inter.md` #13540）**：`rune-text-fonts` 在非 macOS native 上改用预打包的 `assets/web/Inter-{Regular,Medium,SemiBold}.ttf`，不再对小字号运行 TrueType hinting，因此全部场景的拉丁字母/数字/标点以设计轮廓重新栅格化，字形像素强度变化而非布局移动（全部 450 项非 golden 测试——含文本/几何/无障碍/交互/数学/动效——通过，确认无几何/语义位移）。各场景每张变化像素数（含书房根值）：`library` 11,056–11,590（`light-library.png` 11,446、`dark-library.png` 11,516；bbox x55–271/y75–836）、`preview` 2,147–2,247（2,203 / 2,240；bbox x51–297/y65–782）、`blocks` 1,079–1,169（1,138 / 1,169；bbox x52–281/y65–432）。
+  2. **8-bit render target 默认启用 element-local TPDF dithering（Rune `2026-12-28-perspective-homography-and-8bit-dither.md` #7417/#10317）**：影响 `El::drop_shadow` 与未被标记为 float/10-bit 的隔离层合成。`edit-palette` 场景的斜杠面板/阴影区因此出现低幅度噪声（每张变化 8,239–30,080 px：`light-edit-palette.png` 29,531、`dark-edit-palette.png` 11,586；bbox x98–389/y16–843，其中 y16–30 的顶栏变化来自 Inter 字形）；全部 52 张 `edit-palette.png` 合计 1,100,122 变化像素中 **1,065,898（96.89%）单通道差 ≤4/255**，其余为字形差异。噪点使 PNG 增大（`edit-palette` 52 张总字节 4,813,315→6,218,760）。其他场景也混有少量低幅度 dither 边缘像素与 Inter 重栅格。
+  3. 总体：**208 张全部变化**（无新增/删除路径，精确 208 张目录树，208 张 SHA-256 仍互异，尺寸与场景数量不变：`library`/`edit-palette` 390×844、`preview` 390×1420、`blocks` 390×700）；总大小 **16,384,461 → 18,019,026 字节（约 17.2 MiB）**，单张 **41,676–137,291 字节**（旧 41,303–106,120；工单 14 历史快照 16,384,461 字节，见上）；`edit-palette` 合计变化 1,100,122 px、`library` 596,485 px、`preview` 115,625 px、`blocks` 59,728 px。联合审计仍为 **6,136 文字区域 / 3,172 边框区域**（每主题 118/61；书房子集 236/122；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1）；`tests/headless_theme.rs` 其余 17 项（对比度/色板/无障碍/几何/动效等）通过；完整验证与回退说明见 `docs/amarkdown-audit.md` §34。

@@ -61,8 +61,12 @@ if [[ -n "${RUNE_ANDROID_JAVA:-}" && -d "$RUNE_ANDROID_JAVA" ]]; then
   rune_java="$RUNE_ANDROID_JAVA"
 else
   cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+  rune_rev="$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml | head -1 || true)"
+  rune_rev_short="${rune_rev:0:7}"
   if [[ -d "$cargo_home/git/checkouts" ]]; then
-    rune_java="$(find "$cargo_home/git/checkouts" -maxdepth 10 -type d -path '*/fe9b5cf*/crates/rune/android/src/main/java' 2>/dev/null | head -1 || true)"
+    if [[ -n "$rune_rev_short" ]]; then
+      rune_java="$(find "$cargo_home/git/checkouts" -maxdepth 10 -type d -path "*/${rune_rev_short}*/crates/rune/android/src/main/java" 2>/dev/null | head -1 || true)"
+    fi
     if [[ -z "$rune_java" ]]; then
       rune_java="$(find "$cargo_home/git/checkouts" -maxdepth 10 -type d -path '*/crates/rune/android/src/main/java' 2>/dev/null | head -1 || true)"
     fi

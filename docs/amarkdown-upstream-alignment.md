@@ -233,3 +233,20 @@
 - **格式工具栏**：即时预览活动块卡内嵌与 Source editor 相同的 11 项 `role=toolbar` 选择格式工具栏（同一 `format::ALL_ACTIONS`/`strings::FORMAT_*`/`format::apply` 语义），操作活动块源码选区/插入点并实时重渲染；写回共享 `EditingSession`，支持键盘 Return 激活、撤销/重做、自动保存与失败草稿/重试/阻止导航；应用格式前先结束未提交 IME 组合并提交局部编辑。Source editor 工具栏行为不变。
 - **斜杠面板**：活动块输入 `/` 或点右下角 `/` 按钮在即时预览打开相同的 248pt 分组滚动 12 项面板（heading/separator/键盘/触摸/滚动/Esc 焦点沿用既有模式）；8 项标准 Markdown 模板写入活动块选区/插入点或形成新块并实时渲染（先提交 pending IME，CRLF 文档保持 CRLF）；3 项上游自定义块命令生成渲染后的 tabs/fold/增强代码块并关闭内联编辑（尾随文本保留）；「嵌入图片」经同一 `ImageSession`/`ImagePicker` 写入活动块源码（含异步编码、剪贴板粘贴、取消/失败保留文档与 `role=alert` 错误横幅）；全部进入共享撤销与自动保存。
 - **验收与文档**：`tests/headless_instant_writing.rs` 15 项（单一 headless 接缝）覆盖结构/Enter/Backspace/前缀、11 项格式动作、12 项斜杠命令（含图片与自定义块）、撤销/重做（含格式动作本身）、写失败草稿/阻止导航/重试、pending IME 格式/斜杠、围栏/缩进代码字面保护、无序/有序/任务空项退出新段、`*`/有序任务续项、CRLF、自定义块尾随文本、图片失败/粘贴、隐藏工具断言、a11y/焦点/键盘、390×844/360×640 + 260/240pt 键盘 inset 几何与长文档；`src/instant.rs` 单元测试增至 16 项、`src/blocks.rs` 单元测试增至 8 项（共享前缀语法）。工单 11 初次落地分支为 **431** 项测试（10 集成 + 3 单元）；两轴评审修复新增 5 集成 + 2 单元，当前合并树 **444** 项（424 + 13 + 7）。208 张主题 golden PNG 未改（活动态工具栏/斜杠按钮不在默认静态场景），逐字节复验通过，当前联合审计 **6,136 文字 / 3,172 边框**（书房 236/122；分支快照 5,980/3,172、230/122）；详见 `docs/amarkdown-audit.md` §33 与 `docs/android-saf-manual-verification.md` §19；评审报告归档 `.scratch/theme-instant-preview/reviews/11-{standards,spec}.md`，工单 11 已解决；真机触摸/IME/键盘/性能/TalkBack 仍 **UNVERIFIED**。不新增依赖/权限/wire/Kotlin/Golden 变化。
+
+## 2026-12-30 上游同步评估（AutumnMark develop / v0.33.6）
+
+- **上游快照**：`Autumn-one/autumnmark` 默认开发分支 `develop` @ `3719886266d8f73ad2f3a86a9cfccc5af313ab6c`（2026-12-29；`package.json` 0.33.7 开发版，最新发布 v0.33.6 2026-12-29）。相对上次对照（v0.32.16 附近），上游在 v0.33.0–v0.33.6 主要更新了在线主题体系、Liquid Glass 主题、13 套内置 featured 的插画/封面/手势/音频、PowerPoint 导出、长文档/标签页/查找性能、紧凑图片编解码与输入法下工具栏稳定等。
+- **明确排除（延续已确认约束：离线、无新网络/存储权限、Android + Rune 原生、书房视觉、不纳入版权角色素材/桌面专属能力）**：
+  - 在线主题（GitHub Stars 登录、7 天离线限制、插件沙箱、在线下载/更新/捐赠规则）与 PicList HTTP 图片上传：与离线/无网络权限冲突，维持本地 JSON 导入导出与本地图片嵌入。
+  - Liquid Glass 的实时窗口折射/系统毛玻璃/Windows 11 标题栏材质、Windows/Linux 菜单/系统窗口行为、桌面多标签页/拆分预览/启动恢复：桌面专属且 Rune 无 backdrop blur/refraction，维持既有 17 featured 原生轻量动效与静态色板范围。
+  - 动漫/角色主题、章节封面、插画分隔线/表格/内容选项卡/TOC 图案、主题音频、指针手势交互、在线精选主题故事：版权/音频/指针范围外；继续仅使用自绘抽象 SVG ornament。
+  - PowerPoint/HTML/PDF 导出增强（LaTeX/图片/主题底色）：本应用暂不提供导出（既有延后项）。
+  - `am3:` 紧凑图片更快 WASM codec、本地图片拖拽缩放/相对路径：既有延后项，维持单文件 JPEG data URL 主路径。
+  - 桌面标签页复用、按下切换、管理器缓存、分拆预览直接勾选任务等：无对应桌面 UI/范围外。
+- **未来候选（本轮不实现，待用户选择或工单 12/13/15 后单独立项）**：
+  1. **上标/下标格式按钮**：上游 v0.33.0 在格式工具栏新增 sup/sub，插入 HTML `<sup>`/`<sub>`；当前 Rune Markdown 默认把 raw HTML 按文本丢弃/显示（`html_as_text` 未开启），直接插入会暴露标签，需先定义 AMarkdown 原生兼容语法或等 Rune 支持。
+  2. **输入法组字期间工具栏稳定**：v0.33.2 修复 WYSIWYG/源码/分栏格式工具栏在 IME 组字/确认时的稳定；与本项目工单 11「格式/斜杠前完成 IME 组合」方向一致，可在后续补 Source editor 静态工具栏的 IME 回归测试。
+  3. **Liquid Glass 离线浅/深预设**：可作为静态色板近似（不含折射/模糊）评估加入主题目录，但那将把 52 preset 扩为 54 + 8 张 golden，需要单独确认与偏差/对比度审计。
+  4. **长文档/查找性能**（共享解析/查找缓存、分页、只读缓存）：本应用已有虚拟行与长文档预算测试，暂不引入桌面分页架构。
+- **结论**：本轮只完成 Rune 依赖升级到 `0fd8df2c22868b647138cae634ff9f9911ac6344`（官方 Rune skill 纳入工作流）与 208 张 golden 重栅格化（审计 §34）；不改变上游对齐范围或新增上游特性。
