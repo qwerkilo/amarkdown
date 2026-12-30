@@ -438,6 +438,52 @@ fn set_theme_slot_persists_valid_choice_and_keeps_memory_on_write_failure() {
 }
 
 #[test]
+fn select_theme_card_switches_appearance_when_category_differs() {
+    let light = custom_theme("custom:aurora", "极光", ThemeCategory::Light);
+    let dark = custom_theme("custom:midnight", "夜岚", ThemeCategory::Dark);
+    let store = MemorySettings::new();
+    let mut settings = AppSettings {
+        custom_themes: vec![light.clone(), dark.clone()],
+        ..AppSettings::default()
+    };
+
+    // Same category keeps follow-system and only writes the matching slot.
+    settings
+        .select_theme_card(ThemeCategory::Light, &light.id, false, &store)
+        .unwrap();
+    assert_eq!(settings.appearance, AppearanceMode::System);
+    assert_eq!(settings.light_theme, light.id);
+    assert_eq!(settings.dark_theme, STUDY_DARK_ID);
+    assert_eq!(store.get(KEY_APPEARANCE), None);
+
+    // Selecting the other category fixes the appearance to that category immediately.
+    settings
+        .select_theme_card(ThemeCategory::Dark, &dark.id, false, &store)
+        .unwrap();
+    assert_eq!(settings.appearance, AppearanceMode::Dark);
+    assert_eq!(settings.dark_theme, dark.id);
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("dark"));
+    assert!(settings.effective_dark(false));
+
+    settings
+        .select_theme_card(ThemeCategory::Light, &light.id, true, &store)
+        .unwrap();
+    assert_eq!(settings.appearance, AppearanceMode::Light);
+    assert_eq!(store.get(KEY_APPEARANCE).as_deref(), Some("light"));
+    assert!(!settings.effective_dark(true));
+
+    // Write failure keeps both the slot and appearance switch in memory.
+    let mut failing = AppSettings {
+        custom_themes: vec![light, dark.clone()],
+        ..AppSettings::default()
+    };
+    let result = failing.select_theme_card(ThemeCategory::Dark, &dark.id, false, &FailingStore);
+    assert_eq!(result, Err(SettingsError::Failed));
+    assert_eq!(failing.appearance, AppearanceMode::Dark);
+    assert_eq!(failing.dark_theme, dark.id);
+}
+
+#[test]
 fn theme_motion_setters_persist_each_key_and_keep_memory_on_write_failure() {
     let store = MemorySettings::new();
     let mut settings = AppSettings::default();

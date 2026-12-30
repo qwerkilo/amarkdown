@@ -308,5 +308,6 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   单张 **42,046–137,720 字节**（旧 41,676–137,291）。联合审计 **6,136 文字区域 / 3,328 边框区域**
   （每主题 118/64；较前 +156 边框 = 每主题 +3：`preview` 12、`blocks` 11、`edit-palette` 16 各 +1，
   `library` 保持 25；文字区域不变），8 张书房子集 **236 文字 / 128 边框区域**；最差渲染字形对比度
-  仍为 Study 3.63:1、upstream 2.23:1；当前静态 **453 项测试**（新增
-  `headless_theme_picker.rs::preview_and_edit_topbars_open_theme_picker_directly_and_return_focus`）。
+  仍为 Study 3.63:1、upstream 2.23:1；当前静态 **455 项测试**（新增
+  `headless_theme_picker.rs::preview_and_edit_topbars_open_theme_picker_directly_and_return_focus`
+  与固定外观跨类别选主题回归 `headless_theme_picker::fixed_light_selecting_dark_theme_switches_appearance_and_applies_immediately`、`settings_protocol::select_theme_card_switches_appearance_when_category_differs`）。

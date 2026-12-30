@@ -343,6 +343,33 @@ impl AppSettings {
         store.set(key, selected)
     }
 
+    /// Selects a theme card from the picker. When the chosen category differs from the category
+    /// currently driving the UI (`current_dark`), switches the fixed appearance mode to that
+    /// category so the chosen theme takes effect immediately and persists across restarts. A
+    /// matching category keeps the existing appearance mode (including follow-system).
+    pub fn select_theme_card(
+        &mut self,
+        category: ThemeCategory,
+        preset_id: &str,
+        current_dark: bool,
+        store: &dyn SettingsStore,
+    ) -> Result<(), SettingsError> {
+        let slot = self.set_theme_slot_checked(category, preset_id, store);
+        let selected_dark = category == ThemeCategory::Dark;
+        let appearance = if current_dark != selected_dark {
+            let mode = if selected_dark {
+                AppearanceMode::Dark
+            } else {
+                AppearanceMode::Light
+            };
+            self.appearance = mode;
+            store.set(KEY_APPEARANCE, mode.as_str())
+        } else {
+            Ok(())
+        };
+        slot.and(appearance)
+    }
+
     /// Inserts or replaces a custom theme in memory and persists the versioned collection; the
     /// in-memory collection keeps the change when the store rejects the write.
     pub fn upsert_custom_theme(

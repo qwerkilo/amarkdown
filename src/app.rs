@@ -231,14 +231,29 @@ impl State {
         }
     }
 
-    /// Selects a light/dark slot theme preset, applies it immediately when that slot drives the
-    /// current effective appearance and persists it (store failures keep the in-memory choice
-    /// and surface a non-blocking notice).
+    /// Selects a light/dark slot theme preset and persists it (used by host/CLI launch overrides;
+    /// store failures keep the in-memory choice and surface a non-blocking notice).
     pub fn set_theme_slot(&mut self, category: crate::theme::ThemeCategory, preset_id: &str) {
         let store = self.settings_store.as_ref();
         let result = self
             .settings
             .set_theme_slot_checked(category, preset_id, store);
+        self.record_theme_write(result);
+    }
+
+    /// Selects a theme card from the picker. If the chosen category differs from the currently
+    /// effective category, switches the appearance mode to that category so the theme takes
+    /// effect immediately; store failures keep in-memory changes and show the non-blocking notice.
+    pub fn select_theme_card(
+        &mut self,
+        category: crate::theme::ThemeCategory,
+        preset_id: &str,
+        current_dark: bool,
+    ) {
+        let store = self.settings_store.as_ref();
+        let result = self
+            .settings
+            .select_theme_card(category, preset_id, current_dark, store);
         self.record_theme_write(result);
     }
 
