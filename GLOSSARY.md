@@ -121,16 +121,20 @@ The single injectable `ThemeFileIo` platform seam that opens theme JSON bytes or
 _Avoid_: file picker service, theme downloader, import manager.
 
 **Instant preview editor**:
-The default document editing surface that renders each Markdown block in place: tapping a rounded block opens an inline source editor for that block with live re-render while other blocks stay rendered (memoized/retained, selectable/copyable text; drag selection does not open the editor), cross-block reference definitions resolve across per-block render context, and tabs/fold/enhanced code blocks keep their existing rendered interaction instead of nested inline editing in ticket 10. All edits share the open document's editing session and autosave.
+The default document editing surface that renders each Markdown block in place: tapping a rounded block opens an inline source editor for that block with live re-render while other blocks stay rendered (memoized/retained, selectable/copyable text; drag selection does not open the editor), cross-block reference definitions resolve across per-block render context, and tabs/fold/enhanced code blocks keep their existing rendered interaction instead of nested inline editing. Inside the active block, Enter/Backspace and Markdown quick prefixes (`# `, `- `, `> `, fences) reparse into block splits, list continuation and prefix/kind changes, and the embedded 11-action format toolbar / 12-command slash palette act on the active block's source selection or caret; all edits share the open document's editing session, undo history and autosave.
 _Avoid_: WYSIWYG, live preview, realtime preview, rich-text editor.
 
 **Active block**:
-The single top-level standard Markdown block currently open in the instant preview editor's inline source editor: its Markdown source replaces its rendered form in place with a live re-render while every other block stays rendered without source markers. If an edit turns the active range into a custom block or multiple blocks, the inline editor closes cleanly; clearing its text keeps the editor open to refill the same range.
+The single top-level standard Markdown block currently open in the instant preview editor's inline source editor: its Markdown source replaces its rendered form in place with a live re-render while every other block stays rendered without source markers. Smart Enter splits paragraphs or continues/marks list/task items, smart Backspace removes a leading block prefix, and edits that split or merge blocks retarget the active editor to the caret block; if an edit turns the active range into a custom block, the inline editor closes cleanly, while clearing its text or leaving trailing blank lines keeps the editor open to refill/start the next paragraph.
 _Avoid_: selected block, focused block, edit target.
 
 **Inline block editor**:
-The transient Rune `TextArea`/`TextEdit` field model mounted inside the active block card (labeled 「块 Markdown 源码」) whose edits commit as minimal range replacements into the shared `EditingSession` source and undo history; it is a view, not a second document buffer. Transitions to Source/Reading/完成/library finish any pending IME composition and commit before leaving, and shared undo/redo remaps the active block and selection through the source diff.
+The transient Rune `TextArea`/`TextEdit` field model mounted inside the active block card (labeled 「块 Markdown 源码」) whose edits commit as minimal range replacements into the shared `EditingSession` source and undo history; it is a view, not a second document buffer. Transitions to Source/Reading/完成/library finish any pending IME composition and commit before leaving, and shared undo/redo remaps the active block and selection through the source diff. Embedded format-toolbar and slash-palette actions operate on its local selection/caret using the same pure transforms/templates as the Source editor and commit through the same path.
 _Avoid_: mini editor, block editor buffer, local editor.
+
+**Inline writing tools**:
+The 11-action selection format toolbar (inside the active block card) and 12-command slash palette (typed `/` or the round `/` trigger shown only while a block is active) reused in instant preview; they act on the active block's source selection or caret, reuse `src/format.rs`, `src/palette.rs`, `src/strings.rs` and the shared image-picker seam, live re-render the block, and enter `EditingSession` undo/autosave/failure-draft/navigation-blocking semantics.
+_Avoid_: rich-text toolbar, block plugin palette, mini editor commands.
 
 **Source editor**:
 The whole-document raw Markdown editing surface retained behind the topbar 源码 switch and used as the custom blocks' whole-block edit entry; it shares EditingSession autosave and the existing writing tools.

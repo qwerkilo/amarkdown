@@ -5,7 +5,7 @@ plain `.md` files in a folder you own; images are embedded as data URLs so one f
 
 ## Status
 
-Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones, the theme-selection/motion tickets 03–09 and the ticket 10 block-level instant preview slice are implemented (ticket 10 is resolved; later instant-preview slices 11–15 remain open):
+Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, settings and sharing milestones, the theme-selection/motion tickets 03–09 and the ticket 10/11 block-level instant preview slices are implemented (ticket 10 is resolved; ticket 11 is ready for review; later instant-preview slices 12–15 remain open):
 
 - **Library & navigation**: full-screen 「我的笔记」 library grouped by folder into 书房 cards,
   virtualized list for large folders, current-file accent border + check dot, scroll restoration,
@@ -23,7 +23,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   fences with `title="…"`, `{N-M,...}` line ranges (clamped/merged) and `max-lines=N|none`
   (clipped preview with 展开/收起 toggle). Old `tabs`/`fold` fences, unrecognised/malformed
   metadata and unclosed groups degrade to ordinary fenced code or Markdown.
-- **Instant preview editor (ticket 10, resolved)**: the preview screen is the default
+- **Instant preview editor (tickets 10–11)**: the preview screen is the default
   block-level instant preview editor (`src/instant.rs`). Top-level standard Markdown blocks
   (heading, paragraph, list/task list, quote, fenced/indented code, plus table/math/image/
   thematic-break/HTML scanner handling and safe fallback for unknown content) stay rendered as
@@ -34,24 +34,37 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   navigation blocking. Inactive text remains selectable/copyable (drag selection does not open the
   editor; taps open the block), cross-block reference definitions resolve across per-block render
   context, and inactive blocks are memoized/retained without rebuild or clipping while another block
-  is edited. Non-active blocks stay rendered without source markers; custom tabs/fold/enhanced-code
-  blocks keep their existing interactive rendering and are not inline editable in this slice
-  (ticket 14 adds whole-block 源码 entries; ticket 12 adds TOC/core-block depth; ticket 11 adds
-  structure/format/slash tools; ticket 13 adds instant-preview find/replace). The preview top bar is
-  `返回 / 源码 / 阅读 / 大纲 / 分享`; 源码 opens the existing full-page Source editor preserving the
-  active block selection or block offset and scrolling the same block on return (clamped to the
-  nearest block at either end); 阅读 remains read-only and hides all editing entry points/overlays.
-  New notes open in instant preview with an empty inline block editor focused;
-  appearance/theme switches keep the active block, focus, inline text and pending draft. The preview
-  top bar is pinned above the scrolling content in the retained tree with explicit `tab_index`
-  values so Tab order remains visual (avoiding a Rune retained-drop bug with five top-bar controls
-  over custom blocks). Tests: `tests/headless_instant_preview.rs` (19) and `src/instant.rs` unit
-  tests (12); 104 baselines refreshed for ticket 10 (4 Study root + 100 upstream each for the
-  refreshed `preview`/`blocks` set) and 104 library/edit-palette baselines stayed byte-identical
-  (4 Study root + 100 upstream); Android touch/IME/performance remain UNVERIFIED (manual checklists
-  §17).
-- **Editor & autosave**: instant-preview inline block editing ↔ full-page Source editor (preview
-  top bar 「源码」; edit screen 「预览」 FAB), monospace `TextArea` (Enter inserts newline),
+  is edited. Ticket 11 (ready for review) adds active-block structure and writing tools: Enter on a
+  paragraph splits blocks; Enter on list/ordered/task lines continues the next marker (and removes
+  the marker on an empty item); typing Markdown quick prefixes (`# `, `- `, `> `, ```).
+  re-parses/re-renders into the new block kind live; Backspace after a full block prefix removes the
+  whole marker (preserving indentation). The active card embeds the same 11-action selection format
+  toolbar and a `/` trigger opening the same grouped scrollable 12-command slash palette (including
+  嵌入图片 through the existing picker seam; standard snippets apply to the active source
+  selection/caret or create new blocks, while tabs/fold/enhanced-code commands create rendered
+  custom blocks and close the inline editor). Structure, format and slash edits share pure
+  `format.rs`/`palette.rs` logic, `strings.rs` copy and `EditingSession` undo/redo, autosave,
+  failure draft retention, retry and navigation blocking; reading mode and idle preview hide all
+  active tools, and inactive blocks stay rendered without source markers. Custom tabs/fold/
+  enhanced-code blocks keep their existing interactive rendering and are not inline editable in
+  this slice (ticket 14 adds whole-block 源码 entries; ticket 12 adds TOC/core-block depth; ticket 13
+  adds instant-preview find/replace). The preview top bar is `返回 / 源码 / 阅读 / 大纲 / 分享`;
+  源码 opens the existing full-page Source editor preserving the active block selection or block
+  offset and scrolling the same block on return (clamped to the nearest block at either end); 阅读
+  remains read-only and hides all editing entry points/overlays. New notes open in instant preview
+  with an empty inline block editor focused; appearance/theme switches keep the active block,
+  focus, inline text and pending draft. The preview top bar is pinned above the scrolling content
+  in the retained tree with explicit `tab_index` values so Tab order remains visual (avoiding a
+  Rune retained-drop bug with five top-bar controls over custom blocks). Tests:
+  `tests/headless_instant_writing.rs` (10), `tests/headless_instant_preview.rs` (19) and
+  `src/instant.rs` unit tests (15); 104 baselines refreshed for ticket 10 (4 Study root + 100
+  upstream each for the refreshed `preview`/`blocks` set) and 104 library/edit-palette baselines
+  stayed byte-identical (4 Study root + 100 upstream); ticket 11 changed no default static scene and
+  all 208 baselines remain byte-identical. Android touch/IME/performance remain UNVERIFIED (manual
+  checklists §17/§18).
+- **Editor & autosave**: instant-preview inline block editing (with active-block format toolbar and
+  slash tools) ↔ full-page Source editor (preview top bar 「源码」; edit screen 「预览」 FAB),
+  monospace `TextArea` (Enter inserts newline or continues lists in instant preview),
   ~600 ms debounced writes, background/focus/close flush, serialized latest-wins writes,
   non-truncating temp+fsync+rename local writer, 「保存失败」 + retry, and failed saves block
   navigation so in-memory edits are never discarded.
@@ -160,9 +173,11 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   safe-area/keyboard clearance band, clear of the card/editor and bottom-right action buttons, do
   not reserve layout height, auto-dismiss after 2s via poll/wake, and are cleared/hidden in
   preview reading mode; copy/share never mutate source, disk, scroll or autosave state.
-- **Slash palette**: typing `/` or tapping the round `/` button opens the scrollable 12-command
-  书房 bubble in 「上游块」/「标准 Markdown」 groups; inserts standard templates at the caret,
-  closes and refocuses the editor, while 「嵌入图片」 still starts the image picker.
+- **Slash palette**: typing `/` in the Source editor or an active instant-preview block (or tapping
+  the round `/` button) opens the scrollable 12-command 书房 bubble in 「上游块」/「标准 Markdown」
+  groups; inserts standard templates at the caret or active block selection, closes and refocuses
+  the editor, while 「嵌入图片」 still starts the image picker and writes into the active block
+  source (or the Source editor caret).
 - **Image embedding**: gallery picker / clipboard paste, re-encode to JPEG ≤ 2,000,000 bytes,
   embedded as a single-file `![alt](data:image/jpeg;base64,…)`; distinct error copy for picker
   launch vs read failure vs oversize input vs corrupt image. Image work runs off the UI thread.
@@ -297,7 +312,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `res/` | Android resources: adaptive launcher icon (`mipmap-anydpi-v26`, `drawable/ic_launcher_foreground.png`, `mipmap-xxxhdpi` legacy PNG, `values/colors.xml`). |
 | `android/src/dev/amarkdown/` | Thin Kotlin shell: `MainActivity.kt`, `SafBridge.kt`, `ImageBridge.kt`, `SettingsBridge.kt` (SharedPreferences settings), `ShareBridge.kt` (system share chooser), `Wire.kt`. |
 | `fixtures/` | Document-type corpus: preview, comment-delimited tabs, fold/fold-open, enhanced code (ranges, max-lines), malformed fallbacks, empty, multiple blocks, embedded/missing images. |
-| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`, P4 `headless_settings.rs`, `headless_document_actions.rs`, theme model/slot/picker `headless_theme_picker.rs` (8 tests, full 52-card catalog), custom theme editor `headless_theme_editor.rs` (10 tests: blank/copy, live preview/reset, validation/no partial save, contrast warnings, edit/rename, delete/fallback, persistence/write failure, geometry/keyboard/focus), theme JSON import/export `headless_theme_files.rs` (7 tests: round-trip/notices/slots, pending results, same-name copies, invalid/cancel/read-failure rejection, import write failure, current-colour export/filenames/failures, keyboard/focus/small-viewport geometry), theme motion `headless_theme_motion.rs` (11 tests: settings UI/keyboard/a11y/geometry incl. 300/240pt keyboard insets, fallback/persistence, all four protections, reduced-motion re-enable returns static, typing freeze/resume/deadline and document-switch clear, focus/background, large-file thresholds, all 17 featured themes decode/run on blocks preview/reading across three font sizes and both viewports with ornament bounds, all 33 non-featured + Study + custom themes static at both viewports, all 17 featured themes share Gentle/Full/Off and typing/focus/visibility/reduced/large protections, plus detailed pine-ink/surface-static cases), and `headless_theme.rs` (all-52 preset token/contrast/a11y/surface matrix; 208 theme golden PNGs: 8 书房 + 200 upstream = 50 × 4). |
+| `tests/headless_*.rs` | Acceptance suites driven through the single headless Rune app seam (plus intentional audit/unit checks), including P1 `headless_outline.rs`, `headless_find.rs`, `headless_stats.rs`, P2 `headless_format.rs`, `headless_reading.rs` (plus expanded `headless_palette.rs`), instant preview `headless_instant_preview.rs` (19 tests) and `headless_instant_writing.rs` (10 tests: active-block structure/11-action format toolbar/12-command slash incl. image/custom blocks, undo/redo, failure drafts, a11y/focus/keyboard, 390×844/360×640 + keyboard-inset geometry, long document), P3 `headless_library_tree.rs`, `headless_library_search.rs`, `headless_library_actions.rs`, P4 `headless_settings.rs`, `headless_document_actions.rs`, theme model/slot/picker `headless_theme_picker.rs` (8 tests, full 52-card catalog), custom theme editor `headless_theme_editor.rs` (10 tests: blank/copy, live preview/reset, validation/no partial save, contrast warnings, edit/rename, delete/fallback, persistence/write failure, geometry/keyboard/focus), theme JSON import/export `headless_theme_files.rs` (7 tests: round-trip/notices/slots, pending results, same-name copies, invalid/cancel/read-failure rejection, import write failure, current-colour export/filenames/failures, keyboard/focus/small-viewport geometry), theme motion `headless_theme_motion.rs` (11 tests: settings UI/keyboard/a11y/geometry incl. 300/240pt keyboard insets, fallback/persistence, all four protections, reduced-motion re-enable returns static, typing freeze/resume/deadline and document-switch clear, focus/background, large-file thresholds, all 17 featured themes decode/run on blocks preview/reading across three font sizes and both viewports with ornament bounds, all 33 non-featured + Study + custom themes static at both viewports, all 17 featured themes share Gentle/Full/Off and typing/focus/visibility/reduced/large protections, plus detailed pine-ink/surface-static cases), and `headless_theme.rs` (all-52 preset token/contrast/a11y/surface matrix; 208 theme golden PNGs: 8 书房 + 200 upstream = 50 × 4). |
 | `tests/common/mod.rs` | Shared headless test harness (temp roots, launchers, deterministic pumping, element/PNG/CLI helpers, scriptable `TestBackend`, `FakeSharer` and `FakeThemeFileIo` seams). |
 | `tests/saf_protocol.rs` | Host protocol tests for `SafProvider` against a fake transport (including P3 create/rename/delete protocol and error mapping, plus ticket-07 theme-file wire launch/status mapping; listed in `docs/amarkdown-audit.md`). |
 | `tests/theme_file_protocol.rs` | Supplementary ticket-07 protocol tests for the versioned single-theme JSON schema round-trip, exhaustive missing/unknown/duplicate/type/colour/name/id/category/schema/version validation, 64 KiB/UTF-8/JSON errors, copy-name/ID-collision preparation and sanitized/default/unique export filenames (listed in `docs/amarkdown-audit.md`). |
@@ -429,9 +444,11 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **418 tests,
-208 theme golden PNGs, 5,980 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§31);
-ticket 09 historical counts were 387 tests / 6,084 / 3,068. Of the 208 golden PNGs, ticket 10
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **431 tests,
+208 theme golden PNGs, 5,980 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§32);
+ticket 09 historical counts were 387 tests / 6,084 / 3,068. Ticket 11 added 13 tests (10
+`headless_instant_writing` acceptance + 3 `src/instant.rs` unit tests) and changed no default static
+scene, so all 208 golden PNGs remained byte-identical. Of the 208 golden PNGs, ticket 10
 intentionally refreshed 104 baselines (all 52 `preview.png` + 52 `blocks.png`: 4 Study root + 100
 upstream, for the removed 编辑 FAB / new 源码 top-bar button and block-level clickable standard-block
 layout/spacing); the remaining 104 baselines (all 52 `library.png` + 52 `edit-palette.png`: 4 Study
@@ -454,7 +471,7 @@ The integration suite launches the real app through the headless Rune seam:
   invalid listing-entry name filtering); `tests/files_provider.rs` and the `src/files.rs` unit tests
   cover `LocalDir` edge errors, canonical-root symlink containment (including dangling symlinks),
   shared path/name validation and deterministic external rename/write races; `tests/wire_protocol.rs`
-  checks Rust wire literals/caps against Kotlin; `tests/headless_instant_preview.rs` (14 tests: default instant preview, clickable standard blocks, inline live editing, clipboard/IME, shared undo/redo and mode switching, autosave failure/retry/navigation blocking, appearance/theme switch, small viewport/keyboard/long-document geometry, reading mode/custom degradation, both-theme a11y, new empty note, unwrapped code-block tap vs horizontal swipe); `tests/offline_audit.rs` (including scripts/workflows
+  checks Rust wire literals/caps against Kotlin; `tests/headless_instant_preview.rs` (19 tests: default instant preview, clickable standard blocks, inline live editing, clipboard/IME, shared undo/redo and mode switching, autosave failure/retry/navigation blocking, appearance/theme switch, small viewport/keyboard/long-document geometry, reading mode/custom degradation, both-theme a11y, new empty note, unwrapped code-block tap vs horizontal swipe) and `tests/headless_instant_writing.rs` (10 tests: ticket 11 structure/format/slash tools); `tests/offline_audit.rs` (including scripts/workflows
   no-secret-scanning + gate wiring checks) and `tests/zh_cn_strings_audit.rs` (including scripts/workflows
   no-CJK-copy scan) scan sources, manifest, direct dependencies (`libc` is already locked as a transitive
   Rune dependency and used only for the `renameat2` syscall wrapper) and lockfile. These are documented
