@@ -1337,21 +1337,59 @@ fn code_block(
     source: Option<std::ops::Range<usize>>,
 ) -> El {
     let p = theme.palette;
-    let scale = theme.font_scale;
     let wrap = s.settings.wrap_code;
+    let expanded = s.blocks.code_expanded(id);
+    let all_spans = code_spans(theme, code);
+    let header = code_header(theme, id, code, source);
+    let line_rows = code_line_rows(theme, id, code, &all_spans, wrap, expanded);
+    let body = code_body(id, line_rows, wrap);
+    let mut card = col()
+        .key(format!("code-block-{id}"))
+        .role("code")
+        .label(strings::code_block_label(
+            &code.language,
+            code.title.as_deref(),
+        ))
+        .w_full()
+        .fill(p.code_bg)
+        .radius(16.0)
+        .clip_rounded(16.0)
+        .border(1.0, p.code_highlight)
+        .child(header)
+        .child(body);
+    if code.clip_at().is_some() {
+        card = card.child(code_toggle(theme, id, expanded));
+    }
+
+    col()
+        .key(format!("code-group-{id}"))
+        .role("group")
+        .label(code.language.clone())
+        .w_full()
+        .pt(4.0)
+        .pb(16.0)
+        .child(card)
+}
+
+fn code_spans(theme: &StudyTheme, code: &CodeBlock) -> Rc<[Span]> {
     let known_lang = rune_highlights::Lang::from_name(&code.language).is_some();
-    let all_spans: Rc<[Span]> = if known_lang && !code.code.is_empty() {
+    if known_lang && !code.code.is_empty() {
         Highlighter::builtin().shared_spans(Some(&code.language), &code.code, &theme.syntax, 0)
     } else {
         Rc::from([])
-    };
+    }
+}
 
+fn code_header(
+    theme: &StudyTheme,
+    id: usize,
+    code: &CodeBlock,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
     let title_font = TextStyle::new(12.5 * scale, 600.0).lh(18.0 * scale);
     let tag_font = TextStyle::new(11.0 * scale, 600.0).lh(14.0 * scale);
-    let code_font = TextStyle::new(crate::theme::CODE_FONT_SIZE * scale, 400.0)
-        .lh(crate::theme::CODE_LINE_HEIGHT * scale)
-        .mono();
-
     let mut header = row()
         .key(format!("code-header-{id}"))
         .w_full()
@@ -1394,14 +1432,20 @@ fn code_block(
     if let Some(range) = source {
         tools = tools.child(source_entry_button(theme, id, strings::BLOCK_CODE, range));
     }
-    header = header.child(tools);
+    header.child(tools)
+}
 
-    let mut line_rows = Vec::new();
-    let total_lines = code.line_count();
-    let clip_at = code.clip_at();
-    let expanded = s.blocks.code_expanded(id);
+fn code_line_rows(
+    theme: &StudyTheme,
+    id: usize,
+    code: &CodeBlock,
+    all_spans: &[Span],
+    wrap: bool,
+    expanded: bool,
+) -> Vec<El> {
     let visible_lines = code.visible_line_count(expanded);
-    if total_lines > 0 {
+    let mut line_rows = Vec::new();
+    if code.line_count() > 0 {
         let lines: Vec<&str> = code.code.split('\n').collect();
         let last = visible_lines.saturating_sub(1);
         let mut offset = 0usize;
@@ -1410,59 +1454,98 @@ fn code_block(
             let line_start = offset;
             let line_end = line_start + line.len();
             offset = line_end + 1;
-            let highlighted = code.is_highlighted(line_no);
-
-            let mut spans = Vec::new();
-            if !all_spans.is_empty() && !line.is_empty() {
-                for span in all_spans.iter() {
-                    let start = (span.start as usize).max(line_start);
-                    let end = (span.end as usize).min(line_end);
-                    if start < end {
-                        let mut local = span.clone();
-                        local.start = (start - line_start) as u32;
-                        local.end = (end - line_start) as u32;
-                        spans.push(local);
-                    }
-                }
-            }
-            let shown = if line.is_empty() { " " } else { line };
-            let mut line_text = if spans.is_empty() {
-                text(shown.to_owned())
-            } else {
-                rich(shown.to_owned(), spans)
-            }
-            .key(format!("code-text-{id}-{line_no}"))
-            .font(code_font)
-            .color(p.code_ink);
-            line_text = if wrap {
-                line_text.w_full().wrap().wrap_greedy()
-            } else {
-                line_text.nowrap()
-            };
-            let line_text = line_text
-                .selectable(true)
-                .selection_color(p.accent.alpha(0.35))
-                .copy_breaks(
-                    if index == 0 { 2 } else { 1 },
-                    if index == last { 2 } else { 1 },
-                );
-
-            let mut line_row = row()
-                .key(format!("code-line-{id}-{line_no}"))
-                .items_center()
-                .px(14.0)
-                .py(2.0);
-            if wrap {
-                line_row = line_row.w_full();
-            }
-            line_row = line_row.child(line_text);
-            if highlighted {
-                line_row = line_row.fill(p.code_highlight);
-            }
-            line_rows.push(line_row);
+            line_rows.push(code_line_row(
+                theme,
+                id,
+                line_no,
+                line,
+                line_start,
+                line_end,
+                index,
+                last,
+                code.is_highlighted(line_no),
+                all_spans,
+                wrap,
+            ));
         }
     }
-    let body = if wrap {
+    line_rows
+}
+
+#[allow(clippy::too_many_arguments)]
+fn code_line_row(
+    theme: &StudyTheme,
+    id: usize,
+    line_no: usize,
+    line: &str,
+    line_start: usize,
+    line_end: usize,
+    index: usize,
+    last: usize,
+    highlighted: bool,
+    all_spans: &[Span],
+    wrap: bool,
+) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
+    let code_font = TextStyle::new(crate::theme::CODE_FONT_SIZE * scale, 400.0)
+        .lh(crate::theme::CODE_LINE_HEIGHT * scale)
+        .mono();
+    let mut spans = Vec::new();
+    for span in all_spans {
+        let start = (span.start as usize).max(line_start);
+        let end = (span.end as usize).min(line_end);
+        if start < end {
+            let mut local = span.clone();
+            local.start = (start - line_start) as u32;
+            local.end = (end - line_start) as u32;
+            spans.push(local);
+        }
+    }
+    let shown = if line.is_empty() { " " } else { line };
+    let mut line_text = if spans.is_empty() {
+        text(shown.to_owned())
+    } else {
+        rich(shown.to_owned(), spans)
+    }
+    .key(format!("code-text-{id}-{line_no}"))
+    .font(code_font)
+    .color(p.code_ink);
+    line_text = if wrap {
+        line_text.w_full().wrap().wrap_greedy()
+    } else {
+        line_text.nowrap()
+    };
+    let (first_breaks, last_breaks) = edge_copy_breaks(index, last);
+    let line_text = line_text
+        .selectable(true)
+        .selection_color(p.accent.alpha(0.35))
+        .copy_breaks(first_breaks, last_breaks);
+
+    let mut line_row = row()
+        .key(format!("code-line-{id}-{line_no}"))
+        .items_center()
+        .px(14.0)
+        .py(2.0);
+    if wrap {
+        line_row = line_row.w_full();
+    }
+    line_row = line_row.child(line_text);
+    if highlighted {
+        line_row = line_row.fill(p.code_highlight);
+    }
+    line_row
+}
+
+fn edge_copy_breaks(index: usize, last: usize) -> (u8, u8) {
+    (
+        if index == 0 { 2 } else { 1 },
+        if index == last { 2 } else { 1 },
+    )
+}
+
+fn code_body(id: usize, line_rows: Vec<El>, wrap: bool) -> El {
+    if wrap {
         let mut lines = col().key(format!("code-body-{id}")).w_full().py(8.0);
         for line_row in line_rows {
             lines = lines.child(line_row);
@@ -1480,58 +1563,35 @@ fn code_block(
             .py(8.0)
             .scroll_x()
             .child(lines)
-    };
-
-    let mut card = col()
-        .key(format!("code-block-{id}"))
-        .role("code")
-        .label(strings::code_block_label(
-            &code.language,
-            code.title.as_deref(),
-        ))
-        .w_full()
-        .fill(p.code_bg)
-        .radius(16.0)
-        .clip_rounded(16.0)
-        .border(1.0, p.code_highlight)
-        .child(header)
-        .child(body);
-    if clip_at.is_some() {
-        let label = if expanded {
-            strings::CODE_COLLAPSE
-        } else {
-            strings::CODE_EXPAND
-        };
-        card = card.child(
-            row()
-                .key(format!("code-toggle-{id}"))
-                .role("button")
-                .label(label)
-                .expanded(expanded)
-                .focusable(true)
-                .press_on_return()
-                .w_full()
-                .justify_center()
-                .px(14.0)
-                .py(9.0)
-                .fill(p.accent_surface)
-                .on_press(move |s: &mut State| s.blocks.toggle_code(id))
-                .child(
-                    text(label)
-                        .font(TextStyle::new(12.5 * scale, 700.0).lh(18.0 * scale))
-                        .color(p.accent),
-                ),
-        );
     }
+}
 
-    col()
-        .key(format!("code-group-{id}"))
-        .role("group")
-        .label(code.language.clone())
+fn code_toggle(theme: &StudyTheme, id: usize, expanded: bool) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
+    let label = if expanded {
+        strings::CODE_COLLAPSE
+    } else {
+        strings::CODE_EXPAND
+    };
+    row()
+        .key(format!("code-toggle-{id}"))
+        .role("button")
+        .label(label)
+        .expanded(expanded)
+        .focusable(true)
+        .press_on_return()
         .w_full()
-        .pt(4.0)
-        .pb(16.0)
-        .child(card)
+        .justify_center()
+        .px(14.0)
+        .py(9.0)
+        .fill(p.accent_surface)
+        .on_press(move |s: &mut State| s.blocks.toggle_code(id))
+        .child(
+            text(label)
+                .font(TextStyle::new(12.5 * scale, 700.0).lh(18.0 * scale))
+                .color(p.accent),
+        )
 }
 
 /// A content-tabs block in 书房 style: optional preamble Markdown above a horizontal pill strip

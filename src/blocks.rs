@@ -316,6 +316,23 @@ pub(crate) fn markdown_spans(source: &str) -> Vec<Range<usize>> {
 }
 
 fn parse_document(source: &str) -> ParsedDocument {
+    let items = scan_items(source);
+    build_blocks(source, items)
+}
+
+/// One recognised custom construct discovered at line `i`.
+enum CustomConstruct {
+    Found {
+        kind: BlockKind,
+        next_i: usize,
+        open_start: usize,
+        close_end: usize,
+    },
+    Skip(usize),
+    Unclosed,
+}
+
+fn scan_items(source: &str) -> Vec<ParsedItem> {
     let lines = source_lines(source);
     let mut items = Vec::new();
     let mut markdown_start = 0usize;
@@ -323,76 +340,28 @@ fn parse_document(source: &str) -> ParsedDocument {
     let mut i = 0usize;
 
     while i < lines.len() {
-        if let Some(open) = opening_fence(lines[i].text) {
-            let Some(close) = find_closing_fence(&lines, i, &open) else {
-                // Unclosed fence: everything from here on stays in the standard Markdown chunk.
-                break;
-            };
-            let inner = &source[lines[i].end..lines[close].start];
-            if let Some(kind) = custom_block(open.info, inner, custom_id) {
+        match custom_construct_at(source, &lines, i, custom_id) {
+            Some(CustomConstruct::Found {
+                kind,
+                next_i,
+                open_start,
+                close_end,
+            }) => {
                 emit_custom_block(
                     &mut items,
                     source,
                     &mut markdown_start,
-                    lines[i].start,
-                    lines[close].end,
+                    open_start,
+                    close_end,
                     &mut custom_id,
                     kind,
                 );
+                i = next_i;
             }
-            i = close + 1;
-            continue;
+            Some(CustomConstruct::Skip(next_i)) => i = next_i,
+            Some(CustomConstruct::Unclosed) => break,
+            None => i += 1,
         }
-
-        let trimmed = lines[i].text.trim();
-        if trimmed == TABS_OPEN {
-            let Some(close) = find_tabs_closer(&lines, i) else {
-                // Unclosed group: the remainder stays ordinary Markdown (comments are hidden by
-                // the built-in renderer; headings and body stay readable).
-                break;
-            };
-            if let Some(tabs) = parse_tabs(&lines[i + 1..close]) {
-                let kind = BlockKind::Tabs {
-                    id: custom_id,
-                    tabs,
-                };
-                emit_custom_block(
-                    &mut items,
-                    source,
-                    &mut markdown_start,
-                    lines[i].start,
-                    lines[close].end,
-                    &mut custom_id,
-                    kind,
-                );
-            }
-            i = close + 1;
-            continue;
-        }
-        if trimmed == FOLD_OPEN || trimmed == FOLD_OPEN_EXPANDED {
-            let Some(close) = find_fold_closer(&lines, i) else {
-                break;
-            };
-            let open = trimmed == FOLD_OPEN_EXPANDED;
-            if let Some(fold) = parse_fold(&lines[i + 1..close], open) {
-                let kind = BlockKind::Fold {
-                    id: custom_id,
-                    fold,
-                };
-                emit_custom_block(
-                    &mut items,
-                    source,
-                    &mut markdown_start,
-                    lines[i].start,
-                    lines[close].end,
-                    &mut custom_id,
-                    kind,
-                );
-            }
-            i = close + 1;
-            continue;
-        }
-        i += 1;
     }
 
     if custom_id == 0 {
@@ -400,68 +369,175 @@ fn parse_document(source: &str) -> ParsedDocument {
     } else if !source[markdown_start..].trim().is_empty() {
         items.push(ParsedItem::Markdown(markdown_start..source.len()));
     }
+    items
+}
 
+fn custom_construct_at(
+    source: &str,
+    lines: &[SourceLine<'_>],
+    i: usize,
+    custom_id: usize,
+) -> Option<CustomConstruct> {
+    if let Some(found) = fenced_custom_at(source, lines, i, custom_id) {
+        return Some(found);
+    }
+    comment_custom_at(lines, i, custom_id)
+}
+
+fn fenced_custom_at(
+    source: &str,
+    lines: &[SourceLine<'_>],
+    i: usize,
+    custom_id: usize,
+) -> Option<CustomConstruct> {
+    let open = opening_fence(lines[i].text)?;
+    let Some(close) = find_closing_fence(lines, i, &open) else {
+        // Unclosed fence: everything from here on stays in the standard Markdown chunk.
+        return Some(CustomConstruct::Unclosed);
+    };
+    let inner = &source[lines[i].end..lines[close].start];
+    let Some(kind) = custom_block(open.info, inner, custom_id) else {
+        return Some(CustomConstruct::Skip(close + 1));
+    };
+    Some(CustomConstruct::Found {
+        kind,
+        next_i: close + 1,
+        open_start: lines[i].start,
+        close_end: lines[close].end,
+    })
+}
+
+fn comment_custom_at(
+    lines: &[SourceLine<'_>],
+    i: usize,
+    custom_id: usize,
+) -> Option<CustomConstruct> {
+    let trimmed = lines[i].text.trim();
+    if trimmed == TABS_OPEN {
+        return tabs_construct_at(lines, i, custom_id);
+    }
+    if trimmed == FOLD_OPEN || trimmed == FOLD_OPEN_EXPANDED {
+        return fold_construct_at(lines, i, custom_id, trimmed == FOLD_OPEN_EXPANDED);
+    }
+    None
+}
+
+fn tabs_construct_at(
+    lines: &[SourceLine<'_>],
+    i: usize,
+    custom_id: usize,
+) -> Option<CustomConstruct> {
+    let Some(close) = find_tabs_closer(lines, i) else {
+        // Unclosed group: the remainder stays ordinary Markdown (comments are hidden by
+        // the built-in renderer; headings and body stay readable).
+        return Some(CustomConstruct::Unclosed);
+    };
+    let Some(tabs) = parse_tabs(&lines[i + 1..close]) else {
+        return Some(CustomConstruct::Skip(close + 1));
+    };
+    Some(CustomConstruct::Found {
+        kind: BlockKind::Tabs {
+            id: custom_id,
+            tabs,
+        },
+        next_i: close + 1,
+        open_start: lines[i].start,
+        close_end: lines[close].end,
+    })
+}
+
+fn fold_construct_at(
+    lines: &[SourceLine<'_>],
+    i: usize,
+    custom_id: usize,
+    open: bool,
+) -> Option<CustomConstruct> {
+    let Some(close) = find_fold_closer(lines, i) else {
+        return Some(CustomConstruct::Unclosed);
+    };
+    let Some(fold) = parse_fold(&lines[i + 1..close], open) else {
+        return Some(CustomConstruct::Skip(close + 1));
+    };
+    Some(CustomConstruct::Found {
+        kind: BlockKind::Fold {
+            id: custom_id,
+            fold,
+        },
+        next_i: close + 1,
+        open_start: lines[i].start,
+        close_end: lines[close].end,
+    })
+}
+
+fn build_blocks(source: &str, items: Vec<ParsedItem>) -> ParsedDocument {
     let mut blocks = Vec::new();
     let mut markdown_spans = Vec::new();
     for item in items {
         match item {
             ParsedItem::Block { kind, range } => blocks.push(Block { range, kind }),
             ParsedItem::Markdown(range) => {
-                let text = &source[range.clone()];
-                let tocs: Vec<(usize, usize)> = scan_top_level_markdown(text, range.start)
-                    .into_iter()
-                    .filter_map(|item| match item {
-                        TopLevelMarkdownItem::TocParagraph { start, end } => Some((start, end)),
-                        TopLevelMarkdownItem::Heading { .. } => None,
-                    })
-                    .collect();
-                if tocs.is_empty() {
-                    blocks.push(Block {
-                        range: range.clone(),
-                        kind: BlockKind::Markdown {
-                            start: range.start,
-                            text: text.to_owned(),
-                        },
-                    });
-                    markdown_spans.push(range);
-                    continue;
-                }
-                let mut cursor = range.start;
-                for (start, end) in tocs {
-                    let chunk = cursor..start;
-                    if !source[chunk.clone()].trim().is_empty() {
-                        blocks.push(Block {
-                            range: chunk.clone(),
-                            kind: BlockKind::Markdown {
-                                start: chunk.start,
-                                text: source[chunk.clone()].to_owned(),
-                            },
-                        });
-                        markdown_spans.push(chunk);
-                    }
-                    blocks.push(Block {
-                        range: start..end,
-                        kind: BlockKind::Toc,
-                    });
-                    cursor = end;
-                }
-                let chunk = cursor..range.end;
-                if !source[chunk.clone()].trim().is_empty() {
-                    blocks.push(Block {
-                        range: chunk.clone(),
-                        kind: BlockKind::Markdown {
-                            start: chunk.start,
-                            text: source[chunk.clone()].to_owned(),
-                        },
-                    });
-                    markdown_spans.push(chunk);
-                }
+                append_markdown_chunks(source, range, &mut blocks, &mut markdown_spans);
             }
         }
     }
     ParsedDocument {
         blocks,
         markdown_spans,
+    }
+}
+
+fn append_markdown_chunks(
+    source: &str,
+    range: Range<usize>,
+    blocks: &mut Vec<Block>,
+    markdown_spans: &mut Vec<Range<usize>>,
+) {
+    let text = &source[range.clone()];
+    let tocs: Vec<(usize, usize)> = scan_top_level_markdown(text, range.start)
+        .into_iter()
+        .filter_map(|item| match item {
+            TopLevelMarkdownItem::TocParagraph { start, end } => Some((start, end)),
+            TopLevelMarkdownItem::Heading { .. } => None,
+        })
+        .collect();
+    if tocs.is_empty() {
+        blocks.push(Block {
+            range: range.clone(),
+            kind: BlockKind::Markdown {
+                start: range.start,
+                text: text.to_owned(),
+            },
+        });
+        markdown_spans.push(range);
+        return;
+    }
+    let mut cursor = range.start;
+    for (start, end) in tocs {
+        push_markdown_chunk(source, cursor..start, blocks, markdown_spans);
+        blocks.push(Block {
+            range: start..end,
+            kind: BlockKind::Toc,
+        });
+        cursor = end;
+    }
+    push_markdown_chunk(source, cursor..range.end, blocks, markdown_spans);
+}
+
+fn push_markdown_chunk(
+    source: &str,
+    chunk: Range<usize>,
+    blocks: &mut Vec<Block>,
+    markdown_spans: &mut Vec<Range<usize>>,
+) {
+    if !source[chunk.clone()].trim().is_empty() {
+        blocks.push(Block {
+            range: chunk.clone(),
+            kind: BlockKind::Markdown {
+                start: chunk.start,
+                text: source[chunk.clone()].to_owned(),
+            },
+        });
+        markdown_spans.push(chunk);
     }
 }
 
