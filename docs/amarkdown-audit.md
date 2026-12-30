@@ -5,8 +5,8 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾与测试质量跟进收尾段落（§23–§39）与 `tests/snapshots/theme/README.md`：
-> **468 项测试、208 张主题 golden PNG（2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史；测试质量跟进工单 01–05 新增 13 项测试（455→468）、工单 06 实测扩围覆盖率至 24 个核心模块，均未改动任何 PNG，208 张逐字节不变，详见 §37–§39）、
+> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾与测试质量跟进收尾段落（§23–§40）与 `tests/snapshots/theme/README.md`：
+> **468 项测试、208 张主题 golden PNG（2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史；测试质量跟进工单 01–05 新增 13 项测试（455→468）、工单 06 实测扩围覆盖率至 24 个核心模块，均未改动任何 PNG，208 张逐字节不变，详见 §37–§40）、
 > 6,136 个文字区域 / 3,328 个边框区域**（其中书房子集 8 张 / 236 文字·128 边框；工单 10 历史 5,980/3,172、230/122；工单 14 历史 6,136/3,172、236/122）；
 > （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），评审修复新增 1 项 `src/theme_motion.rs` 单元测试至 **387**，并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 387 项全部通过，详见 §27–§30；工单 10 新增 14 项集成 + 9 项 `src/instant.rs` 单元测试至 **410**；两轴评审修复再新增 5 项集成 + 3 项 `src/instant.rs` 单元测试至 **418**，刷新 104 张 preview/blocks 并保持 104 张 library/edit-palette 不变，审计保持 5,980/3,172（§31）；工单 14 新增 6 项集成测试至 **424**，仅刷新 52 张 blocks（2 张书房根文件 + 50 张上游），保持 156 张 preview/library/edit-palette 逐字节不变，审计 6,136/3,172、书房 236/122（§32）；工单 11 初次落地新增 10 项 `tests/headless_instant_writing.rs` 集成 + 3 项 `src/instant.rs` 单元测试至 **431**（分支快照；与工单 14 合并后 437 = 424 + 13），两轴评审修复再新增 5 项 `headless_instant_writing` 集成（10→15）与 2 项单元（`src/instant.rs` 15→16、`src/blocks.rs` 7→8）至当前合并树 **444**（424 + 13 + 7），208 张主题 golden 逐字节不变，当前审计保持 6,136/3,172、书房 236/122（工单 11 分支 5,980/3,172、书房 230/122；§33）；工单 14 两轴评审修复新增 4 项 `headless_instant_preview` + 1 项 `headless_code_blocks` 集成测试与 2 项 `src/blocks.rs` 单元测试至工单 14 分支 **431**，208 张 golden 与 `8b5ce90` 逐字节一致，审计保持 6,136/3,172、书房 236/122；合并工单 14 评审修复后当前合并树 **451**（444 + 7），随后首次引导/授权失效页主题入口修复 +1 至 **452**、文档顶栏主题入口修复 +1 至 **453**（§35）；工单 14 初始 424、工单 11 初次分支 431、工单 11 评审修复后合并树 444（§32/§33））。
 
@@ -1053,9 +1053,9 @@ cargo test --offline --test offline_audit
 
 ## 37. 工单 05：动效阈值回归与弱断言清理
 
-- **新回归（单一 headless 接缝）**：`tests/headless_theme_motion.rs::inline_edit_across_motion_thresholds_and_undo_updates_protection` 在即时预览内联编辑小段落，分别让真实源码跨过/降回 64 KiB（UTF-8 字节）与 30,000 Unicode 字符阈值并撤销，断言活动块文本与磁盘写入字节精确、动效层挂载/卸载及 50/450ms 可观察姿态变化/静止、静态 featured 装饰保留。未发现实现缺陷，无需源码修复。
+- **新回归（单一 headless 接缝）**：`tests/headless_theme_motion.rs::inline_edit_across_motion_thresholds_and_undo_updates_protection` 在即时预览内联编辑小段落，经设置 UI 关闭输入暂停后，分别让真实源码跨过/降回 64 KiB（UTF-8 字节）与 30,000 Unicode 字符阈值并撤销：先断言活动块文本与跨阈值后的动效层挂载/卸载及 450ms 可观察姿态变化/静止（此时磁盘仍保持编辑前字节，证明大型文件保护随最新内存源码即时切换而非等自动保存），再推进防抖后断言磁盘写入字节精确；静态 featured 装饰保留。未发现实现缺陷，无需源码修复。
 - **弱断言修正**：`motion_is_static_on_non_featured_study_custom_and_non_preview_surfaces` 的原 `starts_with(before) || contains('新')` 改为断言源码编辑器与磁盘字节精确等于追加后的完整文本（返回预览前落盘），未输入或输入错位都会失败。
-- **清理引擎 metadata/私有状态耦合**：`tests/headless_theme_motion.rs` 移除 `loop_phase`、`animating()`、`presentation_count`、`rt.state.surface`、`rt.state.session`、`next_wake` 断言；改用元素树 `presentation` 角色与父子几何定位装饰子树，断言动效元素挂载数量、装饰姿态在 50ms/450ms 内的可观察变化或冻结、静态装饰仍在预览卡片内，以及工具栏/阅读退出/源码编辑器等可观察角色与焦点；开关/持久化仍经设置 UI 与重开观察。
+- **清理引擎 metadata/私有状态耦合**：`tests/headless_theme_motion.rs` 移除 `loop_phase`、`animating()`、`presentation_count`、`rt.state.surface`、`rt.state.session`、`next_wake` 断言；改用元素树 `presentation` 角色与父子关系（叶子 `presentation` 子节点识别静态装饰，无魔法尺寸阈值）定位装饰子树，断言动效元素挂载数量、装饰姿态在 450ms 内的可观察变化或冻结（50ms 姿态推进由其他动效用例覆盖）、静态装饰仍在预览卡片内，以及工具栏/阅读退出/源码编辑器等可观察角色与焦点；开关/持久化仍经设置 UI 与重开观察。
 - **补充协议断言（既有 `tests/theme_motion_protocol.rs`，无新接缝）**：`motion_plan_covers_intensity_protections_and_surfaces` 固定 `MOTION_FPS == 30.0`；`runtime_caches_document_counts_and_typing_deadline` 增加 64 KiB 字节阈值上下切换与缩回后 `large_document()` 清除的同步断言，配合既有 30,000 字符与阈值边界纯逻辑矩阵。
 - **边界**：未改生产源码、默认布局、主题/纹理、208 张 golden PNG、权限/依赖/网络/Kotlin/wire；完整检查与全局计数同步由工单 07 收尾。
 
@@ -1157,8 +1157,9 @@ cargo test --offline --test offline_audit
     check passed`；`bash scripts/kotlin-check.sh` → `[kotlin] OK: 6 app sources + 23 Rune host sources ->
     135 classes`（`rune_host=.../0fd8df2/crates/rune/android/src/main/java`，无 skip）。
 - **Golden PNG 逐字节与目录树复核**：`tests/snapshots/theme/` 共 **208 张 PNG**，SHA-256 **208 个互不重复**，
-  总大小 **18,084,095 字节**，单张 **42,046–137,720 字节**；`git diff 81b5070 -- tests/snapshots/theme`
-  为空（相对跟进前基线零变更，无新增/缺失路径），全量 golden 测试通过。未刷新任何 golden PNG。
+  总大小 **18,084,095 字节**，单张 **42,046–137,720 字节**；`git diff 81b5070 -- 'tests/snapshots/theme/**/*.png'`
+  为空（208 张 PNG 相对跟进前基线零变更，无新增/缺失路径；仅 `tests/snapshots/theme/README.md` 计数说明
+  有 +4/−2 文档改动），全量 golden 测试通过。未刷新任何 golden PNG。
 - **覆盖率（全量 `scripts/coverage.sh`）**：
   `PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
   CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-07 RUST_TEST_THREADS=1 bash scripts/coverage.sh`
@@ -1172,8 +1173,9 @@ cargo test --offline --test offline_audit
   `instant 95.71% (1472/1538)`、`app 95.52% (1129/1182)`、`surface 100.00% (182/182)`、
   `library_session 95.51% (680/712)`、`theme 99.37% (626/630)`、`theme_builtin 100.00% (31/31)`、
   `theme_editor 97.08% (266/274)`、`image_session 95.74% (135/141)`、`image_picker 86.96% (20/23)`、
-  `root 86.96% (60/69)`、`share 100.00% (9/9)`、`wire.rs N/A`。LCOV 与可读报告写入
-  `/tmp/opencode/amarkdown-target-tq-07/coverage/{lcov.info,coverage-report.md}`（仅 target 产物，未提交；
+  `root 86.96% (60/69)`、`share 100.00% (9/9)`、`wire.rs N/A`。LCOV 与可读报告当时写入
+  `/tmp/opencode/amarkdown-target-tq-07/coverage/{lcov.info,coverage-report.md}`（仅临时 target 产物，
+  未提交；记录结果后该临时目录已清理，完整运行输出保留在 `/tmp/opencode/tq-07-coverage.log`，
   `coverage-report.md` 位于 `$CARGO_TARGET_DIR/coverage/`，仓库未跟踪该目录）。
 - **CRAP 门禁（base `81b5070`，并记录首次失败与最小基线修复）**：
   `PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
@@ -1184,11 +1186,16 @@ cargo test --offline --test offline_audit
   `5 regressed`（`theme_selector_dialog` 8→10、`LibrarySession::confirm_dialog` 4.016→6.036、
   `settings_gear_layer` 2→3、`AppSurface::open_exclusive` 5→6、`AppSurface::open_theme_selector` 4→5；
   伴随 `14 improved、195 new、0 moved、982 unchanged、10 removed`）。其中前 4 个来自跟进分支之前主线
-  已合并的主题入口/固定外观提交（基线最后更新于工单 08 评审，之后未刷新），`confirm_dialog` 来自跟进
-  工单 02 的确认对话框授权复查（+2 CC、CRAP 6.036 ≤10）。按规格“仅刷新被改动/回归函数、不清理历史
-  CRAP 债务”，仅定向更新 `quality/crap-baseline.json` 中这 5 条记录的 line/cyclomatic/coverage/crap/
-  uncovered（基线仍 **1,011 条**，未全量重生成，未触碰 95 个历史 CRAP >10 函数；`theme_selector_dialog`
-  CC 到 10 使基线 CC≥10 计数 38→39）。审阅 diff 后重跑（日志 `/tmp/opencode/tq-07-crap-after.log`）
+  已合并的主题入口/固定外观提交（基线最后更新于工单 08 评审 `a2f36ca`，此后主线 `d495da2`
+  `settings_gear_layer`、`5dcc89f` 文档顶栏入口涉及 `theme_selector_dialog`/`AppSurface::open_exclusive`/
+  `AppSurface::open_theme_selector`、`ebe2317` 固定外观切换涉及 `theme_selector_dialog`，均未刷新基线），
+  `confirm_dialog` 来自跟进工单 02 的确认对话框授权复查（+2 CC、CRAP 6.036 ≤10）。按规格
+  “仅刷新被改动/回归函数、不清理历史 CRAP 债务”，这 4 条非分支改动刷新是对已合并主线遗留基线漂移的
+  最小例外（不回退它们则 `crap-gate.sh` 以 4 regressed 失败；保留它们只让 baseline 与当前分析函数一致，
+  不放宽阈值且不清历史债），仅定向更新 `quality/crap-baseline.json` 中这 5 条记录的
+  line/cyclomatic/coverage/crap/uncovered（基线仍 **1,011 条**，未全量重生成，未触碰 95 个历史
+  CRAP >10 函数；`theme_selector_dialog` CC 到 10 使基线 CC≥10 计数 38→39）。审阅 diff 后重跑
+  （日志 `/tmp/opencode/tq-07-crap-after.log`）
   → **RC=0**：`0 of 4 touched functions score above 10`、`0 regressed、14 improved、195 new、0 moved、
   987 unchanged、10 removed`、`[crap-gate] OK: changed functions <= 10 and no baseline regression`。
 - **未声明变更/边界核对**：
@@ -1209,3 +1216,53 @@ cargo test --offline --test offline_audit
     生命周期等均未在本机设备执行，不得以 headless 结果代替；按 `docs/android-saf-manual-verification.md`
     手动清单（§11/§16/§17/§18/§19 等）逐条验证后再更新状态。GitHub Actions workflow 本机未实际执行；
     工单 07 未修改/关闭任何 issue markdown（由父代理审阅后处理）。
+
+## 40. 测试质量跟进两轴评审修复（2026-12-30）
+
+- **存储键/内部状态断言清理**：新增/修改的 headless 测试不再读设置存储键或种子 `KEY_APPEARANCE`。
+  `tests/headless_theme_picker.rs::partial_settings_write_failure_slot_succeeds_appearance_fails_keeps_memory_and_restart_is_predictable`
+  改经设置 UI 选择固定浅色，`AppearanceWriteFailureStore` 仅保留根据 `KEY_APPEARANCE` 键注入失败的测试钩子，
+  重启在深色系统下通过可观察浅色色板、外观 radio 与已持久化深槽卡片验证可预测行为；
+  `first_run_gate_fixed_light_selecting_dark_theme_switches_appearance_and_persists_across_restart` 与
+  `revoked_gate_fixed_dark_selecting_light_theme_switches_appearance_and_persists_across_restart` 同样经设置 UI
+  建立固定外观并删除原始 store key 断言；
+  `tests/headless_theme_files.rs::pending_theme_file_results_are_polled_without_losing_in_memory_state`
+  以重启后选择器卡片集合与状态提示替代 `stored_themes`/`stored_themes_opt` 键读取，并补齐导入挂起期间的导出
+  尝试、导出挂起期间的导入/重复操作、关闭后迟到导入/导出结果忽略与重启持久化验证。
+- **测试强度补强**：`tests/headless_instant_preview.rs::active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing`
+  增加复制后中间光标插入位置与分享后选区替换边界断言；
+  `deleting_current_note_after_custom_source_entry_clears_return_and_selection` 在自定义块 Source 编辑后经
+  「预览」返回（实际消费自定义源码返回状态并恢复活动块草稿），离开/删除/打开另一篇后仍断言无旧活动块、选区
+  或源码返回残留（未发现生产缺陷，无需源码修复）；`tests/headless_theme_motion.rs::inline_edit_across_motion_thresholds_and_undo_updates_protection`
+  经设置 UI 关闭输入暂停，先断言跨阈值保护在自动保存前随内存源码即时切换（磁盘仍为旧字节），再推进防抖断言
+  精确磁盘字节，避免重复 1.6s 等待；`ornament_present` 改以装饰子树的叶子 `presentation` 节点结构化识别，移除
+  50/120 魔法尺寸阈值；`tests/headless_instant_writing.rs` 提取损坏 PNG 剪贴板夹具并移除重复断言；
+  `tests/headless_library_actions.rs` 提取撤销确认镜像夹具。
+- **已知债务（按规格 line 79 记录、不扩散到新测试）**：`tests/headless_android_shell.rs` 的
+  `rt.state.surface.screen()`/`rt.state.session.doc()`、`tests/headless_a11y.rs` 的 `s.image_session.error()`
+  与 `rt.state.session.source()`、`tests/headless_code_blocks.rs` 的 `rt.state.session.source()` 等旧断言保留；
+  既有 headless 套件（`tests/headless_a11y.rs`、`headless_android_shell.rs`、`headless_code_blocks.rs`、
+  `headless_edge_cases.rs`、`headless_editor.rs`、`headless_fold.rs`、`headless_image_embed.rs`、
+  `headless_library.rs`、`headless_preview.rs`、`headless_tabs.rs`、`headless_theme.rs` 等）仍使用 `by_key`/
+  内部 key 查询；旧 `headless_theme_picker.rs`/`headless_theme_files.rs`/`headless_theme_editor.rs`/
+  `headless_theme_motion.rs`/`headless_settings.rs` 用例仍直接读写 `KEY_*` 设置键。以上均为本分支未改动的
+  既有债务，后续迁移时改为可观察角色/名称/文本/重启行为断言；设置键序列化/回退协议合同仍由
+  `tests/settings_protocol.rs` 验证。
+- **CRAP 基线例外**：`quality/crap-baseline.json` 的 4 条非分支改动函数刷新是基线最后更新 `a2f36ca` 之后
+  主线 `d495da2`/`5dcc89f`/`ebe2317` 遗留漂移的最小例外（详见 §39）；回退会令门禁报 4 regressed，保留仅使
+  基线追平当前分析函数，未清理历史 CRAP >10 债务、未放宽阈值或改脚本。
+- **文档与验证**：修正 §37 阈值断言时序与 §39 PNG diff/临时产物路径说明，补齐 `docs/qa-process.md` §1/§3
+  具体测试名 G/W/T 映射；当前权威计数仍为 **468 项测试**（本次未增删测试函数）、**208 张 golden PNG**、
+  **24 个核心模块 = 23 个可执行 + `wire.rs` N/A**。隔离
+  `CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-review` 下验证：`cargo fmt --all -- --check` 通过；
+  `cargo clippy --offline --all-targets -- -D warnings` RC=0；定向套件 `headless_theme_picker` 14、
+  `headless_theme_files` 7、`headless_instant_preview` 33、`headless_instant_writing` 17、
+  `headless_library_actions` 24、`headless_theme_motion` 12 全部通过；`cargo test --offline --test
+  offline_audit --test zh_cn_strings_audit` 5+5 通过；完整
+  `CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-review CARGO_BUILD_JOBS=4 bash scripts/check.sh`
+  RC=0：**468 passed / 0 failed / 0 ignored**（42 个结果行含 doc-tests 0；含 208 张 golden 逐字节通过）、
+  fmt、clippy、Android target check 与 Kotlin（6 app + 23 Rune host → 135 classes）均通过（日志
+  `/tmp/opencode/tq-review-check.log`）；`git diff --check` 干净。未重跑 `scripts/coverage.sh`/
+  `scripts/crap-gate.sh`（本次仅测试/文档改动，未改 `src/`、脚本或基线；按既有
+  `/tmp/opencode/tq-07-crap.log` 与基线 diff 复核，回退那 4 条非分支刷新会重现 4 regressed 失败，故保留
+  并记录本节例外）。
