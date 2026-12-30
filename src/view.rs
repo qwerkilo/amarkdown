@@ -133,7 +133,7 @@ pub static ICON_SHARE: Icon = Icon {
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let theme = StudyTheme::resolve(&s.settings, cx.system_dark());
-    if s.library.folder_state() != FolderState::Ready {
+    if s.library.folder_state() != FolderState::Ready && !s.has_external_document() {
         return library::folder_gate(s, cx, &theme);
     }
     match (s.surface.screen(), s.session.doc()) {

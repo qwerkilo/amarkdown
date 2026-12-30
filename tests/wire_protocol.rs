@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use amarkdown::wire::{self, image, saf, settings, share, theme_file};
+use amarkdown::external::{ExternalOpenState, parse_open_status, parse_write_result};
+use amarkdown::wire::{self, external, image, saf, settings, share, theme_file};
 
 fn kotlin_string_constants(source: &str) -> HashMap<&str, &str> {
     let mut constants = HashMap::new();
@@ -58,7 +59,7 @@ fn wire_constants_match_kotlin_sources_and_input_cap() {
     .expect("read Wire.kt");
     let constants = kotlin_string_constants(&wire_kt);
 
-    let expected: [(&str, &str); 44] = [
+    let expected: [(&str, &str); 50] = [
         ("SAF_STATUS_NONE", saf::STATUS_NONE),
         ("SAF_STATUS_READY", saf::STATUS_READY),
         ("SAF_STATUS_REVOKED", saf::STATUS_REVOKED),
@@ -111,6 +112,18 @@ fn wire_constants_match_kotlin_sources_and_input_cap() {
         (
             "THEME_FILE_STATUS_WRITE_ERROR",
             theme_file::STATUS_WRITE_ERROR,
+        ),
+        ("EXTERNAL_OPEN_STATUS_NONE", external::STATUS_NONE),
+        ("EXTERNAL_OPEN_STATUS_PENDING", external::STATUS_PENDING),
+        ("EXTERNAL_OPEN_STATUS_PICKED", external::STATUS_PICKED),
+        (
+            "EXTERNAL_OPEN_STATUS_READ_ERROR",
+            external::STATUS_READ_ERROR,
+        ),
+        ("EXTERNAL_OPEN_STATUS_TOO_LARGE", external::STATUS_TOO_LARGE),
+        (
+            "EXTERNAL_OPEN_STATUS_UNSUPPORTED",
+            external::STATUS_UNSUPPORTED,
         ),
     ];
     assert_eq!(
@@ -180,6 +193,138 @@ fn wire_constants_match_kotlin_sources_and_input_cap() {
         "SafBridge theme file cap must match the Rust theme file cap"
     );
     assert_eq!(wire::MAX_ANDROID_INPUT_BYTES, 32 * 1024 * 1024);
+}
+
+#[test]
+fn external_open_statuses_and_write_results_parse_conservatively() {
+    for (code, expected) in [
+        (external::STATUS_NONE, ExternalOpenState::None),
+        (external::STATUS_PENDING, ExternalOpenState::Pending),
+        (external::STATUS_PICKED, ExternalOpenState::Picked),
+        (external::STATUS_READ_ERROR, ExternalOpenState::ReadError),
+        (external::STATUS_TOO_LARGE, ExternalOpenState::TooLarge),
+        (external::STATUS_UNSUPPORTED, ExternalOpenState::Unsupported),
+        (" unknown ", ExternalOpenState::ReadError),
+        ("", ExternalOpenState::ReadError),
+    ] {
+        assert_eq!(parse_open_status(code), expected, "open status {code:?}");
+    }
+    assert_eq!(parse_write_result("ok"), Ok(()));
+    assert_eq!(parse_write_result(" ok "), Ok(()));
+    for (code, expected) in [
+        (saf::ERROR_NOT_FOUND, amarkdown::files::FileError::NotFound),
+        (
+            saf::ERROR_ALREADY_EXISTS,
+            amarkdown::files::FileError::AlreadyExists,
+        ),
+        (
+            saf::ERROR_REVOKED,
+            amarkdown::files::FileError::PermissionLost,
+        ),
+        (
+            saf::ERROR_INVALID_NAME,
+            amarkdown::files::FileError::InvalidName,
+        ),
+        (
+            saf::ERROR_UNWRITABLE,
+            amarkdown::files::FileError::Unwritable,
+        ),
+        (
+            saf::ERROR_UNREADABLE,
+            amarkdown::files::FileError::Unreadable,
+        ),
+        (saf::ERROR_TOO_LARGE, amarkdown::files::FileError::TooLarge),
+        ("unknown", amarkdown::files::FileError::Unreadable),
+        ("", amarkdown::files::FileError::Unreadable),
+    ] {
+        assert_eq!(
+            parse_write_result(code),
+            Err(expected),
+            "write result {code:?}"
+        );
+    }
+}
+
+#[test]
+fn external_bridge_manifest_and_jni_contract_match_rust_expectations() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = std::fs::read_to_string(root.join("AndroidManifest.xml"))
+        .expect("read AndroidManifest.xml");
+    assert!(
+        manifest.contains("android:launchMode=\"singleTop\""),
+        "MainActivity must be singleTop so onNewIntent receives external opens"
+    );
+    for required in [
+        "android:name=\"android.intent.action.VIEW\"",
+        "android:name=\"android.intent.action.EDIT\"",
+        "android:name=\"android.intent.category.DEFAULT\"",
+        "android:name=\"android.intent.category.BROWSABLE\"",
+        "android:scheme=\"content\"",
+        "android:scheme=\"file\"",
+        "android:mimeType=\"text/markdown\"",
+        "android:mimeType=\"text/x-markdown\"",
+        "android:mimeType=\"text/plain\"",
+        "android:pathPattern=\".*\\\\.md\"",
+        "android:pathPattern=\".*\\\\.markdown\"",
+    ] {
+        assert!(
+            manifest.contains(required),
+            "AndroidManifest.xml must declare {required:?}"
+        );
+    }
+
+    let external_kt =
+        std::fs::read_to_string(root.join("android/src/dev/amarkdown/ExternalFileBridge.kt"))
+            .expect("read ExternalFileBridge.kt");
+    let android_rs =
+        std::fs::read_to_string(root.join("src/android.rs")).expect("read src/android.rs");
+    assert!(
+        android_rs.contains("c\"dev/amarkdown/ExternalFileBridge\""),
+        "Rust JNI must target dev.amarkdown.ExternalFileBridge"
+    );
+    for method in [
+        "takePendingOpenStatus",
+        "takePendingOpenName",
+        "takePendingOpenBytes",
+        "acceptPendingOpen",
+        "discardPendingOpen",
+        "writeActive",
+        "clearActive",
+    ] {
+        assert!(
+            external_kt.contains(&format!("@JvmStatic\n    fun {method}(")),
+            "ExternalFileBridge.kt must expose @JvmStatic {method}"
+        );
+        assert!(
+            android_rs.contains(&format!("c\"{method}\"")),
+            "src/android.rs JNI must call ExternalFileBridge.{method}"
+        );
+    }
+    for method in ["bind", "unbind", "handleIntent"] {
+        assert!(
+            external_kt.contains(&format!("fun {method}(")),
+            "ExternalFileBridge.kt must define {method}"
+        );
+    }
+    let main_kt = std::fs::read_to_string(root.join("android/src/dev/amarkdown/MainActivity.kt"))
+        .expect("read MainActivity.kt");
+    for required in [
+        "ExternalFileBridge.bind(this)",
+        "ExternalFileBridge.unbind(this)",
+        "ExternalFileBridge.handleIntent(this, intent)",
+        "override fun onNewIntent(intent: Intent)",
+        "runeView.postWake()",
+    ] {
+        assert!(
+            main_kt.contains(required),
+            "MainActivity.kt must wire external opens: {required}"
+        );
+    }
+    assert_eq!(
+        kotlin_cap_constant(&external_kt, "MAX_OPEN_BYTES"),
+        wire::MAX_ANDROID_INPUT_BYTES,
+        "ExternalFileBridge read cap must match the Rust input cap"
+    );
 }
 
 fn kotlin_int_constant(source: &str, name: &str) -> u32 {

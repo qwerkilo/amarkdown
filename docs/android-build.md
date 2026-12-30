@@ -11,8 +11,8 @@ the on-device behavioural checklist in [`android-saf-manual-verification.md`](an
   `classes.dex` **with Kotlin stdlib**, builds/aligns the APK (16 KiB `.so` ZIP/ELF alignment,
   4-byte `resources.arsc`), signs through NP Manager `np_sign_apk`, and verifies the result.
 - `bash scripts/kotlin-check.sh` still type-checks the Kotlin shell alone against
-  `android-34/android.jar` and the pinned Rune host sources (6 app + 23 Rune host sources →
-  135 classes with the current Rune `0fd8df2`).
+  `android-34/android.jar` and the pinned Rune host sources (7 app + 23 Rune host sources →
+  145 classes with the current Rune `0fd8df2`; `ExternalFileBridge.kt` is included).
 - `bash scripts/check.sh --fast` skips only the ~5-minute 208-PNG golden snapshot test for the
   inner loop; run full `bash scripts/check.sh` before merge/CI.
 - Device install and every checklist item in `android-saf-manual-verification.md` remain

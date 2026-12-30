@@ -119,7 +119,7 @@ impl EditingSession {
     /// reading the new file; a failed read keeps the previous session state and returns
     /// [`OpenFailure::Read`]. On success the editor is replaced, autosave resets to saved, and
     /// the document metadata is replaced.
-    pub fn open(&mut self, files: &impl FileProvider, rel_path: &str) -> Result<(), OpenFailure> {
+    pub fn open(&mut self, files: &dyn FileProvider, rel_path: &str) -> Result<(), OpenFailure> {
         if let Err(error) = self.flush(files) {
             return Err(OpenFailure::Flush(error));
         }
@@ -221,7 +221,7 @@ impl EditingSession {
     /// the latest source always wins). Returns `Ok(changed)` when the file is saved or there was
     /// nothing to write, and `Err(error)` when the write failed (in-memory source is kept and
     /// status becomes 「保存失败」).
-    pub fn flush(&mut self, files: &impl FileProvider) -> Result<bool, FileError> {
+    pub fn flush(&mut self, files: &dyn FileProvider) -> Result<bool, FileError> {
         let Some(doc) = self.doc.as_ref() else {
             return Ok(false);
         };
@@ -254,7 +254,7 @@ impl EditingSession {
 
     /// Performs the debounced write once its deadline has passed. Returns whether a redraw is
     /// due and any write error for the app to sync folder authorization with.
-    pub fn poll(&mut self, now: f64, files: &impl FileProvider) -> PollOutcome {
+    pub fn poll(&mut self, now: f64, files: &dyn FileProvider) -> PollOutcome {
         let Some(due) = self.autosave.due else {
             return PollOutcome {
                 changed: false,

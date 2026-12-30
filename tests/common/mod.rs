@@ -10,6 +10,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use amarkdown::external::{ExternalDocuments, ExternalOpenState};
 use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
 use amarkdown::root::{FolderState, NotesRoot, RootBackend};
 use amarkdown::share::{ShareError, Sharer};
@@ -124,6 +125,11 @@ pub fn launch_local(root: &Path, dark: bool) -> Runtime<State> {
 
 pub fn launch_theme(root: &Path, dark: bool) -> Runtime<State> {
     launch_state(State::new(root), dark)
+}
+
+/// Launches a local-notes app with an injected external file-manager seam.
+pub fn launch_in_with_external(root: &Path, docs: FakeExternalDocuments) -> Runtime<State> {
+    launch_state(State::new(root).with_external_documents(docs), false)
 }
 
 pub fn launch_default() -> Runtime<State> {
@@ -995,6 +1001,215 @@ impl ThemeFileIo for FakeThemeFileIo {
 
     fn take_save_result(&mut self) -> Option<ThemeFileSaveOutcome> {
         self.state.lock().unwrap().pending_save.take()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Injectable external file-manager fake (pending open, active write-back, clear/discard).
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct FakeExternalState {
+    status: FakeExternalStatus,
+    name: Option<String>,
+    bytes: Option<Vec<u8>>,
+    pending_accept: bool,
+    active: bool,
+    write_failure: Option<FileError>,
+    writes: Vec<Vec<u8>>,
+    accepted: usize,
+    cleared: usize,
+    discarded: usize,
+}
+
+#[derive(Default, Clone, Copy)]
+enum FakeExternalStatus {
+    #[default]
+    None,
+    Pending,
+    Picked,
+    ReadError,
+    TooLarge,
+    Unsupported,
+}
+
+impl From<FakeExternalStatus> for ExternalOpenState {
+    fn from(status: FakeExternalStatus) -> Self {
+        match status {
+            FakeExternalStatus::None => ExternalOpenState::None,
+            FakeExternalStatus::Pending => ExternalOpenState::Pending,
+            FakeExternalStatus::Picked => ExternalOpenState::Picked,
+            FakeExternalStatus::ReadError => ExternalOpenState::ReadError,
+            FakeExternalStatus::TooLarge => ExternalOpenState::TooLarge,
+            FakeExternalStatus::Unsupported => ExternalOpenState::Unsupported,
+        }
+    }
+}
+
+/// Test double for the Android `ExternalFileBridge` seam: scripts one pending open result,
+/// records attempted write-back bytes and active-target clears/discards, and can inject write
+/// failures that later recover for retry tests.
+#[derive(Clone, Default)]
+pub struct FakeExternalDocuments {
+    state: Arc<Mutex<FakeExternalState>>,
+}
+
+impl FakeExternalDocuments {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Queues a ready external Markdown document (latest pending open wins).
+    pub fn deliver_open(&self, name: &str, content: &str) {
+        self.deliver_open_bytes(Some(name), content.as_bytes().to_vec());
+    }
+
+    /// Queues a ready external document without a provider display name (Rust fallback name).
+    pub fn deliver_open_nameless(&self, content: &str) {
+        self.deliver_open_bytes(None, content.as_bytes().to_vec());
+    }
+
+    pub fn deliver_open_bytes(&self, name: Option<&str>, bytes: Vec<u8>) {
+        let mut state = self.state.lock().unwrap();
+        state.status = FakeExternalStatus::Picked;
+        state.name = name.map(str::to_owned);
+        state.bytes = Some(bytes);
+        state.pending_accept = true;
+    }
+
+    /// Marks a pending background read that has not completed yet.
+    pub fn queue_pending(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.status = FakeExternalStatus::Pending;
+        state.name = None;
+        state.bytes = None;
+        state.pending_accept = false;
+    }
+
+    /// Completes a previously queued pending read.
+    pub fn complete_pending(&self, name: &str, content: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.status = FakeExternalStatus::Picked;
+        state.name = Some(name.to_owned());
+        state.bytes = Some(content.as_bytes().to_vec());
+        state.pending_accept = true;
+    }
+
+    pub fn fail_open(&self, error: ExternalOpenError) {
+        let mut state = self.state.lock().unwrap();
+        state.status = match error {
+            ExternalOpenError::ReadError => FakeExternalStatus::ReadError,
+            ExternalOpenError::TooLarge => FakeExternalStatus::TooLarge,
+            ExternalOpenError::Unsupported => FakeExternalStatus::Unsupported,
+        };
+        state.name = None;
+        state.bytes = None;
+        state.pending_accept = false;
+    }
+
+    /// Sets or clears the active write-back failure (`None` recovers for retry).
+    pub fn fail_writes(&self, error: Option<FileError>) {
+        self.state.lock().unwrap().write_failure = error;
+    }
+
+    /// All write-back attempts (including failed ones), oldest first.
+    pub fn writes(&self) -> Vec<Vec<u8>> {
+        self.state.lock().unwrap().writes.clone()
+    }
+
+    pub fn accepted(&self) -> usize {
+        self.state.lock().unwrap().accepted
+    }
+
+    pub fn cleared(&self) -> usize {
+        self.state.lock().unwrap().cleared
+    }
+
+    pub fn discarded(&self) -> usize {
+        self.state.lock().unwrap().discarded
+    }
+}
+
+/// Error category for scripted external open failures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalOpenError {
+    ReadError,
+    TooLarge,
+    Unsupported,
+}
+
+impl ExternalDocuments for FakeExternalDocuments {
+    fn open_state(&self) -> ExternalOpenState {
+        let mut state = self.state.lock().unwrap();
+        let status = state.status;
+        if matches!(
+            status,
+            FakeExternalStatus::ReadError
+                | FakeExternalStatus::TooLarge
+                | FakeExternalStatus::Unsupported
+        ) {
+            state.status = FakeExternalStatus::None;
+            state.name = None;
+            state.bytes = None;
+            state.pending_accept = false;
+        }
+        status.into()
+    }
+
+    fn pending_name(&self) -> Option<String> {
+        self.state.lock().unwrap().name.clone()
+    }
+
+    fn take_pending_bytes(&self) -> Option<Vec<u8>> {
+        let mut state = self.state.lock().unwrap();
+        if !matches!(state.status, FakeExternalStatus::Picked) {
+            return None;
+        }
+        let bytes = state.bytes.take();
+        state.status = FakeExternalStatus::None;
+        state.name = None;
+        if bytes.is_none() {
+            state.pending_accept = false;
+        }
+        bytes
+    }
+
+    fn accept_pending(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.pending_accept {
+            return false;
+        }
+        state.pending_accept = false;
+        state.active = true;
+        state.accepted += 1;
+        true
+    }
+
+    fn discard_pending(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.status = FakeExternalStatus::None;
+        state.name = None;
+        state.bytes = None;
+        state.pending_accept = false;
+        state.discarded += 1;
+    }
+
+    fn write_active(&self, bytes: &[u8]) -> Result<(), FileError> {
+        let mut state = self.state.lock().unwrap();
+        state.writes.push(bytes.to_vec());
+        if !state.active {
+            return Err(FileError::Unwritable);
+        }
+        match state.write_failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn clear_active(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.active = false;
+        state.cleared += 1;
     }
 }
 

@@ -14,6 +14,10 @@ use rune_core::android_ffi::{
 };
 use rune_core::android_jni::{JniAttachArgs, JniInvokeOps, notify_vm, with_attached_env};
 
+use crate::external::{
+    ExternalDocuments, ExternalOpenState, parse_open_status, parse_write_result,
+};
+use crate::files::FileError;
 use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome, PickedImage};
 use crate::saf::{SafProvider, SafTransport};
 use crate::settings::{SettingsError, SettingsStore, settings_result_from_wire};
@@ -28,10 +32,12 @@ const BRIDGE_CLASS: &CStr = c"dev/amarkdown/SafBridge";
 const IMAGE_BRIDGE_CLASS: &CStr = c"dev/amarkdown/ImageBridge";
 const SETTINGS_BRIDGE_CLASS: &CStr = c"dev/amarkdown/SettingsBridge";
 const SHARE_BRIDGE_CLASS: &CStr = c"dev/amarkdown/ShareBridge";
+const EXTERNAL_BRIDGE_CLASS: &CStr = c"dev/amarkdown/ExternalFileBridge";
 const SIG_STRING: &CStr = c"()Ljava/lang/String;";
 const SIG_BYTES: &CStr = c"()[B";
 const SIG_LIST: &CStr = c"(Ljava/lang/String;)[B";
 const SIG_WRITE: &CStr = c"(Ljava/lang/String;[B)Ljava/lang/String;";
+const SIG_BYTES_TO_STRING: &CStr = c"([B)Ljava/lang/String;";
 const SIG_ONE_STRING: &CStr = c"(Ljava/lang/String;)Ljava/lang/String;";
 const SIG_TWO_STRINGS: &CStr = c"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
 
@@ -468,6 +474,50 @@ fn call_string_with_bytes(name: &CStr, sig: &CStr, path: &str, bytes: &[u8]) -> 
     .flatten()
 }
 
+/// Calls a static method on `class` taking one `byte[]` and returning a Java `String`.
+unsafe fn call_with_bytes(
+    env: *mut JNIEnv,
+    class: jclass,
+    name: &CStr,
+    sig: &CStr,
+    bytes: &[u8],
+) -> Option<String> {
+    // SAFETY: `env` and `class` are valid; every created local ref is deleted before returning.
+    unsafe {
+        let jbytes = new_jbyte_array(env, bytes)?;
+        let args = [jvalue { l: jbytes }];
+        let result = call_static_object(env, class, name, sig, &args);
+        delete_local(env, jbytes);
+        let string = result?;
+        let text = read_jstring(env, string);
+        delete_local(env, string);
+        text
+    }
+}
+
+/// Calls a static method on `class_name` taking one `byte[]` and returning a Java `String`.
+fn call_bytes_to_string(
+    class_name: &CStr,
+    name: &CStr,
+    sig: &CStr,
+    bytes: &[u8],
+) -> Option<String> {
+    with_env(|env| {
+        // SAFETY: `env` is attached on this thread; every local ref is deleted before returning.
+        unsafe {
+            let class = find_class(env, class_name)?;
+            let result = call_with_bytes(env, class, name, sig, bytes);
+            delete_local(env, class);
+            result
+        }
+    })
+    .flatten()
+}
+
+fn call_external_string(name: &CStr) -> Option<String> {
+    call_string_on(EXTERNAL_BRIDGE_CLASS, name, SIG_STRING)
+}
+
 /// SAF transport backed by JNI calls into Kotlin's `dev.amarkdown.SafBridge`.
 struct JniSafTransport;
 
@@ -718,4 +768,53 @@ impl Sharer for AndroidSharer {
 /// The Android share seam used by `State::default`.
 pub fn sharer() -> AndroidSharer {
     AndroidSharer
+}
+
+/// Android [`ExternalDocuments`]: polls Kotlin's `ExternalFileBridge` one-shot pending open result
+/// and reads/writes the active external URI on the UI thread through JNI.
+pub struct AndroidExternalDocuments;
+
+impl ExternalDocuments for AndroidExternalDocuments {
+    fn open_state(&self) -> ExternalOpenState {
+        let Some(code) = call_external_string(c"takePendingOpenStatus") else {
+            return ExternalOpenState::None;
+        };
+        parse_open_status(&code)
+    }
+
+    fn pending_name(&self) -> Option<String> {
+        call_external_string(c"takePendingOpenName")
+    }
+
+    fn take_pending_bytes(&self) -> Option<Vec<u8>> {
+        call_no_arg_bytes(EXTERNAL_BRIDGE_CLASS, c"takePendingOpenBytes")
+    }
+
+    fn accept_pending(&self) -> bool {
+        call_external_string(c"acceptPendingOpen").as_deref() == Some(saf_wire::RESULT_OK)
+    }
+
+    fn discard_pending(&self) {
+        let _ = call_external_string(c"discardPendingOpen");
+    }
+
+    fn write_active(&self, bytes: &[u8]) -> Result<(), FileError> {
+        let code = call_bytes_to_string(
+            EXTERNAL_BRIDGE_CLASS,
+            c"writeActive",
+            SIG_BYTES_TO_STRING,
+            bytes,
+        )
+        .unwrap_or_else(|| saf_wire::ERROR_UNWRITABLE.to_owned());
+        parse_write_result(&code)
+    }
+
+    fn clear_active(&self) {
+        let _ = call_external_string(c"clearActive");
+    }
+}
+
+/// The Android external-file seam used by `State::default`.
+pub fn external_documents() -> AndroidExternalDocuments {
+    AndroidExternalDocuments
 }
