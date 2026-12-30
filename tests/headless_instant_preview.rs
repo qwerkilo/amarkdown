@@ -1882,6 +1882,201 @@ fn custom_source_entry_preserves_active_inline_block_draft_across_source_edit() 
 }
 
 #[test]
+fn custom_source_entry_with_pending_ime_maps_range_after_committing_before_block() {
+    let root = TempRoot::new("instant-custom-ime-click");
+    let tabs_src = "<!-- tabs -->\n# | 甲\n甲内容\n<!-- /tabs -->";
+    let original = format!("# 标题\n\n段落。\n\n{tabs_src}\n\n尾段。\n");
+    root.file("note.md", &original);
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "草稿");
+    advance(&mut rt, 0.05);
+    rt.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt.frame(0.0);
+    assert_eq!(
+        root.read_text("note.md"),
+        original,
+        "pending preedit stays out of disk source until the custom source click commits it"
+    );
+
+    let tabs_name = strings::custom_source_label(1, strings::TABLIST);
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.15);
+    let committed = format!("# 标题\n\n段落。草稿日本語\n\n{tabs_src}\n\n尾段。\n");
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("Source editor after pending IME + custom source click");
+    assert!(editor.focused);
+    assert_eq!(
+        editor.text.as_deref(),
+        Some(committed.as_str()),
+        "pending IME composition is committed into the preceding block before Source opens"
+    );
+    assert_eq!(
+        editor_selection_range(&editor),
+        custom_range(&committed, tabs_src),
+        "Source selection maps the clicked custom block past the committed preedit instead of stale offsets"
+    );
+
+    // Replacing the selected custom block shows the selection covers only the tabs block and the
+    // committed draft before it stays intact.
+    let new_tabs = "<!-- tabs -->\n# | 甲\n新内容\n<!-- /tabs -->";
+    let updated = format!("# 标题\n\n段落。草稿日本語\n\n{new_tabs}\n\n尾段。\n");
+    clipboard.set_content(rune::ClipboardContent::new(new_tabs));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(source_textbox_text(&rt), updated);
+    assert_eq!(root.read_text("note.md"), original);
+
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.2);
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(
+        block_textbox_text(&rt),
+        "段落。草稿日本語",
+        "active inline draft including the committed preedit survives the round trip"
+    );
+    assert!(has_text(&rt.elements(), "新内容"));
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), updated);
+}
+
+#[test]
+fn custom_source_return_falls_back_when_custom_target_is_deleted_or_moved() {
+    let tabs_src = "<!-- tabs -->\n# | 甲\n甲内容\n<!-- /tabs -->";
+    let fold_src = "<!-- fold -->\n**摘要**\n\n折叠正文\n<!-- /fold -->";
+    let tabs_name = strings::custom_source_label(1, strings::TABLIST);
+    // Deleting the first custom block renumbers the remaining fold block as custom block 1.
+    let remaining_fold_name = strings::custom_source_label(1, strings::FOLD);
+
+    // Deleting the clicked custom block while another custom block remains focuses the nearest
+    // remaining custom block's 源码 button and consumes the stale return state.
+    let root = TempRoot::new("instant-custom-deleted-other");
+    let original = format!("# 标题\n\n{tabs_src}\n\n{fold_src}\n\n尾段。\n");
+    let edited = format!("# 标题\n\n{fold_src}\n\n尾段。\n");
+    root.file("note.md", &original);
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.15);
+    select_all(&mut rt);
+    clipboard.set_content(rune::ClipboardContent::new(edited.as_str()));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("button", &tabs_name).is_err());
+    let returned_fold = rt
+        .find_by_role("button", &remaining_fold_name)
+        .expect("remaining fold source button");
+    assert!(
+        returned_fold.focused,
+        "deleted custom target falls back to nearest remaining custom source button"
+    );
+    assert!(has_text(&rt.elements(), "折叠正文") || rt.find_by_role("button", "摘要").is_ok());
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), edited);
+
+    // Deleting every custom block falls back to ordinary source-position restore: the preview
+    // renders standard blocks, exposes no stale source button, and opens no inline editor.
+    let root = TempRoot::new("instant-custom-deleted-all");
+    let original = format!("# 标题\n\n{tabs_src}\n\n尾段。\n");
+    let edited = "# 标题\n\n尾段。\n";
+    root.file("note.md", &original);
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.15);
+    select_all(&mut rt);
+    clipboard.set_content(rune::ClipboardContent::new(edited));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert!(has_text(&rt.elements(), "标题"));
+    assert!(has_text(&rt.elements(), "尾段。"));
+    assert!(rt.find_by_role("button", &tabs_name).is_err());
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err(),
+        "ordinary fallback after deleting all custom blocks does not open an inline editor"
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
+        "ordinary fallback returns to instant preview"
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), edited);
+
+    // Moving the clicked custom block (reordering it after the fold) keeps the preview and focus
+    // on a valid remaining source button without panic or stale-byte selection.
+    let root = TempRoot::new("instant-custom-moved");
+    let original = format!("# 标题\n\n{tabs_src}\n\n{fold_src}\n\n尾段。\n");
+    let edited = format!("# 标题\n\n{fold_src}\n\n{tabs_src}\n\n尾段。\n");
+    root.file("note.md", &original);
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.15);
+    select_all(&mut rt);
+    clipboard.set_content(rune::ClipboardContent::new(edited.as_str()));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    let moved_tabs_name = strings::custom_source_label(2, strings::TABLIST);
+    let focused = focused_name(&rt).expect("focused custom source button after moved-block return");
+    assert_eq!(
+        focused, remaining_fold_name,
+        "moved custom block deterministically falls back to the overlapping first custom block"
+    );
+    assert!(has_text(&rt.elements(), "折叠正文") || rt.find_by_role("button", "摘要").is_ok());
+    assert!(rt.find_by_role("button", &moved_tabs_name).is_ok());
+    assert!(rt.find_by_role("button", &remaining_fold_name).is_ok());
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), edited);
+}
+
+#[test]
+fn custom_source_return_reopens_nearest_editable_block_when_active_block_deleted() {
+    let root = TempRoot::new("instant-custom-active-deleted");
+    let tabs_src = "<!-- tabs -->\n# | 甲\n甲内容\n<!-- /tabs -->";
+    let original = format!("# 标题\n\n第二段。\n\n{tabs_src}\n\n尾段。\n");
+    let edited = format!("# 标题\n\n{tabs_src}\n\n尾段。\n");
+    root.file("note.md", &original);
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_PARAGRAPH);
+    type_text(&mut rt, "草稿");
+    advance(&mut rt, 0.05);
+    let tabs_name = strings::custom_source_label(1, strings::TABLIST);
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.15);
+    select_all(&mut rt);
+    clipboard.set_content(rune::ClipboardContent::new(edited.as_str()));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(
+        block_textbox_text(&rt),
+        "尾段。",
+        "deleted active block falls back to the nearest remaining editable standard block"
+    );
+    assert!(rt.find_by_role("button", &tabs_name).is_ok());
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), edited);
+}
+
+#[test]
 fn custom_source_failed_save_retains_draft_and_blocks_navigation() {
     let root = TempRoot::new("instant-custom-failure");
     let tabs_src = "<!-- tabs -->\n# | 甲\n甲内容\n<!-- /tabs -->";
@@ -1921,6 +2116,13 @@ fn custom_source_failed_save_retains_draft_and_blocks_navigation() {
     assert!(has_text(&rt.elements(), "甲内容修改"));
     assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
     assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_ok());
+    let returned_tabs = rt
+        .find_by_role("button", &tabs_name)
+        .expect("returned custom source button after Source edit");
+    assert!(
+        returned_tabs.focused,
+        "returning from Source after editing the custom block focuses its 源码 button"
+    );
     assert_eq!(root.bytes("note.md"), original.as_bytes());
 
     tap_button(&mut rt, strings::BACK);
@@ -2095,6 +2297,113 @@ fn custom_block_source_buttons_fit_small_viewports_and_large_font_sizes() {
             rt.click_by_role("button", strings::CODE_EXPAND);
             advance(&mut rt, 0.1);
             assert!(has_text(&rt.elements(), "fn two() {}"));
+        }
+    }
+}
+
+#[test]
+fn custom_source_buttons_and_caret_respect_keyboard_insets_and_safe_areas() {
+    let doc = "<!-- tabs -->\n# | 甲\n甲内容\n<!-- /tabs -->\n\n<!-- fold -->\n**折叠摘要**\n\n折叠正文\n<!-- /fold -->\n\n```rust title=\"demo.rs\"\nfn one() {}\n```\n";
+    let targets = [
+        (
+            strings::custom_source_label(1, strings::TABLIST),
+            "<!-- tabs -->\n# | 甲\n甲内容\n<!-- /tabs -->",
+        ),
+        (
+            strings::custom_source_label(2, strings::FOLD),
+            "<!-- fold -->\n**折叠摘要**\n\n折叠正文\n<!-- /fold -->",
+        ),
+        (
+            strings::custom_source_label(3, strings::BLOCK_CODE),
+            "```rust title=\"demo.rs\"\nfn one() {}\n```",
+        ),
+    ];
+    let safe_area = [24.0_f32, 12.0, 16.0, 12.0];
+    for (viewport, keyboard) in [((390.0, 844.0), 260.0), ((360.0, 640.0), 240.0)] {
+        for font_size in [FontSize::Standard, FontSize::ExtraLarge] {
+            let root = TempRoot::new(&format!(
+                "instant-custom-inset-{}-{}-{}",
+                viewport.0,
+                viewport.1,
+                match font_size {
+                    FontSize::Standard => "standard",
+                    FontSize::Large => "large",
+                    FontSize::ExtraLarge => "extra-large",
+                }
+            ));
+            root.file("note.md", doc);
+            let mut rt = launch_in_viewport(root.path(), viewport);
+            open_doc(&mut rt, "note.md");
+            rt.update(move |s, _| s.set_font_size(font_size));
+            rt.set_safe_area(safe_area);
+            rt.set_keyboard_inset(keyboard);
+            advance(&mut rt, 0.2);
+            let visible_bottom = viewport.1 - safe_area[2].max(keyboard);
+            let left = safe_area[3];
+            let right = viewport.0 - safe_area[1];
+            for (name, snippet) in &targets {
+                let name = name.as_str();
+                let snippet = *snippet;
+                scroll_preview_until_visible(&mut rt, name);
+                let button = rt
+                    .find_by_role("button", name)
+                    .unwrap_or_else(|err| panic!("source button {name:?} with insets: {err}"));
+                assert!(
+                    button.rect[0] >= left - 0.5 && button.rect[0] + button.rect[2] <= right + 0.5,
+                    "{name:?} fits horizontal safe area at {viewport:?} {font_size:?}: rect={:?} safe={safe_area:?}",
+                    button.rect
+                );
+                assert!(
+                    button.rect[1] >= -0.5
+                        && button.rect[1] + button.rect[3] <= visible_bottom + 0.5,
+                    "{name:?} stays above keyboard/safe bottom inset at {viewport:?} {font_size:?}: rect={:?} visible_bottom={visible_bottom}",
+                    button.rect
+                );
+                rt.click_by_role("button", name);
+                advance(&mut rt, 0.2);
+                let editor = rt
+                    .find_by_role("textbox", strings::EDITOR_LABEL)
+                    .expect("Source editor with keyboard/safe-area insets");
+                assert!(editor.focused);
+                assert_eq!(editor_selection_range(&editor), custom_range(doc, snippet));
+                let caret = editor
+                    .caret
+                    .expect("Source caret with keyboard/safe-area insets");
+                let wrapper = textbox_wrapper_rect(&rt, strings::EDITOR_LABEL);
+                assert!(
+                    caret[0] >= left - 1.0 && caret[0] <= right + 1.0,
+                    "Source caret stays inside horizontal safe area at {viewport:?} {font_size:?}: caret={caret:?} wrapper={wrapper:?}"
+                );
+                assert!(
+                    caret[1] >= wrapper[1] - 1.0 && caret[1] <= wrapper[1] + wrapper[3] + 1.0,
+                    "Source caret is revealed inside the editor wrapper at {viewport:?} {font_size:?}: caret={caret:?} wrapper={wrapper:?}"
+                );
+                assert!(
+                    caret[1] >= safe_area[0] - 1.0 && caret[1] <= visible_bottom + 1.0,
+                    "Source caret stays visible above keyboard/safe bottom inset at {viewport:?} {font_size:?}: caret={caret:?} visible_bottom={visible_bottom}"
+                );
+                tap_button(&mut rt, strings::PREVIEW);
+                advance(&mut rt, 0.2);
+                let returned = rt
+                    .find_by_role("button", name)
+                    .expect("returned custom source button with insets");
+                assert!(
+                    returned.focused,
+                    "focus returns to the custom source button with insets at {viewport:?} {font_size:?}"
+                );
+                assert!(
+                    returned.rect[0] >= left - 0.5
+                        && returned.rect[0] + returned.rect[2] <= right + 0.5,
+                    "returned button fits horizontal safe area at {viewport:?} {font_size:?}: rect={:?}",
+                    returned.rect
+                );
+                assert!(
+                    returned.rect[1] >= -0.5
+                        && returned.rect[1] + returned.rect[3] <= visible_bottom + 0.5,
+                    "returned focused button stays above keyboard/safe bottom inset at {viewport:?} {font_size:?}: rect={:?} visible_bottom={visible_bottom}",
+                    returned.rect
+                );
+            }
         }
     }
 }
