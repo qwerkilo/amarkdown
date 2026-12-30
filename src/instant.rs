@@ -114,6 +114,38 @@ pub struct ActiveBlock {
     pub kind: InstantBlockKind,
 }
 
+/// Previously active standard block captured when a custom block opened the full-page Source
+/// editor, so returning restores that same inline editor and selection.
+struct SourceReturnActive {
+    range: Range<usize>,
+    selection: (usize, usize),
+}
+
+/// Location/state captured when a custom block's whole-block 源码 button opened the Source editor:
+/// the custom block range plus the source snapshot used to remap positions if Source edits land
+/// before returning to instant preview.
+struct CustomSourceReturn {
+    range: Range<usize>,
+    source_at_entry: String,
+    active: Option<SourceReturnActive>,
+}
+
+/// Target returned to instant preview after a Source-editor visit: the element to scroll into
+/// view and an optional element to focus once shown.
+pub struct RestoredPosition {
+    pub scroll_key: String,
+    pub focus_key: Option<String>,
+}
+
+impl RestoredPosition {
+    fn active() -> Self {
+        Self {
+            scroll_key: ACTIVE_BLOCK_KEY.to_owned(),
+            focus_key: Some("block-editor".to_owned()),
+        }
+    }
+}
+
 /// Instant preview editing state shared by the view and the app coordinator.
 #[derive(Default)]
 pub struct InstantPreview {
@@ -122,6 +154,8 @@ pub struct InstantPreview {
     editor: TextEdit,
     /// Last known block/selection source byte offset for preview <-> Source editor positioning.
     anchor: Option<usize>,
+    /// Pending return target while the Source editor was opened from a custom block's 源码 button.
+    source_return: Option<CustomSourceReturn>,
 }
 
 impl InstantPreview {
@@ -160,6 +194,77 @@ impl InstantPreview {
         self.active = None;
         self.editor = TextEdit::default();
         self.anchor = None;
+        self.source_return = None;
+    }
+
+    /// Captures the custom-block Source-editor return state before the app switches screens. The
+    /// active inline block (if any) stays mounted so it can be restored on return.
+    pub fn begin_custom_source_return(&mut self, source: &str, range: Range<usize>) {
+        let active = self.active.as_ref().and_then(|active| {
+            self.selection_in_source()
+                .map(|selection| SourceReturnActive {
+                    range: active.range.clone(),
+                    selection,
+                })
+        });
+        self.source_return = Some(CustomSourceReturn {
+            range,
+            source_at_entry: source.to_owned(),
+            active,
+        });
+    }
+
+    /// Drops a pending custom-block Source return target (entering Source normally or reading).
+    pub fn clear_custom_source_return(&mut self) {
+        self.source_return = None;
+    }
+
+    /// Whether a Source-editor visit opened from a custom block still needs its preview state
+    /// restored on return.
+    pub fn has_custom_source_return(&self) -> bool {
+        self.source_return.is_some()
+    }
+
+    /// Restores the preview target captured by [`Self::begin_custom_source_return`] against the
+    /// current source/block view, mapping byte ranges through any edits made in Source. Returns
+    /// `None` when the custom block or a previously active block no longer exists, after consuming
+    /// the return state so the caller can fall back to ordinary source-position restoration.
+    pub fn finish_custom_source_return(
+        &mut self,
+        source: &str,
+        blocks: &[Block],
+    ) -> Option<RestoredPosition> {
+        let ret = self.source_return.take()?;
+        let change = source_change(&ret.source_at_entry, source);
+        let map = |offset: usize| {
+            change
+                .as_ref()
+                .map_or(offset, |c| c.map_offset(offset, true))
+        };
+        if let Some(active) = ret.active {
+            let editable = editable_blocks(source, blocks);
+            let mapped_start = map(active.range.start);
+            if let Some(block) = block_at_offset(&editable, mapped_start, source.len()).cloned() {
+                let anchor = local_selection_offset(&block, map(active.selection.0));
+                let focus = local_selection_offset(&block, map(active.selection.1));
+                self.open(source, block.range, block.kind, Some((anchor, focus)));
+                return Some(RestoredPosition::active());
+            }
+            self.active = None;
+            self.editor = TextEdit::default();
+            return None;
+        }
+        self.active = None;
+        self.editor = TextEdit::default();
+        let mapped_start = map(ret.range.start);
+        let mapped_end = map(ret.range.end);
+        let target = find_custom_source_block(blocks, mapped_start..mapped_end)?;
+        let (scroll_key, focus_key) = custom_source_keys(&target.kind)?;
+        self.anchor = Some(target.range.start);
+        Some(RestoredPosition {
+            scroll_key,
+            focus_key: Some(focus_key),
+        })
     }
 
     /// Opens `range` as the active inline block, seeding the field with its source slice and
@@ -829,6 +934,43 @@ pub fn block_at_offset(
         .iter()
         .find(|block| block.range.start >= offset)
         .or(Some(last))
+}
+
+/// Stable element key of the accessible 源码 button belonging to the custom block with `id`.
+pub fn custom_source_button_key(id: usize) -> String {
+    format!("custom-source-{id}")
+}
+
+/// Element keys `(scroll_root, source_button)` of a source-entry custom block, or `None` for
+/// standard Markdown and `[TOC]` blocks.
+pub fn custom_source_keys(kind: &BlockKind) -> Option<(String, String)> {
+    match kind {
+        BlockKind::Tabs { id, .. } => {
+            Some((format!("tabs-block-{id}"), custom_source_button_key(*id)))
+        }
+        BlockKind::Fold { id, .. } => {
+            Some((format!("fold-wrapper-{id}"), custom_source_button_key(*id)))
+        }
+        BlockKind::Code { id, .. } => {
+            Some((format!("code-group-{id}"), custom_source_button_key(*id)))
+        }
+        _ => None,
+    }
+}
+
+/// Finds the source-entry custom block whose current range still covers the mapped range.
+fn find_custom_source_block(blocks: &[Block], range: Range<usize>) -> Option<&Block> {
+    blocks.iter().find(|block| {
+        if !matches!(
+            block.kind,
+            BlockKind::Tabs { .. } | BlockKind::Fold { .. } | BlockKind::Code { .. }
+        ) {
+            return false;
+        }
+        let overlaps = range.start < block.range.end && block.range.start < range.end;
+        let contains_start = block.range.start <= range.start && range.start <= block.range.end;
+        overlaps || contains_start
+    })
 }
 
 /// Largest UTF-8 char boundary at or below `offset`, clamped to `source.len()`.

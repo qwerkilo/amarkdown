@@ -1,4 +1,4 @@
-# 主题快照回归基线（TICKET 10；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题，工单 10 刷新 104 张即时预览基线）
+# 主题快照回归基线（TICKET 14；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题，工单 10 刷新 104 张即时预览基线，工单 14 仅刷新 52 张 `blocks` 基线）
 
 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` 用真实 headless CLI
 （`amarkdown --snap … --tree … --theme light|dark --scale 1`，经宿主/headless 专用
@@ -12,8 +12,9 @@ featured 主题），与 `theme::builtin_presets()`、`tests/headless_theme.rs` 
 ## 命名规则与全量计数
 
 - **书房（Study）2 个 preset、8 张**：保留既有扁平文件名 `light-<scene>.png` /
-  `dark-<scene>.png`（位于本目录根），文件路径与内容与工单 05 之前逐字节一致（工单 09 未有意
-  改变书房视觉）。
+  `dark-<scene>.png`（位于本目录根）；路径稳定；工单 05 导出的 8 张书房基线曾与工单 09 保持
+  逐字节一致，工单 10 有意刷新其中 `preview`/`blocks` 4 张，工单 14 再有意刷新 `blocks` 2 张，
+  其余 `library`/`edit-palette` 4 张保持（历史细节见下文各工单记录）。
 - **上游 50 个 preset、200 张**：`upstream/<category>/<preset-id>/<scene>.png`，其中
   `<category>` 为 `light`（18 preset × 4 = 72 张）或 `dark`（32 preset × 4 = 128 张），
   `<preset-id>` 为内置目录的稳定上游 ID（如 `upstream/light/ayu-light/library.png`、
@@ -33,7 +34,7 @@ featured 主题），与 `theme::builtin_presets()`、`tests/headless_theme.rs` 
 | `library` | 全部 52 主题（书房根文件 + 上游 `upstream/.../library.png`） | 文件库：顶栏「新建」+ 设置齿轮 + 路径行「已自动保存」+ 搜索栏 + 默认展开的文件夹行（展开/收起钮、直接计数、操作钮）+ 嵌套笔记卡 + 根目录组（固定 mtime 的 fixtures 副本） | 390×844 |
 | `preview` | 全部 52 主题 | `fixtures/preview.md` 完整即时预览（标题、列表、引用、链接、表格、代码、diff、mermaid、图片/缺失图、分类/字数/状态元信息行、返回/源码/阅读/大纲/分享顶栏；标准 Markdown 顶层块为可点击的独立渲染块，不显示源码标记） | 390×1420 |
 | `edit-palette` | 全部 52 主题 | 编辑页（返回/文档信息/查找/大纲/分享顶栏）+ 11 项选择格式工具栏 + 斜杠命令面板打开（两组 12 项，右侧真实 Markdown/上游语法提示） | 390×844 |
-| `blocks` | 全部 52 主题 | 内容标签、折叠块、增强代码块、行内代码与引用（含预览元信息/返回/源码/阅读/大纲/分享顶栏；标准 Markdown 块为可点击渲染块） | 390×700 |
+| `blocks` | 全部 52 主题 | 内容标签、折叠块、增强代码块（每块含紧凑可聚焦「源码」按钮：`源码：内容标签 1`/`源码：折叠块 2`/`源码：代码块 3`）、行内代码与引用（含预览元信息/返回/源码/阅读/大纲/分享顶栏；标准 Markdown 块为可点击渲染块） | 390×700 |
 
 ## 如何重新生成基线
 
@@ -76,18 +77,17 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   `contrast_audit_meets_documented_thresholds_for_all_builtin_themes` 审计全部 52 preset，
   syntax 颜色对每个 preset 的 `code_bg` ≥ 4.5）；字形像素相对背景最高对比度：书房 8 张保持
   ≥ 2.95:1，上游 50 主题 ≥ 2.0:1（容忍 3:1/4.5:1 边界主题的细字抗锯齿覆盖率，实测最差值由
-  `AMARKDOWN_THEME_AUDIT_REPORT=1` 输出记录于 `docs/amarkdown-audit.md` §31）；每个边框相对其
+  `AMARKDOWN_THEME_AUDIT_REPORT=1` 输出记录于 `docs/amarkdown-audit.md` §32）；每个边框相对其
   描边表面 ≥ 1.2；208 张 PNG 字节互不重复。
-- **当前全量审计计数（工单 10）**：每个主题 4 屏 = **115 个文字区域 / 61 个边框区域**
-  （`library` 27/25、`preview` 36/11、`edit-palette` 33/15、`blocks` 19/10）；52 个内置主题共
-  **5,980 个文字区域 / 3,172 个边框区域**，全部通过。8 张书房子集为 **230 文字 / 122 边框
-  区域**（每主题 115/61 ×2）。相比工单 09 的 **117/59**（每主题；6,084/3,068，书房子集
-  234/118，历史快照），工单 10 在每个 `preview` 与 `blocks` 场景各 -1 文字区域 / +1 边框区域：
-  文字区域减少来自删除旧预览「编辑」FAB 的可见文字标签（新顶栏「源码」圆钮只画图标、无文字），
-  边框区域增加来自新增的 1px 描边「源码」圆钮（旧编辑 FAB 为填充胶囊无边框）；标准块包装本身
-  不改变区域计数；`library` 与 `edit-palette` 场景计数不变。工单 04/09 的全 52 preset 程序化
-  令牌/对比度/语法色/全表面/无障碍审计继续由 `headless_theme` 覆盖；工单 05 引入、工单 09 扩展、
-  工单 10 刷新了全主题像素级 golden 基线。
+- **当前全量审计计数（工单 14）**：每个主题 4 屏 = **118 个文字区域 / 61 个边框区域**
+  （`library` 27/25、`preview` 36/11、`edit-palette` 33/15、`blocks` 22/10）；52 个内置主题共
+  **6,136 个文字区域 / 3,172 个边框区域**，全部通过。8 张书房子集为 **236 文字 / 122 边框
+  区域**（每主题 118/61 ×2）。相比工单 10 的 **115/61**（每主题；5,980/3,172，书房子集
+  230/122，历史快照），工单 14 仅在 `blocks` 场景每块新增 1 个「源码」文字区域（3 块共 +3：
+  19→22），按钮使用 accent_surface 填充/无边框文本胶囊故边框区域保持 10（+0）；`library`、
+  `preview`/`edit-palette` 场景计数不变。工单 09 历史计数为 117/59、6,084/3,068、书房 234/118；
+  工单 04/09 的全 52 preset 程序化令牌/对比度/语法色/全表面/无障碍审计继续由 `headless_theme`
+  覆盖；工单 05 引入、工单 09 扩展、工单 10 刷新 104 张、工单 14 刷新 52 张像素级 golden 基线。
 - P1 阅读与导航落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
   `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
   编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
@@ -254,3 +254,26 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   43,037–110,015 字节，历史快照）；验证记录见 `docs/amarkdown-audit.md` §31。工单 10 评审修复
   （非活动块 memoization、文本可选、引用定义、IME 转换提交、撤销跨块重定位等）未改变默认视觉，208 张
   基线仍与 5224575 逐字节一致。工单 15 的最终全量整合/刷新仍待后续完成。
+
+- 工单 14（即时预览自定义块整块源码入口，实现待评审）有意仅重新生成 **52 张基线**：全部 52 个主题的
+  `blocks.png`，即 **2 张书房根文件**（`tests/snapshots/theme/light-blocks.png`、
+  `dark-blocks.png`）+ **50 张上游**（`upstream/<category>/<preset-id>/blocks.png`，18 浅 + 32 深）。
+  `BLOCKS_DOC` 是唯一同时含 `<!-- tabs -->`、`<!-- fold -->` 与增强代码块（`title="safety.rs" {2}`）
+  的 golden 场景；三块现在各新增紧凑可见「源码」按钮（tabs 标签条行右侧、fold 卡片头部折叠切换按钮
+  右侧、增强代码块头部语言标签右侧，`accent_surface` 填充 + `accent` 文字、无边框、随 `font_scale`
+  缩放）。**精确像素差异（本机脚本对照 `6ba59b9`）**：52 张变更图每张变化 **8,115–8,134 个像素**
+  （`light-blocks.png` 8,125、`dark-blocks.png` 8,128），全部 bbox `(20,198)–(369,623)`；逐行分带：
+  ① tabs 标签条「源码」按钮 y≈198–216（x≈312–351）；② fold 头部「源码」按钮 y≈353–371
+  （x≈300–339）；③ 增强代码块头部「源码」按钮 y≈416–434（x≈298–337）；④ 代码块头部因 19pt 按钮
+  高于原 18pt 标题行使头部高度 36→37px（+1px），其下代码正文/高亮行与引用块整体下移 1px 导致
+  y≈455–623 的重排抗锯齿像素变化（无裁剪/无区域丢失，引用块仍在 390×700 内）；tabs 标签条高度与
+  fold 卡片高度不变（按钮与原有行高同排），其余区域像素不变。**其余 156 张基线逐字节不变**：
+  全部 52 张 `preview.png`（`fixtures/preview.md` 无自定义块；2 张书房根文件 + 50 张上游）+ 全部
+  52 张 `library.png` + 全部 52 张 `edit-palette.png`（同样各 2 张书房根文件 + 50 张上游），合计
+  6 张书房根文件 + 150 张上游。重新生成后不带 `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节复验全部 208 张
+  通过，精确 208 张 PNG 目录树/208 张字节唯一/色板 token/对比度审计通过；联合审计更新为
+  **6,136 文字 / 3,172 边框区域**（每主题 118/61；`preview` 36/11、`blocks` 22/10；书房子集
+  **236/122**；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1，与工单 10 相同）；当前 208 张
+  总大小 **16,384,461 字节（约 15.6 MiB）**，每张 **41,303–106,120 字节**（工单 10 时为
+  16,293,386 字节、39,209–106,120 字节，历史快照）；验证记录见 `docs/amarkdown-audit.md` §32。
+  工单 14 新增测试与既有代码块测试调整见同节。工单 15 的最终全量整合/刷新仍待后续完成。
