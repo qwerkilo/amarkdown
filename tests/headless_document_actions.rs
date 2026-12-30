@@ -99,7 +99,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
     let state = action_state(&root, FakeSharer::ok());
     let mut rt = launch_state_in(state, false, (390.0, 844.0));
 
-    // Preview top bar: 返回 / 源码 / 阅读 / 大纲 / 分享.
+    // Preview top bar: 返回 / 源码 / 阅读 / 大纲 / 主题 / 分享.
     open_card(&mut rt, "山间小记.md");
     let topbar = rt
         .find_by_role("navigation", strings::DOC_NAV)
@@ -119,6 +119,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
             strings::SOURCE.to_string(),
             strings::READING.to_string(),
             strings::OUTLINE.to_string(),
+            strings::THEME.to_string(),
             strings::SHARE.to_string(),
         ],
         "preview top bar action order"
@@ -203,7 +204,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
             .is_err()
     );
 
-    // Edit top bar: 返回 / 查找 / 大纲 / 分享, with help on share.
+    // Edit top bar: 返回 / 查找 / 大纲 / 主题 / 分享, with help on share.
     tap_button(&mut rt, strings::SOURCE);
     let topbar = rt
         .find_by_role("navigation", strings::DOC_NAV)
@@ -222,6 +223,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
             strings::BACK.to_string(),
             strings::FIND.to_string(),
             strings::OUTLINE.to_string(),
+            strings::THEME.to_string(),
             strings::SHARE.to_string(),
         ],
         "edit top bar action order"
@@ -814,6 +816,7 @@ fn share_sheet_and_edit_topbar_fit_both_viewports_with_long_filename() {
             strings::BACK,
             strings::READING,
             strings::OUTLINE,
+            strings::THEME,
             strings::SHARE,
         ] {
             let button = rt
@@ -862,7 +865,7 @@ fn share_sheet_and_edit_topbar_fit_both_viewports_with_long_filename() {
         );
         tap_quick(&mut rt, "button", strings::CANCEL);
 
-        // Edit top bar keeps its three actions inside 390/360 and truncates document info.
+        // Edit top bar keeps its actions inside 390/360 and truncates document info.
         tap_button(&mut rt, strings::SOURCE);
         let topbar = rt
             .find_by_role("navigation", strings::DOC_NAV)
@@ -872,6 +875,7 @@ fn share_sheet_and_edit_topbar_fit_both_viewports_with_long_filename() {
             strings::BACK,
             strings::FIND,
             strings::OUTLINE,
+            strings::THEME,
             strings::SHARE,
         ] {
             let button = rt

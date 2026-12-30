@@ -117,6 +117,13 @@ pub static ICON_SETTINGS: Icon = Icon {
     body: r#"<circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v2.3M12 18.9v2.3M2.8 12h2.3M18.9 12h2.3M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M18.5 5.5l-1.6 1.6M7.1 16.9l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
 };
 
+/// 1.8px line icon: sun (the preview/edit top bar's round 「主题」 button).
+pub static ICON_THEME: Icon = Icon {
+    name: "am-theme",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.4v2.3M12 19.3v2.3M2.4 12h2.3M19.3 12h2.3M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#,
+};
+
 /// 1.8px line icon: share nodes (the preview/edit top bar's round 「分享」 button).
 pub static ICON_SHARE: Icon = Icon {
     name: "am-share",
@@ -146,7 +153,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let doc = render_preview_document(s, theme, &frame, reading);
 
     // Pinned after the scrolling content in the retained tree: Rune's retained/memo pass stays
-    // stable when focus leaves custom blocks for the Source editor with five top-bar controls,
+    // stable when focus leaves custom blocks for the Source editor with six top-bar controls,
     // while explicit tab_index values keep Tab/Shift+Tab starting at the top bar in visual order.
     let topbar = row()
         .key("topbar")
@@ -189,8 +196,14 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                         .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_outline()),
                 )
                 .child(
-                    round_button(theme, "preview-share", strings::SHARE, &ICON_SHARE, 18.0)
+                    round_button(theme, "preview-theme", strings::THEME, &ICON_THEME, 18.0)
                         .tab_index(5)
+                        .help(strings::SETTINGS_THEME_HELP)
+                        .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_theme_selector()),
+                )
+                .child(
+                    round_button(theme, "preview-share", strings::SHARE, &ICON_SHARE, 18.0)
+                        .tab_index(6)
                         .help(strings::SHARE_HELP)
                         .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_share_sheet()),
                 ),
@@ -268,6 +281,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         layer.extend(palette_layers);
         outline_sheet(s, theme, cx, layer);
         share_sheet(s, theme, cx, layer);
+        crate::library::theme_overlays(s, theme, cx, layer);
     })
 }
 

@@ -263,11 +263,17 @@ impl AppSurface {
         self.clear_theme_transients();
     }
 
-    /// Opens the theme selector sheet above the open settings dialog on the library.
+    /// Opens the theme selector sheet: above the open settings dialog on the library, or
+    /// directly from an uncluttered preview/edit top bar.
     pub fn open_theme_selector(&mut self) {
-        if self.screen == Screen::Library && self.settings_open && !self.reading_mode {
+        if self.reading_mode {
+            return;
+        }
+        if self.screen == Screen::Library && self.settings_open {
             self.clear_theme_transients();
             self.theme_selector_open = true;
+        } else if matches!(self.screen, Screen::Preview | Screen::Edit) {
+            self.open_exclusive(Overlay::ThemeSelector);
         }
     }
 
@@ -325,6 +331,7 @@ impl AppSurface {
             Overlay::Outline => self.outline_open = true,
             Overlay::Palette => self.palette_open = true,
             Overlay::Settings => self.settings_open = true,
+            Overlay::ThemeSelector => self.theme_selector_open = true,
             Overlay::ShareSheet => self.share_sheet_open = true,
         }
     }
@@ -335,5 +342,6 @@ enum Overlay {
     Outline,
     Palette,
     Settings,
+    ThemeSelector,
     ShareSheet,
 }

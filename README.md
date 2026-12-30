@@ -85,7 +85,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   stay byte-identical; ticket 11 changed no default static scene so all 208 baselines remain
   byte-identical. Static test counts: ticket 14 initial 424, ticket 14 review branch 431, ticket 11
   initial branch 431, ticket 11 review-fix merged tree 444, merged tree with ticket 14 review
-  fixes 451, plus first-run folder-gate theme entry fix 452. Android touch/IME/performance remain UNVERIFIED (manual checklists §17/§18/§19).
+  fixes 451, first-run folder-gate theme entry fix 452, document-topbar direct theme entry fix 453. Android touch/IME/performance remain UNVERIFIED (manual checklists §17/§18/§19).
 - **Editor & autosave**: instant-preview inline block editing (with active-block format toolbar and
   slash tools) ↔ full-page Source editor (preview top bar 「源码」; edit screen 「预览」 FAB),
   monospace `TextArea` (Enter inserts newline or continues lists in instant preview),
@@ -148,7 +148,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   dev/ino verification, never resurrecting a deleted target or clobbering an externally replaced
   one). Device SAF create/rename/delete flows are **unverified** (see
   `docs/android-saf-manual-verification.md`).
-- **Settings & share (P4)**: a round 「设置」 gear in the library header opens a scrollable 书房
+- **Settings & share (P4)**: a round 「设置」 gear in the library header and folder gates opens a scrollable 书房
   `Dialog` (persistent base layer across screens like the search field) with appearance radios
   (`跟随系统` / `浅色` / `深色`, default follow system, forced modes override live system changes on
   every surface including the dialog and notices), document font radios (`标准` / `大` / `特大` at
@@ -168,7 +168,9 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   current slot selection; clicking a card writes that category's slot (defaults 书房浅色 /
   书房深色), redraws immediately only when
   that slot drives the current effective appearance and otherwise stores it for the next matching
-  appearance/system switch, then closes back to settings with focus return. The theme selector
+  appearance/system switch, then closes back to settings with focus return. The preview and edit
+  top bars also expose a direct 「主题」 round button that opens the same grouped selector without
+  the settings dialog; selecting a card or dismissing returns focus to that button. The theme selector
   also exposes custom-theme actions `从当前主题复制` (inherits the active theme's category and
   starts from its palette/syntax) and `新建空白` (choose light/dark); custom theme cards add
   edit/delete affordances while built-in cards expose none (copy only). The `主题编辑器`
@@ -188,8 +190,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   default motion; unknown/wrong-category/missing/removed upstream or custom slots fall back to
   the matching 书房 preset; failed theme writes keep the in-memory collection/slot and show a
   non-blocking 《设置写入失败，主题已在当前会话中生效。》 alert.
-  Preview (`返回 / 源码 / 阅读 / 大纲 / 分享`) and edit
-  (`返回 / 查找 / 大纲 / 分享`) top bars open a `分享文档` sheet naming the file with
+  Preview (`返回 / 源码 / 阅读 / 大纲 / 主题 / 分享`) and edit
+  (`返回 / 查找 / 大纲 / 主题 / 分享`) top bars open a `分享文档` sheet naming the file with
   `复制 Markdown` (real clipboard via Rune `Tx::copy_then`, latest in-memory source including
   unsaved edits, 2s `已复制 Markdown` / `无法复制 Markdown` bottom-anchored non-blocking toasts)
   and `分享 Markdown` through a `Sharer` seam (host unavailable default, Android `ACTION_SEND`
@@ -244,7 +246,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   `violet-diary` rendered surfaces are intentionally updated for its new featured motion), and
   60 new upstream baselines (15 new featured themes × 4) live under
   `upstream/<category>/<preset-id>/<scene>.png`; rendered-tree/PNG audits cover 6,136 text /
-  3,172 border regions (Study subset 236 / 122; ticket 10 historical 5,980 / 3,172 / 230 / 122;
+  3,328 border regions (Study subset 236 / 128; ticket 10 historical 5,980 / 3,172 / 230 / 122;
   ticket 09 historical 6,084 / 3,068 / 234 / 118) and verify rendered preset pixels
   (host/headless `AMARKDOWN_THEME_PRESET` selects a built-in preset for the snapshot harness
   only). Custom themes
@@ -300,7 +302,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/main.rs` | Binary entry (`rune::run(app_spec())`); debug builds carry Rune's headless CLI. |
 | `src/lib.rs` | Library exports and `rune::android_main!`. |
 | `src/app.rs` | `State`: orchestrates `state.surface` and `state.instant` with the library/editing/find/image/theme-editor sessions, app settings/sharer seams and Rune math client; high-level navigation (open/back/edit/preview/reading/outline entries), block-level instant preview activation/commit/undo/redo and mode-switch selection/scroll restoration plus custom-block 源码 entry exact-range selection and return-state restoration, find/replace and selection formatting, image-session effects, library-session outcome/effect application (relocating or clearing the open document, opening created notes in the default instant preview with an empty active block, returning to the library gate when authorization is not ready), custom theme draft open/save/delete/fallback + non-blocking write-failure notice, theme JSON import/export + pending platform result polling + status/alert notices, launchers, lifecycle/poll hooks, `app_spec()`/`app_with_state()`. Re-exports `Screen` from `surface`. |
-| `src/surface.rs` | `AppSurface` (`Screen`, mutually exclusive outline/share/settings/palette overlays, the theme selector sheet above settings, reading mode, `DocumentNotice`/`DocumentNoticeKind`/`NOTICE_SECONDS`, theme selector/editor transient notices and pending theme-file operation): narrow read API plus silent no-op screen-gated transitions (`show_library`/`open_document`/`enter_edit`/`show_preview`/`enter_reading`/`exit_reading`/`open_*`/`close_*`), notice deadline and `poll_notice`. |
+| `src/surface.rs` | `AppSurface` (`Screen`, mutually exclusive outline/share/settings/palette/theme-selector overlays, the theme selector sheet above settings or directly from preview/edit, reading mode, `DocumentNotice`/`DocumentNoticeKind`/`NOTICE_SECONDS`, theme selector/editor transient notices and pending theme-file operation): narrow read API plus silent no-op screen-gated transitions (`show_library`/`open_document`/`enter_edit`/`show_preview`/`enter_reading`/`exit_reading`/`open_*`/`close_*`), notice deadline and `poll_notice`. |
 | `src/sheet.rs` | `StudySheet` 书房 dialog layer shared by the outline, share, settings, theme selector/editor/delete confirmation and library forms (fit/fixed/max height clamped to available space, scrim, safe-area and keyboard padding, dismissal/focus return) and `app_root` composition mounting the persistent search field + settings gear base layers under every screen root. |
 | `src/outline.rs` | `Outline` / `OutlineEntry`: top-level ATX/Setext heading extraction, inline-cleaned display text (literal `_`/`*`, links/references/autolinks), source offsets and stable content-derived preview anchor keys. |
 | `src/find.rs` | `FindSession`: query/replacement `TextEdit` buffers, literal Unicode full-case-fold matching (`rune_kit::search::Fold`) or `Aa` exact matching, current/total match state, and find/replace commands returning `FindEffect`. |
@@ -312,8 +314,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `src/session.rs` | `EditingSession`: the open document, source buffer and autosave state; open/edit/debounce/flush/retry over the `FileProvider` seam only, shared `undo`/`redo`/`set_selection` and narrow `relocate` / `close` methods for library rename/delete and mode-switch positioning. |
 | `src/image_session.rs` | `ImageSession`: image picker seam, background encode job with latest-wins replacement, pending state, zh-CN error copy and `ImageEffect` for app wiring. |
 | `src/library.rs` | Recursive library tree model (`Library`, `Folder`, `Note`, `LibraryRow`), pure name/search helpers, shared header/state panels, virtualized tree/search lists, row menus, form/delete, settings dialog (「主题」 entry + Gentle/Full/Off motion radios and four protection switches), grouped light/dark theme selector with copy/new-blank, import and custom edit/export/delete affordances, fixed success/error notice row, theme editor sheet (live sample card, contrast warnings, inline validation, reset/save) and delete confirmation built on `StudySheet`, folder gate. |
-| `src/view.rs` | Surface dispatch and default instant-preview screen: clickable `article` standard blocks, inline block editor card (source `TextArea` + live re-render + 完成) with shared undo/redo key routing, pinned top bar (`返回 / 源码 / 阅读 / 大纲 / 分享`) with explicit Tab order, meta row (category pill + path/size/字 count + autosave status), paper card, reading mode read-only whole-chunk rendering/chrome/exit FAB, tabs/fold/code blocks with per-block focusable 源码 entry buttons in instant preview (hidden in reading; preamble, scaled max-lines toggle, code-only wrap scroll frame off-mode), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline and share sheets built on `StudySheet`, bottom-anchored document notice toast, image frame hook. |
-| `src/editor.rs` | Edit screen: top bar (返回/查找/大纲/分享), horizontally scrollable 11-action format toolbar, inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, scrollable slash popover, image error banner, `app_root` layer composition with share sheet and bottom toast hooks. |
+| `src/view.rs` | Surface dispatch and default instant-preview screen: clickable `article` standard blocks, inline block editor card (source `TextArea` + live re-render + 完成) with shared undo/redo key routing, pinned top bar (`返回 / 源码 / 阅读 / 大纲 / 主题 / 分享`) with explicit Tab order and direct theme selector entry, meta row (category pill + path/size/字 count + autosave status), paper card, reading mode read-only whole-chunk rendering/chrome/exit FAB, tabs/fold/code blocks with per-block focusable 源码 entry buttons in instant preview (hidden in reading; preamble, scaled max-lines toggle, code-only wrap scroll frame off-mode), nested list/listitem `[TOC]` tree, shared outline/TOC row metrics and heading block keys, outline and share sheets built on `StudySheet`, bottom-anchored document notice toast, image frame hook. |
+| `src/editor.rs` | Edit screen: top bar (返回/查找/大纲/主题/分享) with direct theme selector entry, horizontally scrollable 11-action format toolbar, inline find & replace panel that reflows the source card/editor inside the window, shared panel buttons, source card/`TextArea`, scrollable slash popover, image error banner, `app_root` layer composition with share sheet and bottom toast hooks. |
 | `src/blocks.rs` | `BlockView` (parsed blocks + exact `Block.range` source byte ranges + per-block tab/fold/code-expand view state, source-shape sync); fence-aware comment-delimited tabs/fold parsers (preamble, nesting/fallback), enhanced-code parser with range/max-lines metadata, top-level Markdown heading/TOC scanner and stateless `BlockKind::Toc`; new `instant_*` forwarding helpers let the instant-preview scanner reuse line classification without changing the parser. |
 | `src/instant.rs` | Block-level instant preview state and scanner: `EditableBlock`/`InstantBlockKind`/`ActiveBlock`/`InstantPreview`/`RestoredPosition`, exact top-level standard Markdown block byte-range scanning (headings, paragraphs, lists/task lists, blockquotes, fenced/indented code, tables, math, images, rules, HTML comments, safe fallbacks), active-block inline `TextEdit` field model that commits minimal replacements into `EditingSession`, shared undo/redo resync helpers and mode-switch offset clamping, plus custom-block source-entry return state that maps the custom block range and any previously active inline block/selection through Source edits back to preview scroll/focus targets. |
 | `src/palette.rs` | Twelve slash commands in two groups (上游块 four + 标准 Markdown eight) with one metadata table per command, icons and vertically scrollable bubble view. |
@@ -468,19 +470,21 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **452 tests,
-208 theme golden PNGs, 6,136 text / 3,172 border regions** (see `docs/amarkdown-audit.md` §23–§34);
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **453 tests,
+208 theme golden PNGs, 6,136 text / 3,328 border regions** (see `docs/amarkdown-audit.md` §23–§35);
 historical snapshots: ticket 14 initial had 424 tests / 6,136 / 3,172 and refreshed 52 `blocks.png`
 baselines with 156 unchanged; ticket 14's two-axis review fixes added 4 `headless_instant_preview`
 + 1 `headless_code_blocks` + 2 `src/blocks.rs` unit tests (431 on the review branch) with no visual
 change; ticket 11 initially landed 431 branch tests / 5,980 / 3,172 / 208 unchanged, then two-axis
 review fixes added 7 tests (5 `headless_instant_writing` integration + 1 `src/instant.rs` + 1
 `src/blocks.rs` unit test; ticket 11 review-fix merged tree 444 = 424 + 13 + 7) with no visual
-change; merged tree with ticket 14 review fixes is 451 = 444 + 7; the first-run folder-gate theme entry fix added 1 headless_theme_picker test (452); on 2026-12-30 the Rune pin was upgraded
+change; merged tree with ticket 14 review fixes is 451 = 444 + 7; the first-run folder-gate theme entry fix added 1 headless_theme_picker test (452), and the document-topbar theme entry fix added another (453); on 2026-12-30 the Rune pin was upgraded
 from `fe9b5cf` to `0fd8df2` (official Rune skill adopted) and all 208 golden PNGs were intentionally
 refreshed for Rune's unhinted bundled Inter rasterization and default 8-bit TPDF dithering while
 keeping 6,136 text / 3,172 border regions (208 PNGs total 18,019,026 bytes; see audit §34 and snapshot
-README); ticket 10 had 418 tests / 5,980 / 3,172
+README); the document-topbar theme entry fix then refreshed 156 PNGs (52 preview + 52 edit-palette +
+52 blocks; 52 library unchanged) for 6,136 text / 3,328 border regions and 18,084,095 total bytes
+(see audit §35 and snapshot README); ticket 10 had 418 tests / 5,980 / 3,172
 with 104+104 baselines refreshed (all 52 `preview.png` + 52 `blocks.png`:
 4 Study root + 100 upstream) and unchanged (all 52 `library.png` + 52 `edit-palette.png`: 4 Study
 root + 100 upstream); ticket 09 had 387 tests / 6,084 / 3,068. Of the 208 golden PNGs, ticket 14

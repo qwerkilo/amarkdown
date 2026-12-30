@@ -220,6 +220,7 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
         strings::SOURCE,
         strings::READING,
         strings::OUTLINE,
+        strings::THEME,
         strings::SHARE,
     ] {
         assert!(
@@ -270,6 +271,7 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
         strings::SOURCE,
         strings::READING,
         strings::OUTLINE,
+        strings::THEME,
         strings::SHARE,
     ] {
         press_key(&mut rt, Key::Tab);

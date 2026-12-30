@@ -1961,8 +1961,17 @@ fn theme_toggle_words(text: &str) -> bool {
     .any(|word| lower.contains(word))
 }
 
+fn is_theme_entry_button(element: &ElementInfo) -> bool {
+    element.role == "button"
+        && element.accessible_name.as_deref() == Some(strings::THEME)
+        && element.help.as_deref() == Some(strings::SETTINGS_THEME_HELP)
+}
+
 fn assert_no_theme_toggle(elements: &[ElementInfo]) {
     for element in elements {
+        if is_theme_entry_button(element) {
+            continue;
+        }
         for value in [
             element.key.as_deref(),
             element.label.as_deref(),
@@ -2042,7 +2051,7 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
     tap_button(&mut rt, strings::CLOSE);
     assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
 
-    // Preview: back / reading / outline / share in the top bar.
+    // Preview: back / source / reading / outline / theme / share in the top bar.
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
     let preview = rt.elements();
@@ -2064,11 +2073,16 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
         })
         .count();
     assert_eq!(
-        topbar, 5,
-        "preview top bar has back, source, reading, outline, share"
+        topbar, 6,
+        "preview top bar has back, source, reading, outline, theme, share"
+    );
+    assert!(
+        rt.find_by_role("button", strings::THEME)
+            .expect("preview theme entry")
+            .focusable
     );
 
-    // Edit + palette: back / find / outline / share, `/` and 预览, and the twelve commands.
+    // Edit + palette: back / find / outline / theme / share, `/` and 预览, and the twelve commands.
     tap_button(&mut rt, strings::SOURCE);
     let edit = rt.elements();
     assert_no_theme_toggle(&edit);
@@ -2082,7 +2096,15 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
             !element.exiting && element.role == "button" && element.path.starts_with(&edit_prefix)
         })
         .count();
-    assert_eq!(edit_top, 4, "edit top bar has back, find, outline, share");
+    assert_eq!(
+        edit_top, 5,
+        "edit top bar has back, find, outline, theme, share"
+    );
+    assert!(
+        rt.find_by_role("button", strings::THEME)
+            .expect("edit theme entry")
+            .focusable
+    );
     tap_button(&mut rt, strings::PALETTE_OPEN);
     let palette = rt.elements();
     assert_no_theme_toggle(&palette);

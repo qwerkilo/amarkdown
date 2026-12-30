@@ -1346,3 +1346,68 @@ fn first_run_folder_gate_exposes_settings_and_theme_picker() {
         "gate uses the selected light theme",
     );
 }
+
+#[test]
+fn preview_and_edit_topbars_open_theme_picker_directly_and_return_focus() {
+    let root = fixture();
+    let store = MemorySettings::new();
+    let mut rt = launch_with_store(&root, store.clone(), false, WINDOW);
+    open_card(&mut rt, "山间小记.md");
+
+    let button = rt
+        .find_by_role("button", strings::THEME)
+        .expect("preview top bar must expose a theme entry");
+    assert!(button.focusable, "preview theme entry must be focusable");
+    assert_eq!(button.help.as_deref(), Some(strings::SETTINGS_THEME_HELP));
+    rt.click(&button.path);
+    pump(&mut rt);
+    assert!(
+        rt.find_by_role("dialog", strings::THEME).is_ok(),
+        "preview theme entry opens the theme selector"
+    );
+    assert!(
+        rt.find_by_role("dialog", strings::SETTINGS).is_err(),
+        "document theme entry opens the selector directly without settings"
+    );
+
+    let light = builtin_presets()
+        .into_iter()
+        .find(|preset| preset.name == strings::THEME_AYU_LIGHT)
+        .expect("Ayu Light preset");
+    reveal_picker_card(&mut rt, &light.name, WINDOW);
+    tap_role(&mut rt, "radio", &light.name);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(
+        rt.find_by_role("heading", "山间小记").is_ok(),
+        "choosing a theme stays in preview"
+    );
+    assert!(
+        rt.find_by_role("button", strings::THEME)
+            .expect("preview theme entry after selection")
+            .focused,
+        "selector returns focus to the preview theme entry"
+    );
+    assert_eq!(
+        store.get(KEY_THEME_LIGHT).as_deref(),
+        Some(light.id.as_str())
+    );
+    assert_canvas_fill(&rt, &light.palette, WINDOW, "preview uses selected theme");
+
+    tap_button(&mut rt, strings::SOURCE);
+    let edit_button = rt
+        .find_by_role("button", strings::THEME)
+        .expect("edit top bar must expose a theme entry");
+    assert!(edit_button.focusable);
+    rt.click(&edit_button.path);
+    pump(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_ok());
+    press_escape(&mut rt);
+    assert!(rt.find_by_role("dialog", strings::THEME).is_err());
+    assert!(
+        rt.find_by_role("button", strings::THEME)
+            .expect("edit theme entry after Escape")
+            .focused,
+        "closing from edit returns focus to the edit theme entry"
+    );
+}

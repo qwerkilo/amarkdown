@@ -901,9 +901,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
 
     crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
         settings_dialog(s, theme, cx, layer);
-        theme_selector_dialog(s, theme, cx, layer);
-        theme_editor_dialog(s, theme, cx, layer);
-        theme_delete_dialog(s, theme, cx, layer);
+        theme_overlays(s, theme, cx, layer);
     })
 }
 
@@ -1003,9 +1001,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
         library_dialog(s, theme, cx, layer);
         settings_dialog(s, theme, cx, layer);
-        theme_selector_dialog(s, theme, cx, layer);
-        theme_editor_dialog(s, theme, cx, layer);
-        theme_delete_dialog(s, theme, cx, layer);
+        theme_overlays(s, theme, cx, layer);
     })
 }
 
@@ -2099,6 +2095,19 @@ fn theme_category_radio(
         .on_press(move |s: &mut State| on_press(s))
 }
 
+/// Theme selector plus its editor/delete confirmation sheets, mounted by every screen whose top
+/// bar or settings dialog can open the selector.
+pub(crate) fn theme_overlays(
+    s: &State,
+    theme: &StudyTheme,
+    cx: &mut Cx<State>,
+    layer: &mut Vec<El>,
+) {
+    theme_selector_dialog(s, theme, cx, layer);
+    theme_editor_dialog(s, theme, cx, layer);
+    theme_delete_dialog(s, theme, cx, layer);
+}
+
 fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mut Vec<El>) {
     if !s.surface.theme_selector_open() {
         return;
@@ -2215,7 +2224,14 @@ fn theme_selector_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, laye
         body = body.child(notice);
     }
     let body = body.child(scroll);
-    crate::sheet::StudySheet::new("theme-selector", strings::THEME, "settings-theme")
+    let trigger = if s.surface.settings_open() {
+        "settings-theme"
+    } else if s.surface.screen() == crate::app::Screen::Edit {
+        "edit-theme"
+    } else {
+        "preview-theme"
+    };
+    crate::sheet::StudySheet::new("theme-selector", strings::THEME, trigger)
         .height(crate::sheet::SheetHeight::Max(500.0))
         .body(body)
         .on_close(|s: &mut State| s.surface.close_theme_selector())

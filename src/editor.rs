@@ -18,7 +18,8 @@ use crate::strings;
 use crate::theme::{self, StudyTheme};
 use crate::view::{
     ICON_BACK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_EYE, ICON_OUTLINE,
-    ICON_SEARCH, ICON_SHARE, fab_button, outline_sheet, round_button, save_status, share_sheet,
+    ICON_SEARCH, ICON_SHARE, ICON_THEME, fab_button, outline_sheet, round_button, save_status,
+    share_sheet,
 };
 
 pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
@@ -96,6 +97,11 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .child(
             round_button(theme, "edit-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
                 .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_outline()),
+        )
+        .child(
+            round_button(theme, "edit-theme", strings::THEME, &ICON_THEME, 18.0)
+                .help(strings::SETTINGS_THEME_HELP)
+                .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_theme_selector()),
         )
         .child(
             round_button(theme, "edit-share", strings::SHARE, &ICON_SHARE, 18.0)
@@ -224,6 +230,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         layer.extend(palette_layers);
         outline_sheet(s, theme, cx, layer);
         share_sheet(s, theme, cx, layer);
+        crate::library::theme_overlays(s, theme, cx, layer);
     })
 }
 
