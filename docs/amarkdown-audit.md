@@ -5,8 +5,8 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾段落（§23–§36）与 `tests/snapshots/theme/README.md`：
-> **455 项测试、208 张主题 golden PNG（2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史）、
+> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾与测试质量跟进收尾段落（§23–§39）与 `tests/snapshots/theme/README.md`：
+> **468 项测试、208 张主题 golden PNG（2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史；测试质量跟进工单 01–05 新增 13 项测试（455→468）、工单 06 实测扩围覆盖率至 24 个核心模块，均未改动任何 PNG，208 张逐字节不变，详见 §37–§39）、
 > 6,136 个文字区域 / 3,328 个边框区域**（其中书房子集 8 张 / 236 文字·128 边框；工单 10 历史 5,980/3,172、230/122；工单 14 历史 6,136/3,172、236/122）；
 > （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），评审修复新增 1 项 `src/theme_motion.rs` 单元测试至 **387**，并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 387 项全部通过，详见 §27–§30；工单 10 新增 14 项集成 + 9 项 `src/instant.rs` 单元测试至 **410**；两轴评审修复再新增 5 项集成 + 3 项 `src/instant.rs` 单元测试至 **418**，刷新 104 张 preview/blocks 并保持 104 张 library/edit-palette 不变，审计保持 5,980/3,172（§31）；工单 14 新增 6 项集成测试至 **424**，仅刷新 52 张 blocks（2 张书房根文件 + 50 张上游），保持 156 张 preview/library/edit-palette 逐字节不变，审计 6,136/3,172、书房 236/122（§32）；工单 11 初次落地新增 10 项 `tests/headless_instant_writing.rs` 集成 + 3 项 `src/instant.rs` 单元测试至 **431**（分支快照；与工单 14 合并后 437 = 424 + 13），两轴评审修复再新增 5 项 `headless_instant_writing` 集成（10→15）与 2 项单元（`src/instant.rs` 15→16、`src/blocks.rs` 7→8）至当前合并树 **444**（424 + 13 + 7），208 张主题 golden 逐字节不变，当前审计保持 6,136/3,172、书房 236/122（工单 11 分支 5,980/3,172、书房 230/122；§33）；工单 14 两轴评审修复新增 4 项 `headless_instant_preview` + 1 项 `headless_code_blocks` 集成测试与 2 项 `src/blocks.rs` 单元测试至工单 14 分支 **431**，208 张 golden 与 `8b5ce90` 逐字节一致，审计保持 6,136/3,172、书房 236/122；合并工单 14 评审修复后当前合并树 **451**（444 + 7），随后首次引导/授权失效页主题入口修复 +1 至 **452**、文档顶栏主题入口修复 +1 至 **453**（§35）；工单 14 初始 424、工单 11 初次分支 431、工单 11 评审修复后合并树 444（§32/§33））。
 
@@ -1132,3 +1132,80 @@ cargo test --offline --test offline_audit
   `/tmp/opencode/tq-06-skip-{local,strict}.log`）；定向文档审计 `offline_audit` 5 项、`zh_cn_strings_audit` 5 项全部通过
   （直接复跑覆盖率构建中的测试二进制）。CRAP 与变异脚本/基线未改，工单 07 再做最终全量 `scripts/check.sh` 与全局计数同步。
   Android 真机能力仍 **UNVERIFIED**，本工单未执行/声称真机验证。
+
+## 39. 工单 07：文档同步与完整验证收尾（测试质量跟进）
+
+- **范围与计数同步（分支 `ticket/tq-07-docs-sync`，基于 integration 合并树 `f229c64`）**：
+  同步文档中的当前权威计数为 **468 项静态测试**（455 + 跟进工单 01–05 新增 13 项：工单 01 +3
+  `headless_instant_preview`/`headless_instant_writing`、工单 02 +3 `headless_library_actions`、工单 03 +3
+  `headless_instant_preview`、工单 04 +3 `headless_theme_picker`、工单 05 +1 `headless_theme_motion`）、
+  **208 张主题 golden PNG**（52 preset × 4 屏；本跟进未改任何 PNG）、**6,136 文字 / 3,328 边框区域**、
+  **24 个核心覆盖率模块 = 23 个可执行 + `wire.rs` N/A**（工单 06 实测扩围，见 §38）；已同步
+  `README.md`、`AGENTS.md`、`docs/qa-process.md`（六类矩阵、G/W/T 映射、门禁结果与发布前清单）、
+  `docs/test-quality-followup-design.md`（顶部标注实施前快照并指向当前权威计数）、
+  `tests/snapshots/theme/README.md` 与 `.github/workflows/ci.yml` 测试步骤名（`148`→`208 theme golden
+  snapshots`，纯文案），并在 `docs/amarkdown-audit.md` 顶部更新权威计数；历史工单/快照段落仅保留原记录，
+  未回改历史数字；未修改 spec、ticket markdown 或其他工作树。
+- **完整 `scripts/check.sh`（全量，非 `--fast`）**：
+  `CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-07 CARGO_BUILD_JOBS=4 bash scripts/check.sh`
+  → **RC=0**（日志 `/tmp/opencode/tq-07-check.log`）：
+  - `cargo fmt --check` 通过；`cargo clippy --offline --all-targets -- -D warnings` 通过（无 warning）；
+  - `cargo test --offline` **468 passed / 0 failed / 0 ignored**（41 个测试套件 + doc-tests 0 项），
+    其中 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree ... ok`（208 张 golden
+    逐字节校验通过，测试耗时超过 60s 但最终通过）；
+  - `cargo check --target aarch64-linux-android --offline` → `[android] OK: aarch64-linux-android cargo
+    check passed`；`bash scripts/kotlin-check.sh` → `[kotlin] OK: 6 app sources + 23 Rune host sources ->
+    135 classes`（`rune_host=.../0fd8df2/crates/rune/android/src/main/java`，无 skip）。
+- **Golden PNG 逐字节与目录树复核**：`tests/snapshots/theme/` 共 **208 张 PNG**，SHA-256 **208 个互不重复**，
+  总大小 **18,084,095 字节**，单张 **42,046–137,720 字节**；`git diff 81b5070 -- tests/snapshots/theme`
+  为空（相对跟进前基线零变更，无新增/缺失路径），全量 golden 测试通过。未刷新任何 golden PNG。
+- **覆盖率（全量 `scripts/coverage.sh`）**：
+  `PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
+  CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-07 RUST_TEST_THREADS=1 bash scripts/coverage.sh`
+  → **RC=0**（日志 `/tmp/opencode/tq-07-coverage.log`）：**41 套件 / 468 项测试全部通过**（0 failed /
+  0 ignored，含 208 张无环境变量逐字节 golden）；**24 核心模块 = 23 个可执行模块全部 ≥80% + `wire.rs`
+  N/A**，逐模块结果与 §38 表一致：
+  `blocks 97.22% (1503/1546)`、`outline 88.69% (392/442)`、`find 95.82% (321/335)`、
+  `format 99.12% (449/453)`、`stats 93.10% (81/87)`、`settings 99.76% (410/411)`、
+  `images 92.28% (251/272)`、`saf 98.48% (195/198)`、`files 91.76% (412/449)`、
+  `session 92.97% (304/327)`、`theme_file 94.82% (293/309)`、`theme_motion 100.00% (315/315)`、
+  `instant 95.71% (1472/1538)`、`app 95.52% (1129/1182)`、`surface 100.00% (182/182)`、
+  `library_session 95.51% (680/712)`、`theme 99.37% (626/630)`、`theme_builtin 100.00% (31/31)`、
+  `theme_editor 97.08% (266/274)`、`image_session 95.74% (135/141)`、`image_picker 86.96% (20/23)`、
+  `root 86.96% (60/69)`、`share 100.00% (9/9)`、`wire.rs N/A`。LCOV 与可读报告写入
+  `/tmp/opencode/amarkdown-target-tq-07/coverage/{lcov.info,coverage-report.md}`（仅 target 产物，未提交；
+  `coverage-report.md` 位于 `$CARGO_TARGET_DIR/coverage/`，仓库未跟踪该目录）。
+- **CRAP 门禁（base `81b5070`，并记录首次失败与最小基线修复）**：
+  `PATH="/tmp/opencode/quality-probe/bin:/tmp/opencode/quality-probe/bin/crap:$PATH"
+  bash scripts/crap-gate.sh --lcov /tmp/opencode/amarkdown-target-tq-07/coverage/lcov.info --base 81b5070`
+  首次运行（日志 `/tmp/opencode/tq-07-crap.log`）：changed-function gate **通过**（`0 of 4 touched
+  functions score above 10`；8 个改动 Rust 文件在分析范围外被跳过，39 analyzed / 31 in LCOV / 31 matched
+  的 Android-only/prototype/examples 警告为既有范围），但基线回归 **失败**（`CRAP_RC=1`）：
+  `5 regressed`（`theme_selector_dialog` 8→10、`LibrarySession::confirm_dialog` 4.016→6.036、
+  `settings_gear_layer` 2→3、`AppSurface::open_exclusive` 5→6、`AppSurface::open_theme_selector` 4→5；
+  伴随 `14 improved、195 new、0 moved、982 unchanged、10 removed`）。其中前 4 个来自跟进分支之前主线
+  已合并的主题入口/固定外观提交（基线最后更新于工单 08 评审，之后未刷新），`confirm_dialog` 来自跟进
+  工单 02 的确认对话框授权复查（+2 CC、CRAP 6.036 ≤10）。按规格“仅刷新被改动/回归函数、不清理历史
+  CRAP 债务”，仅定向更新 `quality/crap-baseline.json` 中这 5 条记录的 line/cyclomatic/coverage/crap/
+  uncovered（基线仍 **1,011 条**，未全量重生成，未触碰 95 个历史 CRAP >10 函数；`theme_selector_dialog`
+  CC 到 10 使基线 CC≥10 计数 38→39）。审阅 diff 后重跑（日志 `/tmp/opencode/tq-07-crap-after.log`）
+  → **RC=0**：`0 of 4 touched functions score above 10`、`0 regressed、14 improved、195 new、0 moved、
+  987 unchanged、10 removed`、`[crap-gate] OK: changed functions <= 10 and no baseline regression`。
+- **未声明变更/边界核对**：
+  - 视觉/权限/网络/依赖：`git diff 81b5070..f229c64 -- tests/snapshots/theme AndroidManifest.xml
+    Cargo.toml Cargo.lock android/ src/android.rs src/wire.rs scripts/check.sh scripts/mutants.sh
+    .github/workflows/mutation.yml` 为空；跟进分支生产源码改动仅 `src/instant.rs` BOM 扫描范围修复、
+    `src/library_session.rs` 确认前授权复查、`src/app.rs` 丢弃关闭选择器前迟到结果 3 处最小行为修复，
+    无布局/主题/权限/网络/依赖/Kotlin 协议变化。工作树与 base 无 keystore/`.env`/凭据/密钥文件。
+  - 门禁边界：未启用密钥扫描（无脚本/CI step 变更，`offline_audit` 5 项通过）、未引入 Cucumber/Gherkin
+    runner 或 e2e/仪器化测试，变异测试仍为 5 个纯逻辑模块 report-only（脚本/工作流未改，真实分数仍
+    **UNVERIFIED**，本机缺 `cargo-mutants` aarch64 预编译；`bash scripts/quality-doctor.sh` 实测
+    7 ok / 1 warn / 0 fail）；CRAP 历史债未清理、阈值未放宽。
+  - 文档编辑后定向复跑 `offline_audit` 5 项与 `zh_cn_strings_audit` 5 项通过（均 5 passed / 0 failed）；
+    `git diff --check` 通过、`git status --short` 仅包含本工单文档 + `quality/crap-baseline.json`
+    5 条定向刷新（提交后工作树 clean）。
+  - **Android 真机项仍全部 UNVERIFIED**：SAF 选目录/持久化授权、写入交换、系统相册/剪贴板/分享/文件
+    选择器、IME/软键盘/键盘 inset、TalkBack、SharedPreferences 持久化、主题卡片触摸与动效性能/后台
+    生命周期等均未在本机设备执行，不得以 headless 结果代替；按 `docs/android-saf-manual-verification.md`
+    手动清单（§11/§16/§17/§18/§19 等）逐条验证后再更新状态。GitHub Actions workflow 本机未实际执行；
+    工单 07 未修改/关闭任何 issue markdown（由父代理审阅后处理）。
