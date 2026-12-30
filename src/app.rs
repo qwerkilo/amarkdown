@@ -876,51 +876,68 @@ impl State {
     /// Commits the active inline block editor's local text into the shared [`EditingSession`]
     /// and applies the resulting live re-render / autosave outcome.
     pub fn on_block_editor_change(&mut self, tx: &mut Tx) {
-        let now = tx.clock();
-        if let Some(outcome) = self.instant.commit_edit(&mut self.session, now) {
-            self.apply_edit_outcome(outcome, tx);
-            if outcome.source_changed {
-                self.reconcile_active_instant_block();
-            }
-        }
+        self.commit_instant_local_edit(tx);
     }
 
-    /// Keeps the active block state consistent with the reparsed block view: an in-place kind
-    /// change updates the label, while an edit that turns the block into custom/multiple blocks
-    /// closes the inline editor cleanly (source already committed, rendered blocks take over).
-    fn reconcile_active_instant_block(&mut self) {
-        let Some(active) = self.instant.active().cloned() else {
-            return;
+    /// Commits the active inline editor's local text through the shared session, applies the
+    /// live re-render/autosave outcome and reconciles the active block after structural changes
+    /// (splits, merges, prefix changes, custom-block conversion). Returns whether an edit landed.
+    pub fn commit_instant_local_edit(&mut self, tx: &mut Tx) -> bool {
+        let now = tx.clock();
+        let Some(outcome) = self.instant.commit_edit(&mut self.session, now) else {
+            return false;
         };
-        let source = self.session.source().to_owned();
-        let editable = instant::editable_blocks(&source, self.blocks.blocks());
-        if let Some(block) = editable
-            .into_iter()
-            .find(|block| block.range == active.range)
-        {
-            if block.kind != active.kind {
-                self.instant.set_active_kind(block.kind);
+        self.apply_edit_outcome(outcome, tx);
+        if outcome.source_changed {
+            let source = self.session.source().to_owned();
+            let editable = instant::editable_blocks(&source, self.blocks.blocks());
+            if self.instant.reconcile_active(&source, &editable) {
+                tx.focus_when_shown("block-editor", false);
             }
-            return;
         }
-        // Clearing a block's text leaves no scanned block at that gap yet; keep the editor open
-        // so typing can refill the same source range. Any other structural reclassification
-        // (custom block, multiple blocks) closes the inline editor cleanly.
-        let blank = source
-            .get(active.range.clone())
-            .is_some_and(|text| text.trim().is_empty());
-        if !blank {
-            self.instant.close();
-        }
+        true
     }
 
     /// Routes inline block editor undo/redo shortcuts through the shared [`EditingSession`]
     /// history instead of the transient field model's local history, then reconciles the active
     /// block from the updated source (including edits in earlier blocks from the shared history).
     pub fn on_block_editor_key_preview(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let Some(redo) = block_editor_history_command(ev) else {
+        if let Some(redo) = block_editor_history_command(ev) {
+            return self.on_block_editor_history(redo, tx);
+        }
+        if self.surface.screen() != Screen::Preview || self.instant.active().is_none() {
             return false;
+        }
+        if self.try_preview_slash_key(ev) {
+            return true;
+        }
+        self.try_preview_structure_key(ev, tx)
+    }
+
+    fn try_preview_slash_key(&mut self, ev: &KeyEvent) -> bool {
+        if !is_plain_slash_key(ev) || self.instant.editor().is_composing() {
+            return false;
+        }
+        self.surface.open_preview_palette();
+        true
+    }
+
+    fn try_preview_structure_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.mods != Mods::default() || self.instant.editor().is_composing() {
+            return false;
+        }
+        let handled = match ev.key {
+            Key::Enter => self.instant.smart_enter(),
+            Key::Backspace => self.instant.smart_backspace(),
+            _ => false,
         };
+        if handled {
+            self.commit_instant_local_edit(tx);
+        }
+        handled
+    }
+
+    fn on_block_editor_history(&mut self, redo: bool, tx: &mut Tx) -> bool {
         let Some(old_active) = self.instant.active().cloned() else {
             return false;
         };
@@ -975,6 +992,7 @@ impl State {
         if self.surface.screen() == Screen::Preview && !self.surface.is_reading() {
             self.commit_block_editor_state(tx);
             self.instant.close();
+            self.instant.clear_custom_source_return();
             self.surface.enter_reading();
         }
     }
@@ -984,10 +1002,34 @@ impl State {
     pub fn enter_edit(&mut self, tx: &mut Tx) {
         if self.session.doc().is_some() {
             self.commit_block_editor_state(tx);
+            self.instant.clear_custom_source_return();
             self.carry_instant_selection();
             let _ = self.find.close();
             self.surface.enter_edit();
         }
+    }
+
+    /// Opens the full-page Source editor from a custom block's 源码 button: selects and reveals the
+    /// custom block's exact source range while remembering the custom target and any active inline
+    /// block so returning to instant preview restores them (and the shared draft/autosave state).
+    pub fn enter_custom_block_source(&mut self, tx: &mut Tx, range: std::ops::Range<usize>) {
+        if self.session.doc().is_none() {
+            return;
+        }
+        self.commit_block_editor_state(tx);
+        let source = self.session.source().to_owned();
+        let start = instant::floor_char_boundary(&source, range.start.min(source.len()));
+        let end = instant::floor_char_boundary(&source, range.end.clamp(start, source.len()));
+        let range = start..end;
+        self.instant
+            .begin_custom_source_return(&source, range.clone());
+        let _ = self.find.close();
+        // Select the whole custom block with focus at its start so reveal-caret-on-focus scrolls
+        // the block start into view; typing replaces only this block's source range.
+        self.session.set_selection(range.end, range.start);
+        self.instant.set_anchor(Some(range.start));
+        self.surface.enter_edit();
+        tx.focus_when_shown("source-editor", false);
     }
 
     fn carry_instant_selection(&mut self) {
@@ -1016,19 +1058,26 @@ impl State {
         if self.session.doc().is_some() {
             let _ = self.find.close();
             self.surface.show_preview();
-            if let Some(key) = self.restore_instant_position() {
-                tx.scroll_into_view(key);
-                if self.instant.active().is_some() {
-                    tx.focus_when_shown("block-editor", false);
+            if let Some(target) = self.restore_instant_position() {
+                tx.scroll_into_view(target.scroll_key);
+                if let Some(focus_key) = target.focus_key {
+                    tx.focus_when_shown(focus_key, false);
                 }
             }
         }
     }
 
     /// Reconciles instant-preview editing state with the current shared source and selection
-    /// after a source <-> preview mode switch. Returns the element key to scroll into view.
-    fn restore_instant_position(&mut self) -> Option<String> {
+    /// after a source <-> preview mode switch. Returns the scroll/focus target for preview.
+    fn restore_instant_position(&mut self) -> Option<instant::RestoredPosition> {
         let source = self.session.source().to_owned();
+        if self.instant.has_custom_source_return()
+            && let Some(target) = self
+                .instant
+                .finish_custom_source_return(&source, self.blocks.blocks())
+        {
+            return Some(target);
+        }
         let (anchor, focus) = {
             let editor = self.session.editor();
             (
@@ -1060,12 +1109,18 @@ impl State {
             );
             self.instant
                 .set_anchor(Some(target.range.start + local_anchor.min(local_focus)));
-            Some(instant::ACTIVE_BLOCK_KEY.to_owned())
+            Some(instant::RestoredPosition {
+                scroll_key: instant::ACTIVE_BLOCK_KEY.to_owned(),
+                focus_key: Some("block-editor".to_owned()),
+            })
         } else {
             self.instant.reset();
             self.instant
                 .set_anchor(Some(selection_start.min(source.len())));
-            Some(instant::rendered_block_key(target_index))
+            Some(instant::RestoredPosition {
+                scroll_key: instant::rendered_block_key(target_index),
+                focus_key: None,
+            })
         }
     }
 
@@ -1226,33 +1281,78 @@ impl State {
         self.theme_motion.sync_document(source);
     }
 
-    /// True when the edit screen has an open document that image insertion can target.
+    /// True when an open document surface can accept an embedded image (full-page Source editor
+    /// or non-reading instant preview).
     fn can_embed(&self) -> bool {
-        self.surface.screen() == Screen::Edit && self.session.doc().is_some()
+        self.embed_allowed()
+    }
+
+    fn embed_allowed(&self) -> bool {
+        self.session.doc().is_some()
+            && match self.surface.screen() {
+                Screen::Edit => true,
+                Screen::Preview => !self.surface.is_reading(),
+                Screen::Library => false,
+            }
     }
 
     /// Applies a formatting toolbar action to the source editor's current selection/caret through
-    /// the editing session (keeping document source, undo history and autosave in sync), then
-    /// returns focus to the editor. Does nothing outside the edit screen.
+    /// the editing session, or to the active inline block's source selection/caret in instant
+    /// preview (keeping document source, undo history and autosave in sync), then returns focus
+    /// to the editor. Does nothing outside an editable document surface.
     pub fn apply_format(&mut self, action: FormatAction, tx: &mut Tx) {
-        if self.surface.screen() != Screen::Edit || self.session.doc().is_none() {
-            return;
-        }
-        let (selection_start, selection_end) = self.session.editor().range();
-        let source = self.session.source().to_owned();
-        let edit = crate::format::apply(&source, selection_start..selection_end, action);
-        let outcome = self.session.apply_format_edit(&edit, tx.clock());
-        self.apply_edit_outcome(outcome, tx);
-        tx.focus("source-editor", false);
+        self.apply_format_action(action, tx);
     }
 
-    /// Inserts the standard fenced snippet for `command` at the editor caret (or appends it to
-    /// the end of `source` when the editor has no usable caret/edit state), mirrors the result
-    /// into the open document so the existing autosave path runs, closes the palette and returns
-    /// focus to the editor with the caret at the end of the inserted snippet. The image command
-    /// instead starts the image session's platform picker flow.
+    fn apply_format_action(&mut self, action: FormatAction, tx: &mut Tx) {
+        if self.session.doc().is_none() {
+            return;
+        }
+        match self.surface.screen() {
+            Screen::Edit => {
+                let (selection_start, selection_end) = self.session.editor().range();
+                let source = self.session.source().to_owned();
+                let edit = crate::format::apply(&source, selection_start..selection_end, action);
+                let outcome = self.session.apply_format_edit(&edit, tx.clock());
+                self.apply_edit_outcome(outcome, tx);
+                tx.focus("source-editor", false);
+            }
+            Screen::Preview if !self.surface.is_reading() && self.instant.active().is_some() => {
+                self.commit_block_editor_state(tx);
+                if self.instant.active().is_some() && self.instant.apply_format_local(action) {
+                    self.commit_instant_local_edit(tx);
+                }
+                if self.instant.active().is_some() {
+                    tx.focus_when_shown("block-editor", false);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Inserts the standard fenced snippet for `command` at the active editor caret, mirrors the
+    /// result into the open document so the existing autosave path runs, closes the palette and
+    /// returns focus to the editor with the caret at the end of the snippet. In instant preview
+    /// the snippet targets the active inline block's selection/caret (creating new blocks through
+    /// the shared parse/re-render); when no inline block is active it appends a new block at the
+    /// end of the open document. The image command starts the image session's picker flow.
     pub fn insert_command(&mut self, command: SlashCommand, tx: &mut Tx) {
+        self.insert_slash_command(command, tx);
+    }
+
+    fn insert_slash_command(&mut self, command: SlashCommand, tx: &mut Tx) {
         if let Some(snippet) = command.snippet() {
+            if self.surface.screen() == Screen::Preview {
+                if self.surface.is_reading() || self.session.doc().is_none() {
+                    return;
+                }
+                self.insert_snippet_on_preview(snippet, tx);
+                self.surface.close_palette();
+                if self.instant.active().is_some() {
+                    tx.focus_when_shown("block-editor", false);
+                }
+                return;
+            }
             let outcome = self.session.insert_snippet(snippet, tx.clock());
             self.apply_edit_outcome(outcome, tx);
             self.surface.close_palette();
@@ -1263,8 +1363,24 @@ impl State {
         }
     }
 
+    /// Inserts `snippet` into the active inline block's local selection/caret and commits it, or
+    /// appends it at the end of the document as a new block when no inline block is active.
+    /// Pending IME composition is committed first so the snippet applies to the resulting source.
+    fn insert_snippet_on_preview(&mut self, snippet: &str, tx: &mut Tx) {
+        if self.instant.active().is_some() {
+            self.commit_block_editor_state(tx);
+        }
+        if self.instant.active().is_some() && self.instant.insert_local(snippet) {
+            self.commit_instant_local_edit(tx);
+        } else {
+            let end = self.session.source().len();
+            let outcome = self.session.replace_range(end..end, snippet, tx.clock());
+            self.apply_edit_outcome(outcome, tx);
+        }
+    }
+
     /// Applies an image-session effect to app UI state. Insertion and palette/focus changes only
-    /// happen while the edit screen can embed into the open document; returns the redraw flag.
+    /// happen while an editable document surface can embed; returns the redraw flag.
     fn apply_image_effect(&mut self, effect: ImageEffect, tx: &mut Tx) -> bool {
         let ImageEffect {
             changed,
@@ -1273,15 +1389,31 @@ impl State {
         } = effect;
         if self.can_embed() {
             if let Some(markdown) = insert_markdown {
-                let outcome = self.session.insert_snippet(&markdown, tx.clock());
-                self.apply_edit_outcome(outcome, tx);
+                self.insert_image_markdown(&markdown, tx);
             }
             if close_palette_focus {
-                self.surface.close_palette();
-                tx.focus("source-editor", false);
+                self.finish_image_flow(tx);
             }
         }
         changed
+    }
+
+    fn insert_image_markdown(&mut self, markdown: &str, tx: &mut Tx) {
+        if self.surface.screen() == Screen::Edit {
+            let outcome = self.session.insert_snippet(markdown, tx.clock());
+            self.apply_edit_outcome(outcome, tx);
+        } else if self.surface.screen() == Screen::Preview {
+            self.insert_snippet_on_preview(markdown, tx);
+        }
+    }
+
+    fn finish_image_flow(&mut self, tx: &mut Tx) {
+        self.surface.close_palette();
+        if self.surface.screen() == Screen::Edit {
+            tx.focus("source-editor", false);
+        } else if self.surface.screen() == Screen::Preview && self.instant.active().is_some() {
+            tx.focus_when_shown("block-editor", false);
+        }
     }
 
     /// Editor paste hook: clipboard images go through the same pipeline as picked images; any
@@ -1309,6 +1441,16 @@ impl State {
             return true;
         }
         false
+    }
+
+    /// Opens the slash palette from the instant-preview active block's `/` button/typing.
+    pub fn open_preview_slash_palette(&mut self) {
+        if self.surface.screen() == Screen::Preview
+            && !self.surface.is_reading()
+            && self.instant.active().is_some()
+        {
+            self.surface.open_preview_palette();
+        }
     }
 
     /// Mirrors the editor's text into the open document after a user edit and arms the debounced
@@ -1524,6 +1666,11 @@ pub fn start() {
 }
 
 /// Shared undo/redo chord mapping for the active inline block editor (`Some(redo)`).
+fn is_plain_slash_key(ev: &KeyEvent) -> bool {
+    let has_command_mod = ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo;
+    matches!(&ev.key, Key::Text(text) if text == "/") && !has_command_mod
+}
+
 fn block_editor_history_command(ev: &KeyEvent) -> Option<bool> {
     if !(ev.mods.cmd && !ev.mods.alt) {
         return None;

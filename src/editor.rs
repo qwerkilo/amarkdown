@@ -164,28 +164,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         )
         .child(source);
 
-    let error_banner = s.image_session.error().map(|message| {
-        row()
-            .key("image-error")
-            .role("alert")
-            .label(message)
-            .w_full()
-            .items_center()
-            .px(12.0)
-            .py(9.0)
-            .radius(12.0)
-            .fill(p.accent_surface)
-            .border(1.0, p.accent)
-            .child(
-                text(message)
-                    .key("image-error-text")
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .font(TextStyle::new(12.0, 600.0).lh(17.0))
-                    .color(p.ink)
-                    .wrap(),
-            )
-    });
+    let error_banner = image_error_banner(s, theme);
 
     let mut content = col()
         .key("edit-scroll")
@@ -208,64 +187,8 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let preview_fab = fab_button(theme, "preview-fab", strings::PREVIEW, &ICON_EYE)
         .on_press(|s: &mut State, tx: &mut Tx| s.show_preview_action(tx));
 
-    let mut palette_kit = theme.kit.clone();
-    palette_kit.popover_escape = true;
-    palette_kit.radius.md = 18.0;
-    palette_kit.metrics.popover = Some(PopoverMetrics {
-        border_color: Some(p.border),
-        ..PopoverMetrics::kit(&palette_kit)
-    });
     let mut palette_layers: Vec<El> = Vec::new();
-    let slash_button = row()
-        .key("slash-button")
-        .role("button")
-        .label(strings::PALETTE_OPEN)
-        .focusable(true)
-        .press_on_return()
-        .size(46.0, 46.0)
-        .center()
-        .radius(999.0)
-        .fill(p.paper)
-        .border(1.0, p.border)
-        .box_shadow(Shadow {
-            x: 0.0,
-            y: 4.0,
-            blur: 12.0,
-            spread: 0.0,
-            color: Color::BLACK.alpha(0.18),
-            inset: false,
-        })
-        .child(
-            text(strings::EDIT_HINT_SLASH)
-                .key("slash-button-glyph")
-                .font(TextStyle::new(19.0, 500.0).lh(24.0).mono())
-                .color(p.ink),
-        )
-        .on_press(|s: &mut State| s.surface.open_palette());
-    let palette_max_h = frame.available_height(PALETTE_VERTICAL_RESERVE).max(160.0);
-    let slash_trigger = Popover::new("slash-palette")
-        .trigger(slash_button)
-        .anchor_key("preview-fab")
-        .open(s.surface.palette_open())
-        .placement(Placement::TopEnd)
-        .gutter(PALETTE_GUTTER)
-        .width(248.0)
-        .padding(0.0)
-        .label(strings::PALETTE_TITLE)
-        .close_on_escape(true)
-        .focus_return(false)
-        .surface_fill(p.paper)
-        .shadows(vec![Shadow {
-            x: 0.0,
-            y: 8.0,
-            blur: 24.0,
-            spread: 0.0,
-            color: Color::BLACK.alpha(0.18),
-            inset: false,
-        }])
-        .child(palette::body(theme, palette_max_h))
-        .on_close(|s: &mut State| s.surface.close_palette())
-        .build(&palette_kit, &mut palette_layers);
+    let slash_trigger = slash_trigger(s, theme, &frame, Some("preview-fab"), &mut palette_layers);
     let actions = row()
         .key("edit-actions")
         .pin(
@@ -304,9 +227,115 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     })
 }
 
+/// Non-blocking image-embed error banner shared by the Source editor and instant preview active
+/// block surface.
+pub(crate) fn image_error_banner(s: &State, theme: &StudyTheme) -> Option<El> {
+    let p = theme.palette;
+    s.image_session.error().map(|message| {
+        row()
+            .key("image-error")
+            .role("alert")
+            .label(message)
+            .w_full()
+            .items_center()
+            .px(12.0)
+            .py(9.0)
+            .radius(12.0)
+            .fill(p.accent_surface)
+            .border(1.0, p.accent)
+            .child(
+                text(message)
+                    .key("image-error-text")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .font(TextStyle::new(12.0, 600.0).lh(17.0))
+                    .color(p.ink)
+                    .wrap(),
+            )
+    })
+}
+
+/// Round `/` slash-palette trigger plus anchored 248pt palette popover, shared by the Source
+/// editor (`anchor_key = Some("preview-fab")`) and instant preview active block. `palette_layers`
+/// receives the mounted floating surface for the sheet root layer.
+pub(crate) fn slash_trigger(
+    s: &State,
+    theme: &StudyTheme,
+    frame: &ScreenFrame,
+    anchor_key: Option<&'static str>,
+    palette_layers: &mut Vec<El>,
+) -> El {
+    let p = theme.palette;
+    let mut palette_kit = theme.kit.clone();
+    palette_kit.popover_escape = true;
+    palette_kit.radius.md = 18.0;
+    palette_kit.metrics.popover = Some(PopoverMetrics {
+        border_color: Some(p.border),
+        ..PopoverMetrics::kit(&palette_kit)
+    });
+    let slash_button = row()
+        .key("slash-button")
+        .role("button")
+        .label(strings::PALETTE_OPEN)
+        .focusable(true)
+        .press_on_return()
+        .size(46.0, 46.0)
+        .center()
+        .radius(999.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 4.0,
+            blur: 12.0,
+            spread: 0.0,
+            color: Color::BLACK.alpha(0.18),
+            inset: false,
+        })
+        .child(
+            text(strings::EDIT_HINT_SLASH)
+                .key("slash-button-glyph")
+                .font(TextStyle::new(19.0, 500.0).lh(24.0).mono())
+                .color(p.ink),
+        )
+        .on_press(|s: &mut State| {
+            if s.surface.screen() == crate::app::Screen::Preview {
+                s.open_preview_slash_palette();
+            } else {
+                s.surface.open_palette();
+            }
+        });
+    let palette_max_h = frame.available_height(PALETTE_VERTICAL_RESERVE).max(160.0);
+    let mut builder = Popover::new("slash-palette").trigger(slash_button);
+    if let Some(anchor) = anchor_key {
+        builder = builder.anchor_key(anchor);
+    }
+    builder
+        .open(s.surface.palette_open())
+        .placement(Placement::TopEnd)
+        .gutter(PALETTE_GUTTER)
+        .width(248.0)
+        .padding(0.0)
+        .label(strings::PALETTE_TITLE)
+        .close_on_escape(true)
+        .focus_return(false)
+        .surface_fill(p.paper)
+        .shadows(vec![Shadow {
+            x: 0.0,
+            y: 8.0,
+            blur: 24.0,
+            spread: 0.0,
+            color: Color::BLACK.alpha(0.18),
+            inset: false,
+        }])
+        .child(palette::body(theme, palette_max_h))
+        .on_close(|s: &mut State| s.surface.close_palette())
+        .build(&palette_kit, palette_layers)
+}
+
 /// Selection formatting toolbar: an always-visible horizontally scrollable strip of 38pt icon
-/// buttons directly below the edit top bar.
-fn format_toolbar(theme: &StudyTheme) -> El {
+/// buttons directly below the edit top bar and inside the active block card in instant preview.
+pub(crate) fn format_toolbar(theme: &StudyTheme) -> El {
     let p = theme.palette;
     let mut strip = row()
         .key("format-bar-content")

@@ -1560,3 +1560,541 @@ fn unwrapped_code_block_taps_open_inline_editor_and_swipe_scrolls_without_editin
         text_after.scrolled
     );
 }
+
+fn custom_range(source: &str, snippet: &str) -> std::ops::Range<usize> {
+    let start = source
+        .find(snippet)
+        .unwrap_or_else(|| panic!("missing custom block snippet {snippet:?}"));
+    start..start + snippet.len()
+}
+
+fn editor_selection_range(editor: &ElementInfo) -> std::ops::Range<usize> {
+    let pair = editor
+        .edit_range
+        .expect("focused text editor exposes its selection range");
+    pair[0].min(pair[1])..pair[0].max(pair[1])
+}
+
+fn focused_name(rt: &rune::Runtime<State>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.focused)
+        .and_then(|element| element.accessible_name)
+}
+
+fn scroll_preview_until_visible(rt: &mut rune::Runtime<State>, name: &str) {
+    let main = rt
+        .find_by_role("main", strings::PREVIEW_MAIN)
+        .expect("preview main scroll region");
+    for _ in 0..60 {
+        let elements = rt.elements();
+        if let Some(button) = elements.iter().find(|element| {
+            !element.exiting
+                && element.role == "button"
+                && element.accessible_name.as_deref() == Some(name)
+        }) && button.rect[1] >= main.rect[1] - 0.5
+            && button.rect[1] + button.rect[3] <= main.rect[1] + main.rect[3] + 0.5
+        {
+            return;
+        }
+        let x = main.rect[0] + main.rect[2] / 2.0;
+        swipe(
+            rt,
+            (x, main.rect[1] + main.rect[3] - 50.0),
+            (x, main.rect[1] + 50.0),
+        );
+    }
+    panic!("could not scroll {name:?} into the preview viewport");
+}
+
+#[test]
+fn custom_blocks_keep_interactions_and_open_exact_source_range_without_inline_editing() {
+    let root = TempRoot::new("instant-custom-interactions");
+    let tabs_src = "<!-- tabs -->\n# | 甲\n甲内容\n\n# | 乙\n乙内容\n<!-- /tabs -->";
+    let fold_src = "<!-- fold -->\n**摘要**\n\n折叠正文\n<!-- /fold -->";
+    let code_src = "```rust title=\"demo.rs\" {2} max-lines=2\nfn one() {}\nfn two() {}\nfn three() {}\nfn four() {}\n```";
+    let source =
+        format!("# 标题\n\n前言段落。\n\n{tabs_src}\n\n{fold_src}\n\n{code_src}\n\n收尾段落。\n");
+    root.file("note.md", &source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+
+    // Tabs, fold and max-lines code keep their rendered interactions without opening an inline
+    // editor for the custom block.
+    assert!(has_text(&rt.elements(), "甲内容"));
+    assert!(!has_text(&rt.elements(), "乙内容"));
+    rt.click_by_role("tab", "乙");
+    advance(&mut rt, 0.1);
+    assert!(has_text(&rt.elements(), "乙内容"));
+    assert!(!has_text(&rt.elements(), "甲内容"));
+    assert_eq!(
+        rt.find_by_role("button", "摘要").unwrap().expanded,
+        Some(false)
+    );
+    assert!(!has_text(&rt.elements(), "折叠正文"));
+    rt.click_by_role("button", "摘要");
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        rt.find_by_role("button", "摘要").unwrap().expanded,
+        Some(true)
+    );
+    assert!(has_text(&rt.elements(), "折叠正文"));
+    assert!(has_text(&rt.elements(), "fn one() {}"));
+    assert!(has_text(&rt.elements(), "fn two() {}"));
+    assert!(!has_text(&rt.elements(), "fn three() {}"));
+    rt.click_by_role("button", strings::CODE_EXPAND);
+    advance(&mut rt, 0.1);
+    assert!(has_text(&rt.elements(), "fn three() {}"));
+    assert!(has_text(&rt.elements(), "fn four() {}"));
+    rt.click_by_role("button", strings::CODE_COLLAPSE);
+    advance(&mut rt, 0.1);
+    assert!(!has_text(&rt.elements(), "fn three() {}"));
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err(),
+        "custom block interactions must never open an inline block editor"
+    );
+    assert!(rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err());
+    advance(&mut rt, 0.8);
+    assert_eq!(
+        root.read_text("note.md"),
+        source,
+        "view-only custom block interactions never rewrite source bytes"
+    );
+
+    // Each custom block exposes a focusable visible 源码 button with a distinct accessible name.
+    let names = [
+        strings::custom_source_label(1, strings::TABLIST),
+        strings::custom_source_label(2, strings::FOLD),
+        strings::custom_source_label(3, strings::BLOCK_CODE),
+    ];
+    for (index, name) in names.iter().enumerate() {
+        let button = rt
+            .find_by_role("button", name)
+            .unwrap_or_else(|err| panic!("custom source button {name:?}: {err}"));
+        assert!(button.focusable, "{name:?} is keyboard focusable");
+        assert!(button.rect[2] > 0.0 && button.rect[3] > 0.0);
+        assert!(
+            button.rect[0] >= -0.5 && button.rect[0] + button.rect[2] <= WINDOW.0 + 0.5,
+            "{name:?} fits horizontally: {:?}",
+            button.rect
+        );
+        for other in &names[index + 1..] {
+            assert_ne!(name, other, "custom source accessible names are distinct");
+        }
+    }
+    assert_eq!(text_count(&rt.elements(), strings::SOURCE), names.len());
+
+    let targets = [
+        (names[0].clone(), custom_range(&source, tabs_src)),
+        (names[1].clone(), custom_range(&source, fold_src)),
+        (names[2].clone(), custom_range(&source, code_src)),
+    ];
+    for (name, range) in targets {
+        rt.click_by_role("button", &name);
+        advance(&mut rt, 0.15);
+        assert!(
+            rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+                .is_err(),
+            "源码 entry for {name:?} never opens the standard inline block editor"
+        );
+        let editor = rt
+            .find_by_role("textbox", strings::EDITOR_LABEL)
+            .expect("full-page Source editor");
+        assert!(editor.focused);
+        assert_eq!(editor.text.as_deref(), Some(source.as_str()));
+        assert_eq!(
+            editor_selection_range(&editor),
+            range,
+            "Source selection covers the exact custom block range for {name:?}"
+        );
+        assert!(
+            editor.caret.is_some(),
+            "focused Source editor exposes its caret rectangle"
+        );
+
+        tap_button(&mut rt, strings::PREVIEW);
+        advance(&mut rt, 0.15);
+        assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+        assert!(rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err());
+        assert!(
+            rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+                .is_err()
+        );
+        let returned = rt
+            .find_by_role("button", &name)
+            .unwrap_or_else(|err| panic!("returned custom source button {name:?}: {err}"));
+        assert!(
+            returned.focused,
+            "returning from Source focuses the same custom 源码 button {name:?}"
+        );
+        assert_eq!(root.read_text("note.md"), source);
+    }
+    // View state and document survive the Source round trips.
+    assert!(has_text(&rt.elements(), "乙内容"));
+    assert!(has_text(&rt.elements(), "折叠正文"));
+    assert!(!has_text(&rt.elements(), "fn three() {}"));
+
+    // Reading mode keeps custom blocks rendered/interactive but hides every source-entry button.
+    tap_button(&mut rt, strings::READING);
+    advance(&mut rt, 0.15);
+    assert!(has_text(&rt.elements(), "乙内容"));
+    for name in &names {
+        assert!(
+            rt.find_by_role("button", name).is_err(),
+            "reading mode hides custom source button {name:?}"
+        );
+    }
+    assert!(rt.find_by_role("tab", "甲").is_ok());
+    rt.click_by_role("tab", "甲");
+    advance(&mut rt, 0.1);
+    assert!(has_text(&rt.elements(), "甲内容"));
+    assert_eq!(root.read_text("note.md"), source);
+    tap_button(&mut rt, strings::READING_EXIT);
+    advance(&mut rt, 0.15);
+    for name in &names {
+        assert!(rt.find_by_role("button", name).is_ok());
+    }
+}
+
+#[test]
+fn custom_source_entry_scrolls_source_and_returns_to_same_custom_block_in_long_document() {
+    let root = TempRoot::new("instant-custom-long-scroll");
+    let mut source = String::new();
+    for index in 1..=45 {
+        source.push_str(&format!("## 小节 {index}\n\n第 {index} 段长文档正文。\n\n"));
+    }
+    let tabs_src =
+        "<!-- tabs -->\n# | 远处\n远方标签内容\n\n# | 另一处\n另一处内容\n<!-- /tabs -->";
+    source.push_str(tabs_src);
+    source.push_str("\n\n结尾段落。\n");
+    root.file("long.md", &source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "long.md");
+
+    let tabs_name = strings::custom_source_label(1, strings::TABLIST);
+    scroll_preview_until_visible(&mut rt, &tabs_name);
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.25);
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("Source editor from far custom block");
+    assert!(editor.focused);
+    assert_eq!(
+        editor_selection_range(&editor),
+        custom_range(&source, tabs_src)
+    );
+    let wrapper = textbox_wrapper_rect(&rt, strings::EDITOR_LABEL);
+    let caret = editor.caret.expect("caret rect for revealed selection");
+    assert!(
+        caret[1] >= wrapper[1] - 1.0
+            && caret[1] <= wrapper[1] + wrapper[3] + 1.0
+            && caret[0] >= -0.5
+            && caret[0] <= WINDOW.0 + 0.5
+            && caret[1] >= -0.5
+            && caret[1] <= WINDOW.1 + 0.5,
+        "Source editor scrolls the far custom block caret into view: caret={caret:?} wrapper={wrapper:?}"
+    );
+
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    let returned = rt
+        .find_by_role("button", &tabs_name)
+        .expect("returned far tabs source button");
+    assert!(
+        returned.focused,
+        "focus returns to the far custom source button"
+    );
+    let main = rt.find_by_role("main", strings::PREVIEW_MAIN).unwrap();
+    assert!(
+        returned.rect[1] + returned.rect[3] > main.rect[1]
+            && returned.rect[1] < main.rect[1] + main.rect[3]
+            && returned.rect[1] >= -0.5
+            && returned.rect[1] + returned.rect[3] <= WINDOW.1 + 0.5,
+        "returning scrolls the far custom block back into view: button={:?} main={:?}",
+        returned.rect,
+        main.rect
+    );
+    rt.click_by_role("tab", "另一处");
+    advance(&mut rt, 0.1);
+    assert!(has_text(&rt.elements(), "另一处内容"));
+    assert_eq!(root.read_text("long.md"), source);
+}
+
+#[test]
+fn custom_source_entry_preserves_active_inline_block_draft_across_source_edit() {
+    let root = TempRoot::new("instant-custom-active");
+    let tabs_src = "<!-- tabs -->\n# | 甲\n甲内容\n<!-- /tabs -->";
+    let original = format!("{tabs_src}\n\n第一段。\n\n尾段。\n");
+    root.file("note.md", &original);
+    let state = State::new(root.path());
+    let (mut rt, clipboard) = launch_state_with_clipboard(state, false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 1, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "第一段。");
+    type_text(&mut rt, "草稿");
+    advance(&mut rt, 0.05);
+    assert_eq!(block_textbox_text(&rt), "第一段。草稿");
+    assert_eq!(root.read_text("note.md"), original);
+
+    let tabs_name = strings::custom_source_label(1, strings::TABLIST);
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.05);
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("Source editor from custom block with active inline block");
+    assert!(editor.focused);
+    assert_eq!(
+        editor_selection_range(&editor),
+        custom_range(&original, tabs_src)
+    );
+    let new_tabs = "<!-- tabs -->\n# | 甲\n甲内容\n补充一行\n\n# | 乙\n乙新增\n<!-- /tabs -->";
+    let updated = format!("{new_tabs}\n\n第一段。草稿\n\n尾段。\n");
+    clipboard.set_content(rune::ClipboardContent::new(new_tabs));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(source_textbox_text(&rt), updated);
+    assert_eq!(
+        root.read_text("note.md"),
+        original,
+        "unsaved draft stays in memory inside the debounce window"
+    );
+
+    rt.click_by_role("button", strings::PREVIEW);
+    advance(&mut rt, 0.05);
+    assert_active_block(&rt, 1, strings::BLOCK_PARAGRAPH);
+    assert_eq!(block_textbox_text(&rt), "第一段。草稿");
+    type_text(&mut rt, "续");
+    advance(&mut rt, 0.05);
+    assert_eq!(block_textbox_text(&rt), "第一段。草稿续");
+    assert!(rt.find_by_role("tab", "乙").is_ok());
+    rt.click_by_role("tab", "乙");
+    advance(&mut rt, 0.1);
+    assert!(has_text(&rt.elements(), "乙新增"));
+    assert_eq!(
+        block_textbox_text(&rt),
+        "第一段。草稿续",
+        "editing a custom block in Source keeps the active standard block editor"
+    );
+    advance(&mut rt, 0.8);
+    let expected = format!("{new_tabs}\n\n第一段。草稿续\n\n尾段。\n");
+    assert_eq!(root.read_text("note.md"), expected);
+}
+
+#[test]
+fn custom_source_failed_save_retains_draft_and_blocks_navigation() {
+    let root = TempRoot::new("instant-custom-failure");
+    let tabs_src = "<!-- tabs -->\n# | 甲\n甲内容\n<!-- /tabs -->";
+    let original = format!("# 标题\n\n{tabs_src}\n\n尾段。\n");
+    root.file("note.md", &original);
+    root.file("other.md", "# 另一篇\n");
+    let (mut rt, local) = launch_with_local(root.path());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    open_doc(&mut rt, "note.md");
+
+    let tabs_name = strings::custom_source_label(1, strings::TABLIST);
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.15);
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("Source editor for failed-save custom edit");
+    assert!(editor.focused);
+    assert_eq!(
+        editor_selection_range(&editor),
+        custom_range(&original, tabs_src)
+    );
+    local.set_writable(false);
+    let new_tabs = "<!-- tabs -->\n# | 甲\n甲内容修改\n\n# | 新\n新增内容\n<!-- /tabs -->";
+    let edited = format!("# 标题\n\n{new_tabs}\n\n尾段。\n");
+    clipboard.set_content(rune::ClipboardContent::new(new_tabs));
+    press_key_mods(&mut rt, Key::Command('v'), Mods::CMD);
+    advance(&mut rt, 0.1);
+    assert_eq!(source_textbox_text(&rt), edited);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert!(has_text(&rt.elements(), "甲内容修改"));
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_ok());
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+
+    tap_button(&mut rt, strings::BACK);
+    advance(&mut rt, 0.2);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_err());
+    assert!(has_text(&rt.elements(), "甲内容修改"));
+    rt.update(|s, _| assert!(!s.open_note("other.md")));
+    advance(&mut rt, 0.2);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert!(has_text(&rt.elements(), "甲内容修改"));
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    advance(&mut rt, 0.1);
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+    assert_eq!(root.bytes("note.md"), original.as_bytes());
+    local.set_writable(true);
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    advance(&mut rt, 0.1);
+    assert_eq!(root.read_text("note.md"), edited);
+    assert!(has_text(&rt.elements(), strings::SAVED));
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_err());
+    assert!(has_text(&rt.elements(), "甲内容修改"));
+
+    rt.click_by_role("button", &tabs_name);
+    advance(&mut rt, 0.2);
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("Source editor after retry");
+    assert_eq!(
+        editor_selection_range(&editor),
+        custom_range(&edited, new_tabs)
+    );
+}
+
+#[test]
+fn custom_source_buttons_support_keyboard_focus_return_and_both_theme_a11y() {
+    let doc = "# 标题\n\n<!-- tabs -->\n# | 甲\n甲内容\n\n# | 乙\n乙内容\n<!-- /tabs -->\n\n<!-- fold -->\n**摘要**\n\n折叠正文\n<!-- /fold -->\n\n```rust title=\"demo.rs\" max-lines=1\nfn one() {}\nfn two() {}\n```\n";
+    let code_src = "```rust title=\"demo.rs\" max-lines=1\nfn one() {}\nfn two() {}\n```";
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let root = TempRoot::new(&format!("instant-custom-a11y-{theme}"));
+        root.file("note.md", doc);
+        let mut rt = launch_local(root.path(), dark);
+        open_doc(&mut rt, "note.md");
+        assert_a11y_clean(&rt, &format!("instant-custom-preview-{theme}"));
+
+        let names = [
+            strings::custom_source_label(1, strings::TABLIST),
+            strings::custom_source_label(2, strings::FOLD),
+            strings::custom_source_label(3, strings::BLOCK_CODE),
+        ];
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            press_key(&mut rt, Key::Tab);
+            advance(&mut rt, 0.02);
+            if let Some(name) = focused_name(&rt) {
+                if names.iter().any(|expected| expected == &name) && !seen.contains(&name) {
+                    seen.push(name);
+                }
+                if seen.len() == names.len() {
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            seen, names,
+            "Tab reaches all custom source buttons in document order ({theme})"
+        );
+        assert_eq!(focused_name(&rt).as_deref(), Some(names[2].as_str()));
+        press_key(&mut rt, Key::Enter);
+        advance(&mut rt, 0.15);
+        assert!(
+            rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+                .is_err(),
+            "keyboard 源码 activation never opens inline editing"
+        );
+        let editor = rt
+            .find_by_role("textbox", strings::EDITOR_LABEL)
+            .expect("Source editor opened by keyboard");
+        assert!(editor.focused);
+        assert_eq!(editor_selection_range(&editor), custom_range(doc, code_src));
+        assert_a11y_clean(&rt, &format!("instant-custom-source-{theme}"));
+
+        tap_button(&mut rt, strings::PREVIEW);
+        advance(&mut rt, 0.2);
+        assert_eq!(
+            focused_name(&rt).as_deref(),
+            Some(names[2].as_str()),
+            "focus returns to the custom source button ({theme})"
+        );
+        press_key(&mut rt, Key::Text(" ".to_owned()));
+        advance(&mut rt, 0.15);
+        assert!(
+            rt.find_by_role("textbox", strings::EDITOR_LABEL).is_ok(),
+            "Space activates the focused custom source button ({theme})"
+        );
+        tap_button(&mut rt, strings::PREVIEW);
+        advance(&mut rt, 0.2);
+
+        tap_button(&mut rt, strings::READING);
+        advance(&mut rt, 0.2);
+        for name in &names {
+            assert!(
+                rt.find_by_role("button", name).is_err(),
+                "reading mode hides custom source entry {name:?}"
+            );
+        }
+        assert!(rt.find_by_role("tab", "甲").is_ok());
+        assert!(has_text(&rt.elements(), "甲内容"));
+        assert_a11y_clean(&rt, &format!("instant-custom-reading-{theme}"));
+        tap_button(&mut rt, strings::READING_EXIT);
+        advance(&mut rt, 0.2);
+        for name in &names {
+            assert!(rt.find_by_role("button", name).is_ok());
+        }
+    }
+}
+
+#[test]
+fn custom_block_source_buttons_fit_small_viewports_and_large_font_sizes() {
+    let doc = "<!-- tabs -->\n# | 很长的第一个标签名\n甲内容\n\n# | 很长很长的第二个标签名\n乙内容\n<!-- /tabs -->\n\n<!-- fold -->\n**很长的折叠摘要文字用于检查小屏宽度与换行**\n\n折叠正文内容\n<!-- /fold -->\n\n```rust title=\"very-long-file-name-for-small-viewport-check.rs\" max-lines=1\nfn one() {}\nfn two() {}\n```\n";
+    for viewport in [(390.0, 844.0), (360.0, 640.0)] {
+        for font_size in [FontSize::Standard, FontSize::ExtraLarge] {
+            let root = TempRoot::new(&format!(
+                "instant-custom-geom-{}-{}-{}",
+                viewport.0,
+                viewport.1,
+                match font_size {
+                    FontSize::Standard => "standard",
+                    FontSize::Large => "large",
+                    FontSize::ExtraLarge => "extra-large",
+                }
+            ));
+            root.file("note.md", doc);
+            let mut rt = launch_in_viewport(root.path(), viewport);
+            open_doc(&mut rt, "note.md");
+            rt.update(move |s, _| s.set_font_size(font_size));
+            advance(&mut rt, 0.1);
+            let names = [
+                strings::custom_source_label(1, strings::TABLIST),
+                strings::custom_source_label(2, strings::FOLD),
+                strings::custom_source_label(3, strings::BLOCK_CODE),
+            ];
+            rt.click_by_role("tab", "很长很长的第二个标签名");
+            advance(&mut rt, 0.1);
+            assert!(has_text(&rt.elements(), "乙内容"));
+            assert!(
+                rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+                    .is_err()
+            );
+            for name in &names {
+                scroll_preview_until_visible(&mut rt, name);
+                let button = rt
+                    .find_by_role("button", name)
+                    .unwrap_or_else(|err| panic!("source button {name:?}: {err}"));
+                assert!(button.focusable);
+                assert!(button.rect[2] > 0.0 && button.rect[3] > 0.0);
+                assert!(
+                    button.rect[0] >= -0.5 && button.rect[0] + button.rect[2] <= viewport.0 + 0.5,
+                    "{name:?} fits width at {viewport:?} {font_size:?}: {:?}",
+                    button.rect
+                );
+                assert!(
+                    button.rect[1] >= -0.5 && button.rect[1] + button.rect[3] <= viewport.1 + 0.5,
+                    "{name:?} is reachable in viewport at {viewport:?} {font_size:?}: {:?}",
+                    button.rect
+                );
+            }
+            scroll_preview_until_visible(&mut rt, strings::CODE_EXPAND);
+            rt.click_by_role("button", strings::CODE_EXPAND);
+            advance(&mut rt, 0.1);
+            assert!(has_text(&rt.elements(), "fn two() {}"));
+        }
+    }
+}

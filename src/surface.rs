@@ -285,6 +285,14 @@ impl AppSurface {
         }
     }
 
+    /// Opens the slash palette over an active inline block in instant preview, closing other
+    /// overlays. Reading mode and idle preview keep it closed.
+    pub(crate) fn open_preview_palette(&mut self) {
+        if self.screen == Screen::Preview && !self.reading_mode {
+            self.open_exclusive(Overlay::Palette);
+        }
+    }
+
     /// Closes the slash palette.
     pub fn close_palette(&mut self) {
         self.palette_open = false;

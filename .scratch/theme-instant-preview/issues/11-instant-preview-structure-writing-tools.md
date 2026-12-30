@@ -4,10 +4,16 @@
 
 **Blocked by:** 10: 即时预览基础块级编辑面
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 活动块内联源码编辑器中的 Enter/Backspace 与 Markdown 快捷前缀（`# `、`- `、`> `、``` 等）经重解析实时改变块结构/续列表/拆段，并保持光标/块滚动在合理位置
-- [ ] 11 项格式操作（加粗/斜体/删除线/行内代码/行内公式/链接/标题/引用/无序/有序/待办）可作用于当前活动块源码选区或插入点并实时重渲染，行为与 Source editor 语义一致
-- [ ] 12 项斜杠命令（含嵌入图片）在即时预览中可分组滚动、键盘/触摸选择，并插入到当前活动块源码或创建新块，随后实时重渲染并进入自动保存
-- [ ] 撤销/重做覆盖块结构、格式与斜杠插入变更；写失败保留内存草稿并阻止不安全的导航
-- [ ] 无障碍角色/名称、焦点与 390×844/360×640/软键盘几何通过单一 headless 接缝验收；不新增内部 key 断言；同步文档与审计
+- [x] 活动块内联源码编辑器中的 Enter/Backspace 与 Markdown 快捷前缀（`# `、`- `、`> `、``` 等）经重解析实时改变块结构/续列表/拆段，并保持光标/块滚动在合理位置
+- [x] 11 项格式操作（加粗/斜体/删除线/行内代码/行内公式/链接/标题/引用/无序/有序/待办）可作用于当前活动块源码选区或插入点并实时重渲染，行为与 Source editor 语义一致
+- [x] 12 项斜杠命令（含嵌入图片）在即时预览中可分组滚动、键盘/触摸选择，并插入到当前活动块源码或创建新块，随后实时重渲染并进入自动保存
+- [x] 撤销/重做覆盖块结构、格式与斜杠插入变更；写失败保留内存草稿并阻止不安全的导航
+- [x] 无障碍角色/名称、焦点与 390×844/360×640/软键盘几何通过单一 headless 接缝验收；不新增内部 key 断言；同步文档与审计
+
+## Completion (2026-12-30)
+
+- Implemented on `fix/11-review` (base `78809d0` merged main with ticket 14 + ticket 11); two-axis review reports archived at `.scratch/theme-instant-preview/reviews/11-{standards,spec}.md` (Standards REQUEST CHANGES; Spec PASS WITH ISSUES). All findings fixed in review fix commit `dff18ec` (`fix: resolve ticket 11 instant preview review findings`), followed by this docs/tracker commit.
+- Fix summary: (1) smart Enter/Backspace now context-guard literal fenced/indented code, math/HTML/table blocks (plain newline/character deletion; only fenced opening/closing lines retain fence-prefix removal); (2) empty list item Enter exits into a blank-line/new-paragraph context and subsequent typing renders a new paragraph for unordered/ordered/`*`/ordered task lists; (3) preview format/slash/image insertion commits pending IME composition first via `commit_block_editor_state`; (4) list/task/ordered grammar consolidated into shared `blocks::parse_list_prefix` (preserves `*`/`+`/`-` and ordered task checkbox markers, rejects >9-digit ordered markers and 4-space top-level list starts, Backspace requires full prefix + trailing whitespace), CRLF preserved for smart Enter/empty exit/plain CRLF Enter/slash snippet insertion; (5) custom-block snippets close the inline editor even before trailing text and preserve trailing bytes; (6) inline-format undo assertion now actually undoes/redoes the format action, added preview image-error alert, clipboard paste, hidden-tool/idle/reading and keyboard-inset non-overlap assertions, cleaned unused binding/stale comment; (7) docs/tracker counts and claims synced, reports archived; plus small behavior-preserving helper extractions (`is_list_starter_line`, `fold_header`, `tabs_strip_row`, `custom_block_end`) so CRAP baseline gate passes without refreshing `quality/crap-baseline.json`.
+- Verification (no Android device; Android device items remain **UNVERIFIED**, manual §19): `cargo fmt --check`, `git diff --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo check --target aarch64-linux-android --offline`, `bash scripts/kotlin-check.sh` all pass; targeted `headless_instant_writing` 15 + `headless_instant_preview` 25 + `--lib` 56 all pass; full `scripts/coverage.sh` RC=0 with **41 suites / 444 tests passed (0 failed/0 ignored)** including `headless_theme` 18 tests and unset-env 208 golden byte verification; coverage 14 core modules (13 executable + `wire.rs` N/A) all ≥80% (`blocks 97.06% 1419/1462`, `instant 95.43% 1441/1510`, others unchanged from previous baseline modules); CRAP gate `--lcov ... --base 8b5ce90` RC=0: `0 of 82 touched functions score above 10`, `0 regressed / 11 improved / 191 new / 0 moved / 990 unchanged / 10 removed`, baseline not refreshed; 208 golden PNGs git-blob-identical to `78809d0` (208/208, 0 different/missing), audit regions unchanged 6,136/3,172 (Study 236/122); no new deps/network/permissions/Kotlin/wire. One first full coverage run hit the existing 15s edge-case budget under concurrent host load (15.31s), passed standalone (13.94s), then full rerun passed cleanly; logged in audit §33.

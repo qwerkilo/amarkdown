@@ -14,8 +14,8 @@ use rune_kit::{Markdown, MissingImage, TextArea};
 use crate::app::{Screen, State};
 use crate::blocks::{Block, BlockKind, CodeBlock, FoldBlock, TabsBlock};
 use crate::frame::{
-    FAB_HEIGHT, FLOATING_BOTTOM_GAP, FLOATING_MARGIN_X, NOTICE_LEFT_GAP, ROUND_BUTTON_SIZE,
-    ScreenFrame, TOPBAR_PT, TOPBAR_PX,
+    FAB_HEIGHT, FLOATING_BOTTOM_GAP, FLOATING_MARGIN_X, FORMAT_BAR_HEIGHT, NOTICE_LEFT_GAP,
+    ROUND_BUTTON_SIZE, ScreenFrame, TOPBAR_PT, TOPBAR_PX,
 };
 use crate::instant::{self, EditableBlock, InstantBlockKind};
 use crate::library;
@@ -225,24 +225,12 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let card = card.child(doc);
 
     let meta_row = preview_meta_row(s, theme);
-
-    let mut content = col()
-        .key("preview-scroll")
-        .role("main")
-        .label(strings::PREVIEW_MAIN)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .px(20.0)
-        .pt(8.0)
-        .pb(24.0);
-    if !reading {
-        content = content.child(meta_row);
-    }
-    let content = content.child(card);
+    let content = preview_content(s, theme, reading, meta_row, card);
 
     let floating = preview_floating(theme, bottom_inset, reading);
+    let mut palette_layers: Vec<El> = Vec::new();
+    let preview_actions =
+        preview_actions(s, theme, &frame, reading, bottom_inset, &mut palette_layers);
 
     let mut body = col()
         .key("app")
@@ -266,6 +254,9 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     if !reading {
         body = body.child(topbar);
     }
+    if let Some(actions) = preview_actions {
+        body = body.child(actions);
+    }
     if let Some(floating) = floating {
         body = body.child(floating);
     }
@@ -274,9 +265,56 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     }
 
     crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
+        layer.extend(palette_layers);
         outline_sheet(s, theme, cx, layer);
         share_sheet(s, theme, cx, layer);
     })
+}
+
+fn preview_content(s: &State, theme: &StudyTheme, reading: bool, meta_row: El, card: El) -> El {
+    let mut content = col()
+        .key("preview-scroll")
+        .role("main")
+        .label(strings::PREVIEW_MAIN)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .px(20.0)
+        .pt(8.0)
+        .pb(24.0);
+    if !reading {
+        content = content.child(meta_row);
+        if let Some(banner) = crate::editor::image_error_banner(s, theme) {
+            content = content.child(col().w_full().pb(8.0).child(banner));
+        }
+    }
+    content.child(card)
+}
+
+fn preview_actions(
+    s: &State,
+    theme: &StudyTheme,
+    frame: &ScreenFrame,
+    reading: bool,
+    bottom_inset: f32,
+    palette_layers: &mut Vec<El>,
+) -> Option<El> {
+    if reading || s.instant.active().is_none() {
+        return None;
+    }
+    let slash = crate::editor::slash_trigger(s, theme, frame, None, palette_layers);
+    Some(
+        row()
+            .key("preview-actions")
+            .pin(
+                None,
+                None,
+                Some(FLOATING_MARGIN_X),
+                Some(bottom_inset + FLOATING_BOTTOM_GAP),
+            )
+            .child(slash),
+    )
 }
 
 fn preview_notice(s: &State, theme: &StudyTheme, frame: &ScreenFrame, reading: bool) -> Option<El> {
@@ -468,6 +506,7 @@ fn render_reading_blocks(s: &State, theme: &StudyTheme) -> El {
             block,
             index,
             &mut toc_ordinal,
+            false,
         ));
     }
     col().key("preview-document").w_full().children(children)
@@ -479,7 +518,9 @@ fn render_block_view_item(
     block: &Block,
     index: usize,
     toc_ordinal: &mut usize,
+    allow_source_entry: bool,
 ) -> El {
+    let source = allow_source_entry.then(|| block.range.clone());
     match &block.kind {
         BlockKind::Markdown { start, text } => markdown_chunk(
             text,
@@ -493,9 +534,9 @@ fn render_block_view_item(
             *toc_ordinal += 1;
             toc
         }
-        BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs),
-        BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold),
-        BlockKind::Code { id, code } => code_block(s, theme, *id, code),
+        BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs, source),
+        BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold, source),
+        BlockKind::Code { id, code } => code_block(s, theme, *id, code, source),
     }
 }
 
@@ -660,6 +701,7 @@ fn render_preview_slots(
                     block,
                     ordinal,
                     &mut toc_ordinal,
+                    true,
                 ));
             }
         }
@@ -761,7 +803,7 @@ fn active_block_item(
         .unwrap_or(InstantBlockKind::Paragraph);
     let label = strings::editing_block_label(ordinal + 1, kind.label());
     let editor_text = s.instant.editor().text.clone();
-    let max_h = (frame.available_height(120.0) * 0.42).clamp(72.0, 280.0);
+    let max_h = (frame.available_height(120.0 + FORMAT_BAR_HEIGHT) * 0.42).clamp(72.0, 280.0);
     let k = theme.editor_kit.clone();
     let editor = TextArea::new(s.instant.editor())
         .label(strings::BLOCK_EDITOR_LABEL)
@@ -774,6 +816,11 @@ fn active_block_item(
         .reveal_caret_on_focus(true)
         .on_edit(|s: &mut State| s.instant.editor_mut())
         .on_change(|s: &mut State, tx: &mut Tx| s.on_block_editor_change(tx))
+        .on_input_paste(
+            |s: &mut State, content: &rune::ClipboardContent, tx: &mut Tx| {
+                s.on_editor_paste(content, tx)
+            },
+        )
         .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
             s.on_block_editor_key_preview(ev, tx)
         })
@@ -837,6 +884,7 @@ fn active_block_item(
         .fill(p.paper)
         .border(1.0, p.accent)
         .child(header)
+        .child(crate::editor::format_toolbar(theme))
         .child(editor)
         .child(
             text(strings::BLOCK_LIVE_PREVIEW_HINT)
@@ -1288,6 +1336,36 @@ fn stats_summary(s: &State, theme: &StudyTheme) -> El {
         )
 }
 
+/// Compact accessible 「源码」 button opening the full-page Source editor at one custom block's
+/// source range. The visible label stays 「源码」 while the accessible name identifies the block.
+fn source_entry_button(
+    theme: &StudyTheme,
+    id: usize,
+    kind: &str,
+    range: std::ops::Range<usize>,
+) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
+    let label = strings::custom_source_label(id + 1, kind);
+    row()
+        .key(instant::custom_source_button_key(id))
+        .role("button")
+        .label(label)
+        .help(strings::CUSTOM_SOURCE_HELP)
+        .focusable(true)
+        .press_on_return()
+        .px(9.0 * scale)
+        .py(2.0 * scale)
+        .radius(999.0)
+        .fill(p.accent_surface)
+        .child(
+            text(strings::SOURCE)
+                .font(TextStyle::new(11.0 * scale, 700.0).lh(15.0 * scale))
+                .color(p.accent),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| s.enter_custom_block_source(tx, range.clone()))
+}
+
 /// An enhanced code block in 书房 style: a deep ink-green rounded card with a header band
 /// (filename when `title=` was given, plus a language tag pill) over a monospace code body.
 /// Lines covered by `{…}` paint a full-width `#1c3d30` row behind their text; lines are rich
@@ -1295,23 +1373,67 @@ fn stats_summary(s: &State, theme: &StudyTheme) -> El {
 /// the built-in Markdown code blocks. A language without a dedicated lexer stays plain ink.
 /// `max-lines=N` clips the body to the first N code lines behind an accessible 展开/收起 toggle
 /// whose per-block state lives in the block view; `max-lines=none` and omitted caps show all.
-fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El {
+fn code_block(
+    s: &State,
+    theme: &StudyTheme,
+    id: usize,
+    code: &CodeBlock,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
     let p = theme.palette;
-    let scale = theme.font_scale;
     let wrap = s.settings.wrap_code;
+    let expanded = s.blocks.code_expanded(id);
+    let all_spans = code_spans(theme, code);
+    let header = code_header(theme, id, code, source);
+    let line_rows = code_line_rows(theme, id, code, &all_spans, wrap, expanded);
+    let body = code_body(id, line_rows, wrap);
+    let mut card = col()
+        .key(format!("code-block-{id}"))
+        .role("code")
+        .label(strings::code_block_label(
+            &code.language,
+            code.title.as_deref(),
+        ))
+        .w_full()
+        .fill(p.code_bg)
+        .radius(16.0)
+        .clip_rounded(16.0)
+        .border(1.0, p.code_highlight)
+        .child(header)
+        .child(body);
+    if code.clip_at().is_some() {
+        card = card.child(code_toggle(theme, id, expanded));
+    }
+
+    col()
+        .key(format!("code-group-{id}"))
+        .role("group")
+        .label(code.language.clone())
+        .w_full()
+        .pt(4.0)
+        .pb(16.0)
+        .child(card)
+}
+
+fn code_spans(theme: &StudyTheme, code: &CodeBlock) -> Rc<[Span]> {
     let known_lang = rune_highlights::Lang::from_name(&code.language).is_some();
-    let all_spans: Rc<[Span]> = if known_lang && !code.code.is_empty() {
+    if known_lang && !code.code.is_empty() {
         Highlighter::builtin().shared_spans(Some(&code.language), &code.code, &theme.syntax, 0)
     } else {
         Rc::from([])
-    };
+    }
+}
 
+fn code_header(
+    theme: &StudyTheme,
+    id: usize,
+    code: &CodeBlock,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
     let title_font = TextStyle::new(12.5 * scale, 600.0).lh(18.0 * scale);
     let tag_font = TextStyle::new(11.0 * scale, 600.0).lh(14.0 * scale);
-    let code_font = TextStyle::new(crate::theme::CODE_FONT_SIZE * scale, 400.0)
-        .lh(crate::theme::CODE_LINE_HEIGHT * scale)
-        .mono();
-
     let mut header = row()
         .key(format!("code-header-{id}"))
         .w_full()
@@ -1329,29 +1451,45 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
                 .grow(1.0)
                 .wrap(),
         );
+    } else {
+        header = header.child(row().grow(1.0));
     }
-    header = header.child(
-        row()
-            .key(format!("code-lang-{id}"))
-            .label(code.language.clone())
-            .items_center()
-            .px(8.0)
-            .py(2.0)
-            .radius(999.0)
-            .border(1.0, p.code_highlight)
-            .child(
-                text(code.language.clone())
-                    .font(tag_font)
-                    .color(p.code_muted),
-            ),
-    );
+    let mut tools = row()
+        .key(format!("code-tools-{id}"))
+        .items_center()
+        .gap(8.0)
+        .child(
+            row()
+                .key(format!("code-lang-{id}"))
+                .label(code.language.clone())
+                .items_center()
+                .px(8.0)
+                .py(2.0)
+                .radius(999.0)
+                .border(1.0, p.code_highlight)
+                .child(
+                    text(code.language.clone())
+                        .font(tag_font)
+                        .color(p.code_muted),
+                ),
+        );
+    if let Some(range) = source {
+        tools = tools.child(source_entry_button(theme, id, strings::BLOCK_CODE, range));
+    }
+    header.child(tools)
+}
 
-    let mut line_rows = Vec::new();
-    let total_lines = code.line_count();
-    let clip_at = code.clip_at();
-    let expanded = s.blocks.code_expanded(id);
+fn code_line_rows(
+    theme: &StudyTheme,
+    id: usize,
+    code: &CodeBlock,
+    all_spans: &[Span],
+    wrap: bool,
+    expanded: bool,
+) -> Vec<El> {
     let visible_lines = code.visible_line_count(expanded);
-    if total_lines > 0 {
+    let mut line_rows = Vec::new();
+    if code.line_count() > 0 {
         let lines: Vec<&str> = code.code.split('\n').collect();
         let last = visible_lines.saturating_sub(1);
         let mut offset = 0usize;
@@ -1360,59 +1498,98 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
             let line_start = offset;
             let line_end = line_start + line.len();
             offset = line_end + 1;
-            let highlighted = code.is_highlighted(line_no);
-
-            let mut spans = Vec::new();
-            if !all_spans.is_empty() && !line.is_empty() {
-                for span in all_spans.iter() {
-                    let start = (span.start as usize).max(line_start);
-                    let end = (span.end as usize).min(line_end);
-                    if start < end {
-                        let mut local = span.clone();
-                        local.start = (start - line_start) as u32;
-                        local.end = (end - line_start) as u32;
-                        spans.push(local);
-                    }
-                }
-            }
-            let shown = if line.is_empty() { " " } else { line };
-            let mut line_text = if spans.is_empty() {
-                text(shown.to_owned())
-            } else {
-                rich(shown.to_owned(), spans)
-            }
-            .key(format!("code-text-{id}-{line_no}"))
-            .font(code_font)
-            .color(p.code_ink);
-            line_text = if wrap {
-                line_text.w_full().wrap().wrap_greedy()
-            } else {
-                line_text.nowrap()
-            };
-            let line_text = line_text
-                .selectable(true)
-                .selection_color(p.accent.alpha(0.35))
-                .copy_breaks(
-                    if index == 0 { 2 } else { 1 },
-                    if index == last { 2 } else { 1 },
-                );
-
-            let mut line_row = row()
-                .key(format!("code-line-{id}-{line_no}"))
-                .items_center()
-                .px(14.0)
-                .py(2.0);
-            if wrap {
-                line_row = line_row.w_full();
-            }
-            line_row = line_row.child(line_text);
-            if highlighted {
-                line_row = line_row.fill(p.code_highlight);
-            }
-            line_rows.push(line_row);
+            line_rows.push(code_line_row(
+                theme,
+                id,
+                line_no,
+                line,
+                line_start,
+                line_end,
+                index,
+                last,
+                code.is_highlighted(line_no),
+                all_spans,
+                wrap,
+            ));
         }
     }
-    let body = if wrap {
+    line_rows
+}
+
+#[allow(clippy::too_many_arguments)]
+fn code_line_row(
+    theme: &StudyTheme,
+    id: usize,
+    line_no: usize,
+    line: &str,
+    line_start: usize,
+    line_end: usize,
+    index: usize,
+    last: usize,
+    highlighted: bool,
+    all_spans: &[Span],
+    wrap: bool,
+) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
+    let code_font = TextStyle::new(crate::theme::CODE_FONT_SIZE * scale, 400.0)
+        .lh(crate::theme::CODE_LINE_HEIGHT * scale)
+        .mono();
+    let mut spans = Vec::new();
+    for span in all_spans {
+        let start = (span.start as usize).max(line_start);
+        let end = (span.end as usize).min(line_end);
+        if start < end {
+            let mut local = span.clone();
+            local.start = (start - line_start) as u32;
+            local.end = (end - line_start) as u32;
+            spans.push(local);
+        }
+    }
+    let shown = if line.is_empty() { " " } else { line };
+    let mut line_text = if spans.is_empty() {
+        text(shown.to_owned())
+    } else {
+        rich(shown.to_owned(), spans)
+    }
+    .key(format!("code-text-{id}-{line_no}"))
+    .font(code_font)
+    .color(p.code_ink);
+    line_text = if wrap {
+        line_text.w_full().wrap().wrap_greedy()
+    } else {
+        line_text.nowrap()
+    };
+    let (first_breaks, last_breaks) = edge_copy_breaks(index, last);
+    let line_text = line_text
+        .selectable(true)
+        .selection_color(p.accent.alpha(0.35))
+        .copy_breaks(first_breaks, last_breaks);
+
+    let mut line_row = row()
+        .key(format!("code-line-{id}-{line_no}"))
+        .items_center()
+        .px(14.0)
+        .py(2.0);
+    if wrap {
+        line_row = line_row.w_full();
+    }
+    line_row = line_row.child(line_text);
+    if highlighted {
+        line_row = line_row.fill(p.code_highlight);
+    }
+    line_row
+}
+
+fn edge_copy_breaks(index: usize, last: usize) -> (u8, u8) {
+    (
+        if index == 0 { 2 } else { 1 },
+        if index == last { 2 } else { 1 },
+    )
+}
+
+fn code_body(id: usize, line_rows: Vec<El>, wrap: bool) -> El {
+    if wrap {
         let mut lines = col().key(format!("code-body-{id}")).w_full().py(8.0);
         for line_row in line_rows {
             lines = lines.child(line_row);
@@ -1430,65 +1607,48 @@ fn code_block(s: &State, theme: &StudyTheme, id: usize, code: &CodeBlock) -> El 
             .py(8.0)
             .scroll_x()
             .child(lines)
-    };
-
-    let mut card = col()
-        .key(format!("code-block-{id}"))
-        .role("code")
-        .label(strings::code_block_label(
-            &code.language,
-            code.title.as_deref(),
-        ))
-        .w_full()
-        .fill(p.code_bg)
-        .radius(16.0)
-        .clip_rounded(16.0)
-        .border(1.0, p.code_highlight)
-        .child(header)
-        .child(body);
-    if clip_at.is_some() {
-        let label = if expanded {
-            strings::CODE_COLLAPSE
-        } else {
-            strings::CODE_EXPAND
-        };
-        card = card.child(
-            row()
-                .key(format!("code-toggle-{id}"))
-                .role("button")
-                .label(label)
-                .expanded(expanded)
-                .focusable(true)
-                .press_on_return()
-                .w_full()
-                .justify_center()
-                .px(14.0)
-                .py(9.0)
-                .fill(p.accent_surface)
-                .on_press(move |s: &mut State| s.blocks.toggle_code(id))
-                .child(
-                    text(label)
-                        .font(TextStyle::new(12.5 * scale, 700.0).lh(18.0 * scale))
-                        .color(p.accent),
-                ),
-        );
     }
+}
 
-    col()
-        .key(format!("code-group-{id}"))
-        .role("group")
-        .label(code.language.clone())
+fn code_toggle(theme: &StudyTheme, id: usize, expanded: bool) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
+    let label = if expanded {
+        strings::CODE_COLLAPSE
+    } else {
+        strings::CODE_EXPAND
+    };
+    row()
+        .key(format!("code-toggle-{id}"))
+        .role("button")
+        .label(label)
+        .expanded(expanded)
+        .focusable(true)
+        .press_on_return()
         .w_full()
-        .pt(4.0)
-        .pb(16.0)
-        .child(card)
+        .justify_center()
+        .px(14.0)
+        .py(9.0)
+        .fill(p.accent_surface)
+        .on_press(move |s: &mut State| s.blocks.toggle_code(id))
+        .child(
+            text(label)
+                .font(TextStyle::new(12.5 * scale, 700.0).lh(18.0 * scale))
+                .color(p.accent),
+        )
 }
 
 /// A content-tabs block in 书房 style: optional preamble Markdown above a horizontal pill strip
 /// over a white bordered panel that holds the selected section rendered as standard Markdown.
 /// Selection is per-block UI state in the block view; tapping a pill never mutates the document
 /// source.
-fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El {
+fn tabs_block(
+    s: &State,
+    theme: &StudyTheme,
+    id: usize,
+    tabs: &TabsBlock,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
     let p = theme.palette;
     let selected = s
         .blocks
@@ -1499,7 +1659,6 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
         .role("tablist")
         .label(strings::TABLIST)
         .orientation(Orientation::Horizontal)
-        .w_full()
         .gap(8.0)
         .items_center()
         .scroll_x()
@@ -1526,6 +1685,7 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
                 )
                 .on_press(move |s: &mut State| s.blocks.select_tab(id, index))
         }));
+    let strip = tabs_strip_row(theme, id, strip, source);
     let body = tabs
         .sections
         .get(selected)
@@ -1560,6 +1720,25 @@ fn tabs_block(s: &State, theme: &StudyTheme, id: usize, tabs: &TabsBlock) -> El 
     block.child(strip).child(panel)
 }
 
+fn tabs_strip_row(
+    theme: &StudyTheme,
+    id: usize,
+    strip: El,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
+    if let Some(range) = source {
+        row()
+            .key(format!("tabs-strip-row-{id}"))
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .child(strip.grow(1.0).min_w(0.0))
+            .child(source_entry_button(theme, id, strings::TABLIST, range))
+    } else {
+        strip.w_full()
+    }
+}
+
 /// Maximum number of Unicode scalar values kept in a collapsed fold summary before appending
 /// `…`. The Rune text element is also single-line `.truncate()`d, so narrower layouts ellipsize
 /// even earlier; this deterministic cap keeps the summary text itself bounded and testable.
@@ -1583,7 +1762,13 @@ fn fold_summary_text(summary: &str) -> String {
 /// Tapping the row toggles this block's UI state only, starting from the parsed default
 /// (`<!-- fold open -->` or collapsed); expanded bodies render the remaining lines after the
 /// summary as standard Markdown via the shared chunk renderer.
-fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El {
+fn fold_block(
+    s: &State,
+    theme: &StudyTheme,
+    id: usize,
+    fold: &FoldBlock,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
     let p = theme.palette;
     let open = s.blocks.fold_expanded(id);
     let summary = fold_summary_text(&fold.summary);
@@ -1595,7 +1780,6 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
         .expanded(open)
         .focusable(true)
         .press_on_return()
-        .w_full()
         .items_center()
         .gap(10.0)
         .px(14.0)
@@ -1638,13 +1822,14 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
                 .truncate(),
         )
         .on_press(move |s: &mut State| s.blocks.toggle_fold(id));
+    let header = fold_header(theme, id, toggle, source);
     let mut card = col()
         .key(format!("fold-block-{id}"))
         .w_full()
         .fill(p.paper)
         .border(1.0, p.border)
         .radius(16.0)
-        .child(toggle);
+        .child(header);
     if open {
         card = card.child(
             col()
@@ -1670,6 +1855,28 @@ fn fold_block(s: &State, theme: &StudyTheme, id: usize, fold: &FoldBlock) -> El 
         .pt(4.0)
         .pb(14.0)
         .child(card)
+}
+
+fn fold_header(
+    theme: &StudyTheme,
+    id: usize,
+    toggle: El,
+    source: Option<std::ops::Range<usize>>,
+) -> El {
+    if let Some(range) = source {
+        row()
+            .key(format!("fold-header-{id}"))
+            .w_full()
+            .items_center()
+            .child(toggle.grow(1.0).min_w(0.0))
+            .child(
+                row()
+                    .pr(12.0)
+                    .child(source_entry_button(theme, id, strings::FOLD, range)),
+            )
+    } else {
+        toggle.w_full()
+    }
 }
 
 /// A 38pt round paper button with a 1px hairline border, as in the 书房 prototype. Inert controls
