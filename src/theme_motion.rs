@@ -226,6 +226,11 @@ impl ThemeMotionRuntime {
         self.clear_typing_pause();
     }
 
+    /// Cached `(bytes, chars)` of the open document used by the large-file motion gate.
+    pub(crate) fn document_counts(&self) -> (usize, usize) {
+        (self.doc_bytes, self.doc_chars)
+    }
+
     /// Whether the cached open document trips the large-file motion gate.
     pub fn large_document(&self) -> bool {
         is_large_document(self.doc_bytes, self.doc_chars)

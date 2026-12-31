@@ -114,7 +114,7 @@ pub struct EditableBlock {
 pub(crate) const PREVIEW_VIRTUAL_THRESHOLD: usize = 256;
 
 /// One render slot in the instant-preview document order, cached per source revision.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PreviewSlot {
     Standard {
         ordinal: usize,

@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use rune::{AppSpec, BackGestureEvent, Ime, Key, KeyEvent, Mods, TextEdit, Tx, WakeKey};
 
-use crate::blocks::BlockView;
+use crate::document_index::DocumentIndex;
 use crate::external::{
     ExternalDocuments, ExternalFileProvider, ExternalOpenState, PendingOpenProvider,
 };
 use crate::files::{FileError, LocalDir};
-use crate::find::{FindEffect, FindSession};
+use crate::find::FindEffect;
 use crate::format::FormatAction;
 use crate::image_picker::ImagePicker;
 use crate::image_session::{ImageEffect, ImageSession};
@@ -23,14 +23,13 @@ use crate::palette::SlashCommand;
 use crate::root::{FolderState, NotesRoot};
 use crate::settings::{AppSettings, AppearanceMode, FontSize, SettingsStore, ThemeMotionIntensity};
 use crate::share::Sharer;
-use crate::stats::DocumentStats;
 use crate::strings;
 use crate::surface::{AppSurface, DocumentNoticeKind, ThemeFilePending};
 use crate::theme_file::{
     ThemeFileIo, ThemeFileIoError, ThemeFileOpenOutcome, ThemeFileSaveOutcome,
     parse_theme_file_bytes, prepare_imported_theme, suggested_theme_filename, theme_file_to_json,
 };
-use crate::theme_motion::{ThemeMotionAssets, ThemeMotionRuntime};
+use crate::theme_motion::ThemeMotionAssets;
 use crate::view;
 
 pub use crate::library_session::OpenError;
@@ -63,20 +62,11 @@ pub struct State {
     /// The open document, its source buffer and autosave state, kept while browsing the library
     /// so its card stays marked.
     pub session: EditingSession,
-    /// Block view: ordered blocks recognised in the open document's source plus per-block tab
-    /// and fold view state.
-    pub blocks: BlockView,
+    /// Single owner of every source-derived document slice: block view, preview model, outline,
+    /// statistics, theme-motion gate runtime and find session.
+    pub index: DocumentIndex,
     /// Block-level instant preview editing state: active inline block and mode-switch anchor.
     pub instant: InstantPreview,
-    /// Cached preview slots, reference definitions and editable blocks for the current source.
-    pub(crate) preview: crate::instant::PreviewModel,
-    /// Headings of the open document's source, recomputed whenever the source changes.
-    pub outline: crate::outline::Outline,
-    /// Shared document find & replace session (Source editor and instant preview): query and
-    /// replacement buffers, matches and panel state.
-    pub find: FindSession,
-    /// Word/character/paragraph statistics of the open document, recomputed on source changes.
-    pub stats: DocumentStats,
     /// Decoded embedded images, keyed by their Markdown source string.
     pub images: ImageStore,
     /// Rune kit math renderer client: owns this window's wake callback for background LaTeX
@@ -86,8 +76,6 @@ pub struct State {
     pub image_session: ImageSession,
     /// Current user settings (appearance, document font size, preview code wrapping).
     pub settings: AppSettings,
-    /// Theme motion lifecycle, typing-pause and cached document-size state.
-    pub(crate) theme_motion: ThemeMotionRuntime,
     /// Set when the declining key hook recorded motion input so the next poll commits a redraw.
     theme_motion_input_pending: bool,
     /// Lazily decoded featured-theme ornament assets.
@@ -104,6 +92,20 @@ pub struct State {
     /// True while the open document belongs to the external file-manager URI instead of the
     /// authorized library folder.
     external_active: bool,
+}
+
+impl std::ops::Deref for State {
+    type Target = DocumentIndex;
+
+    fn deref(&self) -> &DocumentIndex {
+        &self.index
+    }
+}
+
+impl std::ops::DerefMut for State {
+    fn deref_mut(&mut self) -> &mut DocumentIndex {
+        &mut self.index
+    }
 }
 
 impl State {
@@ -136,17 +138,12 @@ impl State {
             surface: AppSurface::default(),
             library: LibrarySession::new(root),
             session: EditingSession::default(),
-            blocks: BlockView::default(),
+            index: DocumentIndex::default(),
             instant: InstantPreview::default(),
-            preview: crate::instant::PreviewModel::default(),
-            outline: crate::outline::Outline::default(),
-            find: FindSession::default(),
-            stats: DocumentStats::default(),
             images: ImageStore::default(),
             math: rune_kit::math::Client::default(),
             image_session: ImageSession::new(default_image_picker()),
             settings,
-            theme_motion: ThemeMotionRuntime::default(),
             theme_motion_input_pending: false,
             theme_motion_assets: ThemeMotionAssets::default(),
             settings_store: store,
@@ -227,7 +224,7 @@ impl State {
             self.settings.set_theme_motion_pause_typing(on, store);
         }
         if !on {
-            self.theme_motion.clear_typing_pause();
+            self.index.theme_motion.clear_typing_pause();
         }
     }
 
@@ -250,7 +247,7 @@ impl State {
     fn note_theme_motion_input(&mut self, tx: &mut Tx) -> bool {
         let now = tx.clock();
         let protection = self.settings.theme_motion.pause_while_typing;
-        if let Some(due) = self.theme_motion.note_input(now, protection) {
+        if let Some(due) = self.index.theme_motion.note_input(now, protection) {
             tx.wake_at_key(THEME_MOTION_TYPING_WAKE, due);
             true
         } else {
@@ -784,15 +781,10 @@ impl State {
             self.external_active = false;
         }
         self.session.close();
-        self.blocks = BlockView::default();
-        self.preview = crate::instant::PreviewModel::default();
+        self.index.reset();
         self.instant.reset();
-        self.outline = crate::outline::Outline::default();
-        self.find.reset();
-        self.stats = DocumentStats::default();
         self.images = ImageStore::default();
         self.image_session.reset();
-        self.theme_motion.clear_document();
         self.surface.show_library();
     }
 
@@ -898,8 +890,8 @@ impl State {
             Ok(()) => {
                 self.refresh_document_derived();
                 self.instant.reset();
-                self.theme_motion.clear_typing_pause();
-                self.find.reset();
+                self.index.theme_motion.clear_typing_pause();
+                self.index.find.reset();
                 self.image_session.reset();
                 self.surface.open_document();
                 self.library.dismiss_open_error();
@@ -936,7 +928,7 @@ impl State {
             return;
         }
         self.image_session.reset();
-        self.find.reset();
+        self.index.find.reset();
         self.instant.reset();
         self.surface.show_library();
         self.library.dismiss_open_error();
@@ -1045,8 +1037,8 @@ impl State {
         self.external_active = true;
         self.refresh_document_derived();
         self.instant.reset();
-        self.theme_motion.clear_typing_pause();
-        self.find.reset();
+        self.index.theme_motion.clear_typing_pause();
+        self.index.find.reset();
         self.image_session.reset();
         self.surface.open_document();
         true
@@ -1075,6 +1067,7 @@ impl State {
         self.commit_block_editor_state(tx);
         let source = self.session.source().to_owned();
         let target = self
+            .index
             .preview
             .editable()
             .get(ordinal)
@@ -1116,7 +1109,7 @@ impl State {
             let source = self.session.source().to_owned();
             if self
                 .instant
-                .reconcile_active(&source, self.preview.editable())
+                .reconcile_active(&source, self.index.preview.editable())
             {
                 tx.focus_when_shown("block-editor", false);
             }
@@ -1183,7 +1176,7 @@ impl State {
         let change = instant::source_change(&old_source, &source);
         self.instant.resync_after_source_change(
             &source,
-            self.preview.editable(),
+            self.index.preview.editable(),
             change.as_ref(),
             &old_active,
             old_selection,
@@ -1199,7 +1192,7 @@ impl State {
     pub fn close_instant_block(&mut self, tx: &mut Tx) {
         self.commit_block_editor_state(tx);
         let ordinal = self.instant.active().and_then(|active| {
-            let blocks = self.preview.editable();
+            let blocks = self.index.preview.editable();
             blocks
                 .iter()
                 .position(|block| block.range == active.range)
@@ -1224,7 +1217,7 @@ impl State {
             self.commit_block_editor_state(tx);
             self.instant.close();
             self.instant.clear_custom_source_return();
-            let _ = self.find.close();
+            let _ = self.index.find.close();
             self.surface.enter_reading();
         }
     }
@@ -1236,7 +1229,7 @@ impl State {
             self.commit_block_editor_state(tx);
             self.instant.clear_custom_source_return();
             self.carry_instant_selection();
-            let _ = self.find.close();
+            let _ = self.index.find.close();
             self.surface.enter_edit();
         }
     }
@@ -1259,13 +1252,13 @@ impl State {
         // exact post-commit range from the current parsed blocks by stable id + kind; if the block
         // no longer exists, leave preview unchanged instead of selecting stale bytes.
         self.commit_block_editor_state(tx);
-        let Some(range) = instant::source_entry_range(self.blocks.blocks(), id, kind) else {
+        let Some(range) = instant::source_entry_range(self.index.blocks.blocks(), id, kind) else {
             return;
         };
         let source = self.session.source().to_owned();
         self.instant
             .begin_custom_source_return(&source, range.clone());
-        let _ = self.find.close();
+        let _ = self.index.find.close();
         // Select the whole custom block with focus at its start so reveal-caret-on-focus scrolls
         // the block start into view; typing replaces only this block's source range.
         self.session.set_selection(range.end, range.start);
@@ -1288,7 +1281,7 @@ impl State {
     /// active block/selection or source block offset and returning the scroll target element key.
     pub fn show_preview(&mut self) {
         if self.session.doc().is_some() {
-            let _ = self.find.close();
+            let _ = self.index.find.close();
             self.surface.show_preview();
             let _ = self.restore_instant_position();
         }
@@ -1298,7 +1291,7 @@ impl State {
     /// view (active block editor when one was active, else the rendered block at the caret).
     pub fn show_preview_action(&mut self, tx: &mut Tx) {
         if self.session.doc().is_some() {
-            let _ = self.find.close();
+            let _ = self.index.find.close();
             self.surface.show_preview();
             if let Some(target) = self.restore_instant_position() {
                 tx.scroll_into_view(target.scroll_key);
@@ -1316,7 +1309,7 @@ impl State {
         if self.instant.has_custom_source_return()
             && let Some(target) = self
                 .instant
-                .finish_custom_source_return(&source, self.blocks.blocks())
+                .finish_custom_source_return(&source, self.index.blocks.blocks())
         {
             return Some(target);
         }
@@ -1327,7 +1320,7 @@ impl State {
                 instant::floor_char_boundary(&source, editor.focus),
             )
         };
-        let blocks = self.preview.editable().to_vec();
+        let blocks = self.index.preview.editable().to_vec();
         let had_active = self.instant.active().is_some();
         let selection_start = anchor.min(focus);
         let Some(target) =
@@ -1369,19 +1362,24 @@ impl State {
     /// Jumps to the outline heading at `index`: preview scrolls the heading into view; edit
     /// collapses the caret at the heading's source offset and focuses the source editor.
     pub fn jump_to_heading(&mut self, index: usize, tx: &mut Tx) {
-        let Some(entry) = self.outline.entries().get(index) else {
+        let Some(entry) = self.index.outline.entries().get(index) else {
             return;
         };
         let offset = entry.offset;
         match self.surface.screen() {
             Screen::Preview => {
                 let active = self.instant.active_range();
-                let virtual_key = (self.preview.is_virtualized() && !self.surface.is_reading())
-                    .then(|| self.preview.row_key_for_offset(offset, active.as_ref()))
-                    .flatten();
+                let virtual_key = (self.index.preview.is_virtualized()
+                    && !self.surface.is_reading())
+                .then(|| {
+                    self.index
+                        .preview
+                        .row_key_for_offset(offset, active.as_ref())
+                })
+                .flatten();
                 if let Some(key) = virtual_key {
                     tx.scroll_into_view(key.to_owned());
-                } else if let Some(key) = self.outline.anchor_key(index) {
+                } else if let Some(key) = self.index.outline.anchor_key(index) {
                     tx.scroll_into_view(key.to_owned());
                 }
             }
@@ -1432,6 +1430,7 @@ impl State {
             Screen::Library => String::new(),
         };
         let effect = self
+            .index
             .find
             .open(self.session.source(), Some(selected.as_str()));
         self.reveal_find_effect(effect, tx);
@@ -1444,7 +1443,7 @@ impl State {
             return;
         }
         self.settle_preview_find_edit(tx);
-        let effect = self.find.query_changed(self.session.source());
+        let effect = self.index.find.query_changed(self.session.source());
         self.reveal_find_effect(effect, tx);
     }
 
@@ -1454,7 +1453,7 @@ impl State {
             return;
         }
         self.settle_preview_find_edit(tx);
-        let effect = self.find.toggle_case(self.session.source());
+        let effect = self.index.find.toggle_case(self.session.source());
         self.reveal_find_effect(effect, tx);
     }
 
@@ -1464,7 +1463,7 @@ impl State {
             return;
         }
         self.settle_preview_find_edit(tx);
-        let effect = self.find.next_match();
+        let effect = self.index.find.next_match();
         self.reveal_find_effect(effect, tx);
     }
 
@@ -1474,7 +1473,7 @@ impl State {
             return;
         }
         self.settle_preview_find_edit(tx);
-        let effect = self.find.prev_match();
+        let effect = self.index.find.prev_match();
         self.reveal_find_effect(effect, tx);
     }
 
@@ -1496,7 +1495,7 @@ impl State {
         &self,
         range: &std::ops::Range<usize>,
     ) -> Option<instant::EditableBlock> {
-        let editable = self.preview.editable();
+        let editable = self.index.preview.editable();
         editable
             .iter()
             .find(|block| block.range.start <= range.start && range.end <= block.range.end)
@@ -1509,7 +1508,8 @@ impl State {
     }
 
     fn preview_custom_slot_key_for_offset(&self, offset: usize) -> Option<String> {
-        self.preview
+        self.index
+            .preview
             .slots()
             .iter()
             .find(|slot| {
@@ -1523,6 +1523,7 @@ impl State {
     fn scroll_preview_block_into_view(&self, tx: &mut Tx, offset: usize) {
         let active = self.instant.active_range();
         let key = self
+            .index
             .preview
             .row_key_for_offset(offset, active.as_ref())
             .map(str::to_owned)
@@ -1554,7 +1555,7 @@ impl State {
         target_offset: usize,
         selection: Option<(usize, usize)>,
     ) {
-        let blocks = self.preview.editable().to_vec();
+        let blocks = self.index.preview.editable().to_vec();
         let Some(block) = instant::block_at_offset(&blocks, target_offset, source.len()).cloned()
         else {
             self.instant.reset();
@@ -1565,7 +1566,7 @@ impl State {
     }
 
     fn reveal_find_match_preview(&mut self, tx: &mut Tx) {
-        let Some(range) = self.find.current_range() else {
+        let Some(range) = self.index.find.current_range() else {
             return;
         };
         let source = self.session.source().to_owned();
@@ -1586,7 +1587,8 @@ impl State {
         // Fallback for matches in inter-block whitespace: open the nearest standard block with
         // the clamped match offset so the panel never stalls.
         if let Some(block) =
-            instant::block_at_offset(self.preview.editable(), range.start, source.len()).cloned()
+            instant::block_at_offset(self.index.preview.editable(), range.start, source.len())
+                .cloned()
         {
             self.open_preview_block_selection(&source, &block, range);
             self.scroll_preview_block_into_view(tx, block.range.start);
@@ -1595,7 +1597,7 @@ impl State {
 
     /// Selects the active match in the source editor when a find command changed the view.
     fn select_find_match(&mut self) {
-        if let Some(range) = self.find.current_range() {
+        if let Some(range) = self.index.find.current_range() {
             self.session.select_range(range);
         }
     }
@@ -1604,10 +1606,10 @@ impl State {
     /// the active inline preview block, or the preview 查找 button when no block is active. Query,
     /// replacement and case mode are retained for this document.
     pub fn close_find(&mut self, tx: &mut Tx) {
-        if !self.find.panel_open() {
+        if !self.index.find.panel_open() {
             return;
         }
-        let _ = self.find.close();
+        let _ = self.index.find.close();
         match self.surface.screen() {
             Screen::Edit => tx.focus("source-editor", false),
             Screen::Preview if !self.surface.is_reading() => {
@@ -1657,7 +1659,7 @@ impl State {
             return;
         }
         let now = tx.clock();
-        let effect = self.find.replace_current(&mut self.session, now);
+        let effect = self.index.find.replace_current(&mut self.session, now);
         self.apply_find_effect(effect, tx);
     }
 
@@ -1671,7 +1673,7 @@ impl State {
             return;
         }
         let now = tx.clock();
-        let effect = self.find.replace_all(&mut self.session, now);
+        let effect = self.index.find.replace_all(&mut self.session, now);
         self.apply_find_effect(effect, tx);
     }
 
@@ -1683,14 +1685,14 @@ impl State {
         let old_active = self.instant.active().cloned();
         let old_selection = self.instant.selection_in_source();
         let old_anchor = self.instant.anchor();
-        let old_matches = self.find.matches().to_vec();
-        let current_range = self.find.current_range();
-        let replacement_len = self.find.replacement_edit().text.len();
+        let old_matches = self.index.find.matches().to_vec();
+        let current_range = self.index.find.current_range();
+        let replacement_len = self.index.find.replacement_edit().text.len();
         let now = tx.clock();
         let effect = if all {
-            self.find.replace_all(&mut self.session, now)
+            self.index.find.replace_all(&mut self.session, now)
         } else {
-            self.find.replace_current(&mut self.session, now)
+            self.index.find.replace_current(&mut self.session, now)
         };
         if !effect.changed {
             return;
@@ -1764,15 +1766,11 @@ impl State {
         }
     }
 
-    /// Recomputes every state slice derived from the open document's source: block view,
-    /// document outline, statistics and cached motion-gate counts.
+    /// Recomputes every state slice derived from the open document's source through the single
+    /// `DocumentIndex` owner.
     fn refresh_document_derived(&mut self) {
         let source = self.session.source();
-        self.blocks.sync(source);
-        self.preview = crate::instant::PreviewModel::build(source, self.blocks.blocks());
-        self.outline = crate::outline::Outline::from_source(source);
-        self.stats = DocumentStats::from_source(source);
-        self.theme_motion.sync_document(source);
+        let _ = self.index.refresh(source);
     }
 
     /// True when an open document surface can accept an embedded image (full-page Source editor
@@ -1972,7 +1970,8 @@ impl State {
         self.note_theme_motion_input(tx);
         if outcome.source_changed {
             self.refresh_document_derived();
-            let _ = self.find.source_changed(self.session.source());
+            let source = self.session.source();
+            let _ = self.index.refresh_find(source);
         }
         if let Some(due) = outcome.due {
             tx.wake_at(due);
@@ -2103,6 +2102,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     changed |= s.surface.poll_notice(t);
     let pause_typing = s.settings.theme_motion.pause_while_typing;
     changed |= s
+        .index
         .theme_motion
         .poll_typing(t, pause_typing, tx, THEME_MOTION_TYPING_WAKE);
     changed
