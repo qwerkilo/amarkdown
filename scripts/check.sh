@@ -101,6 +101,8 @@ mark_stage fmt
 
 python3 scripts/test_apk_build.py
 python3 scripts/check-docs.py
+python3 scripts/check-issues.py
+python3 scripts/check-tests.py
 mark_stage python
 
 if [[ "${CHECK_ONLINE:-0}" == "1" ]]; then

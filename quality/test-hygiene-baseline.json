@@ -1,0 +1,93 @@
+{
+  "tests/common/mod.rs": {
+    "rt_state": 2
+  },
+  "tests/headless_a11y.rs": {
+    "by_key": 11,
+    "hex_color": 2,
+    "rt_state": 6
+  },
+  "tests/headless_android_shell.rs": {
+    "by_key": 5,
+    "rt_state": 4
+  },
+  "tests/headless_code_blocks.rs": {
+    "hex_color": 49,
+    "rt_state": 17
+  },
+  "tests/headless_directories.rs": {
+    "by_key": 2
+  },
+  "tests/headless_edge_cases.rs": {
+    "by_key": 3,
+    "rt_state": 20
+  },
+  "tests/headless_editor.rs": {
+    "by_key": 1,
+    "rt_state": 34
+  },
+  "tests/headless_find.rs": {
+    "rt_state": 7
+  },
+  "tests/headless_fold.rs": {
+    "by_key": 18,
+    "hex_color": 16,
+    "rt_state": 32
+  },
+  "tests/headless_image_embed.rs": {
+    "by_key": 3,
+    "hex_color": 4,
+    "rt_state": 63
+  },
+  "tests/headless_library.rs": {
+    "by_key": 9,
+    "hex_color": 14,
+    "rt_state": 5
+  },
+  "tests/headless_math.rs": {
+    "rt_state": 2
+  },
+  "tests/headless_outline.rs": {
+    "rt_state": 3
+  },
+  "tests/headless_palette.rs": {
+    "private_editor": 3,
+    "rt_state": 38
+  },
+  "tests/headless_preview.rs": {
+    "by_key": 7,
+    "hex_color": 48,
+    "rt_state": 3
+  },
+  "tests/headless_stats.rs": {
+    "rt_state": 1
+  },
+  "tests/headless_tabs.rs": {
+    "by_key": 10,
+    "hex_color": 29,
+    "rt_state": 43
+  },
+  "tests/headless_theme.rs": {
+    "by_key": 51,
+    "hex_color": 133,
+    "rt_state": 10
+  },
+  "tests/headless_theme_editor.rs": {
+    "hex_color": 48
+  },
+  "tests/headless_theme_files.rs": {
+    "hex_color": 5
+  },
+  "tests/headless_theme_picker.rs": {
+    "hex_color": 20
+  },
+  "tests/session_protocol.rs": {
+    "private_editor": 4
+  },
+  "tests/settings_protocol.rs": {
+    "hex_color": 13
+  },
+  "tests/theme_file_protocol.rs": {
+    "hex_color": 9
+  }
+}

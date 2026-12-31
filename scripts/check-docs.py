@@ -91,7 +91,46 @@ def check_references(root: Path, max_section: int) -> None:
         raise AuditError("broken section references: " + "; ".join(bad))
 
 
+def check_rule_docs(root: Path) -> None:
+    required = [
+        "AGENTS.md",
+        "CODING_STANDARDS.md",
+        "GLOSSARY.md",
+        "docs/agents/issue-tracker.md",
+        "docs/agents/triage-labels.md",
+        "docs/agents/domain.md",
+    ]
+    missing = [rel for rel in required if not (root / rel).is_file()]
+    if missing:
+        raise AuditError(f"missing required rule docs: {missing}")
+    adr_dir = root / "docs/adr"
+    if not adr_dir.is_dir():
+        raise AuditError("missing docs/adr directory")
+    adr_files = sorted(adr_dir.glob("*.md"))
+    numbers = []
+    for path in adr_files:
+        match = re.match(r"^(\d{4})-", path.name)
+        if not match:
+            raise AuditError(f"docs/adr/{path.name}: filename must start with NNNN-")
+        numbers.append(int(match.group(1)))
+    check_numbering("docs/adr", numbers)
+    link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+    for rel in required + [f"docs/adr/{p.name}" for p in adr_files]:
+        text = (root / rel).read_text(encoding="utf-8")
+        for target in link_re.findall(text):
+            target = target.strip()
+            if target.startswith(("http://", "https://", "#", "mailto:")):
+                continue
+            path_part = target.split("#", 1)[0]
+            if not path_part:
+                continue
+            candidate = (root / rel).parent / path_part
+            if not candidate.exists():
+                raise AuditError(f"{rel}: broken local link target {target!r}")
+
+
 def check_tree(root: Path) -> None:
+    check_rule_docs(root)
     audit_numbers = numbered_sections(
         (root / "docs/amarkdown-audit.md").read_text(encoding="utf-8"), r"^## (\d+)\."
     )
