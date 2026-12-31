@@ -33,7 +33,7 @@ A standard top-level instant-preview block kind beyond basic text — GFM table,
 _Avoid_: rich block, embedded widget, custom block (reserved for tabs/fold/enhanced code with Source entry buttons).
 
 **Find session**:
-The edit screen's in-progress find and replace state for the open document: query and replacement buffers, case-sensitivity mode, literal matches with the current match index, and panel visibility; it survives preview/edit switching and resets when opening another note or returning to the library.
+The shared in-progress find and replace state for the open document in both the Source editor and instant preview: query and replacement buffers, case-sensitivity mode, literal matches with the current match index, and panel visibility; it survives Source/preview/reading switching and resets when opening another note or returning to the library. In instant preview, revealing a match activates/selects the containing standard block inline editor or scrolls to a custom block, while replacement writes only through the shared `EditingSession`.
 _Avoid_: search box, find controller, replace state.
 
 **Document statistics**:

@@ -488,7 +488,9 @@ impl EditingSession {
             cursor = range.end;
         }
         next.push_str(&source[cursor..]);
-        self.editor.replace_text(next);
+        // Record the multi-range batch as one discrete undo step so replace-all participates in
+        // the shared undo/redo history instead of discarding prior steps.
+        self.editor.replace_text_recorded(next);
         self.editor.set_caret(caret);
         self.edit_changed(now)
     }

@@ -1,4 +1,4 @@
-# 主题快照回归基线（TICKET 14；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题，工单 10 刷新 104 张即时预览基线，工单 14 仅刷新 52 张 `blocks` 基线，2026-12-30 Rune `0fd8df2` 升级刷新全部 208 张；2026-12-30 文档顶栏主题入口刷新 156 张）
+# 主题快照回归基线（TICKET 14；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题，工单 10 刷新 104 张即时预览基线，工单 14 仅刷新 52 张 `blocks` 基线，2026-12-30 Rune `0fd8df2` 升级刷新全部 208 张；2026-12-30 文档顶栏主题入口刷新 156 张；工单 12 未改 golden；工单 13 仅刷新 104 张 `preview`/`blocks` 基线，104 张 `library`/`edit-palette` 不变）
 
 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` 用真实 headless CLI
 （`amarkdown --snap … --tree … --theme light|dark --scale 1`，经宿主/headless 专用
@@ -79,15 +79,18 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   ≥ 2.95:1，上游 50 主题 ≥ 2.0:1（容忍 3:1/4.5:1 边界主题的细字抗锯齿覆盖率，实测最差值由
   `AMARKDOWN_THEME_AUDIT_REPORT=1` 输出记录于 `docs/amarkdown-audit.md` §32）；每个边框相对其
   描边表面 ≥ 1.2；208 张 PNG 字节互不重复。
-- **当前全量审计计数（工单 14 基线；工单 11 未改默认视觉）**：每个主题 4 屏 = **118 个文字区域 / 61 个边框区域**
-  （`library` 27/25、`preview` 36/11、`edit-palette` 33/15、`blocks` 22/10）；52 个内置主题共
-  **6,136 个文字区域 / 3,172 个边框区域**，全部通过。8 张书房子集为 **236 文字 / 122 边框
-  区域**（每主题 118/61 ×2）。相比工单 10 的 **115/61**（每主题；5,980/3,172，书房子集
-  230/122，历史快照），工单 14 仅在 `blocks` 场景每块新增 1 个「源码」文字区域（3 块共 +3：
-  19→22），按钮使用 accent_surface 填充/无边框文本胶囊故边框区域保持 10（+0）；`library`、
-  `preview`/`edit-palette` 场景计数不变。工单 09 历史计数为 117/59、6,084/3,068、书房 234/118；
-  工单 04/09 的全 52 preset 程序化令牌/对比度/语法色/全表面/无障碍审计继续由 `headless_theme`
-  覆盖；工单 05 引入、工单 09 扩展、工单 10 刷新 104 张、工单 14 刷新 52 张像素级 golden 基线。
+- **当前全量审计计数（工单 13 后；工单 12 未改默认视觉）**：每个主题 4 屏 = **118 个文字区域 / 66 个边框区域**
+  （`library` 27/25、`preview` 36/13、`edit-palette` 33/16、`blocks` 22/12）；52 个内置主题共
+  **6,136 个文字区域 / 3,432 个边框区域**，全部通过。8 张书房子集为 **236 文字 / 132 边框
+  区域**（每主题 118/66 ×2）。工单 13 仅在 `preview` 与 `blocks` 顶栏新增「查找」圆钮的 1px
+  描边（每主题边框 +2：preview 12→13、blocks 11→12；文字区域不变，按钮为仅图标圆钮），
+  相比文档顶栏主题入口修复后的 **118/64**（6,136/3,328，书房 236/128，历史快照）、工单 14
+  的 **118/61**（6,136/3,172，书房 236/122，历史快照）与工单 10 的 **115/61**（每主题；
+  5,980/3,172，书房子集 230/122，历史快照）。工单 14 曾在 `blocks` 场景每块新增 1 个「源码」
+  文字区域（3 块共 +3：19→22），按钮使用 accent_surface 填充/无边框文本胶囊故边框区域保持
+  +0；工单 09 历史计数为 117/59、6,084/3,068、书房 234/118；工单 04/09 的全 52 preset 程序化
+  令牌/对比度/语法色/全表面/无障碍审计继续由 `headless_theme` 覆盖；工单 05 引入、工单 09
+  扩展、工单 10 刷新 104 张、工单 14 刷新 52 张、工单 13 刷新 104 张像素级 golden 基线。
 - P1 阅读与导航落地后有意重新生成 6 张基线（`light/dark-preview`、`light/dark-edit-palette`、
   `light/dark-blocks`）：预览/块场景元信息行追加 ` · N 字`、顶栏按钮由「更多」改为「大纲」，
   编辑+斜杠场景顶栏改为「查找」「大纲」；`light/dark-library` 两张基线保持逐字节不变。
@@ -311,9 +314,22 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   仍为 Study 3.63:1、upstream 2.23:1；文档顶栏入口修复时为 455 项测试（新增
   `headless_theme_picker.rs::preview_and_edit_topbars_open_theme_picker_directly_and_return_focus`
   与固定外观跨类别选主题回归 `headless_theme_picker::fixed_light_selecting_dark_theme_switches_appearance_and_applies_immediately`、`settings_protocol::select_theme_card_switches_appearance_when_category_differs`）；
-  测试质量跟进工单 01–05 再新增 13 项至 468 项静态测试（§37–§40），随后 Android 系统返回路由新增 4 项 `headless_back_gesture` 至 472，多目录浏览新增 10 项至 482（§42），外部文件打开分支再新增 12 项 `headless_external_open` + 2 项 `wire_protocol` 检查至 496 项，随后大文档默认保留主题动效回归新增 1 项至 497 项（§45），工单 12 核心扩展块再新增 6 项 `headless_instant_core_blocks` 验收 + 1 项 `headless_theme` 核心块全主题/自定义主题/三档字号矩阵（497→504），两轴评审修复再新增 5 项 `headless_instant_core_blocks` 回归至 **509 项**（§47）；以上均未改动任何 golden PNG，208 张与
+  测试质量跟进工单 01–05 再新增 13 项至 468 项静态测试（§37–§40），随后 Android 系统返回路由新增 4 项 `headless_back_gesture` 至 472，多目录浏览新增 10 项至 482（§42），外部文件打开分支再新增 12 项 `headless_external_open` + 2 项 `wire_protocol` 检查至 496 项，随后大文档默认保留主题动效回归新增 1 项至 497 项（§45），工单 12 核心扩展块再新增 6 项 `headless_instant_core_blocks` 验收 + 1 项 `headless_theme` 核心块全主题/自定义主题/三档字号矩阵（497→504），两轴评审修复再新增 5 项 `headless_instant_core_blocks` 回归至 509 项（§47）；以上均未改动任何 golden PNG，208 张与
   `f229c64`/`81b5070` 基线逐字节一致（见 `docs/amarkdown-audit.md` §37–§42、§47）。
 - 多目录浏览（2026-12-30）未改动任何 golden PNG：路径胶囊「设备 · 我的笔记」仅在既有行容器上增加
   `role=button`/无障碍名称/帮助/可聚焦与按压回调，可见文字、字体、填充、圆角、内边距与位置不变；设置面板
   顶部并排的「目录」入口与目录管理器浮层不在 4 屏 golden 场景中。`theme_snapshot_baselines_match_png_and_tree`
   不带 `AMARKDOWN_REGEN_SNAPSHOTS` 逐字节验证全部 208 张通过（见 `docs/amarkdown-audit.md` §42）。
+- 工单 13 即时预览查找替换（2026-12-31）有意重新生成 **104 张基线**：全部 52 主题的
+  `preview.png` 和 `blocks.png`（`blocks` 复用预览顶栏），原因是预览顶栏新增仅图标 1px 描边
+  「查找」圆钮（`strings::FIND`，位于「阅读」与「大纲」之间，`tab_index` 4，后续按钮顺延）
+  并将右侧动作组间距由 8pt 调为 6pt 以在 360 宽安全区容纳 7 个顶栏控件；其余 **104 张
+  `library.png` + `edit-palette.png`**（含 2 张书房根文件）逐字节不变。精确 208 张目录树、
+  208 张 SHA-256 互异、尺寸/场景数量不变（`library`/`edit-palette` 390×844、`preview`
+  390×1420、`blocks` 390×700）；总大小 **18,084,095 → 18,116,278 字节（约 17.3 MiB）**，
+  单张 **42,317–137,720 字节**（旧 42,046–137,720）。联合审计 **6,136 文字区域 / 3,432 边框
+  区域**（每主题 118/66；较前 +104 边框 = preview/blocks 每主题各 +1 边框描边，文字区域
+  不变），8 张书房子集 **236 文字 / 132 边框区域**；最差渲染字形对比度仍为 Study 3.63:1、
+  upstream 2.23:1。测试静态计数由 509 增至 **518 项**（新增 9 项 `tests/headless_instant_find.rs`，
+  §48）；`tests/headless_theme.rs::theme_controls_exist_only_in_the_settings_dialog` 同步
+  预览顶栏 7 按钮断言；详见 `docs/amarkdown-audit.md` §48。

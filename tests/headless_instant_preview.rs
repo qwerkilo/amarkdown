@@ -270,6 +270,7 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
         strings::BACK,
         strings::SOURCE,
         strings::READING,
+        strings::FIND,
         strings::OUTLINE,
         strings::THEME,
         strings::SHARE,

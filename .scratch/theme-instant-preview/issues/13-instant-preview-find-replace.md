@@ -12,3 +12,5 @@
 - [ ] 匹配覆盖表格/数学/图片/TOC 等块源码；跨块替换后块结构按现有解析语义更新，不跳整页源码
 - [ ] 保存失败保留内存草稿并阻止不安全的导航；换笔记/返回库/切换模式按既有规则保留或重置查询
 - [ ] 无障碍、焦点、390×844/360×640 与软键盘几何通过单一 headless 接缝验收；无内部 key/硬编码 hex；同步审计与文档
+
+实现完成备注（待主代理评审后关闭）：分支 `ticket/13-instant-preview-find-replace` 在预览顶栏新增「查找」入口并复用共享 `editor::find_panel` / `FindSession`；标准块命中激活并选中匹配、自定义块滚动定位、替换经 `EditingSession` 实时重渲染并支持共享撤销（含 `replace_ranges` 单步撤销修复）；新增 `tests/headless_instant_find.rs` 9 项单一 headless 接缝验收，静态测试 509→518，有意刷新 104 张 `preview`/`blocks` golden（`library`/`edit-palette` 104 张不变），同步 `docs/amarkdown-audit.md` §48、README/README.zh-CN、设计/规格/GLOSSARY/QA/手动清单 §24 与 snapshot README；真机项仍 UNVERIFIED。验收清单保留未勾选，由主代理评审确认后关闭。
