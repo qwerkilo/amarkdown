@@ -183,3 +183,12 @@ fake `ExternalDocuments`), and wire/manifest/JNI consistency by
 `external_bridge_manifest_and_jni_contract_match_rust_expectations`. Real-device chooser, provider,
 permission-persistence and write-back behavior remain **UNVERIFIED** (see
 `docs/android-saf-manual-verification.md` §20).
+
+## Integration note (tickets 12–15)
+
+Tickets 12 (preview core extension blocks), 13 (preview find/replace), 14 (custom-block source entry)
+and 15 (theme × preview final integration) changed no JNI method names, bridge wire literals,
+request codes, `SettingsBridge` keys or manifest permissions. All contracts above remain current;
+the ticket-15 closeout added only tests/docs and refreshed `quality/crap-baseline.json` after the
+full coverage run (see `docs/amarkdown-audit.md` §47–§49). Real-device picker, provider, permission
+and write-back behavior stays **UNVERIFIED** (`docs/android-saf-manual-verification.md` §25).

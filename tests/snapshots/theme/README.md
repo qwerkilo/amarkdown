@@ -1,4 +1,4 @@
-# 主题快照回归基线（TICKET 14；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题，工单 10 刷新 104 张即时预览基线，工单 14 仅刷新 52 张 `blocks` 基线，2026-12-30 Rune `0fd8df2` 升级刷新全部 208 张；2026-12-30 文档顶栏主题入口刷新 156 张；工单 12 未改 golden；工单 13 仅刷新 104 张 `preview`/`blocks` 基线，104 张 `library`/`edit-palette` 不变）
+# 主题快照回归基线（TICKET 14；工单 05 扩展为 148 张，工单 09 扩展为 208 张全主题，工单 10 刷新 104 张即时预览基线，工单 14 仅刷新 52 张 `blocks` 基线，2026-12-30 Rune `0fd8df2` 升级刷新全部 208 张；2026-12-30 文档顶栏主题入口刷新 156 张；工单 12 未改 golden；工单 13 仅刷新 104 张 `preview`/`blocks` 基线，104 张 `library`/`edit-palette` 不变；工单 15 最终整合核验未改动任何 PNG，208 张与工单 13 评审修复基线逐字节一致）
 
 `tests/headless_theme.rs::theme_snapshot_baselines_match_png_and_tree` 用真实 headless CLI
 （`amarkdown --snap … --tree … --theme light|dark --scale 1`，经宿主/headless 专用
@@ -256,7 +256,7 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   总大小 **16,293,386 字节（约 15.5 MiB）**，每张 39,209–106,120 字节（工单 09 时为 16,699,337 字节、
   43,037–110,015 字节，历史快照）；验证记录见 `docs/amarkdown-audit.md` §31。工单 10 评审修复
   （非活动块 memoization、文本可选、引用定义、IME 转换提交、撤销跨块重定位等）未改变默认视觉，208 张
-  基线仍与 5224575 逐字节一致。工单 15 的最终全量整合/刷新仍待后续完成。
+  基线仍与 5224575 逐字节一致。工单 15 最终整合已完成核验且未改动任何 PNG（208 张与工单 13 评审修复基线逐字节一致，见审计 §49）。
 
 - 工单 14（即时预览自定义块整块源码入口，已解决）有意仅重新生成 **52 张基线**：全部 52 个主题的
   `blocks.png`，即 **2 张书房根文件**（`tests/snapshots/theme/light-blocks.png`、
@@ -286,7 +286,7 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   **236/122**；最差渲染字形对比度 Study 3.63:1、upstream 2.23:1，与工单 10 相同）；当前 208 张
   总大小 **16,384,461 字节（约 15.6 MiB）**，每张 **41,303–106,120 字节**（工单 10 时为
   16,293,386 字节、39,209–106,120 字节，历史快照）；验证记录见 `docs/amarkdown-audit.md` §32。
-  工单 14 测试与两轴评审修复（工单 14 分支 431 项测试）见同节；工单 15 的最终全量整合/刷新仍待后续完成。
+  工单 14 测试与两轴评审修复（工单 14 分支 431 项测试）见同节；工单 15 最终整合已完成核验且未改动任何 PNG（208 张与工单 13 评审修复基线逐字节一致，见审计 §49）。
 
 - 工单 11（即时预览活动块结构操作、11 项选择格式工具栏与 12 项斜杠
   工具，已解决）的格式工具栏与右下角 `/` 斜杠按钮仅在存在活动块时渲染，默认 `library`/`preview`/
@@ -295,8 +295,8 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   测试分支上仍为 **5,980 文字 / 3,172 边框区域**（书房 230/122；见 `docs/amarkdown-audit.md` §33）。
   工单 11 评审修复合并树（444 项测试）仍保留工单 14 的 **52 张 `blocks.png`** 刷新与其余 **156 张**
   逐字节不变，联合审计为 **6,136 文字 / 3,172 边框区域**（书房 236/122，见 §32）。合并工单 14 两轴
-  评审修复（`fix/14-review`，工单 14 分支 431 项测试）后当前合并树静态 **451 项测试**，视觉不变；
-  合并树全量复验与最终刷新待工单 15 的最终全量整合/刷新。
+  评审修复（`fix/14-review`，工单 14 分支 431 项测试）后合并树静态 451 项测试，视觉不变；
+  工单 15 最终整合未改动任何视觉：208 张与工单 13 评审修复基线逐字节一致，静态测试 530 项（见审计 §49）。
 
 - Rune 升级（2026-12-30，`anomalyco/rune` `fe9b5cfd5409a32d66958d3ecad4645197ae2c75` → `0fd8df2c22868b647138cae634ff9f9911ac6344`，官方 skill：`https://github.com/anomalyco/rune/blob/dev/skills/rune/SKILL.md`）有意重新生成 **全部 208 张基线**（8 张书房根文件 + 200 张上游；每场景 52 张）。精确像素原因（Rune changelog / 本机 Python 逐像素对照 `6d76e7b`）：
   1. **Bundled Inter 改用 unhinted 设计轮廓（Rune `2026-12-29-unhinted-bundled-inter.md` #13540）**：`rune-text-fonts` 在非 macOS native 上改用预打包的 `assets/web/Inter-{Regular,Medium,SemiBold}.ttf`，不再对小字号运行 TrueType hinting，因此全部场景的拉丁字母/数字/标点以设计轮廓重新栅格化，字形像素强度变化而非布局移动（全部 450 项非 golden 测试——含文本/几何/无障碍/交互/数学/动效——通过，确认无几何/语义位移）。各场景每张变化像素数（含书房根值）：`library` 11,056–11,590（`light-library.png` 11,446、`dark-library.png` 11,516；bbox x55–271/y75–836）、`preview` 2,147–2,247（2,203 / 2,240；bbox x51–297/y65–782）、`blocks` 1,079–1,169（1,138 / 1,169；bbox x52–281/y65–432）。
@@ -330,8 +330,20 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   单张 **42,317–137,720 字节**（旧 42,046–137,720）。联合审计 **6,136 文字区域 / 3,432 边框
   区域**（每主题 118/66；较前 +104 边框 = preview/blocks 每主题各 +1 边框描边，文字区域
   不变），8 张书房子集 **236 文字 / 132 边框区域**；最差渲染字形对比度仍为 Study 3.63:1、
-  upstream 2.23:1。测试静态计数由 509 增至 **526 项**（工单 13 初始新增 9 项
-  `tests/headless_instant_find.rs` 至 518，§48；两轴评审修复再新增 7 项 `headless_instant_find`
-  回归与 1 项 `headless_theme` 52 主题查找面板矩阵至 526，未改动任何 golden PNG，208 张仍与
-  上述基线逐字节一致）；`tests/headless_theme.rs::theme_controls_exist_only_in_the_settings_dialog`
-  同步预览顶栏 7 按钮断言；详见 `docs/amarkdown-audit.md` §48。
+  upstream 2.23:1。测试静态计数由 509 增至 518（工单 13 初始新增 9 项
+  `tests/headless_instant_find.rs`，§48），两轴评审修复再新增 7 项 `headless_instant_find`
+  回归与 1 项 `headless_theme` 52 主题查找面板矩阵至 526，工单 15 最终整合再新增 3 项
+  `tests/headless_theme_instant_integration.rs` + 1 项 `tests/headless_directories.rs` 整合回归至 **530 项**（§49），未改动任何 golden PNG，208 张仍与上述基线逐字节一致；
+  `tests/headless_theme.rs::theme_controls_exist_only_in_the_settings_dialog`
+  同步预览顶栏 7 按钮断言；详见 `docs/amarkdown-audit.md` §48–§49。
+
+- **工单 15 最终整合核验（2026-12-31，无 PNG 刷新）**：`tests/snapshots/theme/` 精确 **208 张**
+  PNG（8 张书房根文件 + 200 张上游），208 张 SHA-256 互异、尺寸场景不变；总大小
+  **18,116,278 字节（约 17.3 MiB）**，单张 **42,317–137,720 字节**；联合审计 **6,136 文字 /
+  3,432 边框区域**（每主题 118/66：`library` 27/25、`preview` 36/13、`edit-palette` 33/16、
+  `blocks` 22/12；书房子集 236/132），最差渲染字形对比度 Study 3.63:1、upstream 2.23:1。
+  工单 13 初始实现刷新 104 张 `preview`/`blocks`（新「查找」圆钮 + 右侧动作组 8→6pt），
+  104 张 `library`/`edit-palette` 逐字节不变；工单 13 评审修复与工单 15 最终整合均未改视觉，
+  208 张与工单 13 评审修复基线逐字节一致；`git diff --name-only 4cf6d61..HEAD -- tests/snapshots/theme`
+  仅含本 README（无 PNG 变更）。静态测试 530 项（+3 `headless_theme_instant_integration` +
+  1 `headless_directories`），完整门禁记录见 `docs/amarkdown-audit.md` §49。
