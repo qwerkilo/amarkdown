@@ -12,6 +12,7 @@ use std::ops::Range;
 
 use rune::TextEdit;
 
+use crate::block_index::{LeafBlock, LeafKind};
 use crate::blocks::{
     Block, BlockKind, ListKind, ListPrefix, instant_atx_heading_content as atx_heading_content,
     instant_block_starter_line as block_starter_line, instant_is_closing_fence as is_closing_fence,
@@ -227,6 +228,57 @@ impl PreviewModel {
             slots,
             editable,
             definitions: document_reference_definitions(source, blocks),
+        }
+    }
+
+    /// Builds preview slots from the incrementally maintained leaf index without rescanning the
+    /// whole Markdown source; definitions come from the per-leaf flags.
+    pub(crate) fn build_from_leaves(source: &str, blocks: &[Block], leaves: &[LeafBlock]) -> Self {
+        let mut slots = Vec::new();
+        let mut editable = Vec::new();
+        let mut ordinal = 0usize;
+        for leaf in leaves {
+            match leaf.kind {
+                LeafKind::Standard(kind) => {
+                    let block = EditableBlock {
+                        range: leaf.range.clone(),
+                        kind,
+                    };
+                    let key = rendered_block_key(ordinal);
+                    editable.push(block.clone());
+                    slots.push(PreviewSlot::Standard {
+                        ordinal,
+                        range: leaf.range.clone(),
+                        block,
+                        key,
+                    });
+                    ordinal += 1;
+                }
+                LeafKind::Custom => {
+                    let key = blocks
+                        .get(leaf.owner)
+                        .and_then(|block| custom_source_keys(&block.kind))
+                        .map(|(key, _)| key)
+                        .unwrap_or_else(|| format!("preview-row-{}", slots.len()));
+                    slots.push(PreviewSlot::Custom {
+                        ordinal,
+                        block_index: leaf.owner,
+                        range: leaf.range.clone(),
+                        key,
+                    });
+                }
+            }
+        }
+        let definitions = leaves
+            .iter()
+            .filter(|leaf| leaf.link_definition)
+            .map(|leaf| &source[leaf.range.clone()])
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        Self {
+            slots,
+            editable,
+            definitions,
         }
     }
 
@@ -1387,7 +1439,7 @@ pub fn document_reference_definitions(source: &str, blocks: &[Block]) -> String 
     definitions.join("\n\n")
 }
 
-fn is_link_definition_text(text: &str) -> bool {
+pub(crate) fn is_link_definition_text(text: &str) -> bool {
     let mut any = false;
     for line in text.lines() {
         if line.trim().is_empty() {

@@ -8,9 +8,10 @@
 
 use std::ops::Range;
 
-use crate::blocks::{Block, BlockView};
+use crate::block_index::{LeafBlock, LeafIndex};
+use crate::blocks::{Block, BlockKind, BlockView};
 use crate::find::{FindEffect, FindSession};
-use crate::instant::{EditableBlock, PreviewModel, PreviewSlot};
+use crate::instant::{EditableBlock, PreviewModel, PreviewSlot, SourceChange, source_change};
 use crate::outline::Outline;
 use crate::stats::DocumentStats;
 use crate::theme_motion::ThemeMotionRuntime;
@@ -31,6 +32,10 @@ pub struct IndexCounters {
     pub incremental_hits: u64,
     /// Number of refreshes that fell back to full recomputation.
     pub full_fallbacks: u64,
+    /// Leaf blocks rescanned locally by the incremental path.
+    pub block_rescans: u64,
+    /// Later leaf blocks whose offsets were translated without reparsing.
+    pub shifted_blocks: u64,
 }
 
 /// Deterministic derived-state snapshot used by the full-oracle differential seam.
@@ -47,6 +52,8 @@ pub struct DerivedSnapshot {
     pub(crate) find_matches: Vec<Range<usize>>,
     pub(crate) find_query: String,
     pub(crate) find_case_sensitive: bool,
+    pub(crate) leaf_blocks: Vec<LeafBlock>,
+    pub(crate) leaf_malformed: bool,
 }
 
 /// Single owner of derived document state.
@@ -64,36 +71,72 @@ pub struct DocumentIndex {
     pub stats: DocumentStats,
     /// Theme motion lifecycle and cached document-size gate state.
     pub(crate) theme_motion: ThemeMotionRuntime,
+    leaf_index: LeafIndex,
     counters: IndexCounters,
 }
 
 impl DocumentIndex {
     /// Refreshes every source-derived slice from `source` and returns the selected path.
     ///
-    /// An unchanged source is an incremental no-op hit; ticket 01 routes every changed source
-    /// through the full oracle implementation and counts the fallback.
+    /// An unchanged source is an incremental no-op hit. A changed source uses the local
+    /// block-level incremental path when it is an ordinary in-text edit; structural, custom-block,
+    /// malformed or uncertain edits fall back to the full oracle implementation.
     pub fn refresh(&mut self, source: &str) -> RefreshPath {
-        let path = self.select_refresh_path(source);
-        match path {
-            RefreshPath::Incremental => self.counters.incremental_hits += 1,
-            RefreshPath::FullFallback => {
-                self.refresh_full(source);
-                self.counters.full_fallbacks += 1;
-            }
+        if self.blocks.is_synced_to(source) {
+            self.counters.incremental_hits += 1;
+            return RefreshPath::Incremental;
         }
-        path
+        if self.try_refresh_incremental(source) {
+            self.counters.incremental_hits += 1;
+            return RefreshPath::Incremental;
+        }
+        self.refresh_full(source);
+        self.counters.full_fallbacks += 1;
+        RefreshPath::FullFallback
     }
 
-    fn select_refresh_path(&self, source: &str) -> RefreshPath {
-        if self.blocks.is_synced_to(source) {
-            RefreshPath::Incremental
-        } else {
-            RefreshPath::FullFallback
+    fn try_refresh_incremental(&mut self, source: &str) -> bool {
+        let Some((change, owner, old_owner_range)) = self.incremental_target(source) else {
+            return false;
+        };
+        let Some((rescanned, shifted)) =
+            self.leaf_index
+                .try_update(source, &change, owner, old_owner_range.clone())
+        else {
+            return false;
+        };
+        if !self
+            .blocks
+            .apply_incremental(source, &change, owner, old_owner_range)
+        {
+            return false;
         }
+        self.counters.block_rescans += rescanned as u64;
+        self.counters.shifted_blocks += shifted as u64;
+        self.stats = self.leaf_index.stats();
+        self.theme_motion
+            .sync_counts(source.len(), self.stats.chars_with_spaces);
+        self.preview =
+            PreviewModel::build_from_leaves(source, self.blocks.blocks(), self.leaf_index.leaves());
+        self.outline = Outline::from_blocks(source, self.blocks.blocks());
+        true
+    }
+
+    fn incremental_target(&self, source: &str) -> Option<(SourceChange, usize, Range<usize>)> {
+        let old_source = self.blocks.synced_source()?;
+        let change = source_change(old_source, source)?;
+        if self.leaf_index.malformed_custom() || !ordinary_edit_allowed(old_source, source, &change)
+        {
+            return None;
+        }
+        let owner = locate_owner(self.blocks.blocks(), &change)?;
+        let old_owner_range = markdown_owner_range(self.blocks.blocks(), owner)?;
+        Some((change, owner, old_owner_range))
     }
 
     fn refresh_full(&mut self, source: &str) {
         self.blocks.sync(source);
+        self.leaf_index = LeafIndex::from_source(source, self.blocks.blocks());
         self.preview = PreviewModel::build(source, self.blocks.blocks());
         self.outline = Outline::from_source(source);
         self.stats = DocumentStats::from_source(source);
@@ -108,6 +151,7 @@ impl DocumentIndex {
     /// Clears every derived slice when no document is open.
     pub fn reset(&mut self) {
         self.blocks = BlockView::default();
+        self.leaf_index = LeafIndex::default();
         self.preview = PreviewModel::default();
         self.outline = Outline::default();
         self.find.reset();
@@ -118,6 +162,11 @@ impl DocumentIndex {
     /// Number of preview slots derived for the current source (benchmark/diagnostic seam).
     pub fn preview_slot_count(&self) -> usize {
         self.preview.slots().len()
+    }
+
+    /// Number of leaf blocks in the incremental block index (diagnostic seam).
+    pub fn leaf_block_count(&self) -> usize {
+        self.leaf_index.leaves().len()
     }
 
     /// Cumulative path counters.
@@ -144,6 +193,8 @@ impl DocumentIndex {
             find_matches: self.find.matches().to_vec(),
             find_query: self.find.query_text().to_owned(),
             find_case_sensitive: self.find.case_sensitive(),
+            leaf_blocks: self.leaf_index.leaves().to_vec(),
+            leaf_malformed: self.leaf_index.malformed_custom(),
         }
     }
 
@@ -151,6 +202,7 @@ impl DocumentIndex {
     pub fn oracle_snapshot(source: &str, query: &str, case_sensitive: bool) -> DerivedSnapshot {
         let mut blocks = BlockView::default();
         blocks.sync(source);
+        let leaf_index = LeafIndex::from_source(source, blocks.blocks());
         let preview = PreviewModel::build(source, blocks.blocks());
         let mut motion = ThemeMotionRuntime::default();
         motion.sync_document(source);
@@ -171,6 +223,8 @@ impl DocumentIndex {
             find_matches: find.matches().to_vec(),
             find_query: find.query_text().to_owned(),
             find_case_sensitive: find.case_sensitive(),
+            leaf_blocks: leaf_index.leaves().to_vec(),
+            leaf_malformed: leaf_index.malformed_custom(),
         }
     }
 
@@ -178,6 +232,38 @@ impl DocumentIndex {
     pub fn matches_oracle(&self, source: &str, query: &str, case_sensitive: bool) -> bool {
         self.snapshot() == Self::oracle_snapshot(source, query, case_sensitive)
     }
+}
+
+fn locate_owner(blocks: &[Block], change: &SourceChange) -> Option<usize> {
+    blocks.iter().position(|block| {
+        block.range.start <= change.old.start && change.old.end <= block.range.end
+    })
+}
+
+fn markdown_owner_range(blocks: &[Block], owner: usize) -> Option<Range<usize>> {
+    match &blocks.get(owner)?.kind {
+        BlockKind::Markdown { .. } => Some(blocks[owner].range.clone()),
+        _ => None,
+    }
+}
+
+fn ordinary_edit_allowed(old: &str, new: &str, change: &SourceChange) -> bool {
+    if change.old.start > change.old.end
+        || change.old.end > old.len()
+        || change.new.start > change.new.end
+        || change.new.end > new.len()
+    {
+        return false;
+    }
+    if change.old.start == 0 || old.as_bytes().get(change.old.start - 1) == Some(&b'\n') {
+        return false;
+    }
+    !has_structural_char(&old[change.old.clone()]) && !has_structural_char(&new[change.new.clone()])
+}
+
+fn has_structural_char(text: &str) -> bool {
+    const STRUCTURAL: &str = "\n\r\t`~<>#-+*_|$\\[]!=";
+    text.chars().any(|ch| STRUCTURAL.contains(ch))
 }
 
 #[cfg(test)]
@@ -194,6 +280,8 @@ mod tests {
             IndexCounters {
                 incremental_hits: 0,
                 full_fallbacks: 1,
+                block_rescans: 0,
+                shifted_blocks: 0,
             }
         );
         assert_eq!(index.refresh("# Title\n\nbody"), RefreshPath::Incremental);
@@ -202,6 +290,8 @@ mod tests {
             IndexCounters {
                 incremental_hits: 1,
                 full_fallbacks: 1,
+                block_rescans: 0,
+                shifted_blocks: 0,
             }
         );
         index.reset_counters();
@@ -219,6 +309,8 @@ mod tests {
             IndexCounters {
                 incremental_hits: 1,
                 full_fallbacks: 2,
+                block_rescans: 0,
+                shifted_blocks: 0,
             }
         );
     }
@@ -435,5 +527,192 @@ mod tests {
         assert!(snapshot.find_matches.is_empty());
         assert_eq!(snapshot.find_query, "");
         assert_eq!(index.refresh(source), RefreshPath::FullFallback);
+    }
+
+    fn long_document(sections: usize) -> String {
+        let mut source = String::new();
+        for index in 0..sections {
+            source.push_str(&format!(
+                "## Heading {index}\n\nParagraph {index} with words.\n\n"
+            ));
+        }
+        source
+    }
+
+    #[test]
+    fn ordinary_edit_rescans_local_blocks_and_shifts_later_blocks() {
+        let mut source = long_document(60);
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        let before_leaf_blocks = index.snapshot().leaf_blocks.len();
+        assert_eq!(before_leaf_blocks, 120);
+        index.reset_counters();
+
+        let needle = "with";
+        let position = source.find(needle).expect("middle paragraph text") + 1;
+        source.replace_range(position..position + 1, "W");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        let counters = index.counters();
+        assert_eq!(counters.incremental_hits, 1);
+        assert_eq!(counters.full_fallbacks, 0);
+        assert!(
+            (1..=3).contains(&counters.block_rescans),
+            "rescanned blocks: {}",
+            counters.block_rescans
+        );
+        assert!(
+            counters.shifted_blocks >= before_leaf_blocks as u64 - 3,
+            "shifted blocks: {}",
+            counters.shifted_blocks
+        );
+        assert_eq!(index.snapshot().leaf_blocks.len(), before_leaf_blocks);
+    }
+
+    #[test]
+    fn structural_edits_fall_back_to_full_oracle() {
+        let source = "<!-- tabs -->\n# | 甲\n甲正文\n<!-- /tabs -->\n\n# A\n\n[TOC]\n\nparagraph one\n\nparagraph two\n";
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(source), RefreshPath::FullFallback);
+        index.reset_counters();
+        let mut current = source.to_owned();
+        for edit in 0..4 {
+            let (start, end, replacement) = match edit {
+                0 => {
+                    let start = current.find("甲正文").expect("tabs body");
+                    (start, start + "甲".len(), "乙")
+                }
+                1 => {
+                    let start = current.find("paragraph one").expect("paragraph");
+                    (start, start, "`")
+                }
+                2 => {
+                    let start = current.find("[TOC]").expect("toc");
+                    (start, start + 1, "X")
+                }
+                _ => {
+                    let start = current.find("paragraph one").expect("paragraph");
+                    let end =
+                        current.find("paragraph two").expect("paragraph two") + "paragraph".len();
+                    (start, end, "merged")
+                }
+            };
+            current.replace_range(start..end, replacement);
+            assert_eq!(index.refresh(&current), RefreshPath::FullFallback);
+            assert_eq!(
+                index.snapshot(),
+                DocumentIndex::oracle_snapshot(&current, "", false)
+            );
+        }
+        assert_eq!(index.counters().full_fallbacks, 4);
+        assert_eq!(index.counters().incremental_hits, 0);
+
+        let mut malformed = "<!-- fold -->\n**A**\nbody without close\n".to_owned();
+        let mut index = DocumentIndex::default();
+        let _ = index.refresh(&malformed);
+        index.reset_counters();
+        let position = malformed.find("body").expect("body") + 1;
+        malformed.replace_range(position..position + 1, "B");
+        assert_eq!(index.refresh(&malformed), RefreshPath::FullFallback);
+        assert_eq!(index.counters().full_fallbacks, 1);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&malformed, "", false)
+        );
+    }
+
+    #[test]
+    fn motion_gate_counts_update_incrementally_across_thresholds() {
+        let mut source = "a".repeat(29_999);
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        assert!(!index.snapshot().motion_gate);
+        source.push('a');
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert!(index.snapshot().motion_gate, "30,000 char threshold");
+        assert_eq!(index.snapshot().motion_counts, (30_000, 30_000));
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        source.pop();
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert!(!index.snapshot().motion_gate, "shrinking clears the gate");
+        assert_eq!(index.snapshot().motion_counts, (29_999, 29_999));
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+
+        let mut emoji = "🚀".repeat(16_383);
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&emoji), RefreshPath::FullFallback);
+        assert!(!index.snapshot().motion_gate);
+        emoji.push('🚀');
+        assert_eq!(index.refresh(&emoji), RefreshPath::Incremental);
+        assert!(index.snapshot().motion_gate, "64 KiB byte threshold");
+        assert_eq!(index.snapshot().motion_counts, (65_536, 16_384));
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&emoji, "", false)
+        );
+    }
+
+    #[test]
+    fn random_edit_sequences_match_full_oracle_and_exercise_both_paths() {
+        let mut sources: Vec<String> = fixtures()
+            .into_iter()
+            .map(|(_, source)| source)
+            .take(3)
+            .collect();
+        sources.extend(edge_documents().into_iter().map(|(_, source)| source));
+        let alphabet: Vec<&str> = vec![
+            "a", "Z", "0", " ", "中", "🚀", "\n", "#", "`", "<", "[", "|", "-", "\r\n", "  ",
+        ];
+        let mut incremental = 0usize;
+        let mut fallback = 0usize;
+        for (doc_index, initial) in sources.into_iter().enumerate() {
+            let mut source = initial;
+            let mut index = DocumentIndex::default();
+            let _ = index.refresh(&source);
+            let _ = index.find.open(&source, Some("a"));
+            let mut state = 0x9e37_79b9_7f4a_7c15u64 ^ doc_index as u64;
+            for _ in 0..24 {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let len = source.len();
+                let start = char_boundary_at_or_before(&source, (state as usize) % (len + 1));
+                let end = if state & 1 == 0 {
+                    start
+                } else {
+                    char_boundary_at_or_after(
+                        &source,
+                        (start + ((state >> 8) as usize % 5)).min(len),
+                    )
+                };
+                let replacement = alphabet[(state >> 16) as usize % alphabet.len()];
+                source.replace_range(start..end, replacement);
+                let path = index.refresh(&source);
+                match path {
+                    RefreshPath::Incremental => incremental += 1,
+                    RefreshPath::FullFallback => fallback += 1,
+                }
+                let _ = index.refresh_find(&source);
+                assert_eq!(
+                    index.snapshot(),
+                    DocumentIndex::oracle_snapshot(&source, "a", false),
+                    "doc {doc_index} diverged after replacing {start}..{end} with {replacement:?} in {source:?}"
+                );
+            }
+        }
+        assert!(
+            incremental > 0,
+            "random edits must exercise incremental path"
+        );
+        assert!(fallback > 0, "random edits must exercise fallback path");
     }
 }

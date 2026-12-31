@@ -2,8 +2,9 @@
 //! level, plain display text, source byte offset and a content-derived preview anchor key.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
-use crate::blocks::{self, TopLevelMarkdownItem};
+use crate::blocks::{self, Block, BlockKind, TopLevelMarkdownItem};
 
 /// One top-level heading of the open document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,10 +43,24 @@ impl Outline {
     /// excluded. Each entry's anchor key is derived from its cleaned display text and a
     /// same-hash occurrence ordinal.
     pub fn from_source(source: &str) -> Self {
+        Self::from_spans(source, blocks::markdown_spans(source))
+    }
+
+    /// Extracts the outline from already-parsed block-view Markdown spans, avoiding a full
+    /// document reparse on the incremental refresh path.
+    pub(crate) fn from_blocks(source: &str, blocks: &[Block]) -> Self {
+        let spans = blocks.iter().filter_map(|block| match &block.kind {
+            BlockKind::Markdown { .. } => Some(block.range.clone()),
+            _ => None,
+        });
+        Self::from_spans(source, spans)
+    }
+
+    fn from_spans(source: &str, spans: impl IntoIterator<Item = Range<usize>>) -> Self {
         let definitions = collect_reference_definitions(source);
         let mut hash_occurrences = HashMap::new();
         let mut entries = Vec::new();
-        for span in blocks::markdown_spans(source) {
+        for span in spans {
             for item in blocks::scan_top_level_markdown(&source[span.clone()], span.start) {
                 if let TopLevelMarkdownItem::Heading {
                     level,

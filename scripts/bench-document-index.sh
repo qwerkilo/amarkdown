@@ -6,7 +6,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/opencode/amarkdown-target-docindex-01}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/opencode/amarkdown-target-docindex-02}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-5}"
 edits="${DOCINDEX_BENCH_EDITS:-1000}"
 report="${1:-}"

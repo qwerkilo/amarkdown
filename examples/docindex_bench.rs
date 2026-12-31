@@ -73,7 +73,7 @@ fn main() {
         let start = Instant::now();
         let path = index.refresh(&source);
         let elapsed = start.elapsed().as_nanos();
-        assert_eq!(path, amarkdown::document_index::RefreshPath::FullFallback);
+        assert_eq!(path, amarkdown::document_index::RefreshPath::Incremental);
         samples.push(elapsed);
     }
     samples.sort_unstable();
@@ -85,9 +85,10 @@ fn main() {
         "release"
     };
     println!(
-        "profile={profile} bytes={} preview_slots={} edits={edits} median_ms={median_ms:.3} p95_ms={p95_ms:.3} rss_kib={} counters={:?}",
+        "profile={profile} bytes={} preview_slots={} leaf_blocks={} edits={edits} median_ms={median_ms:.3} p95_ms={p95_ms:.3} rss_kib={} counters={:?}",
         source.len(),
         index.preview_slot_count(),
+        index.leaf_block_count(),
         rss_kib(),
         index.counters()
     );
