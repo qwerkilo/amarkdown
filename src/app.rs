@@ -891,7 +891,7 @@ impl State {
                 self.refresh_document_derived();
                 self.instant.reset();
                 self.index.theme_motion.clear_typing_pause();
-                self.index.find.reset();
+                self.index.reset_find();
                 self.image_session.reset();
                 self.surface.open_document();
                 self.library.dismiss_open_error();
@@ -928,7 +928,7 @@ impl State {
             return;
         }
         self.image_session.reset();
-        self.index.find.reset();
+        self.index.reset_find();
         self.instant.reset();
         self.surface.show_library();
         self.library.dismiss_open_error();
@@ -1038,7 +1038,7 @@ impl State {
         self.refresh_document_derived();
         self.instant.reset();
         self.index.theme_motion.clear_typing_pause();
-        self.index.find.reset();
+        self.index.reset_find();
         self.image_session.reset();
         self.surface.open_document();
         true
@@ -1217,7 +1217,7 @@ impl State {
             self.commit_block_editor_state(tx);
             self.instant.close();
             self.instant.clear_custom_source_return();
-            let _ = self.index.find.close();
+            let _ = self.index.close_find();
             self.surface.enter_reading();
         }
     }
@@ -1229,7 +1229,7 @@ impl State {
             self.commit_block_editor_state(tx);
             self.instant.clear_custom_source_return();
             self.carry_instant_selection();
-            let _ = self.index.find.close();
+            let _ = self.index.close_find();
             self.surface.enter_edit();
         }
     }
@@ -1258,7 +1258,7 @@ impl State {
         let source = self.session.source().to_owned();
         self.instant
             .begin_custom_source_return(&source, range.clone());
-        let _ = self.index.find.close();
+        let _ = self.index.close_find();
         // Select the whole custom block with focus at its start so reveal-caret-on-focus scrolls
         // the block start into view; typing replaces only this block's source range.
         self.session.set_selection(range.end, range.start);
@@ -1281,7 +1281,7 @@ impl State {
     /// active block/selection or source block offset and returning the scroll target element key.
     pub fn show_preview(&mut self) {
         if self.session.doc().is_some() {
-            let _ = self.index.find.close();
+            let _ = self.index.close_find();
             self.surface.show_preview();
             let _ = self.restore_instant_position();
         }
@@ -1291,7 +1291,7 @@ impl State {
     /// view (active block editor when one was active, else the rendered block at the caret).
     pub fn show_preview_action(&mut self, tx: &mut Tx) {
         if self.session.doc().is_some() {
-            let _ = self.index.find.close();
+            let _ = self.index.close_find();
             self.surface.show_preview();
             if let Some(target) = self.restore_instant_position() {
                 tx.scroll_into_view(target.scroll_key);
@@ -1431,8 +1431,7 @@ impl State {
         };
         let effect = self
             .index
-            .find
-            .open(self.session.source(), Some(selected.as_str()));
+            .open_find(self.session.source(), Some(selected.as_str()));
         self.reveal_find_effect(effect, tx);
         tx.focus_when_shown("find-query", false);
     }
@@ -1443,7 +1442,7 @@ impl State {
             return;
         }
         self.settle_preview_find_edit(tx);
-        let effect = self.index.find.query_changed(self.session.source());
+        let effect = self.index.query_find(self.session.source());
         self.reveal_find_effect(effect, tx);
     }
 
@@ -1453,7 +1452,7 @@ impl State {
             return;
         }
         self.settle_preview_find_edit(tx);
-        let effect = self.index.find.toggle_case(self.session.source());
+        let effect = self.index.toggle_find_case(self.session.source());
         self.reveal_find_effect(effect, tx);
     }
 
@@ -1609,7 +1608,7 @@ impl State {
         if !self.index.find.panel_open() {
             return;
         }
-        let _ = self.index.find.close();
+        let _ = self.index.close_find();
         match self.surface.screen() {
             Screen::Edit => tx.focus("source-editor", false),
             Screen::Preview if !self.surface.is_reading() => {
@@ -1659,7 +1658,7 @@ impl State {
             return;
         }
         let now = tx.clock();
-        let effect = self.index.find.replace_current(&mut self.session, now);
+        let effect = self.index.replace_find_current(&mut self.session, now);
         self.apply_find_effect(effect, tx);
     }
 
@@ -1673,7 +1672,7 @@ impl State {
             return;
         }
         let now = tx.clock();
-        let effect = self.index.find.replace_all(&mut self.session, now);
+        let effect = self.index.replace_find_all(&mut self.session, now);
         self.apply_find_effect(effect, tx);
     }
 
@@ -1690,9 +1689,9 @@ impl State {
         let replacement_len = self.index.find.replacement_edit().text.len();
         let now = tx.clock();
         let effect = if all {
-            self.index.find.replace_all(&mut self.session, now)
+            self.index.replace_find_all(&mut self.session, now)
         } else {
-            self.index.find.replace_current(&mut self.session, now)
+            self.index.replace_find_current(&mut self.session, now)
         };
         if !effect.changed {
             return;

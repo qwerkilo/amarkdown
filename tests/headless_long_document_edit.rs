@@ -8,7 +8,7 @@ use amarkdown::State;
 use amarkdown::stats::DocumentStats;
 use amarkdown::strings;
 use common::*;
-use rune::Runtime;
+use rune::{Key, Mods, Runtime};
 
 fn long_document() -> String {
     let mut source =
@@ -116,6 +116,17 @@ fn scroll_preview_to_top(rt: &mut Runtime<State>, button_name: &str) {
         );
     }
     panic!("could not scroll {button_name:?} into view");
+}
+
+fn find_panel_status(rt: &Runtime<State>) -> Option<String> {
+    let panel = rt.find_by_role("search", strings::FIND_TITLE).ok()?;
+    let prefix = format!("{}/", panel.path);
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting && element.role == "status" && element.path.starts_with(&prefix)
+        })
+        .and_then(|element| element.accessible_name)
 }
 
 fn replace_all(rt: &mut Runtime<State>, query: &str, replacement: &str) {
@@ -343,5 +354,105 @@ fn long_document_outline_jump_scroll_and_autosave_after_edit() {
     assert!(
         target[1] >= 0.0 && target[1] + target[3] <= WINDOW.1 + 1.0,
         "far heading is inside the viewport after the jump: {target:?}"
+    );
+}
+
+#[test]
+fn long_document_find_panel_edit_custom_blocks_and_cross_block_replace_sync() {
+    let root = TempRoot::new("long-find-sync");
+    let mut original = String::from(
+        "# Long Document\n\n[TOC]\n\n<!-- tabs -->\n# | Tab A\nneedle in tabs\n<!-- /tabs -->\n\n```rust title=\"demo.rs\"\nfn demo() { let needle = 1; }\n```\n\n",
+    );
+    for index in 0..160 {
+        let marker = if index == 80 { " needle " } else { " filler " };
+        original.push_str(&format!(
+            "## Section {index}\n\nParagraph {index}{marker}text for the long document regression.\n\n"
+        ));
+    }
+    root.file("long.md", &original);
+    let (mut rt, _local) = launch_with_local(root.path());
+    open_doc(&mut rt, "long.md");
+    tap_button(&mut rt, strings::SOURCE);
+    ensure_editor_focused(&mut rt);
+
+    // Open find on the long document: matches span custom tabs/code blocks and a far paragraph.
+    tap_button(&mut rt, strings::FIND);
+    let panel = rt
+        .find_by_role("search", strings::FIND_TITLE)
+        .expect("find panel landmark");
+    assert_eq!(panel.accessible_name.as_deref(), Some(strings::FIND_TITLE));
+    for label in [strings::FIND_QUERY_LABEL, strings::FIND_REPLACE_LABEL] {
+        let input = rt
+            .find_by_role("textbox", label)
+            .unwrap_or_else(|err| panic!("find textbox {label}: {err}"));
+        assert!(input.focusable);
+        assert_eq!(input.accessible_name.as_deref(), Some(label));
+    }
+    replace_text_input(&mut rt, strings::FIND_QUERY_LABEL, "needle");
+    assert_eq!(find_panel_status(&rt).as_deref(), Some("1/3"));
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(find_panel_status(&rt).as_deref(), Some("2/3"));
+    press_key_mods(&mut rt, Key::Enter, Mods::SHIFT);
+    assert_eq!(find_panel_status(&rt).as_deref(), Some("1/3"));
+
+    // Replace all across the tabs block, code block and far paragraph, then autosave bytes.
+    replace_text_input(&mut rt, strings::FIND_REPLACE_LABEL, "found");
+    tap_button(&mut rt, strings::FIND_REPLACE_ALL);
+    let replaced = original.replace("needle", "found");
+    assert_eq!(source_textbox_text(&rt), replaced);
+    assert_eq!(
+        find_panel_status(&rt).as_deref(),
+        Some(strings::FIND_NO_MATCHES)
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(root.bytes("long.md"), replaced.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVED));
+
+    // Editing the long document while the panel is open incrementally refreshes matches
+    // without stale offsets; the two inserted needles are both found at their new positions.
+    ensure_editor_focused(&mut rt);
+    type_text(&mut rt, " needle");
+    advance(&mut rt, 0.05);
+    assert_eq!(find_panel_status(&rt).as_deref(), Some("1/1"));
+    type_text(&mut rt, " needle");
+    advance(&mut rt, 0.05);
+    assert_eq!(find_panel_status(&rt).as_deref(), Some("1/2"));
+    let edited = replaced.replace("found text", "found needle needle text");
+    assert_eq!(source_textbox_text(&rt), edited);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.bytes("long.md"), edited.as_bytes());
+
+    // A structural find replacement updates outline, TOC, stats, preview and disk bytes.
+    replace_text_input(&mut rt, strings::FIND_QUERY_LABEL, "Section 80");
+    replace_text_input(&mut rt, strings::FIND_REPLACE_LABEL, "Section 80 Renamed");
+    tap_button(&mut rt, strings::FIND_REPLACE_ALL);
+    let renamed = edited.replace("Section 80", "Section 80 Renamed");
+    assert_eq!(source_textbox_text(&rt), renamed);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.bytes("long.md"), renamed.as_bytes());
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.3);
+    let mounted = mounted_articles(&rt);
+    assert!(
+        mounted < 200,
+        "find edits keep the long preview virtualized: mounted={mounted}"
+    );
+    tap_button(&mut rt, strings::OUTLINE);
+    assert_stats(&rt, &renamed);
+    assert!(
+        rt.find_by_role("button", "Section 80 Renamed").is_ok(),
+        "outline consumes the find replacement structure change"
+    );
+    tap_button(&mut rt, strings::CLOSE);
+    rt.set_wheel_glide(false);
+    rt.wheel(195.0, 400.0, 100_000.0);
+    pump(&mut rt);
+    let toc = rt
+        .find_by_role("list", strings::TOC_LIST)
+        .expect("TOC stays mounted after find replacement");
+    assert!(
+        rt.find_by_role_in(&toc.path, "button", "Section 80 Renamed")
+            .is_ok(),
+        "inactive TOC reflects the renamed heading"
     );
 }
