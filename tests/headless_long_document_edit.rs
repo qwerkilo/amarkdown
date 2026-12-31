@@ -1,0 +1,178 @@
+//! Ticket 02 long-document incremental refresh regression through the single headless app seam:
+//! preview, stats, custom block source range, autosave bytes and failed-draft protection stay
+//! identical to the full oracle after edits in the middle of a virtualized document.
+
+mod common;
+
+use amarkdown::State;
+use amarkdown::stats::DocumentStats;
+use amarkdown::strings;
+use common::*;
+use rune::Runtime;
+
+fn long_document() -> String {
+    let mut source =
+        String::from("# Long Document\n\n```rust title=\"demo.rs\"\nfn demo() {}\n```\n\n");
+    for index in 0..160 {
+        let marker = match index {
+            80 => " needle ",
+            120 => " secondtoken ",
+            _ => " filler ",
+        };
+        source.push_str(&format!(
+            "## Section {index}\n\nParagraph {index}{marker}text for the long document regression.\n\n"
+        ));
+    }
+    source
+}
+
+fn assert_preview_meta(rt: &Runtime<State>, rel_path: &str, bytes: usize, words: usize) {
+    let expected = format!(
+        "{rel_path} · {} · {}",
+        strings::size_label(bytes as u64),
+        strings::word_count(words)
+    );
+    assert!(
+        has_text(&rt.elements(), &expected),
+        "preview meta row shows {expected:?}"
+    );
+}
+
+fn assert_stat(rt: &Runtime<State>, label: &str, value: &str) {
+    let expected_name = strings::stat_entry(label, value);
+    assert!(
+        rt.elements().iter().any(|element| {
+            !element.exiting
+                && element.role == "group"
+                && element.accessible_name.as_deref() == Some(expected_name.as_str())
+        }),
+        "stats group named {expected_name:?}"
+    );
+}
+
+fn assert_stats(rt: &Runtime<State>, source: &str) {
+    let stats = DocumentStats::from_source(source);
+    assert_stat(rt, strings::STATS_WORDS, &stats.words.to_string());
+    assert_stat(
+        rt,
+        strings::STATS_CHARS,
+        &stats.chars_with_spaces.to_string(),
+    );
+    assert_stat(
+        rt,
+        strings::STATS_CHARS_NO_SPACES,
+        &stats.chars_no_spaces.to_string(),
+    );
+    assert_stat(rt, strings::STATS_PARAGRAPHS, &stats.paragraphs.to_string());
+}
+
+fn source_textbox_text(rt: &Runtime<State>) -> String {
+    rt.find_by_role("textbox", strings::EDITOR_LABEL)
+        .ok()
+        .and_then(|element| element.text)
+        .unwrap_or_default()
+}
+
+fn scroll_preview_to_top(rt: &mut Runtime<State>, button_name: &str) {
+    let main = rt
+        .find_by_role("main", strings::PREVIEW_MAIN)
+        .expect("preview main scroll region");
+    let x = main.rect[0] + main.rect[2] / 2.0;
+    for _ in 0..80 {
+        if let Ok(button) = rt.find_by_role("button", button_name)
+            && button.rect[1] >= main.rect[1] - 0.5
+            && button.rect[1] + button.rect[3] <= main.rect[1] + main.rect[3] + 0.5
+        {
+            return;
+        }
+        swipe(
+            rt,
+            (x, main.rect[1] + 50.0),
+            (x, main.rect[1] + main.rect[3] - 50.0),
+        );
+    }
+    panic!("could not scroll {button_name:?} into view");
+}
+
+fn replace_all(rt: &mut Runtime<State>, query: &str, replacement: &str) {
+    if rt
+        .find_by_role("textbox", strings::FIND_QUERY_LABEL)
+        .is_err()
+    {
+        tap_button(rt, strings::FIND);
+    }
+    replace_text_input(rt, strings::FIND_QUERY_LABEL, query);
+    replace_text_input(rt, strings::FIND_REPLACE_LABEL, replacement);
+    tap_button(rt, strings::FIND_REPLACE_ALL);
+    advance(rt, 0.15);
+}
+
+#[test]
+fn long_document_edit_matches_full_preview_blocks_autosave_and_draft_failure() {
+    let root = TempRoot::new("long-document-edit");
+    let original = long_document();
+    root.file("long.md", &original);
+    let (mut rt, local) = launch_with_local(root.path());
+    open_doc(&mut rt, "long.md");
+
+    let original_stats = DocumentStats::from_source(&original);
+    assert_preview_meta(&rt, "long.md", original.len(), original_stats.words);
+    tap_button(&mut rt, strings::OUTLINE);
+    assert_stats(&rt, &original);
+    tap_button(&mut rt, strings::CLOSE);
+
+    // Ordinary middle-document edit: only the affected block and neighbours are rescanned.
+    tap_button(&mut rt, strings::SOURCE);
+    ensure_editor_focused(&mut rt);
+    replace_all(&mut rt, "needle", "found");
+    let edited = original.replace("needle", "found");
+    assert_eq!(source_textbox_text(&rt), edited);
+    tap_button(&mut rt, strings::OUTLINE);
+    assert_stats(&rt, &edited);
+    tap_button(&mut rt, strings::CLOSE);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.bytes("long.md"), edited.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVED));
+
+    // Preview and the custom block source entry agree with the edited source.
+    tap_button(&mut rt, strings::PREVIEW);
+    let edited_stats = DocumentStats::from_source(&edited);
+    assert_preview_meta(&rt, "long.md", edited.len(), edited_stats.words);
+    let source_label = strings::custom_source_label(1, strings::BLOCK_CODE);
+    scroll_preview_to_top(&mut rt, &source_label);
+    rt.click_by_role("button", &source_label);
+    advance(&mut rt, 0.15);
+    assert_eq!(source_textbox_text(&rt), edited);
+    let code_block = "```rust title=\"demo.rs\"\nfn demo() {}\n```";
+    let start = edited.find(code_block).expect("custom code block");
+    let expected_range = start..start + code_block.len();
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("custom source editor");
+    let pair = editor.edit_range.expect("source selection range");
+    assert_eq!(pair[0].min(pair[1])..pair[0].max(pair[1]), expected_range);
+
+    // Draft failure protection still keeps memory, disk and retry semantics on a long document.
+    ensure_editor_focused(&mut rt);
+    local.set_writable(false);
+    replace_all(&mut rt, "secondtoken", "draftvalue");
+    let draft = edited.replace("secondtoken", "draftvalue");
+    advance(&mut rt, 0.8);
+    assert_eq!(source_textbox_text(&rt), draft);
+    assert_eq!(
+        root.bytes("long.md"),
+        edited.as_bytes(),
+        "failed write must leave the last saved bytes intact"
+    );
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+    assert!(
+        rt.find_by_role("button", strings::RETRY_SAVE).is_ok(),
+        "failed draft retry remains available"
+    );
+    local.set_writable(true);
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    advance(&mut rt, 0.2);
+    assert_eq!(root.bytes("long.md"), draft.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVED));
+    assert!(!has_text(&rt.elements(), strings::SAVE_FAILED));
+}

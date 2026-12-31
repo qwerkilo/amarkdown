@@ -215,8 +215,13 @@ impl ThemeMotionRuntime {
 
     /// Caches the open document's UTF-8 byte and Unicode scalar counts once per source change.
     pub fn sync_document(&mut self, source: &str) {
-        self.doc_bytes = source.len();
-        self.doc_chars = source.chars().count();
+        self.sync_counts(source.len(), source.chars().count());
+    }
+
+    /// Updates the cached document byte/character counts from incrementally aggregated blocks.
+    pub(crate) fn sync_counts(&mut self, source_bytes: usize, source_chars: usize) {
+        self.doc_bytes = source_bytes;
+        self.doc_chars = source_chars;
     }
 
     /// Clears cached document counts and any pending typing pause when no document is open.
@@ -619,6 +624,22 @@ fn add_full_edge_haze(mut layer: El, p: StudyPalette, width: f32, fps: f32) -> E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incremental_document_counts_preserve_large_file_gate_thresholds() {
+        let mut runtime = ThemeMotionRuntime::default();
+        runtime.sync_counts(65_535, 1);
+        assert!(!runtime.large_document());
+        runtime.sync_counts(65_536, 1);
+        assert!(runtime.large_document());
+        runtime.sync_counts(1, 29_999);
+        assert!(!runtime.large_document());
+        runtime.sync_counts(1, 30_000);
+        assert!(runtime.large_document());
+        runtime.clear_document();
+        assert_eq!(runtime.document_counts(), (0, 0));
+        assert!(!runtime.large_document());
+    }
 
     #[test]
     fn ornament_decode_returns_pixels_for_valid_svg_and_none_for_invalid_svg() {

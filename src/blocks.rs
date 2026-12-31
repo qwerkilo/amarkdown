@@ -222,6 +222,71 @@ impl BlockView {
         self.synced_source.as_deref() == Some(source)
     }
 
+    /// The last source synchronised into this view, when one exists.
+    pub(crate) fn synced_source(&self) -> Option<&str> {
+        self.synced_source.as_deref()
+    }
+
+    /// Applies an ordinary in-text edit to the Markdown block `owner` without reparsing the
+    /// document: only that block's text is spliced and every later block's offsets are shifted.
+    /// Returns `false` (without mutating) when the edit cannot be applied locally.
+    pub(crate) fn apply_incremental(
+        &mut self,
+        source: &str,
+        change: &crate::instant::SourceChange,
+        owner: usize,
+        old_owner_range: Range<usize>,
+    ) -> bool {
+        let Some((delta, new_end)) =
+            self.incremental_target(source, change, owner, &old_owner_range)
+        else {
+            return false;
+        };
+        self.blocks[owner].range = old_owner_range.start..new_end;
+        self.blocks[owner].kind = BlockKind::Markdown {
+            start: old_owner_range.start,
+            text: source[old_owner_range.start..new_end].to_owned(),
+        };
+        for block in &mut self.blocks[owner + 1..] {
+            let new_range = shift_range(block.range.clone(), delta);
+            if let BlockKind::Markdown { start, .. } = &mut block.kind {
+                *start = new_range.start;
+            }
+            block.range = new_range;
+        }
+        self.synced_source = Some(source.to_owned());
+        true
+    }
+
+    fn incremental_target(
+        &self,
+        source: &str,
+        change: &crate::instant::SourceChange,
+        owner: usize,
+        old_owner_range: &Range<usize>,
+    ) -> Option<(isize, usize)> {
+        let block = self.blocks.get(owner)?;
+        let owner_matches =
+            matches!(block.kind, BlockKind::Markdown { .. }) && block.range == *old_owner_range;
+        if !owner_matches || !range_inside(&change.old, old_owner_range) {
+            return None;
+        }
+        let delta = edit_delta(change);
+        let new_end = shift_offset(old_owner_range.end, delta)?;
+        if !valid_block_end(source, old_owner_range.start, new_end) {
+            return None;
+        }
+        self.later_blocks_shiftable(owner, delta)
+            .then_some((delta, new_end))
+    }
+
+    fn later_blocks_shiftable(&self, owner: usize, delta: isize) -> bool {
+        self.blocks[owner + 1..].iter().all(|block| {
+            shift_offset(block.range.start, delta).is_some()
+                && shift_offset(block.range.end, delta).is_some()
+        })
+    }
+
     /// Ordered blocks recognised in the last synced source.
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
@@ -567,6 +632,32 @@ fn emit_custom_block(
     });
     *next_custom_id += 1;
     *markdown_start = close_end;
+}
+
+fn range_inside(inner: &Range<usize>, outer: &Range<usize>) -> bool {
+    inner.start >= outer.start && inner.end <= outer.end
+}
+
+fn edit_delta(change: &crate::instant::SourceChange) -> isize {
+    change.new.end.saturating_sub(change.new.start) as isize
+        - change.old.end.saturating_sub(change.old.start) as isize
+}
+
+fn valid_block_end(source: &str, start: usize, end: usize) -> bool {
+    end >= start && end <= source.len() && source.is_char_boundary(end)
+}
+
+pub(crate) fn shift_offset(offset: usize, delta: isize) -> Option<usize> {
+    if delta >= 0 {
+        offset.checked_add(delta as usize)
+    } else {
+        offset.checked_sub(delta.unsigned_abs())
+    }
+}
+
+fn shift_range(range: Range<usize>, delta: isize) -> Range<usize> {
+    shift_offset(range.start, delta).expect("validated range start shift")
+        ..shift_offset(range.end, delta).expect("validated range end shift")
 }
 
 fn trim_custom_block_end(source: &str, open_start: usize, close_end: usize) -> usize {

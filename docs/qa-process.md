@@ -1,7 +1,7 @@
 # AMarkdown 测试与质量流程（QA process）
 
-当前 **536 项测试**；208 张主题 golden PNG；24 个核心模块（23 个可执行 + `wire.rs` N/A）行覆盖
-≥80%；完整证据与历史计数见 `docs/amarkdown-audit.md` §49。
+当前 **545 项测试**；208 张主题 golden PNG；24 个核心模块（23 个可执行 + `wire.rs` N/A）行覆盖
+≥80%；完整证据与历史计数见 `docs/amarkdown-audit.md` §51。
 
 ## 门禁
 
