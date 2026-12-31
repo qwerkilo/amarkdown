@@ -224,7 +224,7 @@ fn theme_slot_and_motion_defaults_roundtrip_enum_values() {
     assert!(motion.respect_reduced_motion);
     assert!(motion.pause_while_typing);
     assert!(motion.pause_in_background);
-    assert!(motion.disable_large_files);
+    assert!(!motion.disable_large_files);
     assert_eq!(MOTION_LARGE_FILE_BYTES, 64 * 1024);
     assert_eq!(MOTION_LARGE_FILE_CHARS, 30_000);
     assert!((MOTION_TYPING_PAUSE_SECONDS - 1.5).abs() < f64::EPSILON);
@@ -338,7 +338,7 @@ fn app_settings_loads_theme_slots_custom_themes_and_motion_per_field() {
         "invalid protection switch falls back to enabled"
     );
     assert!(!loaded.theme_motion.pause_in_background);
-    assert!(loaded.theme_motion.disable_large_files);
+    assert!(!loaded.theme_motion.disable_large_files);
 
     // Wrong-category, unknown, built-in-colliding and missing slots fall back independently.
     let invalid = MemorySettings::new();

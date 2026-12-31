@@ -120,7 +120,7 @@ to `study-light`/`study-dark`), `custom_themes=<versioned JSON collection>`,
 `theme_motion_respect_reduced_motion`/`theme_motion_pause_typing`/`theme_motion_pause_background`/
 `theme_motion_disable_large_files=true|false` (the Settings sheet motion section in ticket 08 reads
 and writes these keys; the generic key/value bridge persists them and missing/invalid per-field
-values fall back on the Rust side to `gentle` and all four protections `true`). The JNI ABI remains one generic key/value
+values fall back on the Rust side to `gentle`, three protections `true` and `theme_motion_disable_large_files=false` — the optional large-file disable switch is off by default so large documents keep theme motion). The JNI ABI remains one generic key/value
 pair; Rust maps `"ok"` to success and unknown/`"failed"`/`"unavailable"` to
 `SettingsError::{Failed,Unavailable}`. A write failure leaves the in-memory choice active and is
 non-blocking (motion toggles show no separate notice, consistent with wrap/appearance; theme-slot

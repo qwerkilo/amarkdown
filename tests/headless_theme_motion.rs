@@ -554,23 +554,28 @@ fn settings_motion_controls_defaults_a11y_keyboard_and_viewport_geometry() {
             assert_rect_inside_viewport(radio.rect, visible, &format!("{size_name}: {label}"));
         }
 
-        // Four protection switches: default on, named, with readable help and checked state.
-        for (label, help) in [
+        // Four protection switches: named, with readable help; the first three default on and
+        // the optional large-file disable switch default off so large documents keep motion.
+        for (label, help, default_checked) in [
             (
                 strings::MOTION_RESPECT_REDUCED,
                 strings::MOTION_RESPECT_REDUCED_HELP,
+                true,
             ),
             (
                 strings::MOTION_PAUSE_TYPING,
                 strings::MOTION_PAUSE_TYPING_HELP,
+                true,
             ),
             (
                 strings::MOTION_PAUSE_BACKGROUND,
                 strings::MOTION_PAUSE_BACKGROUND_HELP,
+                true,
             ),
             (
                 strings::MOTION_DISABLE_LARGE_FILES,
                 strings::MOTION_DISABLE_LARGE_FILES_HELP,
+                false,
             ),
         ] {
             let switch = reveal_switch(&mut rt, label);
@@ -583,8 +588,17 @@ fn settings_motion_controls_defaults_a11y_keyboard_and_viewport_geometry() {
             );
             assert!(switch.focusable, "{size_name}: {label} focusable");
             assert!(
-                states_has(&rt, "switch", label, "checked"),
-                "{size_name}: {label} default on and a11y checked"
+                states_has(
+                    &rt,
+                    "switch",
+                    label,
+                    if default_checked {
+                        "checked"
+                    } else {
+                        "unchecked"
+                    }
+                ),
+                "{size_name}: {label} default state and a11y state"
             );
             assert_rect_inside_viewport(switch.rect, visible, &format!("{size_name}: {label}"));
         }
@@ -676,7 +690,7 @@ fn settings_motion_persist_across_reopen_and_invalid_values_fall_back_per_field(
         assert_eq!(
             store.get(KEY_THEME_MOTION_DISABLE_LARGE_FILES),
             None,
-            "untouched protection is not rewritten and loads back as default on"
+            "untouched large-file switch is not rewritten and loads back as default off"
         );
         assert!(states_has(
             &rt,
@@ -763,15 +777,15 @@ fn settings_motion_persist_across_reopen_and_invalid_values_fall_back_per_field(
         strings::MOTION_RESPECT_REDUCED,
         "unchecked"
     ));
-    for label in [
-        strings::MOTION_PAUSE_TYPING,
-        strings::MOTION_PAUSE_BACKGROUND,
-        strings::MOTION_DISABLE_LARGE_FILES,
+    for (label, expected) in [
+        (strings::MOTION_PAUSE_TYPING, "checked"),
+        (strings::MOTION_PAUSE_BACKGROUND, "checked"),
+        (strings::MOTION_DISABLE_LARGE_FILES, "unchecked"),
     ] {
         reveal_switch(&mut rt, label);
         assert!(
-            states_has(&rt, "switch", label, "checked"),
-            "invalid/missing {label} falls back to on"
+            states_has(&rt, "switch", label, expected),
+            "invalid/missing {label} falls back to its default ({expected})"
         );
     }
     press_escape(&mut rt);
@@ -1336,6 +1350,7 @@ fn large_files_disable_motion_at_byte_and_character_thresholds_and_below_run() {
     root.file("under-chars.md", &under_chars);
     root.file("over-chars.md", &over_chars);
 
+    // Default settings keep theme motion on every size (the large-file switch defaults off).
     let store = MemorySettings::new();
     let mut rt = launch_motion(
         &root,
@@ -1344,6 +1359,23 @@ fn large_files_disable_motion_at_byte_and_character_thresholds_and_below_run() {
         false,
         (390.0, 844.0),
     );
+    for name in [
+        "under-bytes.md",
+        "over-bytes.md",
+        "under-chars.md",
+        "over-chars.md",
+    ] {
+        open_card(&mut rt, name);
+        assert_preview_screen(&rt, name);
+        advance(&mut rt, 0.2);
+        assert_motion_running(&mut rt, &format!("{name} default"));
+        back_to_library(&mut rt);
+    }
+
+    // Enabling the optional large-file protection makes at/over-threshold files static while
+    // below-threshold files keep running.
+    let store = settings_seed(&[(KEY_THEME_MOTION_DISABLE_LARGE_FILES, "true")]);
+    let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
     for (name, expected_motion) in [
         ("under-bytes.md", true),
         ("over-bytes.md", false),
@@ -1360,13 +1392,39 @@ fn large_files_disable_motion_at_byte_and_character_thresholds_and_below_run() {
         }
         back_to_library(&mut rt);
     }
+}
 
-    // Disabling the large-file protection lets the 64 KiB file animate again.
-    let store = settings_seed(&[(KEY_THEME_MOTION_DISABLE_LARGE_FILES, "false")]);
-    let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
-    open_card(&mut rt, "over-bytes.md");
+#[test]
+fn large_document_keeps_theme_motion_running_by_default_even_when_virtualized() {
+    let root = TempRoot::new("motion-large-default");
+    let paragraph = "这是一段用于验证大文档主题动效仍然运行的中文段落，包含足够的文字来让文档超过 64 KiB 与 30,000 字符并触发预览虚拟化。\n\n";
+    let mut source = String::from("# 大文件\n\n");
+    for index in 0..1800 {
+        source.push_str(&format!("第 {index} 段。{paragraph}"));
+    }
+    assert!(source.len() > 280_000, "fixture is a 280k+ byte document");
+    root.file("大文件.md", &source);
+
+    let mut rt = launch_motion(
+        &root,
+        MemorySettings::new(),
+        Some("pine-ink"),
+        false,
+        (390.0, 844.0),
+    );
+    open_card(&mut rt, "大文件.md");
+    assert_preview_screen(&rt, "large default-motion preview");
     advance(&mut rt, 0.2);
-    assert_motion_running(&mut rt, "large-file protection off");
+    assert!(
+        motion_count(&rt) >= TITLE_PETALS,
+        "featured theme motion stays mounted on a large document by default: {}",
+        motion_count(&rt)
+    );
+    assert!(
+        ornament_present(&rt),
+        "large document keeps the static theme ornament"
+    );
+    assert_poses_advance(&mut rt, "large document default theme motion");
 }
 
 #[test]
@@ -1394,7 +1452,7 @@ fn inline_edit_across_motion_thresholds_and_undo_updates_protection() {
     root.file("under-chars.md", &under_chars);
     root.file("over-chars.md", &over_chars);
 
-    let store = MemorySettings::new();
+    let store = settings_seed(&[(KEY_THEME_MOTION_DISABLE_LARGE_FILES, "true")]);
     let mut rt = launch_motion(&root, store, Some("pine-ink"), false, (390.0, 844.0));
     // Turn off pause-while-typing through the settings UI so the large-file gate can be
     // observed from the live in-memory source immediately, before the autosave debounce and
@@ -1863,22 +1921,35 @@ fn all_featured_themes_share_intensity_and_four_protection_rules() {
         back_to_library(&mut rt);
         open_card(&mut rt, "大文件.md");
         advance(&mut rt, 0.1);
-        assert_eq!(
-            motion_count(&rt),
-            0,
-            "{}: large file disables loops by default",
+        assert!(
+            motion_count(&rt) >= TITLE_PETALS,
+            "{}: large file keeps loops running by default",
             preset.id
         );
         assert!(
             ornament_present(&rt),
-            "{}: large file keeps static ornament",
+            "{}: large file keeps the static ornament",
+            preset.id
+        );
+        assert_poses_advance(&mut rt, &format!("{} large file default motion", preset.id));
+        rt.update(|state, _| state.set_theme_motion_disable_large_files(true));
+        advance(&mut rt, 0.1);
+        assert_eq!(
+            motion_count(&rt),
+            0,
+            "{}: optional large-file protection unmounts loops",
+            preset.id
+        );
+        assert!(
+            ornament_present(&rt),
+            "{}: large-file protection keeps static ornament",
             preset.id
         );
         let large_before = pose_signature(&rt);
         advance(&mut rt, 0.1);
         assert!(
             !poses_differ(&large_before, &pose_signature(&rt)),
-            "{}: large file static",
+            "{}: large file static with protection enabled",
             preset.id
         );
     }

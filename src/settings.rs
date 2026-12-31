@@ -136,7 +136,9 @@ pub const MOTION_LARGE_FILE_CHARS: usize = 30_000;
 /// Seconds after the last input before input-paused theme motion resumes.
 pub const MOTION_TYPING_PAUSE_SECONDS: f64 = 1.5;
 
-/// Theme motion intensity plus the four protection switches (all enabled by default).
+/// Theme motion intensity plus four protection switches. The large-file disable switch is off by
+/// default (large documents keep theme motion; virtualized preview keeps it cheap), while the
+/// accessibility/typing/background protections are enabled by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemeMotionSettings {
     /// Gentle / Full / Off intensity.
@@ -158,7 +160,7 @@ impl Default for ThemeMotionSettings {
             respect_reduced_motion: true,
             pause_while_typing: true,
             pause_in_background: true,
-            disable_large_files: true,
+            disable_large_files: false,
         }
     }
 }

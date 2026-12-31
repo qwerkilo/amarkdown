@@ -215,8 +215,8 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   collection without changing slot selection unless the edited id is already selected; applying
   a custom card writes its category slot; renaming keeps the stable id; deleting confirms first
   and falls back the affected selected slot(s) to the matching 书房 preset. Persisted theme
-  slots, the versioned custom-theme JSON collection and theme motion settings (Gentle default
-  plus four protections enabled) live beside the
+  slots, the versioned custom-theme JSON collection and theme motion settings (Gentle default,
+  three protections enabled and the optional large-file disable switch default off) live beside the
   existing settings with per-field fallback to 书房 light/dark, an empty custom collection and
   default motion; unknown/wrong-category/missing/removed upstream or custom slots fall back to
   the matching 书房 preset; failed theme writes keep the in-memory collection/slot and show a
@@ -535,7 +535,7 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **496 tests,
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **497 tests,
 208 theme golden PNGs (byte-identical after the test-quality, Android system-back, external-file-open
 and multi-directory work), 6,136 text / 3,328 border regions** (see `docs/amarkdown-audit.md`
 §23–§42, the ticket-07 closeout in §39, review-fix record in §40, external-file-open §41 and

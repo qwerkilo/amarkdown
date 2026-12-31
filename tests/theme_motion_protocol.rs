@@ -217,21 +217,25 @@ fn motion_plan_covers_intensity_protections_and_surfaces() {
         ThemeMotionPlan::Static
     );
 
-    // Large-file gate can be disabled independently.
+    // Large-file protection is optional (off by default) and gates independently when enabled.
     let large_ctx = MotionContext {
         large_document: true,
         ..ctx
     };
-    assert_eq!(
-        plan(featured, &settings, large_ctx),
-        ThemeMotionPlan::Static
+    assert!(
+        !settings.disable_large_files,
+        "large-file disable switch defaults off so large documents keep theme motion"
     );
-    settings.disable_large_files = false;
     assert_eq!(
         plan(featured, &settings, large_ctx),
         ThemeMotionPlan::Active { full: false }
     );
     settings.disable_large_files = true;
+    assert_eq!(
+        plan(featured, &settings, large_ctx),
+        ThemeMotionPlan::Static
+    );
+    settings.disable_large_files = false;
 
     // Reduced motion defaults to static; disabling the protection allows loops.
     let reduced_ctx = MotionContext {
