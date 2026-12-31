@@ -46,12 +46,13 @@ pub enum InstantBlockKind {
     Table,
     Math,
     Image,
+    Toc,
     ThematicBreak,
     Html,
     Other,
 }
 
-const BLOCK_LABELS: [&str; 12] = [
+const BLOCK_LABELS: [&str; 13] = [
     strings::BLOCK_PARAGRAPH,
     strings::BLOCK_HEADING,
     strings::BLOCK_LIST,
@@ -61,6 +62,7 @@ const BLOCK_LABELS: [&str; 12] = [
     strings::BLOCK_TABLE,
     strings::BLOCK_MATH,
     strings::BLOCK_IMAGE,
+    strings::BLOCK_TOC,
     strings::BLOCK_THEMATIC_BREAK,
     strings::BLOCK_HTML,
     strings::BLOCK_OTHER,
@@ -123,7 +125,6 @@ pub(crate) enum PreviewSlot {
     Custom {
         ordinal: usize,
         block_index: usize,
-        toc_ordinal: usize,
         range: Range<usize>,
         key: String,
     },
@@ -164,7 +165,6 @@ impl PreviewModel {
         let mut slots = Vec::new();
         let mut editable = Vec::new();
         let mut ordinal = 0usize;
-        let mut toc_ordinal = 0usize;
         for (block_index, block) in blocks.iter().enumerate() {
             match &block.kind {
                 BlockKind::Markdown { start, text } => {
@@ -181,31 +181,32 @@ impl PreviewModel {
                         ordinal += 1;
                     }
                 }
+                BlockKind::Toc => {
+                    let block = EditableBlock {
+                        range: block.range.clone(),
+                        kind: InstantBlockKind::Toc,
+                    };
+                    let key = rendered_block_key(ordinal);
+                    editable.push(block.clone());
+                    slots.push(PreviewSlot::Standard {
+                        ordinal,
+                        range: block.range.clone(),
+                        block,
+                        key,
+                    });
+                    ordinal += 1;
+                }
                 kind => {
                     let range = block.range.clone();
-                    let slot = if matches!(kind, BlockKind::Toc) {
-                        let toc = toc_ordinal;
-                        toc_ordinal += 1;
-                        PreviewSlot::Custom {
-                            ordinal,
-                            block_index,
-                            toc_ordinal: toc,
-                            range,
-                            key: format!("toc-block-{toc}"),
-                        }
-                    } else {
-                        let key = custom_source_keys(kind)
-                            .map(|(key, _)| key)
-                            .unwrap_or_else(|| format!("preview-row-{}", slots.len()));
-                        PreviewSlot::Custom {
-                            ordinal,
-                            block_index,
-                            toc_ordinal,
-                            range,
-                            key,
-                        }
-                    };
-                    slots.push(slot);
+                    let key = custom_source_keys(kind)
+                        .map(|(key, _)| key)
+                        .unwrap_or_else(|| format!("preview-row-{}", slots.len()));
+                    slots.push(PreviewSlot::Custom {
+                        ordinal,
+                        block_index,
+                        range,
+                        key,
+                    });
                 }
             }
         }
@@ -562,6 +563,18 @@ impl InstantPreview {
         let text = self.editor.text.clone();
         let edit = format::apply(&text, anchor.min(focus)..anchor.max(focus), action);
         self.replace_local(edit.range, &edit.replacement, edit.selection)
+    }
+
+    /// Replaces the entire active block's local field text with `text` and places the caret at
+    /// its end. Used to replace an existing image block through the image embed flow.
+    pub fn replace_all_local(&mut self, text: &str) -> bool {
+        if self.active.is_none() {
+            return false;
+        }
+        self.editor.replace_text(text.to_owned());
+        let caret = self.editor.text.len();
+        self.editor.set_selection(caret, caret);
+        true
     }
 
     /// Replaces the active block's local selection (or inserts at its caret) with `snippet` and
@@ -1394,8 +1407,15 @@ fn is_link_definition_text(text: &str) -> bool {
 pub fn editable_blocks(source: &str, blocks: &[Block]) -> Vec<EditableBlock> {
     let mut out = Vec::new();
     for block in blocks {
-        if let BlockKind::Markdown { start, text } = &block.kind {
-            out.extend(scan_markdown_blocks(text, *start));
+        match &block.kind {
+            BlockKind::Markdown { start, text } => {
+                out.extend(scan_markdown_blocks(text, *start));
+            }
+            BlockKind::Toc => out.push(EditableBlock {
+                range: block.range.clone(),
+                kind: InstantBlockKind::Toc,
+            }),
+            _ => {}
         }
     }
     if out.is_empty()

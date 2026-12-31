@@ -8,8 +8,11 @@ use common::*;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use amarkdown::files::LocalDir;
 use amarkdown::root::{FolderState, NotesRoot};
-use amarkdown::settings::AppearanceMode;
+use amarkdown::settings::{
+    AppearanceMode, FontSize, KEY_CUSTOM_THEMES, MemorySettings, SettingsStore,
+};
 use amarkdown::{State, strings, theme};
 use rune::ElementInfo;
 use rune_json::Value as Json;
@@ -1037,6 +1040,253 @@ fn verify_all_builtin_surfaces(viewport_name: &str, viewport: (f32, f32)) {
 //   AMARKDOWN_REGEN_SNAPSHOTS=1 cargo test --offline --test headless_theme theme_snapshot_baselines
 // (use the same toolchain and Linux font environment as CI; the rendered PNG is deterministic).
 // ---------------------------------------------------------------------------------------------
+
+/// Core extension block fixture for the all-theme/font-size geometry audit: table, inline and
+/// display math (with a warm-up formula first), embedded single-file data-URL image, missing
+/// image placeholder and a clickable `[TOC]` block.
+fn core_extension_doc() -> String {
+    let (w, h) = (48u32, 32u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            rgba.extend_from_slice(&[
+                (x * 255 / (w - 1)) as u8,
+                (y * 255 / (h - 1)) as u8,
+                110,
+                255,
+            ]);
+        }
+    }
+    let png = rune::image::encode_png_rgba8(w, h, &rgba).expect("encode core image fixture");
+    let data_url = format!(
+        "data:image/png;base64,{}",
+        amarkdown::images::encode_base64(&png)
+    );
+    format!(
+        "# 核心扩展块\n\n[TOC]\n\n$$q$$\n\n## 表格\n\n| 名称 | 说明 |\n| --- | --- |\n| 项目一 | 内容一 |\n| 项目二 | 内容二 |\n\n## 数学\n\n行内公式 $a^2 + b^2 = c^2$。\n\n$$\na^2 + b^2 = c^2\n$$\n\n## 图片\n\n![核心示意]({data_url})\n\n![缺失图片](missing-photo.png)\n\n尾段正文。\n"
+    )
+}
+
+fn assert_core_blocks_fit(
+    rt: &mut rune::Runtime<State>,
+    palette: &theme::StudyPalette,
+    viewport: (f32, f32),
+    label: &str,
+) {
+    pump_until_elements(rt, &format!("{label} display math"), |elements| {
+        elements.iter().any(|element| {
+            !element.exiting
+                && element.role == "img"
+                && accessible_name_of(element).is_some_and(|name| name.contains("a^2 + b^2 = c^2"))
+        })
+    });
+    assert_canvas_fill(rt, palette, viewport, label);
+    let elements = rt.elements();
+    let fits = |rect: [f32; 4], what: &str| {
+        assert!(
+            rect[0] >= -0.5 && rect[0] + rect[2] <= viewport.0 + 0.5,
+            "{label}: {what} overflows viewport width {}: {rect:?}",
+            viewport.0
+        );
+    };
+    let table = elements
+        .iter()
+        .find(|element| !element.exiting && element.role == "table")
+        .unwrap_or_else(|| panic!("{label}: missing rendered table"));
+    assert!(
+        table.rect[2] > 50.0 && table.rect[3] > 10.0,
+        "{label}: table rect {:?}",
+        table.rect
+    );
+    fits(table.rect, "table");
+    for cell in ["名称", "说明", "项目一", "项目二"] {
+        let text = elements
+            .iter()
+            .find(|element| !element.exiting && element.text.as_deref() == Some(cell))
+            .unwrap_or_else(|| panic!("{label}: missing table cell {cell:?}"));
+        assert_eq!(
+            text.text_color,
+            Some(palette.ink),
+            "{label}: table cell {cell:?} ink"
+        );
+    }
+    let display_math = elements
+        .iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "img"
+                && accessible_name_of(element).is_some_and(|name| name.contains("a^2 + b^2 = c^2"))
+        })
+        .unwrap_or_else(|| panic!("{label}: missing rendered display math"));
+    assert!(
+        display_math.rect[2] > 10.0 && display_math.rect[3] > 5.0,
+        "{label}: display math rect {:?}",
+        display_math.rect
+    );
+    fits(display_math.rect, "display math");
+    let inline = elements
+        .iter()
+        .find(|element| {
+            !element.exiting
+                && element
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("行内公式"))
+        })
+        .unwrap_or_else(|| panic!("{label}: missing inline math paragraph"));
+    assert_eq!(
+        inline.text_color,
+        Some(palette.ink),
+        "{label}: inline paragraph ink"
+    );
+    fits(inline.rect, "inline math paragraph");
+    assert!(
+        inline
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("$a^2 + b^2 = c^2$")),
+        "{label}: inline math source stays readable"
+    );
+    let picture = rt
+        .find_by_role("image", "核心示意")
+        .unwrap_or_else(|err| panic!("{label}: embedded image: {err}"));
+    assert!(
+        picture.rect[2] > 50.0 && picture.rect[3] > 20.0,
+        "{label}: embedded image rect {:?}",
+        picture.rect
+    );
+    fits(picture.rect, "embedded image");
+    assert_eq!(picture.radius, 20.0, "{label}: embedded image radius");
+    assert_eq!(
+        picture.border_color,
+        Some(palette.border),
+        "{label}: embedded image border token"
+    );
+    let missing = rt
+        .find_by_role("image", "缺失图片")
+        .unwrap_or_else(|err| panic!("{label}: missing image placeholder: {err}"));
+    assert!(
+        missing.rect[3] > 8.0 && missing.rect[3] < 90.0,
+        "{label}: placeholder rect {:?}",
+        missing.rect
+    );
+    fits(missing.rect, "missing image placeholder");
+    let toc = rt
+        .find_by_role("list", strings::TOC_LIST)
+        .unwrap_or_else(|err| panic!("{label}: TOC list: {err}"));
+    assert!(toc.rect[3] > 10.0, "{label}: TOC list rect {:?}", toc.rect);
+    fits(toc.rect, "TOC list");
+    for heading in ["核心扩展块", "表格", "数学", "图片"] {
+        let entry = rt
+            .find_by_role_in(&toc.path, "button", heading)
+            .unwrap_or_else(|err| panic!("{label}: TOC entry {heading:?}: {err}"));
+        assert!(entry.focusable, "{label}: TOC entry {heading:?} focusable");
+        fits(entry.rect, &format!("TOC entry {heading:?}"));
+    }
+    let toc_edit = rt
+        .find_by_role("button", strings::TOC_EDIT)
+        .unwrap_or_else(|err| panic!("{label}: TOC edit entry: {err}"));
+    assert!(toc_edit.focusable, "{label}: TOC edit entry focusable");
+    assert_eq!(toc_edit.help.as_deref(), Some(strings::TOC_EDIT_HELP));
+    fits(toc_edit.rect, "TOC edit entry");
+    assert_elements_use_palette(&elements, palette, label);
+    assert_a11y_clean(rt, label);
+}
+
+fn core_custom_themes() -> Vec<theme::CustomTheme> {
+    let mut light = theme::StudyPalette::for_theme(false);
+    light.canvas = color("#eef2f5");
+    light.paper = color("#fbfcfd");
+    light.border = color("#c7d4ce");
+    light.accent = color("#0f6b52");
+    light.accent_surface = color("#dcebe5");
+    let light = theme::CustomTheme::new(
+        "custom:t12-light",
+        "核心浅色",
+        theme::ThemeCategory::Light,
+        light,
+        theme::ThemeSyntaxPalette::from_kit(&theme::study_kit(true)),
+    );
+    let mut dark = theme::StudyPalette::for_theme(true);
+    dark.canvas = color("#10161b");
+    dark.paper = color("#151e25");
+    dark.border = color("#26333d");
+    dark.accent = color("#4cc9a5");
+    dark.accent_surface = color("#1d3a34");
+    let dark = theme::CustomTheme::new(
+        "custom:t12-dark",
+        "核心深色",
+        theme::ThemeCategory::Dark,
+        dark,
+        theme::ThemeSyntaxPalette::from_kit(&theme::study_kit(true)),
+    );
+    vec![light, dark]
+}
+
+#[test]
+fn core_extension_blocks_fit_all_builtin_and_custom_themes_and_font_sizes() {
+    let _guard = lock_theme_tests();
+    let doc = core_extension_doc();
+    let presets = theme::builtin_presets();
+    assert_eq!(presets.len(), 52);
+    for (viewport_name, viewport) in [("390x844", WINDOW), ("360x640", (360.0, 640.0))] {
+        let root = TempRoot::new("core-theme-builtin");
+        root.file("核心扩展块.md", &doc);
+        let (mut rt, _clipboard) =
+            launch_state_with_clipboard(State::new(root.path()), false, viewport);
+        open_card(&mut rt, "核心扩展块.md");
+        for preset in &presets {
+            apply_builtin_preset(&mut rt, preset);
+            for font_size in [FontSize::Standard, FontSize::Large, FontSize::ExtraLarge] {
+                rt.update(move |state, _| state.set_font_size(font_size));
+                rt.frame(0.0);
+                let label = format!(
+                    "{viewport_name} {} ({}) font={}",
+                    preset.name,
+                    preset.id,
+                    font_size.as_str()
+                );
+                assert_core_blocks_fit(&mut rt, &preset.palette, viewport, &label);
+            }
+        }
+
+        let custom_root = TempRoot::new("core-theme-custom");
+        custom_root.file("核心扩展块.md", &doc);
+        let themes = core_custom_themes();
+        let store = MemorySettings::new();
+        store
+            .set(KEY_CUSTOM_THEMES, &theme::custom_themes_to_json(&themes))
+            .expect("seed custom themes");
+        let state =
+            State::with_settings(NotesRoot::local(LocalDir::new(custom_root.path())), store);
+        let mut rt = launch_state_in(state, false, viewport);
+        open_card(&mut rt, "核心扩展块.md");
+        for custom in &themes {
+            let id = custom.id.clone();
+            let category = custom.category;
+            let mode = if category == theme::ThemeCategory::Dark {
+                AppearanceMode::Dark
+            } else {
+                AppearanceMode::Light
+            };
+            rt.update(move |state, _| {
+                state.set_appearance_mode(mode);
+                state.set_theme_slot(category, &id);
+            });
+            for font_size in [FontSize::Standard, FontSize::Large, FontSize::ExtraLarge] {
+                rt.update(move |state, _| state.set_font_size(font_size));
+                rt.frame(0.0);
+                let label = format!(
+                    "{viewport_name} {} ({}) font={}",
+                    custom.name,
+                    custom.id,
+                    font_size.as_str()
+                );
+                assert_core_blocks_fit(&mut rt, &custom.palette, viewport, &label);
+            }
+        }
+    }
+}
 
 const BLOCKS_DOC: &str = r#"# 书房区块
 

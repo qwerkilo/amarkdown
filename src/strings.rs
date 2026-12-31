@@ -241,6 +241,11 @@ pub const BLOCK_CODE: &str = "代码块";
 pub const BLOCK_TABLE: &str = "表格";
 pub const BLOCK_MATH: &str = "数学公式";
 pub const BLOCK_IMAGE: &str = "图片";
+pub const BLOCK_TOC: &str = "目录";
+/// Visible and accessible action that opens a `[TOC]` block's inline source editor.
+pub const TOC_EDIT: &str = "编辑目录";
+/// Help text on the `[TOC]` block source edit action.
+pub const TOC_EDIT_HELP: &str = "点击编辑 [TOC] 源码";
 pub const BLOCK_THEMATIC_BREAK: &str = "分割线";
 pub const BLOCK_HTML: &str = "HTML 块";
 pub const BLOCK_OTHER: &str = "内容块";

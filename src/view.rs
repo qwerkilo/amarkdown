@@ -512,16 +512,8 @@ fn render_reading_blocks(s: &State, theme: &StudyTheme) -> El {
         );
     }
     let mut children = Vec::with_capacity(blocks.len());
-    let mut toc_ordinal = 0usize;
     for (index, block) in blocks.iter().enumerate() {
-        children.push(render_block_view_item(
-            s,
-            theme,
-            block,
-            index,
-            &mut toc_ordinal,
-            false,
-        ));
+        children.push(render_block_view_item(s, theme, block, index, false));
     }
     col().key("preview-document").w_full().children(children)
 }
@@ -531,7 +523,6 @@ fn render_block_view_item(
     theme: &StudyTheme,
     block: &Block,
     index: usize,
-    toc_ordinal: &mut usize,
     allow_source_entry: bool,
 ) -> El {
     let source = allow_source_entry.then(|| block.range.clone());
@@ -543,11 +534,7 @@ fn render_block_view_item(
             format!("preview-markdown-{index}"),
             Some((*start, &s.outline)),
         ),
-        BlockKind::Toc => {
-            let toc = toc_block(s, theme, *toc_ordinal);
-            *toc_ordinal += 1;
-            toc
-        }
+        BlockKind::Toc => toc_block(s, theme, index, false),
         BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs, source),
         BlockKind::Fold { id, fold } => fold_block(s, theme, *id, fold, source),
         BlockKind::Code { id, code } => code_block(s, theme, *id, code, source),
@@ -573,6 +560,7 @@ struct StandardBlockVersion<'a> {
     font_scale_bits: u32,
     wrap_code: bool,
     math_version: u64,
+    toc_signature: u64,
 }
 
 fn ranges_overlap(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> bool {
@@ -645,11 +633,27 @@ fn push_block_slots<'a>(
     active: Option<&std::ops::Range<usize>>,
     slots: &mut Vec<DynamicPreviewSlot<'a>>,
 ) -> bool {
-    let BlockKind::Markdown { start, text } = &block.kind else {
-        slots.push(DynamicPreviewSlot::Custom(block));
-        return false;
-    };
-    push_markdown_slots(source, *start..*start + text.len(), active, slots)
+    match &block.kind {
+        BlockKind::Markdown { start, text } => {
+            push_markdown_slots(source, *start..*start + text.len(), active, slots)
+        }
+        BlockKind::Toc => {
+            if active == Some(&block.range) {
+                slots.push(DynamicPreviewSlot::Active);
+                true
+            } else {
+                slots.push(DynamicPreviewSlot::Standard(EditableBlock {
+                    range: block.range.clone(),
+                    kind: InstantBlockKind::Toc,
+                }));
+                false
+            }
+        }
+        _ => {
+            slots.push(DynamicPreviewSlot::Custom(block));
+            false
+        }
+    }
 }
 
 fn standard_preview_block(
@@ -663,6 +667,11 @@ fn standard_preview_block(
     let block_text = source.get(block.range.clone()).unwrap_or("");
     let keys = s.outline.block_keys_in(block.range.start, block.range.end);
     let memo_key = instant::rendered_block_key(ordinal);
+    let toc_signature = if block.kind == InstantBlockKind::Toc {
+        outline_signature(&s.outline)
+    } else {
+        0
+    };
     let version = StandardBlockVersion {
         text: block_text,
         kind: block.kind,
@@ -673,6 +682,7 @@ fn standard_preview_block(
         font_scale_bits: theme.font_scale.to_bits(),
         wrap_code: s.settings.wrap_code,
         math_version: rune_kit::math::version(&memo_key),
+        toc_signature,
     };
     let build_keys = keys.clone();
     let collect_key = memo_key.clone();
@@ -693,7 +703,6 @@ fn render_dynamic_preview_slots(
 ) -> Vec<El> {
     let mut children = Vec::with_capacity(slots.len());
     let mut ordinal = 0usize;
-    let mut toc_ordinal = 0usize;
     for slot in slots {
         match slot {
             DynamicPreviewSlot::Standard(block) => {
@@ -712,14 +721,7 @@ fn render_dynamic_preview_slots(
                 ordinal += 1;
             }
             DynamicPreviewSlot::Custom(block) => {
-                children.push(render_block_view_item(
-                    s,
-                    theme,
-                    block,
-                    ordinal,
-                    &mut toc_ordinal,
-                    true,
-                ));
+                children.push(render_block_view_item(s, theme, block, ordinal, true));
             }
         }
     }
@@ -751,14 +753,12 @@ fn preview_slot_inner(
         instant::PreviewSlot::Custom {
             ordinal,
             block_index,
-            toc_ordinal,
             ..
         } => {
             let Some(block) = s.blocks.blocks().get(*block_index) else {
                 return col();
             };
-            let mut toc = *toc_ordinal;
-            render_block_view_item(s, theme, block, *ordinal, &mut toc, true)
+            render_block_view_item(s, theme, block, *ordinal, true)
         }
     }
 }
@@ -833,7 +833,9 @@ fn instant_block_item_source(
 ) -> El {
     let block_text = source.get(block.range.clone()).unwrap_or("");
     let scale = theme.font_scale;
-    let inner = if block_text.trim().is_empty() {
+    let inner = if block.kind == InstantBlockKind::Toc {
+        toc_block(s, theme, ordinal, true)
+    } else if block_text.trim().is_empty() {
         text(strings::BLOCK_EMPTY_HINT)
             .key(format!("preview-empty-hint-{ordinal}"))
             .w_full()
@@ -916,19 +918,23 @@ fn active_block_item(
         .build(&k)
         .key("block-editor");
     let live_text = if definitions.is_empty() {
-        editor_text
+        editor_text.clone()
     } else {
         format!("{definitions}\n\n{editor_text}")
     };
-    let live = markdown_rendered(
-        &live_text,
-        s,
-        theme,
-        "block-live-markdown",
-        Vec::new(),
-        None,
-        true,
-    );
+    let live = if kind == InstantBlockKind::Toc && editor_text.trim() == "[TOC]" {
+        toc_block(s, theme, ordinal, false)
+    } else {
+        markdown_rendered(
+            &live_text,
+            s,
+            theme,
+            "block-live-markdown",
+            Vec::new(),
+            None,
+            true,
+        )
+    };
     let done = row()
         .key("block-done")
         .role("button")
@@ -1164,18 +1170,79 @@ fn toc_list(
 
 /// A standalone `[TOC]` paragraph rendered in 书房 style as a genuinely nested, clickable
 /// outline list (nested `list`/`listitem` containers by heading level). Entries jump to their
-/// heading block; a document without headings renders an empty zero-height block.
-fn toc_block(s: &State, theme: &StudyTheme, block_index: usize) -> El {
+/// heading block; a document without headings renders an empty zero-height list. In the editable
+/// instant preview (`editable`), a visible edit entry opens the block's inline `[TOC]` source
+/// editor without replacing the per-heading jump buttons; reading mode omits the edit entry.
+fn toc_block(s: &State, theme: &StudyTheme, block_index: usize, editable: bool) -> El {
+    let list = toc_block_list(s, theme, block_index);
+    if editable {
+        toc_editable_block(theme, block_index, list)
+    } else {
+        list
+    }
+}
+
+fn toc_block_list(s: &State, theme: &StudyTheme, block_index: usize) -> El {
     let entries = s.outline.entries();
     if entries.is_empty() {
-        return col()
+        col()
             .key(format!("toc-block-{block_index}"))
             .role("list")
             .label(strings::TOC_LIST)
-            .w_full();
+            .w_full()
+    } else {
+        let (nodes, roots) = build_toc_tree(entries);
+        toc_list(s, theme, block_index, &nodes, &roots, true)
     }
-    let (nodes, roots) = build_toc_tree(entries);
-    toc_list(s, theme, block_index, &nodes, &roots, true)
+}
+
+fn toc_editable_block(theme: &StudyTheme, block_index: usize, list: El) -> El {
+    let p = theme.palette;
+    let scale = theme.font_scale;
+    let edit = row()
+        .key(format!("toc-edit-{block_index}"))
+        .role("button")
+        .label(strings::TOC_EDIT)
+        .help(strings::TOC_EDIT_HELP)
+        .focusable(true)
+        .press_on_return()
+        .px(9.0 * scale)
+        .py(2.0 * scale)
+        .radius(999.0)
+        .fill(p.accent_surface)
+        .child(
+            text(strings::TOC_EDIT)
+                .font(TextStyle::new(11.0 * scale, 700.0).lh(15.0 * scale))
+                .color(p.accent),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.activate_instant_block_by_ordinal(tx, block_index);
+            tx.focus_when_shown("block-editor", false);
+        });
+    col()
+        .key(format!("toc-wrapper-{block_index}"))
+        .w_full()
+        .min_w(0.0)
+        .gap(2.0)
+        .child(
+            row()
+                .key(format!("toc-header-{block_index}"))
+                .w_full()
+                .justify_end()
+                .child(edit),
+        )
+        .child(list)
+}
+
+fn outline_signature(outline: &Outline) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    outline.entries().len().hash(&mut hasher);
+    for entry in outline.entries() {
+        entry.level.hash(&mut hasher);
+        entry.text.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// One standard Markdown chunk rendered by the built-in component with selectable text,
