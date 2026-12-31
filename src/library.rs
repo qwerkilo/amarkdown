@@ -16,7 +16,7 @@ use crate::frame::{
     LIB_TITLE_ROW_HEIGHT, ROUND_BUTTON_SIZE, ScreenFrame,
 };
 use crate::library_session::{self, LibraryDialog, MenuAction, MenuKind};
-use crate::root::FolderState;
+use crate::root::{FolderState, RootInfo};
 use crate::settings::{AppearanceMode, FontSize, ThemeMotionIntensity};
 use crate::strings;
 use crate::theme::{
@@ -601,11 +601,17 @@ static ICON_PLUS: Icon = Icon {
     body: r#"<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
-/// Path pill shared by the library and folder-gate headers.
+/// Path pill shared by the library and folder-gate headers; also an accessible button that
+/// opens the directory manager.
 fn library_path_pill(theme: &StudyTheme) -> El {
     let p = theme.palette;
     row()
         .key("library-path-pill")
+        .role("button")
+        .label(strings::LIB_PATH)
+        .help(strings::DIRECTORY_HELP)
+        .focusable(true)
+        .press_on_return()
         .radius(999.0)
         .fill(p.accent_surface)
         .px(10.0)
@@ -615,6 +621,7 @@ fn library_path_pill(theme: &StudyTheme) -> El {
                 .font(TextStyle::new(11.5, 600.0).lh(16.0))
                 .color(p.accent),
         )
+        .on_press(|s: &mut State| s.open_directory_manager())
 }
 
 /// The library's primary round accent button (header 「新建」).
@@ -901,6 +908,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
 
     crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
         settings_dialog(s, theme, cx, layer);
+        directory_manager_dialog(s, theme, cx, layer);
         theme_overlays(s, theme, cx, layer);
     })
 }
@@ -1001,6 +1009,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     crate::sheet::app_root(s, theme, cx, body, |layer, cx| {
         library_dialog(s, theme, cx, layer);
         settings_dialog(s, theme, cx, layer);
+        directory_manager_dialog(s, theme, cx, layer);
         theme_overlays(s, theme, cx, layer);
     })
 }
@@ -1818,16 +1827,22 @@ fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
         .on_press(|s: &mut State| s.set_wrap_code(!s.settings.wrap_code))
 }
 
-fn settings_theme_row(theme: &StudyTheme) -> El {
+fn settings_entry_button(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    grow: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
     let p = theme.palette;
-    row()
-        .key("settings-theme")
+    let mut entry = row()
+        .key(key)
         .role("button")
-        .label(strings::THEME)
-        .help(strings::SETTINGS_THEME_HELP)
+        .label(label)
+        .help(help)
         .focusable(true)
         .press_on_return()
-        .w_full()
         .items_center()
         .justify_between()
         .gap(10.0)
@@ -1837,7 +1852,7 @@ fn settings_theme_row(theme: &StudyTheme) -> El {
         .fill(p.paper)
         .border(1.0, p.border)
         .child(
-            text(strings::THEME)
+            text(label)
                 .font(TextStyle::new(13.0, 600.0).lh(18.0))
                 .color(p.ink),
         )
@@ -1845,8 +1860,53 @@ fn settings_theme_row(theme: &StudyTheme) -> El {
             text(strings::THEME_ENTRY_GLYPH)
                 .font(TextStyle::new(15.0, 600.0).lh(18.0))
                 .color(p.muted),
-        )
-        .on_press(|s: &mut State| s.surface.open_theme_selector())
+        );
+    entry = if grow {
+        entry.grow(1.0).min_w(0.0)
+    } else {
+        entry.w_full()
+    };
+    entry.on_press(move |s: &mut State| on_press(s))
+}
+
+fn settings_theme_row(theme: &StudyTheme) -> El {
+    settings_entry_button(
+        theme,
+        "settings-theme",
+        strings::THEME,
+        strings::SETTINGS_THEME_HELP,
+        false,
+        |s| s.surface.open_theme_selector(),
+    )
+}
+
+fn settings_entry_row(s: &State, theme: &StudyTheme) -> El {
+    let show_directory =
+        s.library.folder_state() == FolderState::Ready || !s.library.roots().is_empty();
+    if show_directory {
+        row()
+            .key("settings-entry-row")
+            .w_full()
+            .gap(8.0)
+            .child(settings_entry_button(
+                theme,
+                "settings-theme",
+                strings::THEME,
+                strings::SETTINGS_THEME_HELP,
+                true,
+                |s| s.surface.open_theme_selector(),
+            ))
+            .child(settings_entry_button(
+                theme,
+                "settings-directory",
+                strings::DIRECTORY,
+                strings::DIRECTORY_HELP,
+                true,
+                |s| s.open_directory_manager(),
+            ))
+    } else {
+        settings_theme_row(theme)
+    }
 }
 
 fn theme_card(theme: &StudyTheme, preset: &ThemePreset, checked: bool, key: String) -> El {
@@ -2929,7 +2989,7 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
         scroll = scroll.child(notice);
     }
     let scroll = scroll
-        .child(settings_theme_row(theme))
+        .child(settings_entry_row(s, theme))
         .child(settings_section_heading(
             theme,
             strings::SETTINGS_APPEARANCE,
@@ -2963,6 +3023,226 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
         .height(crate::sheet::SheetHeight::Max(500.0))
         .body(body)
         .on_close(|s: &mut State| s.surface.close_settings())
+        .show(theme, cx, layer);
+}
+
+fn directory_action_button(
+    theme: &StudyTheme,
+    key: String,
+    accessible_label: String,
+    visible: &'static str,
+    help: &'static str,
+    primary: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let p = theme.palette;
+    let (fill, ink) = if primary {
+        (p.accent, p.on_accent)
+    } else {
+        (p.paper, p.ink)
+    };
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(accessible_label)
+        .help(help)
+        .focusable(true)
+        .press_on_return()
+        .h(34.0)
+        .px(14.0)
+        .center()
+        .radius(999.0)
+        .fill(fill)
+        .child(
+            text(visible)
+                .font(TextStyle::new(12.0, 600.0).lh(16.0))
+                .color(ink),
+        );
+    if !primary {
+        button = button.border(1.0, p.border);
+    }
+    button.on_press(move |s: &mut State| on_press(s))
+}
+
+fn directory_error_banner(theme: &StudyTheme, error: &str) -> El {
+    let p = theme.palette;
+    row()
+        .key("directory-manager-error")
+        .role("alert")
+        .label(error.to_owned())
+        .w_full()
+        .px(12.0)
+        .py(9.0)
+        .radius(12.0)
+        .fill(p.accent_surface)
+        .border(1.0, p.accent)
+        .child(
+            text(error.to_owned())
+                .font(TextStyle::new(12.5, 600.0).lh(17.0))
+                .color(p.ink)
+                .wrap(),
+        )
+}
+
+fn directory_root_actions(theme: &StudyTheme, index: usize, root: &RootInfo) -> Option<El> {
+    let switch_id = root.id.clone();
+    let remove_id = root.id.clone();
+    let mut actions = row().w_full().items_center().justify_end().gap(8.0);
+    if !root.active {
+        actions = actions.child(directory_action_button(
+            theme,
+            format!("directory-switch-{index}"),
+            strings::directory_switch_label(&root.name),
+            strings::DIRECTORY_SWITCH,
+            strings::DIRECTORY_SWITCH_HELP,
+            true,
+            move |s| s.select_directory_root(&switch_id),
+        ));
+    }
+    if root.removable {
+        actions = actions.child(directory_action_button(
+            theme,
+            format!("directory-remove-{index}"),
+            strings::directory_remove_label(&root.name),
+            strings::DIRECTORY_REMOVE,
+            strings::DIRECTORY_REMOVE_HELP,
+            false,
+            move |s| s.remove_directory_root(&remove_id),
+        ));
+    }
+    (!root.active || root.removable).then_some(actions)
+}
+
+fn directory_root_card(theme: &StudyTheme, index: usize, root: &RootInfo) -> El {
+    let p = theme.palette;
+    let mut title_row = row().w_full().items_center().gap(8.0).child(
+        text(root.name.clone())
+            .grow(1.0)
+            .min_w(0.0)
+            .font(TextStyle::new(13.5, 600.0).lh(18.0))
+            .color(p.ink)
+            .truncate(),
+    );
+    if root.active {
+        title_row = title_row.child(
+            row()
+                .key(format!("directory-active-{index}"))
+                .role("status")
+                .label(strings::DIRECTORY_ACTIVE)
+                .radius(999.0)
+                .fill(p.accent_surface)
+                .px(8.0)
+                .py(2.0)
+                .child(
+                    text(strings::DIRECTORY_ACTIVE)
+                        .font(TextStyle::new(11.0, 600.0).lh(15.0))
+                        .color(p.accent),
+                ),
+        );
+    }
+    let card = col()
+        .key(format!("directory-root-{index}"))
+        .w_full()
+        .gap(8.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(12.0)
+        .fill(p.paper)
+        .border(1.0, if root.active { p.accent } else { p.border })
+        .child(title_row);
+    match directory_root_actions(theme, index, root) {
+        Some(actions) => card.child(actions),
+        None => card,
+    }
+}
+
+fn directory_root_list(theme: &StudyTheme, roots: &[RootInfo]) -> El {
+    let p = theme.palette;
+    let mut list = col().w_full().gap(8.0);
+    if roots.is_empty() {
+        list = list.child(
+            text(strings::DIRECTORY_EMPTY)
+                .font(TextStyle::new(12.5, 400.0).lh(18.0))
+                .color(p.muted)
+                .wrap(),
+        );
+    }
+    for (index, root) in roots.iter().enumerate() {
+        list = list.child(directory_root_card(theme, index, root));
+    }
+    list
+}
+
+fn directory_add_button(theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    row()
+        .key("directory-add")
+        .role("button")
+        .label(strings::DIRECTORY_ADD)
+        .help(strings::DIRECTORY_HELP)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .h(40.0)
+        .center()
+        .radius(999.0)
+        .fill(p.accent)
+        .child(
+            text(strings::DIRECTORY_ADD)
+                .font(TextStyle::new(13.0, 700.0).lh(18.0))
+                .color(p.on_accent),
+        )
+        .on_press(|s: &mut State| s.pick_folder())
+}
+
+fn directory_manager_dialog(
+    s: &State,
+    theme: &StudyTheme,
+    cx: &mut Cx<State>,
+    layer: &mut Vec<El>,
+) {
+    if !s.surface.directory_manager_open() {
+        return;
+    }
+    if s.library.folder_state() != FolderState::Ready && s.library.roots().is_empty() {
+        return;
+    }
+    let p = theme.palette;
+    let mut body = col()
+        .key("directory-manager-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(12.0);
+    if let Some(error) = s.library.folder_error() {
+        body = body.child(directory_error_banner(
+            theme,
+            strings::folder_pick_error(error),
+        ));
+    }
+    let list = directory_root_list(theme, s.library.roots());
+    body = body
+        .child(
+            text(strings::DIRECTORY_REMOVE_NOTE)
+                .font(TextStyle::new(12.0, 400.0).lh(17.0))
+                .color(p.muted)
+                .wrap(),
+        )
+        .child(
+            col()
+                .key("directory-manager-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(list),
+        )
+        .child(directory_add_button(theme));
+    crate::sheet::StudySheet::new("directory-manager", strings::DIRECTORY, "library-path-pill")
+        .height(crate::sheet::SheetHeight::Max(500.0))
+        .with_header()
+        .body(body)
+        .on_close(|s: &mut State| s.surface.close_directory_manager())
         .show(theme, cx, layer);
 }
 

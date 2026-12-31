@@ -41,6 +41,9 @@ object SafBridge {
 
     private const val PREFS = "amarkdown"
     private const val KEY_TREE_URI = "tree_uri"
+    private const val KEY_ROOTS = "roots_json"
+    private const val KEY_ACTIVE_ROOT = "active_root_uri"
+    private const val KEY_ROOTS_REVISION = "roots_revision"
 
     /** Read cap for `readFile`: 32 MiB, mirrored by Rust `MAX_ANDROID_INPUT_BYTES`. */
     private const val MAX_READ_BYTES = 32 * 1024 * 1024
@@ -83,6 +86,10 @@ object SafBridge {
 
     private data class Reachability(val treeUri: String, val reachable: Boolean)
 
+    private data class StoredRoot(val uri: String, val name: String)
+
+    private data class RootState(val roots: List<StoredRoot>, val activeUri: String?)
+
     private sealed class ThemeFileRead {
         class Ok(val bytes: ByteArray) : ThemeFileRead()
         object TooLarge : ThemeFileRead()
@@ -114,8 +121,7 @@ object SafBridge {
     @JvmStatic
     fun rootStatus(): String {
         val context = appContext ?: return Wire.SAF_STATUS_NONE
-        val uriString = prefs(context).getString(KEY_TREE_URI, null)
-        if (uriString.isNullOrEmpty()) return Wire.SAF_STATUS_NONE
+        val uriString = loadRoots(context).activeUri ?: return Wire.SAF_STATUS_NONE
         val uri = try {
             Uri.parse(uriString)
         } catch (_: Exception) {
@@ -134,6 +140,74 @@ object SafBridge {
             probe
         }
         return if (reachable) Wire.SAF_STATUS_READY else Wire.SAF_STATUS_REVOKED
+    }
+
+    /** Persisted roots and active marker as a UTF-8 JSON envelope. */
+    @JvmStatic
+    fun rootsJson(): String {
+        val context = appContext ?: return errorJsonString(Wire.ERROR_UNREADABLE)
+        return try {
+            val state = loadRoots(context)
+            val array = JSONArray()
+            for (root in state.roots) {
+                array.put(
+                    JSONObject()
+                        .put("uri", root.uri)
+                        .put("name", root.name)
+                        .put("active", root.uri == state.activeUri),
+                )
+            }
+            val envelope = JSONObject()
+            envelope.put("ok", true)
+            envelope.put("active", state.activeUri ?: JSONObject.NULL)
+            envelope.put("roots", array)
+            envelope.toString()
+        } catch (_: Exception) {
+            errorJsonString(Wire.ERROR_UNREADABLE)
+        }
+    }
+
+    /** Decimal revision/signature of the persisted root list and active selection. */
+    @JvmStatic
+    fun rootsRevision(): String {
+        val context = appContext ?: return "0"
+        return prefs(context).getLong(KEY_ROOTS_REVISION, 0L).toString()
+    }
+
+    /** Selects a persisted root as active. Returns "ok" or an error code. */
+    @JvmStatic
+    fun selectRoot(uri: String): String {
+        val context = appContext ?: return Wire.ERROR_UNREADABLE
+        val state = loadRoots(context)
+        if (state.roots.none { it.uri == uri }) return Wire.ERROR_NOT_FOUND
+        saveRoots(context, RootState(state.roots, uri), bumpRevision = true)
+        return Wire.RESULT_OK
+    }
+
+    /**
+     * Removes a persisted root authorization and releases its persistable URI permission when
+     * possible. Files are never deleted. Removing the active root switches to another remaining
+     * root or clears the active selection when none remain. Returns "ok" or an error code.
+     */
+    @JvmStatic
+    fun removeRoot(uri: String): String {
+        val context = appContext ?: return Wire.ERROR_UNREADABLE
+        val state = loadRoots(context)
+        if (state.roots.none { it.uri == uri }) return Wire.ERROR_NOT_FOUND
+        try {
+            context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), READ_WRITE_FLAGS)
+        } catch (_: Exception) {
+            // Permission may already be gone or the provider may reject these flags; removal still proceeds.
+        }
+        val remaining = state.roots.filter { it.uri != uri }
+        val nextActive = if (state.activeUri == uri) {
+            remaining.firstOrNull()?.uri
+        } else {
+            state.activeUri?.takeIf { active -> remaining.any { it.uri == active } }
+                ?: remaining.firstOrNull()?.uri
+        }
+        saveRoots(context, RootState(remaining, nextActive), bumpRevision = true)
+        return Wire.RESULT_OK
     }
 
     /** Launches ACTION_OPEN_DOCUMENT_TREE. Returns "ok" when started, else an error code. */
@@ -168,11 +242,25 @@ object SafBridge {
         } catch (_: SecurityException) {
             pickErrorCode = Wire.PICK_ERROR_PERMISSION_DENIED
             reachability = null
+            invalidateCache()
+            return
+        } catch (_: Exception) {
+            pickErrorCode = Wire.PICK_ERROR_FAILED
+            reachability = null
+            invalidateCache()
             return
         }
-        prefs(activity).edit().putString(KEY_TREE_URI, uri.toString()).apply()
-        reachability = null
-        childCache.clear()
+        val state = loadRoots(activity)
+        val uriText = uri.toString()
+        val name = resolveRootName(activity, uriText)
+        val roots = state.roots.toMutableList()
+        val existing = roots.indexOfFirst { it.uri == uriText }
+        if (existing >= 0) {
+            roots[existing] = StoredRoot(uriText, name)
+        } else {
+            roots.add(StoredRoot(uriText, name))
+        }
+        saveRoots(activity, RootState(roots, uriText), bumpRevision = true)
         pickErrorCode = Wire.PICK_ERROR_NONE
     }
 
@@ -621,6 +709,98 @@ object SafBridge {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    private fun loadRoots(context: Context): RootState {
+        val store = prefs(context)
+        if (!store.contains(KEY_ROOTS)) {
+            val legacy = store.getString(KEY_TREE_URI, null)
+            if (!legacy.isNullOrEmpty()) {
+                val migrated = RootState(
+                    listOf(StoredRoot(legacy, resolveRootName(context, legacy))),
+                    legacy,
+                )
+                persistRoots(context, migrated)
+                store.edit().remove(KEY_TREE_URI).commit()
+                return migrated
+            }
+            return RootState(emptyList(), null)
+        }
+        val roots = ArrayList<StoredRoot>()
+        try {
+            val array = JSONArray(store.getString(KEY_ROOTS, "[]") ?: "[]")
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val uri = item.optString("uri", "").trim()
+                if (uri.isEmpty() || roots.any { it.uri == uri }) continue
+                val name = item.optString("name", "").trim().ifEmpty { fallbackRootName(uri) }
+                roots.add(StoredRoot(uri, name))
+            }
+        } catch (_: Exception) {
+            // Malformed persisted roots: fall back to an empty list rather than crashing.
+        }
+        val storedActive = store.getString(KEY_ACTIVE_ROOT, null)
+        val active = if (storedActive != null && roots.any { it.uri == storedActive }) {
+            storedActive
+        } else {
+            roots.firstOrNull()?.uri
+        }
+        return RootState(roots, active)
+    }
+
+    private fun persistRoots(context: Context, state: RootState) {
+        val array = JSONArray()
+        for (root in state.roots) {
+            array.put(JSONObject().put("uri", root.uri).put("name", root.name))
+        }
+        val editor = prefs(context).edit()
+            .putString(KEY_ROOTS, array.toString())
+            .remove(KEY_TREE_URI)
+        val active = state.activeUri
+        if (active == null) {
+            editor.remove(KEY_ACTIVE_ROOT)
+        } else {
+            editor.putString(KEY_ACTIVE_ROOT, active)
+        }
+        editor.commit()
+    }
+
+    private fun saveRoots(context: Context, state: RootState, bumpRevision: Boolean) {
+        persistRoots(context, state)
+        if (bumpRevision) {
+            val store = prefs(context)
+            val next = store.getLong(KEY_ROOTS_REVISION, 0L) + 1L
+            store.edit().putLong(KEY_ROOTS_REVISION, next).commit()
+        }
+        reachability = null
+        invalidateCache()
+    }
+
+    private fun resolveRootName(context: Context, uriString: String): String {
+        return try {
+            val uri = Uri.parse(uriString)
+            if (!DocumentsContract.isTreeUri(uri)) return fallbackRootName(uriString)
+            val rootId = DocumentsContract.getTreeDocumentId(uri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(uri, rootId)
+            documentDisplayName(context.contentResolver, docUri)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: fallbackRootName(uriString)
+        } catch (_: Exception) {
+            fallbackRootName(uriString)
+        }
+    }
+
+    private fun fallbackRootName(uriString: String): String {
+        return try {
+            val uri = Uri.parse(uriString)
+            val docId = DocumentsContract.getTreeDocumentId(uri)
+            val tail = docId.substringAfterLast(':').substringAfterLast('/')
+            val decoded = Uri.decode(tail).trim()
+            if (decoded.isNotEmpty()) decoded else uriString
+        } catch (_: Exception) {
+            uriString
+        }
+    }
+
     private fun authorized(context: Context, uri: Uri): Boolean {
         if (!DocumentsContract.isTreeUri(uri)) return false
         return context.contentResolver.persistedUriPermissions.any {
@@ -649,8 +829,7 @@ object SafBridge {
 
     private fun currentTree(): Tree? {
         val context = appContext ?: return null
-        val uriString = prefs(context).getString(KEY_TREE_URI, null)
-        if (uriString.isNullOrEmpty()) return null
+        val uriString = loadRoots(context).activeUri ?: return null
         val uri = try {
             Uri.parse(uriString)
         } catch (_: Exception) {
@@ -1118,6 +1297,9 @@ object SafBridge {
         }
     }
 
+    private fun errorJsonString(code: String): String =
+        JSONObject().put("ok", false).put("error", code).toString()
+
     private fun errorJson(code: String): ByteArray =
-        JSONObject().put("ok", false).put("error", code).toString().toByteArray(Charsets.UTF_8)
+        errorJsonString(code).toByteArray(Charsets.UTF_8)
 }

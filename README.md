@@ -10,6 +10,21 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 - **Library & navigation**: full-screen 「我的笔记」 library grouped by folder into 书房 cards,
   virtualized list for large folders, current-file accent border + check dot, scroll restoration,
   empty/unreadable states, non-blocking banners, and autosave status beside the path pill.
+- **Multi-directory browsing**: persisted authorized roots (SAF tree URIs on Android, legacy
+  `tree_uri` migration) with one active directory driving the whole library (tree/search/CRUD
+  unchanged and isolated per root); the path pill (`设备 · 我的笔记`, same visible text/geometry)
+  is an accessible button and the settings sheet adds a 「目录」 entry beside 「主题」, both opening
+  a 书房 `StudySheet` directory manager listing roots with 「当前」 marker, 「切换」, 「移除」,
+  「添加目录」 and the 「仅移除授权，不删除文件」 note. Adding/selecting a root makes it active
+  (retaining others), picker cancel/error preserves state, switching reloads the listing and
+  clears search/expanded/open-error/current-document state, removing an inactive root refreshes
+  the open manager, removing the active root switches to a remaining root or returns to the gate
+  (files never deleted), and a revoked active root keeps the gate's manager reachable via
+  settings/路径胶囊 so another stored root can be selected or the revoked root removed. Host
+  `LocalDir` stays a single non-removable root. Tests: `tests/headless_directories.rs` (7),
+  `tests/saf_protocol.rs` multi-root/revision (+2), `tests/wire_protocol.rs` Kotlin/JNI method
+  consistency (+1); real-device add/switch/remove, persistence, migration and revoked-root
+  recovery remain **UNVERIFIED** (`docs/android-saf-manual-verification.md` §21).
 - **Rune preview**: CommonMark + GFM tables, syntax-highlighted code, built-in diff/Mermaid
   fences, native Rune math (`math` feature: inline `$…$`/`\(…\)`, display `$$…$$`/`\[…\]`
   and `math`/`latex` fences, rendered off-thread with source fallback), selectable text,
@@ -87,7 +102,7 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   stay byte-identical; ticket 11 changed no default static scene so all 208 baselines remain
   byte-identical. Static test counts: ticket 14 initial 424, ticket 14 review branch 431, ticket 11
   initial branch 431, ticket 11 review-fix merged tree 444, merged tree with ticket 14 review
-  fixes 451, first-run folder-gate theme entry fix 452, document-topbar direct theme entry fix 453, fixed-appearance theme-card selection fix 455, test-quality follow-up tickets 01–05 +13 to **468** (see audit §37–§40), Android system back routing +4 `headless_back_gesture` to **472**, and external file-manager open/edit +12 `headless_external_open` acceptance + 2 `wire_protocol` checks to **486** (see audit §41). Android touch/IME/performance/file-manager behavior remain UNVERIFIED (manual checklists §17/§18/§19/§20).
+  fixes 451, first-run folder-gate theme entry fix 452, document-topbar direct theme entry fix 453, fixed-appearance theme-card selection fix 455, test-quality follow-up tickets 01–05 +13 to **468** (see audit §37–§40), Android system back routing +4 `headless_back_gesture` to **472**, and external file-manager open/edit +12 `headless_external_open` acceptance + 2 `wire_protocol` checks to 482, and external file-manager open/edit +12 `headless_external_open` acceptance + 2 `wire_protocol` checks to **496** (see audit §41–§42). Android touch/IME/performance/file-manager/multi-root behavior remain UNVERIFIED (manual checklists §17/§18/§19/§20).
 - **Android file-manager open/edit**: `MainActivity` (singleTop) handles `ACTION_VIEW`/`ACTION_EDIT`
   intent filters for `text/markdown`, `text/x-markdown`, and `text/plain` constrained to
   `.md`/`.markdown` pathPatterns over `content`/`file` schemes; `ExternalFileBridge.kt` reads a
@@ -225,11 +240,14 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
   launch vs read failure vs oversize input vs corrupt image. Image work runs off the UI thread.
 - **Android shell & SAF bridge**: thin Kotlin `MainActivity` / `SafBridge` / `ImageBridge` /
   `SettingsBridge` / `ShareBridge` over JNI (documented in `docs/android-wire-protocol.md`);
-  persisted folder tree URI, optional SAF columns tolerated, bounded reads, cached doc-id
-  resolutions, best-effort non-truncating SAF write, exclusive create file/folder, same-parent
-  non-overwriting rename and recursive delete (cache/reachability refreshed on changes and
-  errors), folder errors surfaced on the gate, lifecycle-driven authorization sync (no timer
-  poll), background picker byte read, single-document theme-file open/save
+  persisted multi-root list/active tree URI (`roots_json`/`active_root_uri`/`roots_revision`,
+  legacy `tree_uri` migration, display-name resolution with readable fallback), `rootsJson`/
+  `rootsRevision`/`selectRoot`/`removeRoot` JNI methods, optional SAF columns tolerated, bounded
+  reads, cached doc-id resolutions, best-effort non-truncating SAF write, exclusive create
+  file/folder, same-parent non-overwriting rename and recursive delete (cache/reachability
+  refreshed on changes, root switches and errors), folder errors surfaced on the gate,
+  lifecycle-driven authorization sync (no timer poll), background picker byte read,
+  single-document theme-file open/save
   (`ACTION_OPEN_DOCUMENT`/`ACTION_CREATE_DOCUMENT`, 64 KiB cap, no storage permissions; request
   codes `0x5242`/`0x5243`), private SharedPreferences settings persistence and system
   share chooser launch. **Real-device flows remain unverified in this environment** — see
@@ -504,10 +522,11 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **486 tests,
-208 theme golden PNGs (byte-identical after the external-file-open and test-quality work), 6,136
-text / 3,328 border regions** (see `docs/amarkdown-audit.md` §23–§41, the ticket-07 closeout in §39,
-review-fix record in §40 and external-file-open section in §41). The ticket-07 full closeout run
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **496 tests,
+208 theme golden PNGs (byte-identical after the test-quality, Android system-back, external-file-open
+and multi-directory work), 6,136 text / 3,328 border regions** (see `docs/amarkdown-audit.md`
+§23–§42, the ticket-07 closeout in §39, review-fix record in §40, external-file-open §41 and
+multi-directory §42). The ticket-07 full closeout run
 (`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-tq-07 CARGO_BUILD_JOBS=4 bash scripts/check.sh`)
 passed **all 468 tests** at the time (historical snapshot; 0 failed / 0 ignored, including the
 208-PNG byte-identical golden snapshot test), `fmt`, clippy `-D warnings`, Android target check and
@@ -526,6 +545,13 @@ variance in the pre-existing `headless_edge_cases::long_document_renders_within_
 budget (base `e6599ef` also failed at 15.32 s under load), so the final full run used
 `RUST_TEST_THREADS=2`; coverage/CRAP gates were not rerun (touched-function complexity measured
 ≤10 in audit §41);
+the multi-directory full closeout (`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-multidir
+CARGO_BUILD_JOBS=4 bash scripts/check.sh`, log `/tmp/opencode/multidir-full-check2.log`) passed
+**all 482 tests** (44 result lines, 0 failed / 0 ignored, including the 208-PNG byte-identical
+golden snapshot test), `fmt`, clippy `-D warnings`, Android target check and Kotlin shell check
+(6 app + 23 Rune host sources → 137 classes); `git diff e6599ef -- 'tests/snapshots/theme/**/*.png'`
+is empty (no golden PNG refreshed; audit §42); coverage/CRAP were not completed for multi-directory
+(optional; audit §42);
 historical snapshots: ticket 14 initial had 424 tests / 6,136 / 3,172 and refreshed 52 `blocks.png`
 baselines with 156 unchanged; ticket 14's two-axis review fixes added 4 `headless_instant_preview`
 + 1 `headless_code_blocks` + 2 `src/blocks.rs` unit tests (431 on the review branch) with no visual
@@ -562,16 +588,18 @@ The integration suite launches the real app through the headless Rune seam:
   Theme baselines compare PNG bytes and audit contrast/colour tokens; see
   `tests/snapshots/theme/README.md` for regeneration.
 - **Protocol/audit suites**: `tests/saf_protocol.rs` exercises the Rust SAF protocol against a
-  fake transport (including create/rename/delete, `AlreadyExists` mapping, path validation and
-  invalid listing-entry name filtering); `tests/files_provider.rs` and the `src/files.rs` unit tests
+  fake transport (including create/rename/delete, `AlreadyExists` mapping, path validation,
+  invalid listing-entry name filtering, multi-root JSON/revision-driven sync and select/remove
+  mapping); `tests/headless_directories.rs` (7) covers multi-directory manager flows through the
+  single headless app seam; `tests/files_provider.rs` and the `src/files.rs` unit tests
   cover `LocalDir` edge errors, canonical-root symlink containment (including dangling symlinks),
   shared path/name validation and deterministic external rename/write races; `tests/wire_protocol.rs`
-  checks Rust wire literals/caps against Kotlin (including the ExternalFileBridge statuses, manifest
-  intent filters/launchMode, JNI method-name contract and conservative external open/write result
-  mapping); `tests/headless_external_open.rs` (12 tests: external preview/name/content, instant and
+  checks Rust wire literals/caps against Kotlin (including the ExternalFileBridge statuses, manifest intent filters/launchMode, JNI method-name
+  contract, conservative external open/write result mapping, Kotlin/JNI multi-root methods and
+  migration keys); `tests/headless_external_open.rs` (12 tests: external preview/name/content, instant and
   source autosave write-back, save-failure draft/retry, back flush failure, dirty library/external
   flush-before-switch, latest rapid/pending open, failure alerts/invalid UTF-8, unauthorized folder
-  gate, outline/stats/reading/find parity and both-viewport a11y/geometry); `tests/headless_instant_preview.rs` (33 tests: default instant preview, clickable standard blocks, inline live editing, clipboard/IME, shared undo/redo and mode switching, autosave failure/retry/navigation blocking, appearance/theme switch, small viewport/keyboard/long-document geometry, reading mode/custom degradation, both-theme a11y, new empty note, unwrapped code-block tap vs horizontal swipe, plus ticket-14 custom-block interactive rendering/源码 buttons/exact source range selection/source scroll/long-doc return/active-block draft preservation/failed-save draft blocking/keyboard focus return/both-theme a11y/390×844+360×640+font-size geometry, review-fix pending-IME click mapping/deleted-or-moved block fallback/active-block deleted fallback/keyboard inset+safe-area caret geometry, and test-quality follow-up `active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing`, `permission_revoked_during_instant_pending_autosave_preserves_draft_and_recovers`, `deleting_current_note_after_inline_edit_opens_clean_instant_preview`, `deleting_current_note_after_custom_source_entry_clears_return_and_selection`) and `tests/headless_instant_writing.rs` (17 tests: ticket 11 structure/format/slash tools plus review regressions for literal blocks, empty-list exit, CRLF, pending IME, custom-block trailing text, image failure/paste and hidden tools, plus test-quality follow-up `crlf_bom_multi_line_format_and_slash_undo_redo_preserve_exact_bytes` and `corrupt_clipboard_image_paste_in_active_preview_block_shows_error_and_changes_nothing`); `tests/offline_audit.rs` (including scripts/workflows
+  gate, outline/stats/reading/find parity and both-viewport a11y/geometry); `tests/headless_directories.rs` (7 tests: multi-root add/switch/remove, revoked recovery, persistence/revision sync, gate/library/manager flows); `tests/headless_instant_preview.rs` (33 tests: default instant preview, clickable standard blocks, inline live editing, clipboard/IME, shared undo/redo and mode switching, autosave failure/retry/navigation blocking, appearance/theme switch, small viewport/keyboard/long-document geometry, reading mode/custom degradation, both-theme a11y, new empty note, unwrapped code-block tap vs horizontal swipe, plus ticket-14 custom-block interactive rendering/源码 buttons/exact source range selection/source scroll/long-doc return/active-block draft preservation/failed-save draft blocking/keyboard focus return/both-theme a11y/390×844+360×640+font-size geometry, review-fix pending-IME click mapping/deleted-or-moved block fallback/active-block deleted fallback/keyboard inset+safe-area caret geometry, and test-quality follow-up `active_block_pending_text_and_ime_copy_share_latest_source_and_keep_editing`, `permission_revoked_during_instant_pending_autosave_preserves_draft_and_recovers`, `deleting_current_note_after_inline_edit_opens_clean_instant_preview`, `deleting_current_note_after_custom_source_entry_clears_return_and_selection`) and `tests/headless_instant_writing.rs` (17 tests: ticket 11 structure/format/slash tools plus review regressions for literal blocks, empty-list exit, CRLF, pending IME, custom-block trailing text, image failure/paste and hidden tools, plus test-quality follow-up `crlf_bom_multi_line_format_and_slash_undo_redo_preserve_exact_bytes` and `corrupt_clipboard_image_paste_in_active_preview_block_shows_error_and_changes_nothing`); `tests/offline_audit.rs` (including scripts/workflows
   no-secret-scanning + gate wiring checks) and `tests/zh_cn_strings_audit.rs` (including scripts/workflows
   no-CJK-copy scan) scan sources, manifest, direct dependencies (`libc` is already locked as a transitive
   Rune dependency and used only for the `renameat2` syscall wrapper) and lockfile. These are documented

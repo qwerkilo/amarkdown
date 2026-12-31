@@ -1999,8 +1999,8 @@ fn assert_no_theme_toggle(elements: &[ElementInfo]) {
 #[test]
 fn theme_controls_exist_only_in_the_settings_dialog() {
     let _guard = lock_theme_tests();
-    // Library header: primary 「新建」 plus the persistent settings gear; no theme controls
-    // until settings opens.
+    // Library header: path-pill directory entry plus primary 「新建」; the persistent settings
+    // gear is a separate layer; no theme controls until settings opens.
     let mut rt = launch_theme(&fixtures_dir(), false);
     let library = rt.elements();
     assert_no_theme_toggle(&library);
@@ -2015,9 +2015,14 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
                 && element.role == "button"
                 && element.path.starts_with(&library_prefix))
             .count(),
-        1,
-        "library header holds the primary 新建 button; the persistent gear is a separate layer"
+        2,
+        "library header holds the path-pill directory button and primary 新建 button; the persistent gear is a separate layer"
     );
+    let path_entry = rt
+        .find_by_role("button", strings::LIB_PATH)
+        .expect("path pill opens the directory manager");
+    assert!(path_entry.focusable);
+    assert_eq!(path_entry.help.as_deref(), Some(strings::DIRECTORY_HELP));
     assert!(rt.find_by_role("button", strings::SETTINGS).is_ok());
     assert!(rt.find_by_role("button", strings::NEW).is_ok());
 

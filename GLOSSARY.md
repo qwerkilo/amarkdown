@@ -84,6 +84,14 @@ _Avoid_: theme bundle, theme state, theme manager.
 The notes root authorization together with the loaded library folder tree, its flattened rows, scroll, search, dialog/menu and error view state, and the commands that refresh and reconcile them (including file operations that return effects for the app coordinator).
 _Avoid_: library controller, library manager, folder state.
 
+**Authorized root**:
+One persisted directory authorization (a SAF tree URI on Android, with a resolved display name and revision) that can be listed, selected as active, or removed without deleting its files; the host `LocalDir` exposes one fixed non-removable root.
+_Avoid_: folder preset, mount, bookmark, recent folder.
+
+**Directory manager**:
+The 书房 StudySheet opened from the library path pill or settings 「目录」 entry that lists authorized roots with the active marker, switch/remove actions, add-directory picker action and the non-destructive removal note; it is available on the authorized library and on the folder gate when stored roots exist, and is an exclusive AppSurface overlay.
+_Avoid_: folder switcher, drive manager, file picker service.
+
 **Library folder tree**:
 The recursive tree of folders and Markdown notes under the notes root, with per-folder expansion, loaded and error state; top-level folders load eagerly and deeper folders load on demand, while the virtual `根目录` group for root-level notes stays distinct from any real folder with that name.
 _Avoid_: file tree view, folder cache, nested listing.

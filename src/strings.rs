@@ -83,6 +83,19 @@ pub const CODE_COLLAPSE: &str = "收起";
 pub const LIB_TITLE: &str = "我的笔记";
 /// Path pill under the library title.
 pub const LIB_PATH: &str = "设备 · 我的笔记";
+/// Display name of the host local-directory root in the directory manager.
+pub const DEFAULT_ROOT_NAME: &str = "我的笔记";
+/// Directory manager entry/sheet title and help copy.
+pub const DIRECTORY: &str = "目录";
+pub const DIRECTORY_HELP: &str = "管理已授权的笔记目录";
+pub const DIRECTORY_ADD: &str = "添加目录";
+pub const DIRECTORY_SWITCH: &str = "切换";
+pub const DIRECTORY_SWITCH_HELP: &str = "切换到这个目录浏览笔记";
+pub const DIRECTORY_REMOVE: &str = "移除";
+pub const DIRECTORY_REMOVE_HELP: &str = "仅移除授权，不删除文件";
+pub const DIRECTORY_REMOVE_NOTE: &str = "仅移除授权，不删除文件";
+pub const DIRECTORY_ACTIVE: &str = "当前";
+pub const DIRECTORY_EMPTY: &str = "还没有已授权的目录";
 /// Accessible name of the library header landmark.
 pub const LIB_NAV: &str = "文件库工具栏";
 /// Accessible name of the library's main scroll region.
@@ -678,6 +691,16 @@ pub fn search_match_count(count: usize) -> String {
 /// Accessible name of a note/folder row's trailing action button.
 pub fn action_label(name: &str) -> String {
     format!("操作：{name}")
+}
+
+/// Accessible name of a directory manager row's switch action.
+pub fn directory_switch_label(name: &str) -> String {
+    format!("切换到「{name}」")
+}
+
+/// Accessible name of a directory manager row's remove action.
+pub fn directory_remove_label(name: &str) -> String {
+    format!("移除「{name}」")
 }
 
 /// Accessible heading name of a real folder row; a real folder named `根目录` is qualified by
