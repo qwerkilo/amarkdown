@@ -311,7 +311,7 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   仍为 Study 3.63:1、upstream 2.23:1；文档顶栏入口修复时为 455 项测试（新增
   `headless_theme_picker.rs::preview_and_edit_topbars_open_theme_picker_directly_and_return_focus`
   与固定外观跨类别选主题回归 `headless_theme_picker::fixed_light_selecting_dark_theme_switches_appearance_and_applies_immediately`、`settings_protocol::select_theme_card_switches_appearance_when_category_differs`）；
-  测试质量跟进工单 01–05 再新增 13 项至 468 项静态测试（§37–§40），随后 Android 系统返回路由新增 4 项 `headless_back_gesture` 至 472，多目录浏览新增 10 项至 482（§42），外部文件打开分支再新增 12 项 `headless_external_open` + 2 项 `wire_protocol` 检查至 496 项，随后大文档默认保留主题动效回归新增 1 项至 497 项（§45），工单 12 核心扩展块再新增 6 项 `headless_instant_core_blocks` 验收 + 1 项 `headless_theme` 核心块全主题/自定义主题/三档字号矩阵至 **504 项**（§47）；以上均未改动任何 golden PNG，208 张与
+  测试质量跟进工单 01–05 再新增 13 项至 468 项静态测试（§37–§40），随后 Android 系统返回路由新增 4 项 `headless_back_gesture` 至 472，多目录浏览新增 10 项至 482（§42），外部文件打开分支再新增 12 项 `headless_external_open` + 2 项 `wire_protocol` 检查至 496 项，随后大文档默认保留主题动效回归新增 1 项至 497 项（§45），工单 12 核心扩展块再新增 6 项 `headless_instant_core_blocks` 验收 + 1 项 `headless_theme` 核心块全主题/自定义主题/三档字号矩阵（497→504），两轴评审修复再新增 5 项 `headless_instant_core_blocks` 回归至 **509 项**（§47）；以上均未改动任何 golden PNG，208 张与
   `f229c64`/`81b5070` 基线逐字节一致（见 `docs/amarkdown-audit.md` §37–§42、§47）。
 - 多目录浏览（2026-12-30）未改动任何 golden PNG：路径胶囊「设备 · 我的笔记」仅在既有行容器上增加
   `role=button`/无障碍名称/帮助/可聚焦与按压回调，可见文字、字体、填充、圆角、内边距与位置不变；设置面板
