@@ -1,6 +1,41 @@
+# Rust / Cargo build artifacts
 /target/
 **/target/
-.DS_Store
-*.swp
-/logs/
+*.rs.bk
+
+# Python bytecode and caches
 __pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Android / Gradle build outputs and local signing config
+.gradle/
+.kotlin/
+.cxx/
+captures/
+android/.gradle/
+android/build/
+android/local.properties
+key.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.keystore
+*.jks
+*.p12
+
+# Device logs and local debugging output
+/logs/
+*.log
+
+# Local environment / editor / OS files
+.env
+.env.*
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
