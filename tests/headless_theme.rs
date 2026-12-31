@@ -1072,7 +1072,7 @@ fn assert_core_blocks_fit(
     palette: &theme::StudyPalette,
     viewport: (f32, f32),
     label: &str,
-) {
+) -> (f32, f32) {
     pump_until_elements(rt, &format!("{label} display math"), |elements| {
         elements.iter().any(|element| {
             !element.exiting
@@ -1109,6 +1109,7 @@ fn assert_core_blocks_fit(
             Some(palette.ink),
             "{label}: table cell {cell:?} ink"
         );
+        fits(text.rect, &format!("table cell {cell:?}"));
     }
     let display_math = elements
         .iter()
@@ -1147,6 +1148,16 @@ fn assert_core_blocks_fit(
             .is_some_and(|text| text.contains("$a^2 + b^2 = c^2$")),
         "{label}: inline math source stays readable"
     );
+    let inline_style = inline
+        .text_style
+        .as_ref()
+        .unwrap_or_else(|| panic!("{label}: inline math paragraph has a resolved text style"));
+    assert!(
+        inline_style.size > 0.0 && inline_style.line_height > 0.0,
+        "{label}: inline math paragraph typography has positive extent: {} / {}",
+        inline_style.size,
+        inline_style.line_height
+    );
     let picture = rt
         .find_by_role("image", "核心示意")
         .unwrap_or_else(|err| panic!("{label}: embedded image: {err}"));
@@ -1171,6 +1182,20 @@ fn assert_core_blocks_fit(
         missing.rect
     );
     fits(missing.rect, "missing image placeholder");
+    let missing_alt = elements
+        .iter()
+        .find(|element| !element.exiting && element.text.as_deref() == Some("缺失图片"))
+        .unwrap_or_else(|| panic!("{label}: missing image placeholder alt text"));
+    fits(missing_alt.rect, "missing image alt text");
+    assert!(
+        missing_alt.rect[0] >= missing.rect[0] - 1.0
+            && missing_alt.rect[1] >= missing.rect[1] - 1.0
+            && missing_alt.rect[0] + missing_alt.rect[2] <= missing.rect[0] + missing.rect[2] + 1.0
+            && missing_alt.rect[1] + missing_alt.rect[3] <= missing.rect[1] + missing.rect[3] + 1.0,
+        "{label}: missing image alt text stays inside its placeholder frame: alt={:?} frame={:?}",
+        missing_alt.rect,
+        missing.rect
+    );
     let toc = rt
         .find_by_role("list", strings::TOC_LIST)
         .unwrap_or_else(|err| panic!("{label}: TOC list: {err}"));
@@ -1191,6 +1216,7 @@ fn assert_core_blocks_fit(
     fits(toc_edit.rect, "TOC edit entry");
     assert_elements_use_palette(&elements, palette, label);
     assert_a11y_clean(rt, label);
+    (inline_style.size, inline_style.line_height)
 }
 
 fn core_custom_themes() -> Vec<theme::CustomTheme> {
@@ -1205,7 +1231,7 @@ fn core_custom_themes() -> Vec<theme::CustomTheme> {
         "核心浅色",
         theme::ThemeCategory::Light,
         light,
-        theme::ThemeSyntaxPalette::from_kit(&theme::study_kit(true)),
+        theme::ThemeSyntaxPalette::from_kit(&theme::study_kit(false)),
     );
     let mut dark = theme::StudyPalette::for_theme(true);
     dark.canvas = color("#10161b");
@@ -1237,6 +1263,7 @@ fn core_extension_blocks_fit_all_builtin_and_custom_themes_and_font_sizes() {
         open_card(&mut rt, "核心扩展块.md");
         for preset in &presets {
             apply_builtin_preset(&mut rt, preset);
+            let mut metrics = Vec::new();
             for font_size in [FontSize::Standard, FontSize::Large, FontSize::ExtraLarge] {
                 rt.update(move |state, _| state.set_font_size(font_size));
                 rt.frame(0.0);
@@ -1246,8 +1273,22 @@ fn core_extension_blocks_fit_all_builtin_and_custom_themes_and_font_sizes() {
                     preset.id,
                     font_size.as_str()
                 );
-                assert_core_blocks_fit(&mut rt, &preset.palette, viewport, &label);
+                metrics.push(assert_core_blocks_fit(
+                    &mut rt,
+                    &preset.palette,
+                    viewport,
+                    &label,
+                ));
             }
+            assert!(
+                metrics[0].0 < metrics[1].0
+                    && metrics[1].0 < metrics[2].0
+                    && metrics[0].1 < metrics[1].1
+                    && metrics[1].1 < metrics[2].1,
+                "{viewport_name} {} ({}): all three font sizes change core block typography: {metrics:?}",
+                preset.name,
+                preset.id
+            );
         }
 
         let custom_root = TempRoot::new("core-theme-custom");
@@ -1273,6 +1314,7 @@ fn core_extension_blocks_fit_all_builtin_and_custom_themes_and_font_sizes() {
                 state.set_appearance_mode(mode);
                 state.set_theme_slot(category, &id);
             });
+            let mut metrics = Vec::new();
             for font_size in [FontSize::Standard, FontSize::Large, FontSize::ExtraLarge] {
                 rt.update(move |state, _| state.set_font_size(font_size));
                 rt.frame(0.0);
@@ -1282,8 +1324,22 @@ fn core_extension_blocks_fit_all_builtin_and_custom_themes_and_font_sizes() {
                     custom.id,
                     font_size.as_str()
                 );
-                assert_core_blocks_fit(&mut rt, &custom.palette, viewport, &label);
+                metrics.push(assert_core_blocks_fit(
+                    &mut rt,
+                    &custom.palette,
+                    viewport,
+                    &label,
+                ));
             }
+            assert!(
+                metrics[0].0 < metrics[1].0
+                    && metrics[1].0 < metrics[2].0
+                    && metrics[0].1 < metrics[1].1
+                    && metrics[1].1 < metrics[2].1,
+                "{viewport_name} {} ({}): all three font sizes change core block typography: {metrics:?}",
+                custom.name,
+                custom.id
+            );
         }
     }
 }

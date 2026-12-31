@@ -632,8 +632,9 @@ fn image_block_renders_embedded_and_placeholder_and_replaces_via_embed_flow() {
 #[test]
 fn toc_block_renders_nested_jumps_edits_inline_refreshes_and_keeps_empty_state_editable() {
     let root = TempRoot::new("instant-core-toc");
-    let source = "# 总览\n\n[TOC]\n\n## 第一节\n\n正文一。\n\n## 第二节\n\n正文二。\n";
-    root.file("note.md", source);
+    let filler = "用于撑开页面高度的填充段落。\n\n".repeat(30);
+    let source = format!("# 总览\n\n[TOC]\n\n## 第一节\n\n{filler}## 第二节\n\n正文二。\n");
+    root.file("note.md", &source);
     let mut rt = launch_in(root.path());
     open_doc(&mut rt, "note.md");
 
@@ -681,21 +682,93 @@ fn toc_block_renders_nested_jumps_edits_inline_refreshes_and_keeps_empty_state_e
     tap_button(&mut rt, strings::READING_EXIT);
     advance(&mut rt, 0.2);
 
-    // Clicking a nested heading link jumps without opening the source editor.
+    // Clicking a nested heading link jumps without opening the source editor and actually
+    // scrolls the far target heading into the viewport.
+    let before_jump = rt
+        .find_by_role("heading", "第二节")
+        .expect("far section heading renders")
+        .rect;
+    assert!(
+        before_jump[1] > WINDOW.1,
+        "far heading starts below the viewport: {before_jump:?}"
+    );
     rt.click_by_role("button", "第二节");
-    advance(&mut rt, 0.2);
+    advance(&mut rt, 1.0);
     assert!(
         rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
             .is_err(),
         "clicking a TOC heading link must not open the block editor"
     );
+    let after_jump = rt
+        .find_by_role("heading", "第二节")
+        .expect("second section heading still renders")
+        .rect;
+    assert!(
+        after_jump[1] >= 0.0 && after_jump[1] + after_jump[3] <= WINDOW.1 + 1.0,
+        "TOC heading click scrolled the target heading into view: {after_jump:?}"
+    );
 
-    // A clear visible edit entry opens the [TOC] block inline source editor.
+    // Scroll back to the top for keyboard activation checks.
+    rt.set_wheel_glide(false);
+    rt.wheel(195.0, 400.0, 100_000.0);
+    pump(&mut rt);
+
+    // Keyboard Enter on the nested TOC heading button jumps without leaking to the parent
+    // article's edit activation.
+    rt.focus_by_role("button", "第二节");
+    advance(&mut rt, 0.05);
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 1.0);
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err(),
+        "Enter on a TOC heading link must not open the block editor"
+    );
+    let after_key_jump = rt
+        .find_by_role("heading", "第二节")
+        .expect("second section heading after keyboard jump")
+        .rect;
+    assert!(
+        after_key_jump[1] >= 0.0 && after_key_jump[1] + after_key_jump[3] <= WINDOW.1 + 1.0,
+        "Enter on TOC heading button scrolled the target heading into view: {after_key_jump:?}"
+    );
+    rt.wheel(195.0, 400.0, 100_000.0);
+    pump(&mut rt);
+
+    // A clear visible edit entry opens the [TOC] block inline source editor via keyboard Enter.
     let edit = rt
         .find_by_role("button", strings::TOC_EDIT)
         .expect("visible TOC edit entry");
     assert!(edit.focusable);
     assert_eq!(edit.help.as_deref(), Some(strings::TOC_EDIT_HELP));
+    assert!(
+        edit.rect[1] >= 0.0 && edit.rect[1] + edit.rect[3] <= WINDOW.1 + 1.0,
+        "TOC edit entry is back inside the viewport: {:?}",
+        edit.rect
+    );
+    rt.focus_by_role("button", strings::TOC_EDIT);
+    advance(&mut rt, 0.05);
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.15);
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_TOC),
+        "[TOC]",
+        "Enter on 编辑目录 opens the TOC source editor"
+    );
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    let restored = rt
+        .find_by_role("article", &article_label(2, strings::BLOCK_TOC))
+        .expect("restored TOC article after keyboard edit");
+    assert!(
+        restored.focused,
+        "完成 returns focus to the rendered TOC block after keyboard edit"
+    );
+
+    // Pointer activation of the visible edit entry also opens the inline source editor.
+    let edit = rt
+        .find_by_role("button", strings::TOC_EDIT)
+        .expect("visible TOC edit entry after keyboard edit");
     rt.click(&edit.path);
     advance(&mut rt, 0.15);
     assert_eq!(assert_active_block(&rt, 2, strings::BLOCK_TOC), "[TOC]");
@@ -817,4 +890,358 @@ fn toc_block_renders_nested_jumps_edits_inline_refreshes_and_keeps_empty_state_e
     );
     advance(&mut rt, 0.8);
     assert_eq!(empty.read_text("plain.md"), "[TOC]\n\n# 新标题\n");
+}
+
+#[test]
+fn toc_editor_stays_mounted_focused_and_live_after_enter_trailing_newline() {
+    let root = TempRoot::new("instant-core-toc-newline");
+    let source = "# 总览\n\n[TOC]\n\n## 第一节\n\n正文一。\n\n## 第二节\n\n正文二。\n";
+    root.file("note.md", source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    tap_button(&mut rt, strings::TOC_EDIT);
+    assert_eq!(assert_active_block(&rt, 2, strings::BLOCK_TOC), "[TOC]");
+
+    // The inline editor opens with the caret at the end of `[TOC]`; Enter appends a trailing
+    // newline and the active range becomes wider than the trimmed TOC block range.
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.2);
+
+    let editor = rt
+        .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+        .expect("TOC editor stays mounted after a trailing newline");
+    assert!(editor.focused, "TOC inline editor keeps keyboard focus");
+    assert_eq!(editor.text.as_deref(), Some("[TOC]\n"));
+    assert!(
+        rt.find_by_role("group", &active_label(2, strings::BLOCK_TOC))
+            .is_ok(),
+        "active TOC card stays mounted after the trailing newline"
+    );
+    let live_preview = rt
+        .find_by_role("group", strings::BLOCK_LIVE_PREVIEW)
+        .expect("active TOC live preview group");
+    let live_toc = rt
+        .find_by_role_in(&live_preview.path, "list", strings::TOC_LIST)
+        .expect("active TOC live preview still renders the TOC list");
+    for heading in ["总览", "第一节", "第二节"] {
+        assert!(
+            rt.find_by_role_in(&live_toc.path, "button", heading)
+                .is_ok(),
+            "active TOC live preview still lists {heading:?}"
+        );
+    }
+    assert_eq!(root.read_text("note.md"), source, "write stays debounced");
+    advance(&mut rt, 0.8);
+    let expected = source.replace("[TOC]\n\n## 第一节", "[TOC]\n\n\n## 第一节");
+    assert_eq!(
+        root.read_text("note.md"),
+        expected,
+        "trailing newline writes back into the shared source"
+    );
+
+    // Done closes the editor and restores the rendered TOC article with focus.
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    let restored = rt
+        .find_by_role("article", &article_label(2, strings::BLOCK_TOC))
+        .expect("rendered TOC article after Done");
+    assert!(restored.focused, "Done restores focus to the TOC article");
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err()
+    );
+    assert!(rt.find_by_role("list", strings::TOC_LIST).is_ok());
+}
+
+#[test]
+fn toc_source_edited_to_lowercase_or_paragraph_retargets_active_block() {
+    let root = TempRoot::new("instant-core-toc-retarget");
+    let source = "# 总览\n\n[TOC]\n\n## 第一节\n\n正文。\n";
+    root.file("note.md", source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    tap_button(&mut rt, strings::TOC_EDIT);
+    assert_eq!(assert_active_block(&rt, 2, strings::BLOCK_TOC), "[TOC]");
+
+    // A lowercase marker is an ordinary paragraph: the active block retargets and stays mounted.
+    replace_block_source(&mut rt, "[toc]");
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH),
+        "[toc]"
+    );
+    assert!(
+        rt.find_by_role("list", strings::TOC_LIST).is_err(),
+        "lowercase [toc] no longer renders as a TOC list"
+    );
+    assert!(
+        rt.elements().iter().any(|element| {
+            !element.exiting
+                && element.role != "textbox"
+                && element
+                    .accessible_name
+                    .as_deref()
+                    .is_some_and(|name| name.contains("[toc]"))
+        }),
+        "live preview renders the lowercase marker as ordinary paragraph text"
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), source.replace("[TOC]", "[toc]"));
+
+    // Editing to a plain paragraph keeps editing in place, then editing back to `[TOC]`
+    // retargets to a TOC block again and live-renders the outline list.
+    replace_block_source(&mut rt, "普通段落");
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH),
+        "普通段落"
+    );
+    assert!(rendered_text(&rt, "普通段落"));
+    replace_block_source(&mut rt, "[TOC]");
+    assert_eq!(assert_active_block(&rt, 2, strings::BLOCK_TOC), "[TOC]");
+    let live_preview = rt
+        .find_by_role("group", strings::BLOCK_LIVE_PREVIEW)
+        .expect("active TOC live preview group");
+    assert!(
+        rt.find_by_role_in(&live_preview.path, "button", "第一节")
+            .is_ok(),
+        "returning to [TOC] live-renders the nested TOC list"
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), source);
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    assert!(
+        rt.find_by_role("article", &article_label(2, strings::BLOCK_TOC))
+            .is_ok()
+    );
+}
+
+#[test]
+fn image_block_replaced_via_clipboard_paste_uses_default_alt_and_writes_back() {
+    let root = TempRoot::new("instant-core-image-clipboard");
+    let old_data_url = small_png_data_url();
+    let source = format!("# 图片\n\n![旧图]({old_data_url})\n\n尾段。\n");
+    root.file("note.md", &source);
+    let (mut rt, clipboard) = launch_state_with_clipboard(State::new(root.path()), false, WINDOW);
+    open_doc(&mut rt, "note.md");
+    click_block(&mut rt, 2, strings::BLOCK_IMAGE);
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_IMAGE),
+        format!("![旧图]({old_data_url})")
+    );
+
+    let clip = rune::ClipboardImage::from_png(small_png()).expect("valid PNG clipboard image");
+    clipboard.set_content(rune::ClipboardContent::new("").with_image(clip));
+    rt.update(|_, tx| tx.request_paste());
+    rt.frame(0.0);
+    let alt_prefix = format!("![{}](", strings::IMAGE_ALT_DEFAULT);
+    let _ = pump_until_elements(&mut rt, "clipboard image block replacement", |elements| {
+        elements.iter().any(|element| {
+            !element.exiting
+                && element.role == "textbox"
+                && element.accessible_name.as_deref() == Some(strings::BLOCK_EDITOR_LABEL)
+                && element.text.as_deref().is_some_and(|text| {
+                    text.starts_with(&alt_prefix)
+                        && text.ends_with(')')
+                        && text.contains("data:image/jpeg;base64,")
+                })
+        })
+    });
+    let new_markdown = block_source(&rt);
+    assert!(
+        new_markdown.starts_with(&alt_prefix) && new_markdown.ends_with(')'),
+        "clipboard replacement uses the default alt and Markdown image syntax: {new_markdown:?}"
+    );
+    assert!(
+        !new_markdown.contains("旧图") && !new_markdown.contains(&old_data_url),
+        "clipboard replacement removes the prior image block instead of appending"
+    );
+    let inner = &new_markdown[alt_prefix.len()..new_markdown.len() - 1];
+    let bytes = amarkdown::images::decode_base64_data_url(inner)
+        .expect("clipboard replacement data URL decodes");
+    assert_eq!(
+        &bytes[..3],
+        &[0xFF, 0xD8, 0xFF],
+        "clipboard image encodes JPEG"
+    );
+    assert!(
+        rt.find_by_role("image", strings::IMAGE_ALT_DEFAULT).is_ok(),
+        "live preview renders the pasted replacement image with the default alt"
+    );
+    assert_eq!(root.read_text("note.md"), source, "write stays debounced");
+    advance(&mut rt, 0.8);
+    assert_eq!(
+        root.read_text("note.md"),
+        format!("# 图片\n\n{new_markdown}\n\n尾段。\n")
+    );
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    assert!(
+        rt.find_by_role("article", &article_label(2, strings::BLOCK_IMAGE))
+            .is_ok()
+    );
+    assert!(rt.find_by_role("image", strings::IMAGE_ALT_DEFAULT).is_ok());
+}
+
+#[test]
+fn toc_block_save_failure_keeps_draft_retries_and_blocks_navigation() {
+    let root = TempRoot::new("instant-core-toc-failure");
+    let original = "# 原文\n\n[TOC]\n\n## 一节\n\n正文。\n";
+    root.file("note.md", original);
+    root.file("other.md", "# 另一篇\n");
+    let (mut rt, local) = launch_with_local(root.path());
+    open_doc(&mut rt, "note.md");
+    tap_button(&mut rt, strings::TOC_EDIT);
+    assert_eq!(assert_active_block(&rt, 2, strings::BLOCK_TOC), "[TOC]");
+
+    replace_block_source(&mut rt, "  [TOC]  ");
+    local.set_writable(false);
+    advance(&mut rt, 0.8);
+    let edited = original.replace("[TOC]", "  [TOC]  ");
+    assert_eq!(root.read_text("note.md"), original);
+    let editor = rt
+        .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+        .expect("TOC editor with failed-save draft");
+    assert_eq!(editor.text.as_deref(), Some("  [TOC]  "));
+    assert!(
+        editor.focused,
+        "failed save keeps the inline editor focused"
+    );
+    let elements = rt.elements();
+    assert!(has_text(&elements, strings::SAVE_FAILED));
+    assert!(!has_text(&elements, strings::SAVED));
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_ok());
+
+    // Back navigation and opening another note stay blocked while the draft is unsaved.
+    tap_button(&mut rt, strings::BACK);
+    advance(&mut rt, 0.2);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_err());
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+    assert_eq!(block_source(&rt), "  [TOC]  ");
+    rt.update(|s, _| assert!(!s.open_note("other.md")));
+    advance(&mut rt, 0.2);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert_eq!(block_source(&rt), "  [TOC]  ");
+    assert_eq!(root.read_text("note.md"), original);
+
+    // Retrying while still unwritable keeps the draft and failure state; after restoring write
+    // access, retry writes the draft and clears the failure notice.
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    advance(&mut rt, 0.1);
+    assert_eq!(root.read_text("note.md"), original);
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
+    local.set_writable(true);
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    advance(&mut rt, 0.1);
+    assert_eq!(root.read_text("note.md"), edited);
+    assert!(has_text(&rt.elements(), strings::SAVED));
+    assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_err());
+    assert_eq!(block_source(&rt), "  [TOC]  ");
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    assert!(
+        rt.find_by_role("article", &article_label(2, strings::BLOCK_TOC))
+            .is_ok()
+    );
+    assert!(rt.find_by_role("button", "一节").is_ok());
+}
+
+#[test]
+fn long_virtualized_document_keeps_toc_and_table_editing_mounted() {
+    let root = TempRoot::new("instant-core-virtualized");
+    let mut source = String::from("# 长目录\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n[TOC]\n\n");
+    for index in 0..260 {
+        source.push_str(&format!("## 第 {index} 节\n\n这是第 {index} 节正文。\n\n"));
+    }
+    root.file("long.md", &source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "long.md");
+
+    let mounted_articles = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .filter(|element| !element.exiting && element.role == "article")
+            .count()
+    };
+    let initial_articles = mounted_articles(&rt);
+    assert!(
+        initial_articles < 200,
+        "long virtualized preview mounts a bounded article window: {initial_articles}"
+    );
+    assert!(
+        rt.find_by_role("article", &article_label(2, strings::BLOCK_TABLE))
+            .is_ok()
+    );
+    assert!(
+        rt.find_by_role("article", &article_label(3, strings::BLOCK_TOC))
+            .is_ok()
+    );
+
+    // Active TOC editing works on the virtualized path, and pressing Enter (which widens the
+    // active range and switches to the dynamic slot fallback) keeps the editor mounted.
+    tap_button(&mut rt, strings::TOC_EDIT);
+    assert_eq!(assert_active_block(&rt, 3, strings::BLOCK_TOC), "[TOC]");
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.2);
+    let editor = rt
+        .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+        .expect("virtualized TOC editor stays mounted after trailing newline");
+    assert!(editor.focused);
+    assert_eq!(editor.text.as_deref(), Some("[TOC]\n"));
+    assert!(
+        rt.find_by_role("group", &active_label(3, strings::BLOCK_TOC))
+            .is_ok()
+    );
+    let live_preview = rt
+        .find_by_role("group", strings::BLOCK_LIVE_PREVIEW)
+        .expect("virtualized TOC live preview");
+    assert!(
+        rt.find_by_role_in(&live_preview.path, "button", "第 259 节")
+            .is_ok(),
+        "active TOC live preview lists the far heading"
+    );
+    rt.set_wheel_glide(false);
+    rt.wheel(195.0, 400.0, 100_000.0);
+    pump(&mut rt);
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    assert!(
+        rt.find_by_role("article", &article_label(3, strings::BLOCK_TOC))
+            .is_ok()
+    );
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err()
+    );
+    let restored_articles = mounted_articles(&rt);
+    assert!(
+        restored_articles < 200,
+        "closing the active TOC returns to bounded virtualized rows: {restored_articles}"
+    );
+
+    // Core table editing also works through the virtualized slot path.
+    click_block(&mut rt, 2, strings::BLOCK_TABLE);
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_TABLE),
+        "| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |"
+    );
+    replace_block_source(&mut rt, "| 甲 | 乙 |\n| --- | --- |\n| 1 | 3 |");
+    assert!(rendered_text(&rt, "3"));
+    advance(&mut rt, 0.8);
+    let expected = source
+        .replace("[TOC]", "[TOC]\n")
+        .replace("| 1 | 2 |", "| 1 | 3 |");
+    assert_eq!(
+        root.read_text("long.md"),
+        expected,
+        "virtualized core block edit writes back"
+    );
+    rt.wheel(195.0, 400.0, 100_000.0);
+    pump(&mut rt);
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    assert!(
+        rt.find_by_role("article", &article_label(2, strings::BLOCK_TABLE))
+            .is_ok()
+    );
 }
