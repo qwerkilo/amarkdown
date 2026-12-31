@@ -579,6 +579,7 @@ def main() -> None:
     parser.add_argument("--no-sign", action="store_true", help="skip NP Manager signing (verify unsigned APK only)")
     parser.add_argument("--keep-build", action="store_true", help="keep the scratch build directory")
     args = parser.parse_args()
+    started = time.monotonic()
 
     if args.version_name is None:
         try:
@@ -600,6 +601,12 @@ def main() -> None:
         sdk = android_sdk()
         jar = android_jar(sdk)
         cc, ar, linker = ndk_compiler_wrappers(build_dir)
+        target_note = (
+            "existing target: unchanged crates may be reused"
+            if target_dir.exists()
+            else "fresh target: release + LTO build can take several minutes"
+        )
+        log(f"Rust target dir: {target_dir} ({target_note}; profile={args.profile})")
         lib = build_rust_lib(target_dir, cc, ar, linker, args.jobs, args.profile)
         lib_sha = hashlib.sha256(lib.read_bytes()).hexdigest()
         classes_dir = compile_kotlin(build_dir, jar)
@@ -627,6 +634,7 @@ def main() -> None:
                 raise SystemExit("[apk] no pad aligned libamarkdown.so (unsigned)")
             log(f"unsigned pad={chosen_pad} aligned .so at {so_layout(out)[1]}")
             verify_final_apk(out, lib_sha, None, args.version_name, args.version_code, False)
+            log(f"APK build finished in {time.monotonic() - started:.1f}s")
             return
 
         chosen = None
@@ -641,6 +649,7 @@ def main() -> None:
         if chosen is None:
             raise SystemExit("[apk] no pad kept libamarkdown.so 16 KiB aligned after NP signing")
         verify_final_apk(output, lib_sha, apksigner, args.version_name, args.version_code, True)
+        log(f"APK build finished in {time.monotonic() - started:.1f}s")
     finally:
         try:
             staging.unlink()

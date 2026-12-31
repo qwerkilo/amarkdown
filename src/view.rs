@@ -1213,6 +1213,8 @@ fn markdown_rendered(
         .key(key)
         .style(theme.markdown.clone())
         .selectable(selectable)
+        // Do not add `.windowed(true)` here: Rune 0fd8df2 reproducibly overflows the stack in
+        // the instant-writing split/undo test; long previews use the outer virtual_rows list.
         .scroll_wide(false)
         .wrap_code(wrap)
         .missing_image(MissingImage::AltText)

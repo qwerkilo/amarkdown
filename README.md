@@ -394,9 +394,9 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `docs/research/` | Verified Rune framework notes (headless setup, kit/Markdown/TextArea/Android APIs) + probe examples. |
 | `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, failing regression test per bug fix, draft-safe errors, non-truncating writes, wire sync). |
 | `quality/crap-baseline.json` | Committed full-row CRAP baseline (1011 entries; 39 CC ≥10 legacy functions tracked as debt; ticket-07 closeout refreshed only 5 stale/regressed entries—4 are minimal stale-drift exceptions from pre-branch main commits `d495da2`/`5dcc89f`/`ebe2317`, see audit §39–§40) for `scripts/crap-gate.sh`. |
-| `scripts/check.sh` | One-shot local verification: fmt + Python script/doc consistency checks (`scripts/test_apk_build.py`, `scripts/check-docs.py`) + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir. Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
+| `scripts/check.sh` | One-shot local verification: fmt + Python script/doc consistency checks (`scripts/test_apk_build.py`, `scripts/check-docs.py`) + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir; prints per-suite and stage timings. `--fast` skips heavy `headless_theme*.rs` suites (including 208-PNG goldens). Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
 | `scripts/test_apk_build.py` | Unit tests for `scripts/apk-build.py` host helpers (NDK/box64 wrapper selection, linker path, ZIP `.so` layout tuple order, device path mapping); run by `scripts/check.sh`. |
-| `scripts/check-docs.py` | Mechanical doc consistency check (sequential unique `## N.` audit and `### N.` manual sections, valid `§N` references, current test-count sync across audit/README/QA/snapshot docs); run by `scripts/check.sh`. |
+| `scripts/check-docs.py` | Mechanical doc consistency check (sequential unique `## N.` audit and `### N.` manual sections, valid `§N` references, current test-count sync across audit/README/QA/snapshot docs, and actual `#[test]` count under `src/` + `tests/` matching the documented count); run by `scripts/check.sh`. |
 | `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 24 core modules = 23 executable ≥80% + `wire.rs` N/A (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); expanded from 14 modules by the ticket-06 measurement in audit §38; writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report; `--fast` skips only `theme_snapshot_baselines_match_png_and_tree` while still enforcing thresholds (expect heavy instrumented tests; keep coverage to explicit quality runs/CI). |
 | `scripts/crap-gate.sh` | Optional CRAP gate: changed functions ≤10 vs base (`--fail-changed`) and baseline regression check (`--fail-regression`); `--update-baseline` refreshes `quality/crap-baseline.json`; a base resolving to HEAD skips the changed-function gate locally (baseline regression still runs, no OK claim) and fails under `STRICT=1`/`CI=1`; missing tool/baseline skips locally unless strict. |
 | `scripts/mutants.sh` | Optional `cargo-mutants` (27.1.0) report for five pure-logic modules; supports `--file`, `--shard M/N`, `--output-dir`, `--report`; JSON summary records commit, killed/total and survived list; ≥80% killed is report-only and non-blocking; skips loudly if tool missing unless `STRICT=1`/`CI=1`. |
@@ -481,7 +481,7 @@ The one-shot local check is:
 
 ```sh
 bash scripts/check.sh        # full: includes the ~5-minute 208-PNG golden snapshot test
-bash scripts/check.sh --fast # inner loop: skips only theme_snapshot_baselines_match_png_and_tree
+bash scripts/check.sh --fast # inner loop: skips heavy headless_theme*.rs suites (incl. 208-PNG goldens)
 ```
 
 It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber
@@ -493,7 +493,7 @@ export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target
 CARGO_BUILD_JOBS=5 cargo test --offline
 cargo fmt --check
 python3 scripts/test_apk_build.py   # APK build helper unit tests (no APK build)
-python3 scripts/check-docs.py      # audit/manual numbering, §refs, current test count sync
+python3 scripts/check-docs.py      # numbering, §refs, docs count == actual #[test] count
 cargo clippy --offline --all-targets -- -D warnings
 cargo check --target aarch64-linux-android --offline
 bash scripts/kotlin-check.sh   # Kotlin shell vs Rune host sources; skips loudly if toolchain missing

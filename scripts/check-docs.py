@@ -65,6 +65,18 @@ def check_counts(root: Path, expected: int | None = None) -> int:
     return value
 
 
+def actual_rust_test_count(root: Path) -> int:
+    total = 0
+    for folder in ("src", "tests"):
+        directory = root / folder
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*.rs")):
+            text = path.read_text(encoding="utf-8")
+            total += len(re.findall(r"(?m)^\s*#\[test\]", text))
+    return total
+
+
 def check_references(root: Path, max_section: int) -> None:
     bad: list[str] = []
     for rel in REF_DOCS:
@@ -88,7 +100,14 @@ def check_tree(root: Path) -> None:
     )
     check_numbering("docs/android-saf-manual-verification.md", manual_numbers)
     check_references(root, max(audit_numbers[-1], manual_numbers[-1]))
-    check_counts(root)
+    documented = check_counts(root)
+    actual = actual_rust_test_count(root)
+    if actual != documented:
+        raise AuditError(
+            f"docs current test count {documented} != actual #[test] count {actual} "
+            "under src/ and tests/"
+        )
+    return actual
 
 
 def self_test() -> None:
@@ -118,6 +137,11 @@ def self_test() -> None:
             }[rel]
             path.write_text(filler, encoding="utf-8")
         assert check_counts(root) == 10
+        (root / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "tests" / "sample.rs").write_text(
+            "#[test]\nfn one() {}\n  #[test]\nfn two() {}\n", encoding="utf-8"
+        )
+        assert actual_rust_test_count(root) == 2
         (root / "docs/qa-process.md").write_text("当前 **9 项测试", encoding="utf-8")
         try:
             check_counts(root)
@@ -141,7 +165,7 @@ class tempfile_root:
 def main() -> int:
     self_test()
     try:
-        check_tree(ROOT)
+        count = check_tree(ROOT)
     except AuditError as error:
         print(f"[docs] FAIL: {error}", file=sys.stderr)
         return 1
@@ -151,10 +175,9 @@ def main() -> int:
     manual = numbered_sections(
         (MANUAL).read_text(encoding="utf-8"), r"^### (\d+)\."
     )
-    count = check_counts(ROOT)
     print(
         f"[docs] OK: audit sections 1..{audit[-1]}, "
-        f"manual sections 1..{manual[-1]}, current tests {count}"
+        f"manual sections 1..{manual[-1]}, current tests {count} (#[test] matched)"
     )
     return 0
 

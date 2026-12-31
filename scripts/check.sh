@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # One-shot local verification for AMarkdown.
-# Runs fmt check, clippy (-D warnings), the offline test suite, an Android target type-check
-# (skips loudly if the Rust target is not installed; STRICT=1 fails instead; SKIP_ANDROID_CHECK=1
-# skips explicitly) and the Kotlin shell type-check (SKIP_KOTLIN_CHECK=1 skips explicitly).
+# Runs fmt check, script/doc consistency checks, clippy (-D warnings), the offline test suite,
+# an Android target type-check (skips loudly if the Rust target is not installed; STRICT=1 fails
+# instead; SKIP_ANDROID_CHECK=1 skips explicitly) and the Kotlin shell type-check
+# (SKIP_KOTLIN_CHECK=1 skips explicitly).
 # Build artifacts go to a per-worktree target dir under /tmp/opencode because
 # /mnt/sdcard is mounted noexec on the primary dev host.
 # Set CHECK_ONLINE=1 to let cargo fetch (e.g. on a fresh machine).
-# Pass --fast to skip the 208-PNG golden snapshot test for the inner loop; full check (and CI)
-# must still run before merge.
+# Pass --fast for the inner loop: skips the heavy headless_theme*.rs suites (including the
+# 208-PNG golden snapshot test); full check (and CI) must still run before merge.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -37,27 +38,84 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-5}"
 
 echo "==> CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
 
+script_start=$SECONDS
+stage_start=$SECONDS
+timing_entries=()
+mark_stage() {
+  local name="$1"
+  local now=$SECONDS
+  timing_entries+=("$name=$((now - stage_start))s")
+  stage_start=$now
+}
+
+print_suite_timings() {
+  python3 - "$1" <<'PY'
+import re
+import sys
+
+current = None
+for raw in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    line = raw.strip()
+    match = re.search(r"Running (?:tests/([^/ ()]+)\.rs|unittests (src/[^ ()]+))", line)
+    if match:
+        current = match.group(1) or match.group(2)
+    if "test result:" in line and "finished in" in line:
+        took = re.search(r"finished in ([0-9.]+)s", line)
+        if took:
+            print(f"[timing] suite {current or 'lib'}: {took.group(1)}s")
+            current = None
+PY
+}
+
+run_tests() {
+  local online="$1"
+  local log
+  log="$(mktemp "${TMPDIR:-/tmp}/amarkdown-check-tests.XXXXXX")"
+  local -a cmd=(cargo test)
+  if [[ "$online" != "1" ]]; then
+    cmd+=(--offline)
+  fi
+  if [[ "$fast" == "1" ]]; then
+    printf '[fast] skipping heavy theme suites (headless_theme*.rs incl. 208-PNG snapshots); run full check before merge/CI\n'
+    cmd+=(--lib)
+    local file base
+    for file in tests/*.rs; do
+      base="$(basename "$file" .rs)"
+      case "$base" in
+        headless_theme*) continue ;;
+      esac
+      cmd+=(--test "$base")
+    done
+  fi
+  set +e
+  "${cmd[@]}" 2>&1 | tee "$log"
+  local rc=${PIPESTATUS[0]}
+  set -e
+  print_suite_timings "$log"
+  rm -f "$log"
+  return "$rc"
+}
+
 cargo fmt --check
+mark_stage fmt
+
 python3 scripts/test_apk_build.py
 python3 scripts/check-docs.py
+mark_stage python
 
 if [[ "${CHECK_ONLINE:-0}" == "1" ]]; then
   cargo clippy --all-targets -- -D warnings
-  if [[ "$fast" == "1" ]]; then
-    printf '[fast] skipping theme_snapshot_baselines_match_png_and_tree (use full check before merge/CI)\n'
-    cargo test -- --skip theme_snapshot_baselines_match_png_and_tree
-  else
-    cargo test
-  fi
 else
   cargo clippy --offline --all-targets -- -D warnings
-  if [[ "$fast" == "1" ]]; then
-    printf '[fast] skipping theme_snapshot_baselines_match_png_and_tree (use full check before merge/CI)\n'
-    cargo test --offline -- --skip theme_snapshot_baselines_match_png_and_tree
-  else
-    cargo test --offline
-  fi
 fi
+mark_stage clippy
+
+if [[ "${CHECK_ONLINE:-0}" == "1" ]]; then
+  run_tests 1
+else
+  run_tests 0
+fi
+mark_stage tests
 
 if [[ "${SKIP_ANDROID_CHECK:-0}" == "1" ]]; then
   printf '[skip] android-check: disabled by SKIP_ANDROID_CHECK=1\n'
@@ -74,7 +132,11 @@ else
   cargo check --target aarch64-linux-android --offline
   echo "[android] OK: aarch64-linux-android cargo check passed"
 fi
+mark_stage android
 
 if [[ "${SKIP_KOTLIN_CHECK:-0}" != "1" ]]; then
   bash scripts/kotlin-check.sh
 fi
+mark_stage kotlin
+
+printf '[timing] %s\n' "${timing_entries[*]} total=$((SECONDS - script_start))s"

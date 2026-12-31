@@ -16,8 +16,9 @@ the on-device behavioural checklist in [`android-saf-manual-verification.md`](an
 - `bash scripts/kotlin-check.sh` still type-checks the Kotlin shell alone against
   `android-34/android.jar` and the pinned Rune host sources (7 app + 23 Rune host sources →
   145 classes with the current Rune `0fd8df2`; `ExternalFileBridge.kt` is included).
-- `bash scripts/check.sh --fast` skips only the ~5-minute 208-PNG golden snapshot test for the
-  inner loop; run full `bash scripts/check.sh` before merge/CI.
+- `bash scripts/check.sh --fast` skips all heavy `headless_theme*.rs` suites (including the
+  ~5-minute 208-PNG golden snapshot test) for the inner loop and prints per-suite/stage timings;
+  run full `bash scripts/check.sh` before merge/CI.
 - Device install and every checklist item in `android-saf-manual-verification.md` remain
   **UNVERIFIED** formally (the device was installed manually by the user; no `adb` device is
   attached on this host).
@@ -55,7 +56,7 @@ and build-tools ≥ 35.0.0 for `zipalign -P 16`.
 
 ```sh
 bash scripts/check.sh              # full: fmt + clippy + offline tests + Android check + Kotlin check
-bash scripts/check.sh --fast       # inner loop: skips only theme_snapshot_baselines_match_png_and_tree
+bash scripts/check.sh --fast       # inner loop: skips headless_theme*.rs suites (incl. 208-PNG goldens)
 bash scripts/kotlin-check.sh       # Kotlin shell only (kotlinc or Gradle embedded compiler)
 bash scripts/clean-targets.sh      # inspect stale /tmp/opencode/amarkdown-target-* dirs
 bash scripts/clean-targets.sh --yes # remove non-active targets and prune vanished worktrees
@@ -64,8 +65,8 @@ bash scripts/clean-targets.sh --yes # remove non-active targets and prune vanish
 `check.sh` runs `cargo check --target aarch64-linux-android --offline` and calls
 `kotlin-check.sh` unless `SKIP_KOTLIN_CHECK=1`. Missing prerequisites print explicit `[skip]`
 lines; set `STRICT=1` / `ANDROID_CHECK_STRICT=1` / `KOTLIN_CHECK_STRICT=1` to fail instead.
-`--fast` still runs every other test, clippy, Android and Kotlin check; it is only for local
-iteration and is never a substitute for the full check before merge or CI.
+`--fast` still runs every other test, clippy, Android and Kotlin check and prints suite/stage
+timings; it is only for local iteration and is never a substitute for the full check before merge or CI.
 
 ## Build, sign and verify a debug APK (local host path)
 
@@ -76,8 +77,11 @@ bash scripts/build-apk-debug.sh --no-sign --output /tmp/opencode/amarkdown-debug
 bash scripts/build-apk-debug.sh --profile dev --keep-build --version-name 0.1.0+debug-manual
 ```
 
-The script prints each stage and fails loudly on packaging mistakes that previously crashed the
-device at startup:
+The script prints each stage, the target-dir state and total elapsed time, and fails loudly on
+packaging mistakes that previously crashed the device at startup. Reuse the same `--target-dir`
+(default `/tmp/opencode/amarkdown-target-apk`) across consecutive rebuilds in one fix cycle so
+unchanged release/LTO crates are reused; a fresh target can take several minutes. Clean the
+target after the final APK if disk space is tight:
 
 - Rust `cdylib` build with `--release` by default (`opt-level = 3`, fat LTO, stripped symbols),
   `-Wl,-z,max-page-size=0x4000` (16 KiB ELF LOAD alignment) and up to 8 retries for the box64

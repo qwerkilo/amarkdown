@@ -1156,6 +1156,12 @@ object SafBridge {
     cannot be done locally without a device.
 20. Theme crate `rune-theme-opencode` is brand-specific (OpenCode): don't use its palette/icons;
     only reference it for structure.
+21. **`Markdown::windowed(true)` stack overflow (verified on Rune `0fd8df2`, 2026-12-31)**:
+    enabling `.windowed(true)` in `markdown_rendered` (even for small block documents)
+    reproducibly crashed `tests/headless_instant_writing.rs::enter_splits_paragraph_and_continues_lists_and_tasks_with_undo_redo`
+    with `fatal runtime error: stack overflow, aborting`; removing it restored all 17 tests.
+    Keep `windowed` off and wrap long instant-preview documents in an outer `El::virtual_rows`
+    list instead; re-verify before enabling if a future Rune upgrade changes `windowed`.
 
 ---
 
