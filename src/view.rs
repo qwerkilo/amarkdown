@@ -153,8 +153,8 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let doc = render_preview_document(s, theme, &frame, reading);
 
     // Pinned after the scrolling content in the retained tree: Rune's retained/memo pass stays
-    // stable when focus leaves custom blocks for the Source editor with six top-bar controls,
-    // while explicit tab_index values keep Tab/Shift+Tab starting at the top bar in visual order.
+    // stable when focus leaves custom blocks for the Source editor with up to seven top-bar
+    // controls, while explicit tab_index values keep Tab/Shift+Tab in visual order.
     let topbar = row()
         .key("topbar")
         .role("navigation")
@@ -176,7 +176,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
             row()
                 .key("nav-actions")
                 .items_center()
-                .gap(8.0)
+                .gap(6.0)
                 .child(
                     round_button(theme, "nav-source", strings::SOURCE, &ICON_SOURCE, 18.0)
                         .tab_index(2)
@@ -191,19 +191,24 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                         .on_press(|s: &mut State, tx: &mut Tx| s.enter_reading(tx)),
                 )
                 .child(
-                    round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
+                    round_button(theme, "preview-find", strings::FIND, &ICON_SEARCH, 18.0)
                         .tab_index(4)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.open_find(tx)),
+                )
+                .child(
+                    round_button(theme, "nav-outline", strings::OUTLINE, &ICON_OUTLINE, 18.0)
+                        .tab_index(5)
                         .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_outline()),
                 )
                 .child(
                     round_button(theme, "preview-theme", strings::THEME, &ICON_THEME, 18.0)
-                        .tab_index(5)
+                        .tab_index(6)
                         .help(strings::SETTINGS_THEME_HELP)
                         .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_theme_selector()),
                 )
                 .child(
                     round_button(theme, "preview-share", strings::SHARE, &ICON_SHARE, 18.0)
-                        .tab_index(6)
+                        .tab_index(7)
                         .help(strings::SHARE_HELP)
                         .on_press(|s: &mut State, _tx: &mut Tx| s.surface.open_share_sheet()),
                 ),
@@ -262,6 +267,16 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .w_full()
                 .h(TOPBAR_PT + ROUND_BUTTON_SIZE),
         );
+        if s.find.panel_open() {
+            body = body.child(
+                col()
+                    .key("preview-find-slot")
+                    .w_full()
+                    .px(20.0)
+                    .pb(8.0)
+                    .child(crate::editor::find_panel(s, theme)),
+            );
+        }
     }
     body = body.child(content);
     if !reading {

@@ -13,7 +13,7 @@ pub const OUTLINE: &str = "大纲";
 pub const READING: &str = "阅读";
 /// Label and accessible name of the floating button that leaves reading mode.
 pub const READING_EXIT: &str = "退出阅读";
-/// Accessible name of the edit top bar's 「查找」 button.
+/// Accessible name of the preview and edit top bars' 「查找」 buttons.
 pub const FIND: &str = "查找";
 /// Close action copy (outline sheet close button etc.).
 pub const CLOSE: &str = "关闭";

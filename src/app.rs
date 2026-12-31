@@ -72,7 +72,8 @@ pub struct State {
     pub(crate) preview: crate::instant::PreviewModel,
     /// Headings of the open document's source, recomputed whenever the source changes.
     pub outline: crate::outline::Outline,
-    /// Edit-screen find & replace session: query/replacement buffers, matches and panel state.
+    /// Shared document find & replace session (Source editor and instant preview): query and
+    /// replacement buffers, matches and panel state.
     pub find: FindSession,
     /// Word/character/paragraph statistics of the open document, recomputed on source changes.
     pub stats: DocumentStats,
@@ -1223,6 +1224,7 @@ impl State {
             self.commit_block_editor_state(tx);
             self.instant.close();
             self.instant.clear_custom_source_return();
+            let _ = self.find.close();
             self.surface.enter_reading();
         }
     }
@@ -1397,61 +1399,225 @@ impl State {
         self.jump_to_heading(index, tx);
     }
 
-    /// Opens the edit-screen inline find/replace panel. A non-empty single-line editor
-    /// selection prefills the query; otherwise the document's retained query is kept. The query
-    /// input receives focus and the active match is selected in the editor.
+    /// Whether the active screen can show the find/replace panel over an open document.
+    fn find_editable_screen(&self) -> bool {
+        self.session.doc().is_some()
+            && match self.surface.screen() {
+                Screen::Edit => true,
+                Screen::Preview => !self.surface.is_reading(),
+                Screen::Library => false,
+            }
+    }
+
+    /// Commits pending instant-preview inline edits before a find command reads or mutates the
+    /// shared source, so matches never use stale source offsets and no local edit can be lost.
+    fn settle_preview_find_edit(&mut self, tx: &mut Tx) {
+        if self.surface.screen() == Screen::Preview && self.instant.active().is_some() {
+            self.commit_block_editor_state(tx);
+        }
+    }
+
+    /// Opens the inline find/replace panel on the Source editor or instant preview. A non-empty
+    /// single-line editor selection prefills the query; otherwise the document's retained query
+    /// is kept. The query input receives focus and the active match is revealed (selected in the
+    /// source editor, or activating/selecting the containing preview block or custom block).
     pub fn open_find(&mut self, tx: &mut Tx) {
-        if self.surface.screen() != Screen::Edit || self.session.doc().is_none() {
+        if !self.find_editable_screen() {
             return;
         }
-        let selected = self.session.editor().selected().to_owned();
+        self.settle_preview_find_edit(tx);
+        let selected = match self.surface.screen() {
+            Screen::Edit => self.session.editor().selected().to_owned(),
+            Screen::Preview => self.instant.editor().selected().to_owned(),
+            Screen::Library => String::new(),
+        };
         let effect = self
             .find
             .open(self.session.source(), Some(selected.as_str()));
-        self.reveal_find_effect(effect);
+        self.reveal_find_effect(effect, tx);
         tx.focus_when_shown("find-query", false);
     }
 
     /// Recomputes matches after the query buffer changed and reveals the first match.
-    pub fn on_find_query_change(&mut self, _tx: &mut Tx) {
+    pub fn on_find_query_change(&mut self, tx: &mut Tx) {
+        if !self.find_editable_screen() {
+            return;
+        }
+        self.settle_preview_find_edit(tx);
         let effect = self.find.query_changed(self.session.source());
-        self.reveal_find_effect(effect);
+        self.reveal_find_effect(effect, tx);
     }
 
     /// Toggles `Aa` case sensitivity, recomputes matches and reveals the new active match.
-    pub fn toggle_find_case(&mut self) {
+    pub fn toggle_find_case(&mut self, tx: &mut Tx) {
+        if !self.find_editable_screen() {
+            return;
+        }
+        self.settle_preview_find_edit(tx);
         let effect = self.find.toggle_case(self.session.source());
-        self.reveal_find_effect(effect);
+        self.reveal_find_effect(effect, tx);
     }
 
-    /// Advances to the next match (wrapping) and selects it in the editor.
-    pub fn find_next(&mut self) {
+    /// Advances to the next match (wrapping) and reveals it in the active editing surface.
+    pub fn find_next(&mut self, tx: &mut Tx) {
+        if !self.find_editable_screen() {
+            return;
+        }
+        self.settle_preview_find_edit(tx);
         let effect = self.find.next_match();
-        self.reveal_find_effect(effect);
+        self.reveal_find_effect(effect, tx);
     }
 
-    /// Steps to the previous match (wrapping) and selects it in the editor.
-    pub fn find_prev(&mut self) {
+    /// Steps to the previous match (wrapping) and reveals it in the active editing surface.
+    pub fn find_prev(&mut self, tx: &mut Tx) {
+        if !self.find_editable_screen() {
+            return;
+        }
+        self.settle_preview_find_edit(tx);
         let effect = self.find.prev_match();
-        self.reveal_find_effect(effect);
+        self.reveal_find_effect(effect, tx);
     }
 
-    /// Selects the active match in the source editor when a find command changed the view.
-    fn reveal_find_effect(&mut self, effect: FindEffect) {
-        if effect.changed {
-            self.select_find_match();
+    /// Reveals the active match when a find command changed the view: selects it in the Source
+    /// editor, or activates/selects its preview block (standard inline block or custom-block
+    /// scroll target). Zero-match queries never touch the active block or document.
+    fn reveal_find_effect(&mut self, effect: FindEffect, tx: &mut Tx) {
+        if !effect.changed {
+            return;
+        }
+        match self.surface.screen() {
+            Screen::Edit => self.select_find_match(),
+            Screen::Preview if !self.surface.is_reading() => self.reveal_find_match_preview(tx),
+            _ => {}
         }
     }
 
-    /// Closes the find panel and returns focus to the source editor. Query, replacement and case
-    /// mode are retained for this document.
+    fn preview_block_for_range(
+        &self,
+        range: &std::ops::Range<usize>,
+    ) -> Option<instant::EditableBlock> {
+        let editable = self.preview.editable();
+        editable
+            .iter()
+            .find(|block| block.range.start <= range.start && range.end <= block.range.end)
+            .or_else(|| {
+                editable
+                    .iter()
+                    .find(|block| block.range.start < range.end && range.start < block.range.end)
+            })
+            .cloned()
+    }
+
+    fn preview_custom_slot_key_for_offset(&self, offset: usize) -> Option<String> {
+        self.preview
+            .slots()
+            .iter()
+            .find(|slot| {
+                slot.standard().is_none()
+                    && slot.range().start <= offset
+                    && offset < slot.range().end
+            })
+            .map(|slot| slot.base_key().to_owned())
+    }
+
+    fn scroll_preview_block_into_view(&self, tx: &mut Tx, offset: usize) {
+        let active = self.instant.active_range();
+        let key = self
+            .preview
+            .row_key_for_offset(offset, active.as_ref())
+            .map(str::to_owned)
+            .unwrap_or_else(|| instant::ACTIVE_BLOCK_KEY.to_owned());
+        tx.scroll_into_view(key);
+    }
+
+    fn open_preview_block_selection(
+        &mut self,
+        source: &str,
+        block: &instant::EditableBlock,
+        range: std::ops::Range<usize>,
+    ) {
+        let local_start = instant::local_selection_offset(block, range.start);
+        let local_end = instant::local_selection_offset(block, range.end);
+        self.instant.open(
+            source,
+            block.range.clone(),
+            block.kind,
+            Some((local_start, local_end)),
+        );
+        self.instant
+            .set_anchor(Some(block.range.start + local_start.min(local_end)));
+    }
+
+    fn open_nearest_preview_block(
+        &mut self,
+        source: &str,
+        target_offset: usize,
+        selection: Option<(usize, usize)>,
+    ) {
+        let blocks = self.preview.editable().to_vec();
+        let Some(block) = instant::block_at_offset(&blocks, target_offset, source.len()).cloned()
+        else {
+            self.instant.reset();
+            return;
+        };
+        let (anchor, focus) = selection.unwrap_or((target_offset, target_offset));
+        self.open_preview_block_selection(source, &block, anchor..focus);
+    }
+
+    fn reveal_find_match_preview(&mut self, tx: &mut Tx) {
+        let Some(range) = self.find.current_range() else {
+            return;
+        };
+        let source = self.session.source().to_owned();
+        if let Some(block) = self.preview_block_for_range(&range) {
+            self.open_preview_block_selection(&source, &block, range);
+            self.scroll_preview_block_into_view(tx, block.range.start);
+            return;
+        }
+        // Matches in custom blocks (tabs/fold/enhanced code) cannot open an inline standard
+        // editor: close any standard active block and scroll the custom block into view while
+        // keeping the find panel focused and replacement available.
+        if let Some(key) = self.preview_custom_slot_key_for_offset(range.start) {
+            self.instant.close();
+            self.instant.set_anchor(Some(range.start.min(source.len())));
+            tx.scroll_into_view(key);
+            return;
+        }
+        // Fallback for matches in inter-block whitespace: open the nearest standard block with
+        // the clamped match offset so the panel never stalls.
+        if let Some(block) =
+            instant::block_at_offset(self.preview.editable(), range.start, source.len()).cloned()
+        {
+            self.open_preview_block_selection(&source, &block, range);
+            self.scroll_preview_block_into_view(tx, block.range.start);
+        }
+    }
+
+    /// Selects the active match in the source editor when a find command changed the view.
+    fn select_find_match(&mut self) {
+        if let Some(range) = self.find.current_range() {
+            self.session.select_range(range);
+        }
+    }
+
+    /// Closes the find panel and returns focus to the active editing surface: the Source editor,
+    /// the active inline preview block, or the preview 查找 button when no block is active. Query,
+    /// replacement and case mode are retained for this document.
     pub fn close_find(&mut self, tx: &mut Tx) {
         if !self.find.panel_open() {
             return;
         }
         let _ = self.find.close();
-        if self.surface.screen() == Screen::Edit {
-            tx.focus("source-editor", false);
+        match self.surface.screen() {
+            Screen::Edit => tx.focus("source-editor", false),
+            Screen::Preview if !self.surface.is_reading() => {
+                if self.instant.active().is_some() {
+                    tx.focus_when_shown("block-editor", false);
+                } else {
+                    tx.focus_when_shown("preview-find", false);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1463,9 +1629,9 @@ impl State {
         }
         if ev.key == Key::Enter && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.logo {
             if ev.mods.shift {
-                self.find_prev();
+                self.find_prev(tx);
             } else {
-                self.find_next();
+                self.find_next(tx);
             }
             return true;
         }
@@ -1483,7 +1649,11 @@ impl State {
 
     /// Replaces the active match through the editing session, preserving autosave/draft rules.
     pub fn replace_find_current(&mut self, tx: &mut Tx) {
-        if self.surface.screen() != Screen::Edit {
+        if !self.find_editable_screen() {
+            return;
+        }
+        if self.surface.screen() == Screen::Preview {
+            self.replace_find_in_preview(false, tx);
             return;
         }
         let now = tx.clock();
@@ -1493,7 +1663,11 @@ impl State {
 
     /// Replaces every match in one pass through the editing session (no-op with no matches).
     pub fn replace_find_all(&mut self, tx: &mut Tx) {
-        if self.surface.screen() != Screen::Edit {
+        if !self.find_editable_screen() {
+            return;
+        }
+        if self.surface.screen() == Screen::Preview {
+            self.replace_find_in_preview(true, tx);
             return;
         }
         let now = tx.clock();
@@ -1501,10 +1675,69 @@ impl State {
         self.apply_find_effect(effect, tx);
     }
 
-    fn select_find_match(&mut self) {
-        if let Some(range) = self.find.current_range() {
-            self.session.select_range(range);
+    /// Preview find replacement: commits pending local edits, writes through the shared
+    /// [`EditingSession`], refreshes derived state, and remaps the active inline block/selection
+    /// through the replacement edits so the block structure follows normal parse semantics.
+    fn replace_find_in_preview(&mut self, all: bool, tx: &mut Tx) {
+        self.settle_preview_find_edit(tx);
+        let old_active = self.instant.active().cloned();
+        let old_selection = self.instant.selection_in_source();
+        let old_matches = self.find.matches().to_vec();
+        let current_range = self.find.current_range();
+        let replacement_len = self.find.replacement_edit().text.len();
+        let now = tx.clock();
+        let effect = if all {
+            self.find.replace_all(&mut self.session, now)
+        } else {
+            self.find.replace_current(&mut self.session, now)
+        };
+        if !effect.changed {
+            return;
         }
+        if effect.source_changed {
+            let new_source = self.session.source().to_owned();
+            self.refresh_document_derived();
+            self.note_theme_motion_input(tx);
+            if let Some(active) = old_active.as_ref() {
+                let replace = PreviewReplace {
+                    source: &new_source,
+                    matches: &old_matches,
+                    current: current_range.as_ref(),
+                    replacement_len,
+                    all,
+                };
+                self.resync_preview_after_replace(&replace, active, old_selection);
+            }
+        }
+        if let Some(due) = effect.due {
+            tx.wake_at(due);
+        }
+    }
+
+    fn resync_preview_after_replace(
+        &mut self,
+        replace: &PreviewReplace<'_>,
+        active: &instant::ActiveBlock,
+        old_selection: Option<(usize, usize)>,
+    ) {
+        let inside_active = replace.current.is_some_and(|range| {
+            range.start >= active.range.start && range.end <= active.range.end
+        });
+        if !replace.all
+            && inside_active
+            && let Some(range) = replace.current
+        {
+            let caret = range.start + replace.replacement_len;
+            self.open_nearest_preview_block(replace.source, caret, None);
+            return;
+        }
+        let map_offset =
+            |offset: usize| map_after_batch_edits(offset, replace.matches, replace.replacement_len);
+        let active_start = map_offset(active.range.start);
+        let selection = old_selection
+            .map(|(anchor, focus)| (map_offset(anchor), map_offset(focus)))
+            .unwrap_or_else(|| (active_start, map_offset(active.range.end)));
+        self.open_nearest_preview_block(replace.source, active_start, Some(selection));
     }
 
     fn apply_find_effect(&mut self, effect: FindEffect, tx: &mut Tx) {
@@ -2003,6 +2236,41 @@ fn system_back_committed(s: &mut State, tx: &mut Tx) -> bool {
 /// Entry point used by Rune's Android host (`rune::android_main!`) and the desktop binary.
 pub fn start() {
     app().run();
+}
+
+/// Replacement details needed to remap the active preview block after a find replace batch.
+struct PreviewReplace<'a> {
+    source: &'a str,
+    matches: &'a [std::ops::Range<usize>],
+    current: Option<&'a std::ops::Range<usize>>,
+    replacement_len: usize,
+    all: bool,
+}
+
+/// Maps a byte offset in the source before a batch of non-overlapping ascending literal
+/// replacements (all of `replacement_len` bytes) to the corresponding offset after them. Offsets
+/// inside a replaced match clamp into the replacement; an offset at a match end lands at the end
+/// of that replacement.
+fn map_after_batch_edits(
+    offset: usize,
+    matches: &[std::ops::Range<usize>],
+    replacement_len: usize,
+) -> usize {
+    let mut delta: isize = 0;
+    for range in matches {
+        if offset < range.start {
+            break;
+        }
+        let new_start = (range.start as isize + delta).max(0) as usize;
+        if offset < range.end {
+            return new_start + (offset - range.start).min(replacement_len);
+        }
+        if offset == range.end {
+            return new_start + replacement_len;
+        }
+        delta += replacement_len as isize - (range.end - range.start) as isize;
+    }
+    (offset as isize + delta).max(0) as usize
 }
 
 /// Shared undo/redo chord mapping for the active inline block editor (`Some(redo)`).

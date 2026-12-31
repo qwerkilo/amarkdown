@@ -2362,7 +2362,7 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
     tap_button(&mut rt, strings::CLOSE);
     assert!(rt.find_by_role("dialog", strings::SETTINGS).is_err());
 
-    // Preview: back / source / reading / outline / theme / share in the top bar.
+    // Preview: back / source / reading / find / outline / theme / share in the top bar.
     rt.click_by_role("button", "preview.md");
     pump(&mut rt);
     let preview = rt.elements();
@@ -2384,8 +2384,8 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
         })
         .count();
     assert_eq!(
-        topbar, 6,
-        "preview top bar has back, source, reading, outline, theme, share"
+        topbar, 7,
+        "preview top bar has back, source, reading, find, outline, theme, share"
     );
     assert!(
         rt.find_by_role("button", strings::THEME)

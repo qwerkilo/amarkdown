@@ -379,9 +379,10 @@ pub(crate) fn format_toolbar(theme: &StudyTheme) -> El {
         .child(strip)
 }
 
-/// Inline find & replace panel below the edit top bar: query field with status, previous/next,
-/// `Aa` case switch and close on row 1; replacement field with 替换 / 全部替换 on row 2.
-fn find_panel(s: &State, theme: &StudyTheme) -> El {
+/// Shared inline find & replace panel used by the Source editor below its top bar and by instant
+/// preview below the preview top bar: query field with status, previous/next, `Aa` case switch and
+/// close on row 1; replacement field with 替换 / 全部替换 on row 2.
+pub(crate) fn find_panel(s: &State, theme: &StudyTheme) -> El {
     let p = theme.palette;
     let query_nonempty = !s.find.query_text().is_empty();
     let has_matches = !s.find.matches().is_empty();
@@ -454,14 +455,14 @@ fn find_panel(s: &State, theme: &StudyTheme) -> El {
                 .font(TextStyle::new(11.5, 700.0).lh(15.0))
                 .color(if case_on { p.accent } else { p.ink }),
         )
-        .on_press(|s: &mut State, _tx: &mut Tx| s.toggle_find_case());
+        .on_press(|s: &mut State, tx: &mut Tx| s.toggle_find_case(tx));
     query_row = query_row
         .child(panel_button(
             theme,
             "find-prev",
             strings::FIND_PREV,
             !has_matches,
-            |s, _tx| s.find_prev(),
+            |s, tx| s.find_prev(tx),
             PanelButtonContent::Icon(&ICON_CHEVRON_LEFT),
         ))
         .child(panel_button(
@@ -469,7 +470,7 @@ fn find_panel(s: &State, theme: &StudyTheme) -> El {
             "find-next",
             strings::FIND_NEXT,
             !has_matches,
-            |s, _tx| s.find_next(),
+            |s, tx| s.find_next(tx),
             PanelButtonContent::Icon(&ICON_CHEVRON_RIGHT),
         ))
         .child(case_toggle)

@@ -659,14 +659,23 @@ fn find_state_survives_preview_and_resets_when_returning_to_library_or_switching
         "Aa narrows matches to exact lowercase alpha"
     );
 
-    // Leaving edit for preview closes the panel without resetting the query/replacement/case.
+    // Leaving edit for preview closes the panel without resetting the query/replacement/case;
+    // preview exposes its own 查找 entry and reopens with the retained state, then closes again.
     tap_button(&mut rt, strings::PREVIEW);
     assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Preview);
     assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
     assert!(
-        rt.find_by_role("button", strings::FIND).is_err(),
-        "preview has no 查找 control"
+        rt.find_by_role("button", strings::FIND)
+            .expect("preview 查找 entry")
+            .focusable,
+        "preview exposes a focusable 查找 entry"
     );
+    tap_button(&mut rt, strings::FIND);
+    assert_eq!(input_text(&rt, strings::FIND_QUERY_LABEL), "alpha");
+    assert_eq!(input_text(&rt, strings::FIND_REPLACE_LABEL), "字");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/1"));
+    tap_button(&mut rt, strings::FIND_CLOSE);
+    assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
     tap_button(&mut rt, strings::SOURCE);
     assert_eq!(rt.state.surface.screen(), amarkdown::app::Screen::Edit);
     open_find(&mut rt);

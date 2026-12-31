@@ -99,7 +99,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
     let state = action_state(&root, FakeSharer::ok());
     let mut rt = launch_state_in(state, false, (390.0, 844.0));
 
-    // Preview top bar: 返回 / 源码 / 阅读 / 大纲 / 主题 / 分享.
+    // Preview top bar: 返回 / 源码 / 阅读 / 查找 / 大纲 / 主题 / 分享.
     open_card(&mut rt, "山间小记.md");
     let topbar = rt
         .find_by_role("navigation", strings::DOC_NAV)
@@ -118,6 +118,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
             strings::BACK.to_string(),
             strings::SOURCE.to_string(),
             strings::READING.to_string(),
+            strings::FIND.to_string(),
             strings::OUTLINE.to_string(),
             strings::THEME.to_string(),
             strings::SHARE.to_string(),
