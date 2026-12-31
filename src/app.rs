@@ -1198,10 +1198,16 @@ impl State {
     pub fn close_instant_block(&mut self, tx: &mut Tx) {
         self.commit_block_editor_state(tx);
         let ordinal = self.instant.active().and_then(|active| {
-            self.preview
-                .editable()
+            let blocks = self.preview.editable();
+            blocks
                 .iter()
                 .position(|block| block.range == active.range)
+                .or_else(|| {
+                    blocks.iter().position(|block| {
+                        block.range.start >= active.range.start
+                            && block.range.end <= active.range.end
+                    })
+                })
         });
         self.instant.close();
         if let Some(ordinal) = ordinal {

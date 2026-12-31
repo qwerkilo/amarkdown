@@ -59,7 +59,8 @@ pub enum BlockKind {
     /// Verbatim slice of `source` (starting at `start`) rendered by Rune kit's built-in
     /// `Markdown` component.
     Markdown { start: usize, text: String },
-    /// A standalone top-level `[TOC]` paragraph, rendered as a stateless outline list.
+    /// A standalone top-level `[TOC]` paragraph, rendered as a stateless outline list (and as an
+    /// editable standard instant-preview block with an inline `[TOC]` source editor).
     Toc,
     /// A `<!-- tabs -->`…`<!-- /tabs -->` content-tabs group.
     Tabs {

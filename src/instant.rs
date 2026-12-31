@@ -1401,9 +1401,10 @@ fn is_link_definition_text(text: &str) -> bool {
     any
 }
 
-/// Splits the ordered block-view pipeline into editable standard Markdown blocks. Custom blocks
-/// (`tabs`/`fold`/enhanced code) and `[TOC]` are left out; a blank-only ordinary document gets one
-/// placeholder block covering the source so it can still be edited inline.
+/// Splits the ordered block-view pipeline into editable standard Markdown blocks, including
+/// standalone `[TOC]` blocks. Custom blocks (`tabs`/`fold`/enhanced code) are left out; a
+/// blank-only ordinary document gets one placeholder block covering the source so it can still be
+/// edited inline.
 pub fn editable_blocks(source: &str, blocks: &[Block]) -> Vec<EditableBlock> {
     let mut out = Vec::new();
     for block in blocks {

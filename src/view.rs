@@ -638,7 +638,7 @@ fn push_block_slots<'a>(
             push_markdown_slots(source, *start..*start + text.len(), active, slots)
         }
         BlockKind::Toc => {
-            if active == Some(&block.range) {
+            if active.is_some_and(|active| active_in_chunk(active, &block.range)) {
                 slots.push(DynamicPreviewSlot::Active);
                 true
             } else {
