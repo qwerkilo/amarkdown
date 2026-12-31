@@ -1033,6 +1033,73 @@ fn verify_all_builtin_surfaces(viewport_name: &str, viewport: (f32, f32)) {
     );
 }
 
+#[test]
+fn find_panel_fits_uses_palette_and_passes_a11y_for_all_builtin_presets() {
+    let _guard = lock_theme_tests();
+    let presets = theme::builtin_presets();
+    assert_eq!(presets.len(), 52);
+    for (viewport_name, viewport) in [("390x844", WINDOW), ("360x640", (360.0, 640.0))] {
+        let root = TempRoot::new(&format!("all-theme-find-{viewport_name}"));
+        root.file("note.md", "# 标题\n\n第一段 alpha 内容\n\n- alpha 列表\n");
+        let mut rt = launch_in_viewport(root.path(), viewport);
+        open_doc(&mut rt, "note.md");
+        tap_button(&mut rt, strings::FIND);
+        type_text(&mut rt, "alpha");
+        advance(&mut rt, 0.1);
+        assert!(
+            rt.find_by_role("status", "1/2").is_ok(),
+            "{viewport_name}: find query locates both matches before the theme matrix"
+        );
+        for preset in &presets {
+            let label = format!("{viewport_name} {} ({}) find-panel", preset.name, preset.id);
+            let p = preset.palette;
+            apply_builtin_preset(&mut rt, preset);
+            let find_button = rt
+                .find_by_role("button", strings::FIND)
+                .unwrap_or_else(|err| panic!("{label}: 查找 button: {err}"));
+            assert_eq!(find_button.fill, p.paper, "{label}: 查找 paper");
+            assert_eq!(
+                find_button.border_color,
+                Some(p.border),
+                "{label}: 查找 border"
+            );
+            let panel = rt
+                .find_by_role("search", strings::FIND_TITLE)
+                .unwrap_or_else(|err| panic!("{label}: find panel: {err}"));
+            assert_eq!(panel.fill, p.paper, "{label}: panel paper");
+            assert_eq!(panel.border_color, Some(p.border), "{label}: panel border");
+            assert_rect_inside_viewport(panel.rect, viewport, &label);
+            let topbar = rt
+                .find_by_role("navigation", strings::DOC_NAV)
+                .unwrap_or_else(|err| panic!("{label}: top bar: {err}"));
+            assert_rect_inside_viewport(topbar.rect, viewport, &label);
+            assert!(
+                panel.rect[1] >= topbar.rect[1] + topbar.rect[3] - 0.5,
+                "{label}: find panel sits below the top bar"
+            );
+            let main = rt
+                .find_by_role("main", strings::PREVIEW_MAIN)
+                .unwrap_or_else(|err| panic!("{label}: preview main: {err}"));
+            assert_rect_inside_viewport(main.rect, viewport, &label);
+            assert!(
+                main.rect[1] >= panel.rect[1] + panel.rect[3] - 0.5,
+                "{label}: preview main starts below the find panel"
+            );
+            let editor = rt
+                .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+                .unwrap_or_else(|err| panic!("{label}: active editor: {err}"));
+            assert_rect_inside_viewport(editor.rect, viewport, &label);
+            assert!(
+                editor.rect[1] >= main.rect[1] - 0.5,
+                "{label}: active inline editor stays inside the document region"
+            );
+            assert_elements_use_palette(&rt.elements(), &p, &label);
+            assert_a11y_clean(&rt, &label);
+        }
+        press_escape(&mut rt);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Headless CLI snapshots, persisted all-theme regression baselines and rendered PNG audit.
 //

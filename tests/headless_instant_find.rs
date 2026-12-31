@@ -460,6 +460,10 @@ fn preview_find_covers_core_and_custom_blocks_without_stalling() {
     set_replacement(&mut rt, "折叠更新");
     click_panel_button(&mut rt, strings::FIND_REPLACE);
     assert_eq!(panel_status(&rt).as_deref(), Some(strings::FIND_NO_MATCHES));
+    assert!(
+        has_text_containing(&rt.elements(), "折叠更新"),
+        "fold custom block live re-renders the replacement"
+    );
     assert_eq!(
         root.read_text("note.md"),
         source,
@@ -518,6 +522,10 @@ fn preview_find_covers_core_and_custom_blocks_without_stalling() {
     assert!(has_text_containing(&rt.elements(), "标签内容"));
     set_replacement(&mut rt, "标签新内容");
     click_panel_button(&mut rt, strings::FIND_REPLACE);
+    assert!(
+        has_text_containing(&rt.elements(), "标签新内容"),
+        "tabs custom block live re-renders the replacement"
+    );
     advance(&mut rt, 0.8);
     assert!(
         root.read_text("note.md").contains("标签新内容"),
@@ -635,6 +643,18 @@ fn preview_find_replaces_current_and_all_live_with_disk_writeback_and_undo() {
         root.read_text("note.md"),
         after_all.replace("omega", "新"),
         "length-changing cross-block replace-all maps active block and writes back"
+    );
+
+    // Esc closes the panel and returns focus to the remapped active block editor with the
+    // active selection mapped onto the shorter multi-byte replacement.
+    press_key(&mut rt, Key::Escape);
+    advance(&mut rt, 0.25);
+    let editor = block_editor(&rt).expect("remapped list block editor after replace-all");
+    assert!(editor.focused);
+    assert_eq!(
+        selection_range(&editor),
+        preview_textbox_range("- 新 项\n- 另一项", "新"),
+        "replace-all maps the old match selection onto the replacement bytes"
     );
 }
 
@@ -1106,4 +1126,562 @@ fn preview_find_panel_fits_small_viewports_keyboard_safe_areas_and_a11y() {
         assert!(panel_button(&rt, strings::FIND_REPLACE).disabled);
         assert!(panel_button(&rt, strings::FIND_REPLACE_ALL).disabled);
     }
+}
+
+fn focused_name(rt: &rune::Runtime<State>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.focused)
+        .and_then(|element| element.accessible_name)
+}
+
+#[test]
+fn preview_find_replace_current_remaps_only_the_replaced_match() {
+    let root = TempRoot::new("instant-find-replace-current-map");
+    let source = "# 标题\n\n第一段 alpha\n\n第二段 alpha\n\n尾段无匹配\n\n第三段 alpha\n";
+    root.file("note.md", source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    open_find(&mut rt);
+    set_query(&mut rt, "alpha");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/3"));
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH),
+        "第一段 alpha"
+    );
+
+    // Wrap backwards to the last match, then click an unrelated middle block as the active block
+    // while the panel stays open. Replace-current edits only the match in block 5; the unreplaced
+    // matches in blocks 2/3 must not shift the active block/selection.
+    press_key_mods(&mut rt, Key::Enter, Mods::SHIFT);
+    advance(&mut rt, 0.05);
+    assert_eq!(panel_status(&rt).as_deref(), Some("3/3"));
+    assert_eq!(
+        assert_active_block(&rt, 5, strings::BLOCK_PARAGRAPH),
+        "第三段 alpha"
+    );
+    rt.click_by_role(
+        "article",
+        &strings::edit_block_label(4, strings::BLOCK_PARAGRAPH),
+    );
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        assert_active_block(&rt, 4, strings::BLOCK_PARAGRAPH),
+        "尾段无匹配"
+    );
+    set_replacement(&mut rt, "X");
+    click_panel_button(&mut rt, strings::FIND_REPLACE);
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+    assert_eq!(
+        assert_active_block(&rt, 4, strings::BLOCK_PARAGRAPH),
+        "尾段无匹配"
+    );
+    advance(&mut rt, 0.8);
+    let after_short = {
+        let mut expected = source.to_owned();
+        let start = expected.rfind("alpha").unwrap();
+        expected.replace_range(start..start + "alpha".len(), "X");
+        expected
+    };
+    assert_eq!(root.read_text("note.md"), after_short);
+    assert!(has_text_containing(&rt.elements(), "第三段 X"));
+    press_key(&mut rt, Key::Escape);
+    advance(&mut rt, 0.25);
+    let editor = block_editor(&rt).expect("active middle block after replace-current");
+    assert!(editor.focused);
+    assert_eq!(
+        selection_range(&editor),
+        "尾段无匹配".len().."尾段无匹配".len(),
+        "active block caret is preserved after an unrelated replace-current"
+    );
+
+    // Reopen find (retained query reveals the first remaining match in block 2), click the
+    // middle block again, and replace-current with a longer replacement. The active block is
+    // after the current match and after the other unreplaced match in block 3; only the replaced
+    // match's delta may shift it.
+    open_find(&mut rt);
+    assert_eq!(input_text(&rt, strings::FIND_QUERY_LABEL), "alpha");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+    rt.click_by_role(
+        "article",
+        &strings::edit_block_label(4, strings::BLOCK_PARAGRAPH),
+    );
+    advance(&mut rt, 0.2);
+    assert_eq!(
+        assert_active_block(&rt, 4, strings::BLOCK_PARAGRAPH),
+        "尾段无匹配"
+    );
+    set_replacement(&mut rt, "LONGER_ALPHA");
+    click_panel_button(&mut rt, strings::FIND_REPLACE);
+    assert_eq!(
+        assert_active_block(&rt, 4, strings::BLOCK_PARAGRAPH),
+        "尾段无匹配"
+    );
+    assert!(has_text_containing(&rt.elements(), "第一段 LONGER_ALPHA"));
+    advance(&mut rt, 0.8);
+    let after_long = after_short.replacen("alpha", "LONGER_ALPHA", 1);
+    assert_eq!(root.read_text("note.md"), after_long);
+    press_key(&mut rt, Key::Escape);
+    advance(&mut rt, 0.25);
+    let editor = block_editor(&rt).expect("active middle block after longer replace-current");
+    assert!(editor.focused);
+    assert_eq!(
+        selection_range(&editor),
+        "尾段无匹配".len().."尾段无匹配".len()
+    );
+}
+
+#[test]
+fn preview_find_cross_block_replace_all_reparses_block_kinds_live() {
+    let root = TempRoot::new("instant-find-cross-structure");
+    let source = "# 标题\n\n第一段 一\n\n第一段 二\n\n尾段\n";
+    root.file("note.md", source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    open_find(&mut rt);
+    set_query(&mut rt, "第一段");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH),
+        "第一段 一"
+    );
+    set_replacement(&mut rt, "## 二级");
+    click_panel_button(&mut rt, strings::FIND_REPLACE_ALL);
+    assert_eq!(panel_status(&rt).as_deref(), Some(strings::FIND_NO_MATCHES));
+    assert!(
+        rt.find_by_role("textbox", strings::EDITOR_LABEL).is_err(),
+        "cross-block replace-all stays in instant preview"
+    );
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_HEADING),
+        "## 二级 一",
+        "the active matched block re-parses into a heading"
+    );
+    assert!(
+        rt.find_by_role(
+            "article",
+            &strings::edit_block_label(3, strings::BLOCK_HEADING),
+        )
+        .is_ok(),
+        "the second matched block re-renders as a heading too"
+    );
+    assert!(
+        rt.find_by_role(
+            "article",
+            &strings::edit_block_label(4, strings::BLOCK_PARAGRAPH),
+        )
+        .is_ok(),
+        "the unmatched trailing block keeps its paragraph kind"
+    );
+    assert!(has_text_containing(&rt.elements(), "二级 二"));
+    advance(&mut rt, 0.8);
+    let expected = source.replace("第一段", "## 二级");
+    assert_eq!(root.read_text("note.md"), expected);
+
+    // Esc focuses the active heading editor; its selection maps onto the replacement text.
+    press_key(&mut rt, Key::Escape);
+    advance(&mut rt, 0.25);
+    let editor = block_editor(&rt).expect("remapped active heading editor");
+    assert!(editor.focused);
+    assert_eq!(
+        selection_range(&editor),
+        preview_textbox_range("## 二级 一", "## 二级"),
+        "the active match selection maps onto its replacement"
+    );
+
+    // Shared undo restores both matched paragraph blocks and the exact bytes.
+    press_key_mods(&mut rt, Key::Command('z'), Mods::CMD);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), source);
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH),
+        "第一段 一"
+    );
+}
+
+#[test]
+fn preview_find_custom_block_replace_all_remaps_source_anchor() {
+    let root = TempRoot::new("instant-find-custom-anchor");
+    let source =
+        "前缀 alpha 段\n\n<!-- tabs -->\n# | 甲\n标签 alpha 内容\n<!-- /tabs -->\n\n尾段\n";
+    root.file("note.md", source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    open_find(&mut rt);
+    set_query(&mut rt, "alpha");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+    assert_active_block(&rt, 1, strings::BLOCK_PARAGRAPH);
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.05);
+    assert_eq!(panel_status(&rt).as_deref(), Some("2/2"));
+    assert!(
+        block_editor(&rt).is_none(),
+        "custom tabs match closes the standard inline editor"
+    );
+    let tabs_button = rt
+        .find_by_role("button", &strings::custom_source_label(1, strings::TABLIST))
+        .expect("tabs custom block source button");
+    assert!(tabs_button.focusable);
+    set_replacement(&mut rt, "A");
+    click_panel_button(&mut rt, strings::FIND_REPLACE_ALL);
+    let new_source = source.replace("alpha", "A");
+    assert!(has_text_containing(&rt.elements(), "标签 A 内容"));
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), new_source);
+
+    // With no active standard block, Source positioning uses the custom-block match anchor; it
+    // must be remapped through the replacements instead of keeping the stale pre-replace offset.
+    tap_button(&mut rt, strings::SOURCE);
+    advance(&mut rt, 0.2);
+    let editor = rt
+        .find_by_role("textbox", strings::EDITOR_LABEL)
+        .expect("Source editor");
+    assert!(editor.focused);
+    assert_eq!(editor.text.as_deref(), Some(new_source.as_str()));
+    let expected = new_source.rfind('A').expect("custom replacement start");
+    assert_eq!(
+        selection_range(&editor),
+        expected..expected,
+        "Source caret lands on the remapped custom-block replacement start"
+    );
+}
+
+#[test]
+fn preview_find_open_settles_pending_inline_edit_and_ime_without_losing_bytes() {
+    let root = TempRoot::new("instant-find-settle");
+    let source = "# 标题\n\n原段落。\n\n尾段\n";
+    root.file("note.md", source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+    rt.click_by_role(
+        "article",
+        &strings::edit_block_label(2, strings::BLOCK_PARAGRAPH),
+    );
+    advance(&mut rt, 0.15);
+    assert_eq!(block_textbox_text(&rt), "原段落。");
+    type_text(&mut rt, "甲");
+    advance(&mut rt, 0.05);
+    rt.ime(rune::Ime::Preedit("日本語".to_owned(), None, Vec::new()));
+    rt.frame(0.0);
+    advance(&mut rt, 0.05);
+    assert_eq!(block_textbox_text(&rt), "原段落。甲日本語");
+    assert_eq!(
+        root.read_text("note.md"),
+        source,
+        "pending inline edit is not on disk yet"
+    );
+
+    open_find(&mut rt);
+    assert!(
+        rt.find_by_role("textbox", strings::FIND_QUERY_LABEL)
+            .expect("labelled find query")
+            .focused
+    );
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert_eq!(
+        block_textbox_text(&rt),
+        "原段落。甲日本語",
+        "opening find commits pending local text/IME without losing bytes"
+    );
+    set_query(&mut rt, "日本語");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/1"));
+    assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH);
+    assert!(has_text_containing(&rt.elements(), "原段落。甲日本語"));
+    advance(&mut rt, 0.8);
+    assert_eq!(
+        root.read_text("note.md"),
+        "# 标题\n\n原段落。甲日本語\n\n尾段\n"
+    );
+}
+
+#[test]
+fn preview_find_panel_keyboard_tab_order_activation_and_focus_return() {
+    let root = TempRoot::new("instant-find-keyboard");
+    let source = "Alpha alpha\n\n尾段\n";
+    root.file("note.md", source);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "note.md");
+
+    // Tab from idle preview to 「查找」, open with Enter; with no active block Esc returns focus to
+    // the 「查找」 button.
+    let mut reached = false;
+    for _ in 0..12 {
+        press_key(&mut rt, Key::Tab);
+        advance(&mut rt, 0.05);
+        if focused_name(&rt).as_deref() == Some(strings::FIND) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches the preview 查找 button");
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.2);
+    panel(&rt);
+    assert_eq!(
+        focused_name(&rt).as_deref(),
+        Some(strings::FIND_QUERY_LABEL)
+    );
+    assert!(block_editor(&rt).is_none());
+    press_key(&mut rt, Key::Escape);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
+    assert_eq!(
+        focused_name(&rt).as_deref(),
+        Some(strings::FIND),
+        "Esc with no active block returns focus to 查找"
+    );
+
+    // Keyboard-open again, type a query, then Tab through the panel controls in visual order.
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.2);
+    panel(&rt);
+    type_text(&mut rt, "alpha");
+    advance(&mut rt, 0.1);
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+    assert_active_block(&rt, 1, strings::BLOCK_PARAGRAPH);
+    for expected in [
+        strings::FIND_PREV,
+        strings::FIND_NEXT,
+        strings::FIND_CASE,
+        strings::FIND_CLOSE,
+        strings::FIND_REPLACE_LABEL,
+        strings::FIND_REPLACE,
+        strings::FIND_REPLACE_ALL,
+    ] {
+        press_key(&mut rt, Key::Tab);
+        advance(&mut rt, 0.05);
+        assert_eq!(
+            focused_name(&rt).as_deref(),
+            Some(expected),
+            "find panel Tab order"
+        );
+    }
+
+    // Reopen with keyboard focus on 查找 so the tab-order checks below start from the query field.
+    press_key(&mut rt, Key::Escape);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
+    assert!(block_editor(&rt).expect("active editor after Esc").focused);
+    open_find(&mut rt);
+    set_query(&mut rt, "alpha");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+
+    // Previous / next / Aa switch activate with Enter and expose checked state.
+    press_key(&mut rt, Key::Tab);
+    advance(&mut rt, 0.05);
+    assert_eq!(focused_name(&rt).as_deref(), Some(strings::FIND_PREV));
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.05);
+    assert_eq!(panel_status(&rt).as_deref(), Some("2/2"));
+    press_key(&mut rt, Key::Tab);
+    advance(&mut rt, 0.05);
+    assert_eq!(focused_name(&rt).as_deref(), Some(strings::FIND_NEXT));
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.05);
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+    press_key(&mut rt, Key::Tab);
+    advance(&mut rt, 0.05);
+    assert_eq!(focused_name(&rt).as_deref(), Some(strings::FIND_CASE));
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.05);
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/1"));
+    assert!(
+        a11y_states_for(&rt, "switch", strings::FIND_CASE)
+            .expect("case switch states")
+            .iter()
+            .any(|state| state == "checked"),
+        "Aa switch exposes checked state after keyboard toggle"
+    );
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.05);
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+    assert!(
+        !a11y_states_for(&rt, "switch", strings::FIND_CASE)
+            .expect("case switch states")
+            .iter()
+            .any(|state| state == "checked"),
+        "Aa switch exposes unchecked state after second keyboard toggle"
+    );
+
+    // Close button activates with Enter and returns focus to the active block editor.
+    press_key(&mut rt, Key::Tab);
+    advance(&mut rt, 0.05);
+    assert_eq!(focused_name(&rt).as_deref(), Some(strings::FIND_CLOSE));
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
+    assert!(
+        block_editor(&rt)
+            .expect("active editor focused after close button")
+            .focused
+    );
+
+    // Reopen, Tab to the replacement field, then activate 替换 current and 全部替换 via Enter.
+    open_find(&mut rt);
+    set_query(&mut rt, "alpha");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/2"));
+    for expected in [
+        strings::FIND_PREV,
+        strings::FIND_NEXT,
+        strings::FIND_CASE,
+        strings::FIND_CLOSE,
+        strings::FIND_REPLACE_LABEL,
+    ] {
+        press_key(&mut rt, Key::Tab);
+        advance(&mut rt, 0.05);
+        assert_eq!(focused_name(&rt).as_deref(), Some(expected));
+    }
+    type_text(&mut rt, "omega");
+    advance(&mut rt, 0.1);
+    assert_eq!(input_text(&rt, strings::FIND_REPLACE_LABEL), "omega");
+    press_key(&mut rt, Key::Tab);
+    advance(&mut rt, 0.05);
+    assert_eq!(focused_name(&rt).as_deref(), Some(strings::FIND_REPLACE));
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.2);
+    assert_eq!(block_textbox_text(&rt), "omega alpha");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/1"));
+    assert!(has_text_containing(&rt.elements(), "omega alpha"));
+    press_key(&mut rt, Key::Tab);
+    advance(&mut rt, 0.05);
+    assert_eq!(
+        focused_name(&rt).as_deref(),
+        Some(strings::FIND_REPLACE_ALL)
+    );
+    press_key(&mut rt, Key::Enter);
+    advance(&mut rt, 0.2);
+    assert_eq!(block_textbox_text(&rt), "omega omega");
+    assert_eq!(panel_status(&rt).as_deref(), Some(strings::FIND_NO_MATCHES));
+    advance(&mut rt, 0.8);
+    assert_eq!(root.read_text("note.md"), "omega omega\n\n尾段\n");
+
+    // Esc closes from the panel and returns focus to the active block editor.
+    focus_textbox(&mut rt, strings::FIND_QUERY_LABEL);
+    press_key(&mut rt, Key::Escape);
+    advance(&mut rt, 0.25);
+    assert!(rt.find_by_role("search", strings::FIND_TITLE).is_err());
+    assert!(
+        block_editor(&rt)
+            .expect("active editor focused after final Esc")
+            .focused
+    );
+}
+
+#[test]
+fn preview_find_replace_current_and_custom_failures_keep_draft_retry_and_block_navigation() {
+    let root = TempRoot::new("instant-find-current-failure");
+    let source = "alpha beta\n\n尾段\n";
+    let custom_source = "# 标题\n\n<!-- fold -->\n**摘要**\n\n折叠正文\n<!-- /fold -->\n\n尾段\n";
+    root.file("one.md", source);
+    root.file("two.md", custom_source);
+    let (mut rt, writable) = launch_with_local(root.path());
+    writable.set_writable(true);
+    open_doc(&mut rt, "one.md");
+    open_find(&mut rt);
+    set_query(&mut rt, "alpha");
+    set_replacement(&mut rt, "omega");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/1"));
+    writable.set_writable(false);
+    click_panel_button(&mut rt, strings::FIND_REPLACE);
+    assert_eq!(block_textbox_text(&rt), "omega beta");
+    assert!(has_text_containing(&rt.elements(), "omega beta"));
+    assert_eq!(panel_status(&rt).as_deref(), Some(strings::FIND_NO_MATCHES));
+    advance(&mut rt, 0.8);
+    assert_eq!(save_status(&rt), strings::SAVE_FAILED);
+    assert_eq!(root.read_text("one.md"), source);
+    assert_eq!(block_textbox_text(&rt), "omega beta");
+    assert!(
+        rt.find_by_role("button", strings::RETRY_SAVE)
+            .expect("retry save affordance")
+            .focusable
+    );
+    tap_button(&mut rt, strings::BACK);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert_eq!(save_status(&rt), strings::SAVE_FAILED);
+    assert_eq!(block_textbox_text(&rt), "omega beta");
+    assert_eq!(root.read_text("one.md"), source);
+    writable.set_writable(true);
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    advance(&mut rt, 0.3);
+    assert_eq!(save_status(&rt), strings::SAVED);
+    assert_eq!(root.read_text("one.md"), "omega beta\n\n尾段\n");
+    tap_button(&mut rt, strings::BACK);
+    assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_ok());
+
+    // Custom-block replace failure also keeps the live-rendered draft, retry path and Back block.
+    open_doc(&mut rt, "two.md");
+    open_find(&mut rt);
+    set_query(&mut rt, "折叠正文");
+    set_replacement(&mut rt, "折叠更新");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/1"));
+    writable.set_writable(false);
+    click_panel_button(&mut rt, strings::FIND_REPLACE);
+    assert_eq!(panel_status(&rt).as_deref(), Some(strings::FIND_NO_MATCHES));
+    assert!(block_editor(&rt).is_none());
+    assert!(has_text_containing(&rt.elements(), "折叠更新"));
+    advance(&mut rt, 0.8);
+    assert_eq!(save_status(&rt), strings::SAVE_FAILED);
+    assert_eq!(root.read_text("two.md"), custom_source);
+    assert!(has_text_containing(&rt.elements(), "折叠更新"));
+    assert!(
+        rt.find_by_role("button", strings::RETRY_SAVE)
+            .expect("custom retry save affordance")
+            .focusable
+    );
+    tap_button(&mut rt, strings::BACK);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    assert_eq!(save_status(&rt), strings::SAVE_FAILED);
+    assert_eq!(root.read_text("two.md"), custom_source);
+    assert!(has_text_containing(&rt.elements(), "折叠更新"));
+    writable.set_writable(true);
+    tap_button(&mut rt, strings::RETRY_SAVE);
+    advance(&mut rt, 0.3);
+    assert_eq!(save_status(&rt), strings::SAVED);
+    assert_eq!(
+        root.read_text("two.md"),
+        custom_source.replace("折叠正文", "折叠更新")
+    );
+    tap_button(&mut rt, strings::BACK);
+    assert!(rt.find_by_role("heading", strings::LIB_TITLE).is_ok());
+}
+
+#[test]
+fn preview_find_crlf_bom_matches_and_replace_preserve_exact_bytes() {
+    let root = TempRoot::new("instant-find-crlf-bom");
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    let source = "# 标题\r\n\r\n第一段 alpha\r\n\r\n第二段 beta\r\n\r\n尾段\r\n";
+    bytes.extend_from_slice(source.as_bytes());
+    root.write_bytes("crlf.md", &bytes);
+    let mut rt = launch_in(root.path());
+    open_doc(&mut rt, "crlf.md");
+    open_find(&mut rt);
+    set_query(&mut rt, "alpha");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/1"));
+    assert_eq!(
+        assert_active_block(&rt, 2, strings::BLOCK_PARAGRAPH),
+        "第一段 alpha"
+    );
+    set_replacement(&mut rt, "甲乙");
+    click_panel_button(&mut rt, strings::FIND_REPLACE);
+    assert!(has_text_containing(&rt.elements(), "第一段 甲乙"));
+    assert_eq!(panel_status(&rt).as_deref(), Some(strings::FIND_NO_MATCHES));
+    advance(&mut rt, 0.8);
+    let mut expected = vec![0xEF, 0xBB, 0xBF];
+    expected.extend_from_slice(
+        "# 标题\r\n\r\n第一段 甲乙\r\n\r\n第二段 beta\r\n\r\n尾段\r\n".as_bytes(),
+    );
+    assert_eq!(
+        root.bytes("crlf.md"),
+        expected,
+        "BOM and CRLF line endings stay exact across preview replace"
+    );
+
+    // A whitespace-only query matches literal spaces across blocks without changing bytes.
+    set_query(&mut rt, " ");
+    assert_eq!(panel_status(&rt).as_deref(), Some("1/3"));
+    assert_eq!(
+        assert_active_block(&rt, 1, strings::BLOCK_HEADING),
+        "# 标题"
+    );
+    assert_eq!(root.bytes("crlf.md"), expected);
 }

@@ -330,6 +330,8 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   单张 **42,317–137,720 字节**（旧 42,046–137,720）。联合审计 **6,136 文字区域 / 3,432 边框
   区域**（每主题 118/66；较前 +104 边框 = preview/blocks 每主题各 +1 边框描边，文字区域
   不变），8 张书房子集 **236 文字 / 132 边框区域**；最差渲染字形对比度仍为 Study 3.63:1、
-  upstream 2.23:1。测试静态计数由 509 增至 **518 项**（新增 9 项 `tests/headless_instant_find.rs`，
-  §48）；`tests/headless_theme.rs::theme_controls_exist_only_in_the_settings_dialog` 同步
-  预览顶栏 7 按钮断言；详见 `docs/amarkdown-audit.md` §48。
+  upstream 2.23:1。测试静态计数由 509 增至 **526 项**（工单 13 初始新增 9 项
+  `tests/headless_instant_find.rs` 至 518，§48；两轴评审修复再新增 7 项 `headless_instant_find`
+  回归与 1 项 `headless_theme` 52 主题查找面板矩阵至 526，未改动任何 golden PNG，208 张仍与
+  上述基线逐字节一致）；`tests/headless_theme.rs::theme_controls_exist_only_in_the_settings_dialog`
+  同步预览顶栏 7 按钮断言；详见 `docs/amarkdown-audit.md` §48。
