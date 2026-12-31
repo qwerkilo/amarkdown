@@ -1682,6 +1682,7 @@ impl State {
         self.settle_preview_find_edit(tx);
         let old_active = self.instant.active().cloned();
         let old_selection = self.instant.selection_in_source();
+        let old_anchor = self.instant.anchor();
         let old_matches = self.find.matches().to_vec();
         let current_range = self.find.current_range();
         let replacement_len = self.find.replacement_edit().text.len();
@@ -1698,15 +1699,28 @@ impl State {
             let new_source = self.session.source().to_owned();
             self.refresh_document_derived();
             self.note_theme_motion_input(tx);
+            // Replace-current edits only the active match, never the whole old match list.
+            let current_only = current_range.clone().map(|range| [range]);
+            let replaced: &[std::ops::Range<usize>] = if all {
+                &old_matches
+            } else {
+                current_only
+                    .as_ref()
+                    .map_or(&[], |ranges| ranges.as_slice())
+            };
+            let replace = PreviewReplace {
+                source: &new_source,
+                matches: replaced,
+                current: current_range.as_ref(),
+                replacement_len,
+                all,
+            };
             if let Some(active) = old_active.as_ref() {
-                let replace = PreviewReplace {
-                    source: &new_source,
-                    matches: &old_matches,
-                    current: current_range.as_ref(),
-                    replacement_len,
-                    all,
-                };
                 self.resync_preview_after_replace(&replace, active, old_selection);
+            } else if let Some(anchor) = old_anchor {
+                let mapped = map_after_batch_edits(anchor, replaced, replacement_len);
+                self.instant
+                    .set_anchor(Some(instant::floor_char_boundary(&new_source, mapped)));
             }
         }
         if let Some(due) = effect.due {
@@ -2239,6 +2253,8 @@ pub fn start() {
 }
 
 /// Replacement details needed to remap the active preview block after a find replace batch.
+/// `matches` holds exactly the replaced ranges: all old matches for replace-all, or only the
+/// current match for replace-current.
 struct PreviewReplace<'a> {
     source: &'a str,
     matches: &'a [std::ops::Range<usize>],
