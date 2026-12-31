@@ -217,6 +217,11 @@ impl BlockView {
         self.synced_source = Some(source.to_owned());
     }
 
+    /// Whether the last synced source is exactly `source`.
+    pub(crate) fn is_synced_to(&self, source: &str) -> bool {
+        self.synced_source.as_deref() == Some(source)
+    }
+
     /// Ordered blocks recognised in the last synced source.
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
