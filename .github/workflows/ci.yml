@@ -39,6 +39,12 @@ jobs:
         run: sdkmanager "platforms;android-34"
       - name: Format check
         run: cargo fmt --check
+      - name: Python script, docs, issue and test-hygiene checks
+        run: |
+          python3 scripts/test_apk_build.py
+          python3 scripts/check-docs.py
+          python3 scripts/check-issues.py
+          python3 scripts/check-tests.py
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Headless tests (integration suites + 208 theme golden snapshots)
