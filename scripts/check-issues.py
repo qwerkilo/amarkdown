@@ -79,12 +79,6 @@ def check_issues(root: Path) -> int:
                         raise IssueError(
                             f"{path.relative_to(root)}: Blocked by references missing issue {ref}"
                         )
-    labels = root / "docs/agents/triage-labels.md"
-    if labels.is_file():
-        label_text = labels.read_text(encoding="utf-8")
-        missing = sorted(role for role in TRIAGE if f"`{role}`" not in label_text)
-        if missing:
-            raise IssueError(f"docs/agents/triage-labels.md: missing labels {missing}")
     return checked
 
 

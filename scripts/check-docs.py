@@ -94,11 +94,7 @@ def check_references(root: Path, max_section: int) -> None:
 def check_rule_docs(root: Path) -> None:
     required = [
         "AGENTS.md",
-        "CODING_STANDARDS.md",
         "GLOSSARY.md",
-        "docs/agents/issue-tracker.md",
-        "docs/agents/triage-labels.md",
-        "docs/agents/domain.md",
     ]
     missing = [rel for rel in required if not (root / rel).is_file()]
     if missing:

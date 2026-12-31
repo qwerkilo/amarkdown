@@ -91,7 +91,6 @@
 | `docs/research/upstream-theme-palettes.md` | 上游 50 主题调色板/语法映射规则、MIT 署名、语法回退和逐主题最小对比度偏差表（430 处调整：388 处工单 04 + 42 处工单 09）。 |
 | `docs/test-quality-design.md` | 已确定的测试质量/QA 门禁决策（覆盖率/CRAP/变异阈值、不进行密钥扫描/Cucumber）。 |
 | `docs/research/` | 经过验证的 Rune 框架笔记（无头设置、kit/Markdown/TextArea/Android API）+ 探针示例。 |
-| `CODING_STANDARDS.md` | 评审代理判断准则（无头测试接缝、每个 bug 修复的失败回归测试、草稿安全错误、非截断写入、wire 同步）。 |
 | `quality/crap-baseline.json` | 提交的完整行 CRAP 基线（工单 15 以完整 LCOV 刷新后 1,312 条，之前 1,011 条；35 个 CC ≥10 旧函数作为债务、93 个 CRAP >10；工单 07 收尾曾仅刷新 5 个过期/回退条目——其中 4 个是来自分支前 main 提交 `d495da2`/`5dcc89f`/`ebe2317` 的最小过期漂移例外，见审计 §39–§40；工单 15 刷新确认 0 个触及的生产函数，见审计 §49），供 `scripts/crap-gate.sh` 使用。 |
 | `scripts/check.sh` | 一次性本地验证：fmt + Python 脚本/文档一致性检查（`scripts/test_apk_build.py`、`scripts/check-docs.py`）+ clippy + 离线测试 + Android 目标类型检查 + Kotlin 外壳类型检查；每个工作树独立目标目录；输出各套件和阶段耗时。`--fast` 跳过繁重的 `headless_theme*.rs` 套件（包括 208-PNG 黄金图）。缺少 Android 目标/Kotlin 前置条件时输出 `[skip]`，除非 `STRICT=1`/`KOTLIN_CHECK_STRICT=1`；`SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` 显式跳过。 |
 | `scripts/test_apk_build.py` | `scripts/apk-build.py` 宿主辅助函数单元测试（NDK/box64 包装选择、链接器路径、ZIP `.so` 布局元组顺序、设备路径映射）；由 `scripts/check.sh` 运行。 |
