@@ -13,12 +13,14 @@ MANUAL = ROOT / "docs/android-saf-manual-verification.md"
 COUNT_DOCS = [
     ("docs/amarkdown-audit.md", r"\*\*(\d+) 项测试"),
     ("README.md", r"current authoritative test/audit count is \*\*(\d+) tests"),
+    ("README.zh-CN.md", r"当前权威测试/审计计数为 \*\*(\d+) 项测试\*\*"),
     ("docs/qa-process.md", r"当前 \*\*(\d+) 项测试"),
     ("tests/snapshots/theme/README.md", r"至 \*\*(\d+) 项\*\*"),
 ]
 REF_DOCS = [
     "AGENTS.md",
     "README.md",
+    "README.zh-CN.md",
     "docs/qa-process.md",
     "docs/amarkdown-design.md",
     "docs/amarkdown-upstream-alignment.md",
@@ -123,6 +125,7 @@ def self_test() -> None:
         for rel, count in [
             ("docs/amarkdown-audit.md", 10),
             ("README.md", 10),
+            ("README.zh-CN.md", 10),
             ("docs/qa-process.md", 10),
             ("tests/snapshots/theme/README.md", 10),
         ]:
@@ -132,6 +135,7 @@ def self_test() -> None:
             filler = {
                 "docs/amarkdown-audit.md": f"**{count} 项测试",
                 "README.md": f"current authoritative test/audit count is **{count} tests",
+                "README.zh-CN.md": f"当前权威测试/审计计数为 **{count} 项测试**",
                 "docs/qa-process.md": f"当前 **{count} 项测试",
                 "tests/snapshots/theme/README.md": f"至 **{count} 项**",
             }[rel]

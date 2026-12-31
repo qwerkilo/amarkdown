@@ -1,5 +1,7 @@
 # AMarkdown
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 An Android-first, single-file Markdown editor and viewer built with Rust + Rune. Notes live as
 plain `.md` files in a folder you own; images are embedded as data URLs so one file travels whole.
 
