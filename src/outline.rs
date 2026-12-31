@@ -47,6 +47,7 @@ struct RawHeading {
     level: usize,
     text: String,
     offset: usize,
+    hash: u64,
 }
 
 impl Outline {
@@ -69,7 +70,7 @@ impl Outline {
         let mut entries = Vec::new();
         for span in spans {
             for heading in scan_headings(source, span, &definitions).unwrap_or_default() {
-                let hash = heading_hash(&heading.text);
+                let hash = heading.hash;
                 let ordinal = hash_occurrences.entry(hash).or_insert(0);
                 *ordinal += 1;
                 entries.push(OutlineEntry {
@@ -114,31 +115,50 @@ impl Outline {
         let end = self
             .entries
             .partition_point(|entry| entry.offset < old_window.end);
-        let Some(entries) = self.rebuild_entries(new_headings, first, end, delta) else {
+        if !tail_shiftable(&self.entries[end..], delta) {
             return false;
-        };
-        self.entries = entries;
+        }
+        if headings_unchanged(&self.entries[first..end], &new_headings) {
+            for (entry, heading) in self.entries[first..end].iter_mut().zip(new_headings) {
+                entry.offset = heading.offset;
+            }
+            shift_offsets_in_place(&mut self.entries[end..], delta);
+            return true;
+        }
+        self.replace_window(new_headings, first, end, delta);
         true
     }
 
-    fn rebuild_entries(
-        &self,
+    fn replace_window(
+        &mut self,
         new_headings: Vec<RawHeading>,
         first: usize,
         end: usize,
         delta: isize,
-    ) -> Option<Vec<OutlineEntry>> {
-        let shifted = shift_entries(&self.entries[end..], delta)?;
-        let mut entries = Vec::with_capacity(first + new_headings.len() + shifted.len());
-        entries.extend_from_slice(&self.entries[..first]);
-        let mut affected = HashMap::new();
+    ) {
+        shift_offsets_in_place(&mut self.entries[end..], delta);
+        let mut affected: HashMap<u64, usize> = HashMap::new();
         for entry in &self.entries[first..end] {
-            affected.insert(entry.hash, 0usize);
+            affected.insert(entry.hash, 0);
         }
-        push_new_headings(&mut entries, &new_headings, &mut affected);
-        entries.extend(shifted);
-        recompute_affected_keys(&mut entries, &mut affected);
-        Some(entries)
+        for heading in &new_headings {
+            affected.insert(heading.hash, 0);
+        }
+        for entry in &self.entries[..first] {
+            if let Some(count) = affected.get_mut(&entry.hash) {
+                *count += 1;
+            }
+        }
+        let new_entries = build_window_entries(new_headings, &mut affected);
+        let new_len = new_entries.len();
+        if new_len == end - first {
+            for (slot, new_entry) in self.entries[first..end].iter_mut().zip(new_entries) {
+                *slot = new_entry;
+            }
+        } else {
+            self.entries.splice(first..end, new_entries);
+        }
+        recompute_tail_keys(&mut self.entries[first + new_len..], &mut affected);
     }
 
     /// Headings in source order.
@@ -163,37 +183,53 @@ impl Outline {
     }
 }
 
-fn shift_entries(entries: &[OutlineEntry], delta: isize) -> Option<Vec<OutlineEntry>> {
-    let mut shifted = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let offset = blocks::shift_offset(entry.offset, delta)?;
-        let mut entry = entry.clone();
-        entry.offset = offset;
-        shifted.push(entry);
+fn tail_shiftable(entries: &[OutlineEntry], delta: isize) -> bool {
+    match (entries.first(), entries.last()) {
+        (Some(first), Some(last)) => {
+            blocks::shift_offset(first.offset, delta).is_some()
+                && blocks::shift_offset(last.offset, delta).is_some()
+        }
+        _ => true,
     }
-    Some(shifted)
 }
 
-fn push_new_headings(
-    entries: &mut Vec<OutlineEntry>,
-    new_headings: &[RawHeading],
+fn headings_unchanged(old: &[OutlineEntry], new: &[RawHeading]) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new).all(|(entry, heading)| {
+            entry.level == heading.level && entry.text == heading.text && entry.hash == heading.hash
+        })
+}
+
+fn shift_offsets_in_place(entries: &mut [OutlineEntry], delta: isize) {
+    for entry in entries {
+        if let Some(offset) = blocks::shift_offset(entry.offset, delta) {
+            entry.offset = offset;
+        }
+    }
+}
+
+fn build_window_entries(
+    headings: Vec<RawHeading>,
     affected: &mut HashMap<u64, usize>,
-) {
-    for heading in new_headings {
-        let hash = heading_hash(&heading.text);
-        affected.insert(hash, 0usize);
+) -> Vec<OutlineEntry> {
+    let mut entries = Vec::with_capacity(headings.len());
+    for heading in headings {
+        let count = affected.entry(heading.hash).or_insert(0);
+        *count += 1;
+        let ordinal = *count;
         entries.push(OutlineEntry {
             level: heading.level,
-            text: heading.text.clone(),
+            text: heading.text,
             offset: heading.offset,
-            key: String::new(),
-            hash,
-            ordinal: 0,
+            key: format_key(heading.hash, ordinal),
+            hash: heading.hash,
+            ordinal,
         });
     }
+    entries
 }
 
-fn recompute_affected_keys(entries: &mut [OutlineEntry], affected: &mut HashMap<u64, usize>) {
+fn recompute_tail_keys(entries: &mut [OutlineEntry], affected: &mut HashMap<u64, usize>) {
     if affected.is_empty() {
         return;
     }
@@ -202,7 +238,7 @@ fn recompute_affected_keys(entries: &mut [OutlineEntry], affected: &mut HashMap<
             *count += 1;
             if entry.ordinal != *count {
                 entry.ordinal = *count;
-                entry.key = format_key(entry.hash, entry.ordinal);
+                entry.key = format_key(entry.hash, *count);
             }
         }
     }
@@ -238,10 +274,12 @@ fn scan_headings(
         {
             let text = plain_heading_text(&text, definitions);
             if !text.is_empty() {
+                let hash = heading_hash(&text);
                 headings.push(RawHeading {
                     level,
                     text,
                     offset,
+                    hash,
                 });
             }
         }

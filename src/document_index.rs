@@ -299,32 +299,75 @@ impl DocumentIndex {
         {
             self.find_cache = None;
         }
-        if self.blocks.is_synced_to(source) {
-            self.counters.incremental_hits += 1;
-            return RefreshPath::Incremental;
+        match self.prepare_incremental(source) {
+            IncrementalPlan::Unchanged => {
+                self.counters.incremental_hits += 1;
+                RefreshPath::Incremental
+            }
+            IncrementalPlan::Fallback => {
+                self.refresh_full(source);
+                self.counters.full_fallbacks += 1;
+                RefreshPath::FullFallback
+            }
+            IncrementalPlan::Ready {
+                change,
+                owner,
+                old_owner_range,
+            } => {
+                if self.apply_incremental(source, &change, owner, old_owner_range) {
+                    self.counters.incremental_hits += 1;
+                    RefreshPath::Incremental
+                } else {
+                    self.refresh_full(source);
+                    self.counters.full_fallbacks += 1;
+                    RefreshPath::FullFallback
+                }
+            }
         }
-        if self.try_refresh_incremental(source) {
-            self.counters.incremental_hits += 1;
-            return RefreshPath::Incremental;
-        }
-        self.refresh_full(source);
-        self.counters.full_fallbacks += 1;
-        RefreshPath::FullFallback
     }
 
-    fn try_refresh_incremental(&mut self, source: &str) -> bool {
-        let Some((change, owner, old_owner_range)) = self.incremental_target(source) else {
-            return false;
+    fn prepare_incremental(&self, source: &str) -> IncrementalPlan {
+        let Some(old_source) = self.blocks.synced_source() else {
+            return IncrementalPlan::Fallback;
         };
+        let Some(change) = source_change(old_source, source) else {
+            return IncrementalPlan::Unchanged;
+        };
+        if self.leaf_index.malformed_custom()
+            || !ordinary_edit_allowed(old_source, source, &change)
+            || edit_touches_definition(old_source, source, &change)
+        {
+            return IncrementalPlan::Fallback;
+        }
+        let Some(owner) = locate_owner(self.blocks.blocks(), &change) else {
+            return IncrementalPlan::Fallback;
+        };
+        let Some(old_owner_range) = markdown_owner_range(self.blocks.blocks(), owner) else {
+            return IncrementalPlan::Fallback;
+        };
+        IncrementalPlan::Ready {
+            change,
+            owner,
+            old_owner_range,
+        }
+    }
+
+    fn apply_incremental(
+        &mut self,
+        source: &str,
+        change: &SourceChange,
+        owner: usize,
+        old_owner_range: Range<usize>,
+    ) -> bool {
         let Some(update) =
             self.leaf_index
-                .try_update(source, &change, owner, old_owner_range.clone())
+                .try_update(source, change, owner, old_owner_range.clone())
         else {
             return false;
         };
         if !self
             .blocks
-            .apply_incremental(source, &change, owner, old_owner_range)
+            .apply_incremental(source, change, owner, old_owner_range)
         {
             return false;
         }
@@ -381,20 +424,6 @@ impl DocumentIndex {
             cache.refreshed_changed = changed;
         }
         true
-    }
-
-    fn incremental_target(&self, source: &str) -> Option<(SourceChange, usize, Range<usize>)> {
-        let old_source = self.blocks.synced_source()?;
-        let change = source_change(old_source, source)?;
-        if self.leaf_index.malformed_custom()
-            || !ordinary_edit_allowed(old_source, source, &change)
-            || edit_touches_definition(old_source, source, &change)
-        {
-            return None;
-        }
-        let owner = locate_owner(self.blocks.blocks(), &change)?;
-        let old_owner_range = markdown_owner_range(self.blocks.blocks(), owner)?;
-        Some((change, owner, old_owner_range))
     }
 
     fn refresh_full(&mut self, source: &str) {
@@ -598,10 +627,28 @@ impl DocumentIndex {
     }
 }
 
+enum IncrementalPlan {
+    Unchanged,
+    Fallback,
+    Ready {
+        change: SourceChange,
+        owner: usize,
+        old_owner_range: Range<usize>,
+    },
+}
+
 fn locate_owner(blocks: &[Block], change: &SourceChange) -> Option<usize> {
-    blocks.iter().position(|block| {
-        block.range.start <= change.old.start && change.old.end <= block.range.end
-    })
+    let old = &change.old;
+    if old.start > old.end {
+        return None;
+    }
+    let index = if old.is_empty() {
+        blocks.partition_point(|block| block.range.end < old.start)
+    } else {
+        blocks.partition_point(|block| block.range.end <= old.start)
+    };
+    let block = blocks.get(index)?;
+    (block.range.start <= old.start && old.end <= block.range.end).then_some(index)
 }
 
 fn markdown_owner_range(blocks: &[Block], owner: usize) -> Option<Range<usize>> {
@@ -1080,6 +1127,68 @@ mod tests {
             ));
         }
         source
+    }
+
+    fn benchmark_document() -> String {
+        const FILLER: &str = "Paragraph filler text for the long document benchmark. ";
+        let mut base_len = 0usize;
+        for index in 0..1_000 {
+            base_len += format!("## Section {index}\n\n").len() + FILLER.len() + 2;
+        }
+        let extra = 288_780usize.saturating_sub(base_len);
+        let per_section = extra / 1_000;
+        let remainder = extra % 1_000;
+        let mut source = String::with_capacity(288_780);
+        for index in 0..1_000 {
+            source.push_str(&format!("## Section {index}\n\n"));
+            source.push_str(FILLER);
+            source.extend(std::iter::repeat_n(
+                'x',
+                per_section + usize::from(index < remainder),
+            ));
+            source.push_str("\n\n");
+        }
+        source
+    }
+
+    #[test]
+    fn long_document_middle_edit_is_incremental_and_structural_edit_falls_back() {
+        let mut source = benchmark_document();
+        assert_eq!(source.len(), 288_780);
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        assert_eq!(index.preview_slot_count(), 2_000);
+        assert_eq!(index.leaf_block_count(), 2_000);
+        index.reset_counters();
+        let (paragraph, _) = source
+            .match_indices("Paragraph filler text for the long document benchmark. ")
+            .nth(500)
+            .expect("middle section paragraph");
+        let middle = paragraph + 10;
+        source.replace_range(middle..middle + 1, "y");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        let counters = index.counters();
+        assert_eq!(counters.incremental_hits, 1);
+        assert_eq!(counters.full_fallbacks, 0);
+        assert!((1..=3).contains(&counters.block_rescans));
+        assert!((1..=3).contains(&counters.preview_slots_rebuilt));
+        assert!(counters.shifted_blocks > 900);
+        assert!(counters.preview_slots_shifted > 900);
+        assert_eq!(counters.definition_rebuilds, 0);
+
+        let heading = source.find("## Section 500").expect("middle heading");
+        source.replace_range(heading..heading + 1, "x");
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        assert_eq!(index.counters().full_fallbacks, 1);
+        assert_eq!(index.counters().incremental_hits, 1);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
     }
 
     #[test]
@@ -1572,11 +1681,7 @@ mod tests {
 
     #[test]
     fn random_edit_sequences_match_full_oracle_and_exercise_both_paths() {
-        let mut sources: Vec<String> = fixtures()
-            .into_iter()
-            .map(|(_, source)| source)
-            .take(3)
-            .collect();
+        let mut sources: Vec<String> = fixtures().into_iter().map(|(_, source)| source).collect();
         sources.extend(edge_documents().into_iter().map(|(_, source)| source));
         let alphabet: Vec<&str> = vec![
             "a", "Z", "0", " ", "中", "🚀", "\n", "#", "`", "<", "[", "|", "-", "\r\n", "  ",
@@ -1759,7 +1864,7 @@ mod tests {
 
     #[test]
     fn random_edit_and_find_replace_sequences_match_full_oracle() {
-        let mut sources: Vec<(String, String)> = fixtures().into_iter().take(2).collect();
+        let mut sources: Vec<(String, String)> = fixtures().into_iter().collect();
         sources.extend(
             edge_documents()
                 .into_iter()

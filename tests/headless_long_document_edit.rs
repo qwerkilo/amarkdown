@@ -160,7 +160,21 @@ fn long_document_edit_matches_full_preview_blocks_autosave_and_draft_failure() {
     // Ordinary middle-document edit: only the affected block and neighbours are rescanned.
     tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
+    rt.update(|state, _| state.reset_counters());
     replace_all(&mut rt, "needle", "found");
+    rt.update(|state, _| {
+        let counters = state.counters();
+        assert!(
+            counters.incremental_hits >= 1,
+            "ordinary edit hits incremental path"
+        );
+        assert_eq!(
+            counters.full_fallbacks, 0,
+            "ordinary edit avoids full fallback"
+        );
+        assert!((1..=3).contains(&counters.block_rescans));
+        assert_eq!(counters.definition_rebuilds, 0);
+    });
     let edited = original.replace("needle", "found");
     assert_eq!(source_textbox_text(&rt), edited);
     tap_button(&mut rt, strings::OUTLINE);

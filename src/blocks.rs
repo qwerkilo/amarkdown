@@ -217,11 +217,6 @@ impl BlockView {
         self.synced_source = Some(source.to_owned());
     }
 
-    /// Whether the last synced source is exactly `source`.
-    pub(crate) fn is_synced_to(&self, source: &str) -> bool {
-        self.synced_source.as_deref() == Some(source)
-    }
-
     /// The last source synchronised into this view, when one exists.
     pub(crate) fn synced_source(&self) -> Option<&str> {
         self.synced_source.as_deref()
@@ -242,19 +237,42 @@ impl BlockView {
         else {
             return false;
         };
-        self.blocks[owner].range = old_owner_range.start..new_end;
-        self.blocks[owner].kind = BlockKind::Markdown {
-            start: old_owner_range.start,
-            text: source[old_owner_range.start..new_end].to_owned(),
+        let replacement = &source[change.new.clone()];
+        let relative =
+            change.old.start - old_owner_range.start..change.old.end - old_owner_range.start;
+        let owner_block = &mut self.blocks[owner];
+        let BlockKind::Markdown { start, text } = &mut owner_block.kind else {
+            return false;
         };
-        for block in &mut self.blocks[owner + 1..] {
-            let new_range = shift_range(block.range.clone(), delta);
-            if let BlockKind::Markdown { start, .. } = &mut block.kind {
-                *start = new_range.start;
-            }
-            block.range = new_range;
+        if relative.end > text.len() {
+            return false;
         }
-        self.synced_source = Some(source.to_owned());
+        text.replace_range(relative, replacement);
+        *start = old_owner_range.start;
+        owner_block.range = old_owner_range.start..new_end;
+        if !self.shift_later_blocks(owner, delta) {
+            return false;
+        }
+        match self.synced_source.as_mut() {
+            Some(synced) => synced.replace_range(change.old.clone(), replacement),
+            None => self.synced_source = Some(source.to_owned()),
+        }
+        true
+    }
+
+    fn shift_later_blocks(&mut self, owner: usize, delta: isize) -> bool {
+        for block in &mut self.blocks[owner + 1..] {
+            let Some(new_start) = shift_offset(block.range.start, delta) else {
+                return false;
+            };
+            let Some(new_end) = shift_offset(block.range.end, delta) else {
+                return false;
+            };
+            if let BlockKind::Markdown { start, .. } = &mut block.kind {
+                *start = new_start;
+            }
+            block.range = new_start..new_end;
+        }
         true
     }
 
@@ -281,10 +299,14 @@ impl BlockView {
     }
 
     fn later_blocks_shiftable(&self, owner: usize, delta: isize) -> bool {
-        self.blocks[owner + 1..].iter().all(|block| {
-            shift_offset(block.range.start, delta).is_some()
-                && shift_offset(block.range.end, delta).is_some()
-        })
+        let tail = &self.blocks[owner + 1..];
+        match (tail.first(), tail.last()) {
+            (Some(first), Some(last)) => {
+                shift_offset(first.range.start, delta).is_some()
+                    && shift_offset(last.range.end, delta).is_some()
+            }
+            _ => true,
+        }
     }
 
     /// Ordered blocks recognised in the last synced source.
@@ -653,11 +675,6 @@ pub(crate) fn shift_offset(offset: usize, delta: isize) -> Option<usize> {
     } else {
         offset.checked_sub(delta.unsigned_abs())
     }
-}
-
-fn shift_range(range: Range<usize>, delta: isize) -> Range<usize> {
-    shift_offset(range.start, delta).expect("validated range start shift")
-        ..shift_offset(range.end, delta).expect("validated range end shift")
 }
 
 fn trim_custom_block_end(source: &str, open_start: usize, close_end: usize) -> usize {
