@@ -90,6 +90,16 @@ class ApkBuildTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             apk_build.device_path(Path("/tmp/elsewhere.apk"))
 
+    def test_finish_target_dir_keeps_or_cleans(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            target.mkdir()
+            (target / "marker").write_text("x")
+            apk_build.finish_target_dir(target, False)
+            self.assertTrue(target.is_dir())
+            apk_build.finish_target_dir(target, True)
+            self.assertFalse(target.exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

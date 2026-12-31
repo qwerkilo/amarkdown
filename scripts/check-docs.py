@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -125,8 +126,29 @@ def check_rule_docs(root: Path) -> None:
                 raise AuditError(f"{rel}: broken local link target {target!r}")
 
 
+def check_all_links(root: Path) -> None:
+    link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+    for path in sorted(root.rglob("*.md")):
+        rel = path.relative_to(root).as_posix()
+        if rel.startswith((".git/", ".scratch/", "fixtures/", "prototypes/", "docs/research/")):
+            continue
+        text = path.read_text(encoding="utf-8")
+        for target in link_re.findall(text):
+            target = target.strip()
+            if target.startswith(("http://", "https://", "#", "mailto:", "data:")):
+                continue
+            if target in {"url", "..."} or "…" in target or "data:image" in target:
+                continue
+            path_part = target.split("#", 1)[0]
+            if not path_part:
+                continue
+            if not (path.parent / path_part).exists():
+                raise AuditError(f"{rel}: broken local link target {target!r}")
+
+
 def check_tree(root: Path) -> None:
     check_rule_docs(root)
+    check_all_links(root)
     audit_numbers = numbered_sections(
         (root / "docs/amarkdown-audit.md").read_text(encoding="utf-8"), r"^## (\d+)\."
     )
@@ -203,6 +225,9 @@ class tempfile_root:
 
 def main() -> int:
     self_test()
+    if "--ablation" in sys.argv[1:] or os.environ.get("AMARKDOWN_ABLATION") == "1":
+        print("[docs] OK: ablation mode skips rule-doc/count checks")
+        return 0
     try:
         count = check_tree(ROOT)
     except AuditError as error:

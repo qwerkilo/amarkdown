@@ -203,8 +203,8 @@ cargo test --offline --test offline_audit
   offline tests）。本环境的 `/mnt/sdcard` 是 noexec。
 - Android 就绪检查：`bash scripts/android-doctor.sh`；构建前提与 **APK 签名用 NP Manager**
   （`np_sign_apk`，MCP 端点 `http://127.0.0.1:8787/mcp`）的记录见 `docs/android-build.md`。
-- 评审判断类标准见 `CODING_STANDARDS.md`；本地 tracker 的 ticket 关闭与 code-review 基点约定见
-  `docs/agents/issue-tracker.md`。
+- 评审判断类标准与 issue tracker 约定已按 AI 规则审计精简；当前见 `AGENTS.md` 与
+  `scripts/check-issues.py`（原 `CODING_STANDARDS.md`/`docs/agents/` 已删除）。
 
 ## 10. P1 阅读与导航收尾审计（大纲/TOC、查找替换、文档统计）
 

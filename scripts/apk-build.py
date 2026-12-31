@@ -121,6 +121,14 @@ def profile_dir(profile: str) -> str:
     return "debug" if profile == "dev" else "release"
 
 
+def finish_target_dir(target_dir: Path, clean_target: bool) -> None:
+    if clean_target:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        log(f"cleaned target dir: {target_dir}")
+    else:
+        log(f"target retained: {target_dir} (use --clean-target or rm -rf to reclaim)")
+
+
 def build_rust_lib(target_dir: Path, cc: Path, ar: Path, linker: Path, jobs: int, profile: str = "release") -> Path:
     env = os.environ.copy()
     env.update(
@@ -578,6 +586,9 @@ def main() -> None:
     parser.add_argument("--version-name", default=None, help="default 0.1.0+<short git sha>")
     parser.add_argument("--no-sign", action="store_true", help="skip NP Manager signing (verify unsigned APK only)")
     parser.add_argument("--keep-build", action="store_true", help="keep the scratch build directory")
+    target_group = parser.add_mutually_exclusive_group()
+    target_group.add_argument("--clean-target", action="store_true", help="remove the cargo target dir after the build")
+    target_group.add_argument("--keep-target", action="store_true", help="keep the cargo target dir after the build (default)")
     args = parser.parse_args()
     started = time.monotonic()
 
@@ -657,6 +668,7 @@ def main() -> None:
             pass
         if not args.keep_build:
             shutil.rmtree(build_dir, ignore_errors=True)
+        finish_target_dir(target_dir, args.clean_target)
 
 
 if __name__ == "__main__":

@@ -75,13 +75,16 @@ bash scripts/build-apk-debug.sh
 # signed output: /sdcard/Download/amarkdown-debug.apk  (also /mnt/sdcard/Download/...)
 bash scripts/build-apk-debug.sh --no-sign --output /tmp/opencode/amarkdown-debug-unsigned.apk
 bash scripts/build-apk-debug.sh --profile dev --keep-build --version-name 0.1.0+debug-manual
+bash scripts/build-apk-debug.sh --clean-target   # remove the target dir after the final build
 ```
 
 The script prints each stage, the target-dir state and total elapsed time, and fails loudly on
 packaging mistakes that previously crashed the device at startup. Reuse the same `--target-dir`
 (default `/tmp/opencode/amarkdown-target-apk`) across consecutive rebuilds in one fix cycle so
-unchanged release/LTO crates are reused; a fresh target can take several minutes. Clean the
-target after the final APK if disk space is tight:
+unchanged release/LTO crates are reused; a fresh target can take several minutes. After the
+build the script reports whether the target was retained or cleaned; pass `--clean-target` to
+remove the target automatically after the final APK (or use `--keep-target`, the default, to
+reuse it for the next rebuild):
 
 - Rust `cdylib` build with `--release` by default (`opt-level = 3`, fat LTO, stripped symbols),
   `-Wl,-z,max-page-size=0x4000` (16 KiB ELF LOAD alignment) and up to 8 retries for the box64

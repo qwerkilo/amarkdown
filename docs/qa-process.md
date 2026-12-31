@@ -11,6 +11,7 @@
 - 可选质量：`bash scripts/quality-doctor.sh` → `bash scripts/coverage.sh`、`bash scripts/crap-gate.sh`
   （改动函数 ≤10 + 基线无回归；传 merge-base）、`bash scripts/mutants.sh`（五模块 report-only）。
 - 真机：`docs/android-saf-manual-verification.md` 手工清单；本环境设备项均标 UNVERIFIED。
+- 规则消融实验：`python3 scripts/rules-ablation.py self-test`（已接入 `check.sh`）；`blind`/`report` 子命令用于匿名补丁与中位数淘汰统计。
 
 ## 六类测试
 
