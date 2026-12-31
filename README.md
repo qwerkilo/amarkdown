@@ -603,7 +603,7 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **550 tests,
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **555 tests,
 208 theme golden PNGs (ticket 13 intentionally refreshed the 104 `preview`/`blocks` baselines for the new preview 「查找」 top-bar button and action spacing while the 104 `library`/`edit-palette` baselines stayed byte-identical; ticket 13's review fixes added 8 tests without changing any golden PNG, ticket 12 and prior follow-ups kept all 208 byte-identical, and ticket 15's final integration added 4 cross-slice regression tests (526→530) with all 208 golden PNGs still byte-identical and no production source changes), 6,136 text / 3,432 border regions** (see `docs/amarkdown-audit.md`
 §23–§42, ticket 12 §47, ticket 13 §48 and ticket 15 §49, the ticket-07 closeout in §39, review-fix record in §40, external-file-open §41 and
 multi-directory §42). The ticket-07 full closeout run

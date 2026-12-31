@@ -12,7 +12,7 @@ use std::ops::Range;
 
 use rune::TextEdit;
 
-use crate::block_index::{LeafBlock, LeafKind};
+use crate::block_index::{LeafBlock, LeafKind, LeafUpdate};
 use crate::blocks::{
     Block, BlockKind, ListKind, ListPrefix, instant_atx_heading_content as atx_heading_content,
     instant_block_starter_line as block_starter_line, instant_is_closing_fence as is_closing_fence,
@@ -20,7 +20,7 @@ use crate::blocks::{
     instant_leading_indent_columns as leading_indent_columns,
     instant_opening_fence as opening_fence_raw,
     instant_setext_underline_level as setext_underline_level,
-    instant_thematic_break as thematic_break, parse_list_prefix,
+    instant_thematic_break as thematic_break, parse_list_prefix, shift_offset,
 };
 use crate::format::{self, FormatAction};
 use crate::session::{EditOutcome, EditingSession};
@@ -150,6 +150,12 @@ impl PreviewSlot {
             PreviewSlot::Custom { .. } => None,
         }
     }
+
+    fn ordinal(&self) -> usize {
+        match self {
+            PreviewSlot::Standard { ordinal, .. } | PreviewSlot::Custom { ordinal, .. } => *ordinal,
+        }
+    }
 }
 
 /// Source-derived preview slots, definitions, and editable block ranges cached once per
@@ -231,55 +237,96 @@ impl PreviewModel {
         }
     }
 
-    /// Builds preview slots from the incrementally maintained leaf index without rescanning the
-    /// whole Markdown source; definitions come from the per-leaf flags.
-    pub(crate) fn build_from_leaves(source: &str, blocks: &[Block], leaves: &[LeafBlock]) -> Self {
-        let mut slots = Vec::new();
-        let mut editable = Vec::new();
-        let mut ordinal = 0usize;
-        for leaf in leaves {
-            match leaf.kind {
-                LeafKind::Standard(kind) => {
-                    let block = EditableBlock {
-                        range: leaf.range.clone(),
-                        kind,
-                    };
-                    let key = rendered_block_key(ordinal);
-                    editable.push(block.clone());
-                    slots.push(PreviewSlot::Standard {
-                        ordinal,
-                        range: leaf.range.clone(),
-                        block,
-                        key,
-                    });
-                    ordinal += 1;
-                }
-                LeafKind::Custom => {
-                    let key = blocks
-                        .get(leaf.owner)
-                        .and_then(|block| custom_source_keys(&block.kind))
-                        .map(|(key, _)| key)
-                        .unwrap_or_else(|| format!("preview-row-{}", slots.len()));
-                    slots.push(PreviewSlot::Custom {
-                        ordinal,
-                        block_index: leaf.owner,
-                        range: leaf.range.clone(),
-                        key,
-                    });
-                }
-            }
+    /// Applies an ordinary in-text leaf update without rebuilding the whole preview model:
+    /// only the affected leaf window's slots/editable blocks are rebuilt, later slots and
+    /// editable ranges shift by the edit delta, and document-wide definitions stay cached.
+    /// Returns `false` without mutating when the update shape or ranges cannot be applied.
+    pub(crate) fn apply_incremental(
+        &mut self,
+        update: &LeafUpdate,
+        blocks: &[Block],
+        leaves: &[LeafBlock],
+    ) -> bool {
+        let Some((standard_before, old_standard)) = self.replacement_bounds(update, leaves.len())
+        else {
+            return false;
+        };
+        let Some((new_slots, new_editable, standard_after)) = build_leaf_slots(
+            blocks,
+            leaves,
+            update.replace_start,
+            update.replace_end,
+            standard_before,
+        ) else {
+            return false;
+        };
+        let Some(editable_end) = replacement_editable_end(
+            standard_before,
+            old_standard,
+            standard_after,
+            self.editable.len(),
+        ) else {
+            return false;
+        };
+        if !can_shift_after(
+            &self.slots,
+            &self.editable,
+            update.replace_end,
+            editable_end,
+            update.delta,
+        ) {
+            return false;
         }
-        let definitions = leaves
-            .iter()
-            .filter(|leaf| leaf.link_definition)
-            .map(|leaf| &source[leaf.range.clone()])
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        Self {
-            slots,
-            editable,
-            definitions,
+        self.splice_and_shift(
+            update,
+            standard_before,
+            editable_end,
+            new_slots,
+            new_editable,
+        );
+        true
+    }
+
+    fn replacement_bounds(&self, update: &LeafUpdate, leaf_count: usize) -> Option<(usize, usize)> {
+        if self.slots.len() != leaf_count
+            || update.replace_start > update.replace_end
+            || update.replace_end > self.slots.len()
+            || update.replace_end - update.replace_start != update.rescanned
+        {
+            return None;
         }
+        let standard_before = self.standard_before(update.replace_start)?;
+        let old_standard =
+            standard_in_slots(&self.slots, update.replace_start, update.replace_end)?;
+        Some((standard_before, old_standard))
+    }
+
+    fn standard_before(&self, slot_index: usize) -> Option<usize> {
+        if let Some(slot) = self.slots.get(slot_index) {
+            return Some(slot.ordinal());
+        }
+        (slot_index == self.slots.len()).then_some(self.editable.len())
+    }
+
+    fn splice_and_shift(
+        &mut self,
+        update: &LeafUpdate,
+        standard_before: usize,
+        editable_end: usize,
+        new_slots: Vec<PreviewSlot>,
+        new_editable: Vec<EditableBlock>,
+    ) {
+        self.slots
+            .splice(update.replace_start..update.replace_end, new_slots);
+        self.editable
+            .splice(standard_before..editable_end, new_editable);
+        shift_after(
+            &mut self.slots,
+            &mut self.editable,
+            update.replace_end,
+            editable_end,
+            update.delta,
+        );
     }
 
     pub(crate) fn slots(&self) -> &[PreviewSlot] {
@@ -332,6 +379,132 @@ impl PreviewModel {
             range.start <= offset && offset < range.end
         })?;
         Some(self.row_key(index, active))
+    }
+}
+
+fn standard_in_slots(slots: &[PreviewSlot], start: usize, end: usize) -> Option<usize> {
+    let range = slots.get(start..end)?;
+    Some(
+        range
+            .iter()
+            .filter(|slot| slot.standard().is_some())
+            .count(),
+    )
+}
+
+fn replacement_editable_end(
+    standard_before: usize,
+    old_standard: usize,
+    standard_after: usize,
+    editable_len: usize,
+) -> Option<usize> {
+    let editable_end = standard_before.checked_add(old_standard)?;
+    if standard_after < standard_before
+        || standard_after - standard_before != old_standard
+        || editable_end > editable_len
+    {
+        return None;
+    }
+    Some(editable_end)
+}
+
+fn build_leaf_slots(
+    blocks: &[Block],
+    leaves: &[LeafBlock],
+    start: usize,
+    end: usize,
+    standard_before: usize,
+) -> Option<(Vec<PreviewSlot>, Vec<EditableBlock>, usize)> {
+    let new_leaves = leaves.get(start..end)?;
+    let mut slots = Vec::with_capacity(new_leaves.len());
+    let mut editable = Vec::new();
+    let mut ordinal = standard_before;
+    for (offset, leaf) in new_leaves.iter().enumerate() {
+        match leaf.kind {
+            LeafKind::Standard(kind) => {
+                let block = EditableBlock {
+                    range: leaf.range.clone(),
+                    kind,
+                };
+                let key = rendered_block_key(ordinal);
+                slots.push(PreviewSlot::Standard {
+                    ordinal,
+                    range: leaf.range.clone(),
+                    block: block.clone(),
+                    key,
+                });
+                editable.push(block);
+                ordinal += 1;
+            }
+            LeafKind::Custom => {
+                let slot_index = start + offset;
+                let key = blocks
+                    .get(leaf.owner)
+                    .and_then(|block| custom_source_keys(&block.kind))
+                    .map(|(key, _)| key)
+                    .unwrap_or_else(|| format!("preview-row-{slot_index}"));
+                slots.push(PreviewSlot::Custom {
+                    ordinal,
+                    block_index: leaf.owner,
+                    range: leaf.range.clone(),
+                    key,
+                });
+            }
+        }
+    }
+    Some((slots, editable, ordinal))
+}
+
+fn shifted_range(range: &Range<usize>, delta: isize) -> Option<Range<usize>> {
+    Some(shift_offset(range.start, delta)?..shift_offset(range.end, delta)?)
+}
+
+fn can_shift_after(
+    slots: &[PreviewSlot],
+    editable: &[EditableBlock],
+    slot_start: usize,
+    editable_start: usize,
+    delta: isize,
+) -> bool {
+    slots[slot_start..]
+        .iter()
+        .all(|slot| shifted_range(slot.range(), delta).is_some())
+        && editable[editable_start..]
+            .iter()
+            .all(|block| shifted_range(&block.range, delta).is_some())
+}
+
+fn shift_after(
+    slots: &mut [PreviewSlot],
+    editable: &mut [EditableBlock],
+    slot_start: usize,
+    editable_start: usize,
+    delta: isize,
+) {
+    for slot in &mut slots[slot_start..] {
+        shift_slot(slot, delta);
+    }
+    for block in &mut editable[editable_start..] {
+        if let Some(range) = shifted_range(&block.range, delta) {
+            block.range = range;
+        }
+    }
+}
+
+fn shift_slot(slot: &mut PreviewSlot, delta: isize) {
+    match slot {
+        PreviewSlot::Standard { range, block, .. } => {
+            let Some(new) = shifted_range(range, delta) else {
+                return;
+            };
+            block.range = new.clone();
+            *range = new;
+        }
+        PreviewSlot::Custom { range, .. } => {
+            if let Some(new) = shifted_range(range, delta) {
+                *range = new;
+            }
+        }
     }
 }
 

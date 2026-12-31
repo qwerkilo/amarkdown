@@ -99,7 +99,10 @@ impl Outline {
         new_window: Range<usize>,
         delta: isize,
     ) -> bool {
-        if old_window.start > old_window.end || new_window.start > new_window.end {
+        if old_window.start > old_window.end
+            || new_window.start > new_window.end
+            || !line_boundary(new_source, new_window.start)
+        {
             return false;
         }
         let Some(new_headings) = scan_headings(new_source, new_window, &self.definitions) else {
@@ -209,6 +212,12 @@ fn valid_window(source: &str, window: &Range<usize>) -> bool {
     window.end <= source.len()
         && source.is_char_boundary(window.start)
         && source.is_char_boundary(window.end)
+}
+
+/// A heading scan window must begin at the document start or just after a newline so a slice
+/// starting mid-line (for example after a leading UTF-8 BOM) cannot invent line context.
+fn line_boundary(source: &str, offset: usize) -> bool {
+    offset == 0 || (offset <= source.len() && source.as_bytes().get(offset - 1) == Some(&b'\n'))
 }
 
 fn scan_headings(
@@ -751,6 +760,11 @@ mod tests {
         let reversed = std::ops::Range { start: 5, end: 2 };
         assert!(!outline.apply_incremental(source, reversed, 0..0, 0));
         assert_eq!(outline, before);
+        let bom = "\u{feff}# Title\r\n\r\nBody\r\n";
+        let mut bom_outline = Outline::from_source(bom);
+        let bom_before = bom_outline.clone();
+        assert!(!bom_outline.apply_incremental(bom, 3..12, 3..12, 0));
+        assert_eq!(bom_outline, bom_before);
     }
 
     #[test]
