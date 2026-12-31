@@ -463,6 +463,62 @@ fn add_second_root_keeps_first_switches_roots_and_isolates_search_crud() {
 }
 
 #[test]
+fn multi_directory_instant_preview_inline_edits_stay_in_active_root() {
+    let (a, b) = fixture_pair();
+    let control = MultiControl::new(
+        &[
+            ("tree://a", "甲目录", a.path()),
+            ("tree://b", "乙目录", b.path()),
+        ],
+        Some("tree://a"),
+    );
+    let mut rt = launch_multi(&control, WINDOW);
+
+    // Inline-edit a paragraph in A: autosave writes only into A's shared-name note.
+    open_card(&mut rt, "共享.md");
+    rt.click_by_role(
+        "article",
+        &strings::edit_block_label(2, strings::BLOCK_PARAGRAPH),
+    );
+    advance(&mut rt, 0.15);
+    type_text(&mut rt, "甲增");
+    advance(&mut rt, 0.8);
+    assert_eq!(a.read_text("共享.md"), "# 甲共享\n\n来自甲目录。甲增\n");
+    assert_eq!(b.read_text("共享.md"), "# 乙共享\n\n来自乙目录。\n");
+    tap_button(&mut rt, strings::BACK);
+
+    // Switch to B: the same-named note opens B's content and inline edits stay in B.
+    open_manager(&mut rt);
+    tap_button(&mut rt, &strings::directory_switch_label("乙目录"));
+    pump(&mut rt);
+    open_card(&mut rt, "共享.md");
+    assert!(has_text_containing(&rt.elements(), "来自乙目录。"));
+    rt.click_by_role(
+        "article",
+        &strings::edit_block_label(2, strings::BLOCK_PARAGRAPH),
+    );
+    advance(&mut rt, 0.15);
+    type_text(&mut rt, "乙增");
+    advance(&mut rt, 0.8);
+    assert_eq!(b.read_text("共享.md"), "# 乙共享\n\n来自乙目录。乙增\n");
+    assert_eq!(a.read_text("共享.md"), "# 甲共享\n\n来自甲目录。甲增\n");
+    tap_button(&mut rt, strings::BACK);
+
+    // Switching back to A shows A's edited bytes with a clean idle instant preview.
+    open_manager(&mut rt);
+    tap_button(&mut rt, &strings::directory_switch_label("甲目录"));
+    pump(&mut rt);
+    open_card(&mut rt, "共享.md");
+    assert!(has_text_containing(&rt.elements(), "来自甲目录。甲增"));
+    assert!(!has_text_containing(&rt.elements(), "乙增"));
+    assert!(
+        rt.find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+            .is_err(),
+        "a root switch does not leak an active inline editor into the other root's note"
+    );
+}
+
+#[test]
 fn removing_active_root_switches_to_remaining_root_and_keeps_files() {
     let (a, b) = fixture_pair();
     let control = MultiControl::new(
