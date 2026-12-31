@@ -178,8 +178,18 @@ impl LeafIndex {
             .into_iter()
             .map(|block| LeafBlock::new(block.range, LeafKind::Standard(block.kind), owner))
             .collect();
-        self.leaves
-            .splice(plan.include_start..plan.include_end, new_leaves);
+        let old_len = plan.include_end - plan.include_start;
+        if new_leaves.len() == old_len {
+            for (slot, new_leaf) in self.leaves[plan.include_start..plan.include_end]
+                .iter_mut()
+                .zip(new_leaves)
+            {
+                *slot = new_leaf;
+            }
+        } else {
+            self.leaves
+                .splice(plan.include_start..plan.include_end, new_leaves);
+        }
         let shifted_start = plan.include_start + rescanned;
         self.shift_from(shifted_start, plan.delta)?;
         self.recompute_range(new_source, plan.include_start, shifted_start);
@@ -235,10 +245,14 @@ impl LeafIndex {
     }
 
     fn can_shift_from(&self, index: usize, delta: isize) -> bool {
-        self.leaves[index..].iter().all(|leaf| {
-            shift_offset(leaf.range.start, delta).is_some()
-                && shift_offset(leaf.range.end, delta).is_some()
-        })
+        let tail = &self.leaves[index..];
+        match (tail.first(), tail.last()) {
+            (Some(first), Some(last)) => {
+                shift_offset(first.range.start, delta).is_some()
+                    && shift_offset(last.range.end, delta).is_some()
+            }
+            _ => true,
+        }
     }
 
     fn shift_from(&mut self, index: usize, delta: isize) -> Option<()> {
@@ -276,13 +290,22 @@ fn change_delta(change: &SourceChange) -> Option<isize> {
 
 fn find_affected(leaves: &[LeafBlock], change: &SourceChange) -> Option<usize> {
     let old = &change.old;
-    leaves.iter().position(|leaf| {
-        if old.is_empty() {
-            leaf.range.start <= old.start && old.start <= leaf.range.end
+    if old.start > old.end {
+        return None;
+    }
+    let index = if old.is_empty() {
+        leaves.partition_point(|leaf| leaf.range.end < old.start)
+    } else {
+        leaves.partition_point(|leaf| leaf.range.end <= old.start)
+    };
+    let leaf = leaves.get(index)?;
+    let inside = leaf.range.start <= old.start
+        && if old.is_empty() {
+            old.start <= leaf.range.end
         } else {
-            leaf.range.start <= old.start && old.end <= leaf.range.end
-        }
-    })
+            old.end <= leaf.range.end
+        };
+    inside.then_some(index)
 }
 
 fn validated_rescan(
