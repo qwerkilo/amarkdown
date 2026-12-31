@@ -10,17 +10,21 @@
 #
 # Missing cargo-llvm-cov or llvm-tools-preview is reported as an explicit [skip] (exit 0) locally,
 # but fails with STRICT=1 or CI=1. Use --lcov-only to generate/reuse LCOV without the threshold.
+# Use --fast to skip only the 208-PNG golden snapshot test while still enforcing the module
+# coverage thresholds (inner loop; full run before release).
 # Environment overrides: LLVM_COV, LLVM_PROFDATA, LLVM_TOOLS_DIR, COVERAGE_OUT, STRICT.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 lcov_only=0
+fast=0
 for arg in "$@"; do
   case "$arg" in
     --lcov-only) lcov_only=1 ;;
+    --fast) fast=1 ;;
     -h|--help)
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -85,10 +89,15 @@ printf '[coverage] target=%s\n' "$CARGO_TARGET_DIR"
 printf '[coverage] lcov=%s\n' "$lcov"
 report="$out/coverage-report.md"
 
+cov_args=(--lcov --output-path "$lcov")
+if [[ "$fast" == "1" ]]; then
+  printf '[coverage] fast mode: skipping theme_snapshot_baselines_match_png_and_tree (thresholds still enforced)\n'
+  cov_args+=(-- --skip theme_snapshot_baselines_match_png_and_tree)
+fi
 if [[ "${CHECK_ONLINE:-0}" == "1" || "${CI:-0}" == "1" ]]; then
-  cargo llvm-cov --lcov --output-path "$lcov"
+  cargo llvm-cov "${cov_args[@]}"
 else
-  cargo llvm-cov --offline --lcov --output-path "$lcov"
+  cargo llvm-cov --offline "${cov_args[@]}"
 fi
 
 if [[ "$lcov_only" == "1" ]]; then

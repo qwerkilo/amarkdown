@@ -117,7 +117,11 @@ def ndk_compiler_wrappers(build_dir: Path) -> tuple[Path, Path, Path]:
     return clang, llvm_ar, clang
 
 
-def build_rust_lib(target_dir: Path, cc: Path, ar: Path, linker: Path, jobs: int) -> Path:
+def profile_dir(profile: str) -> str:
+    return "debug" if profile == "dev" else "release"
+
+
+def build_rust_lib(target_dir: Path, cc: Path, ar: Path, linker: Path, jobs: int, profile: str = "release") -> Path:
     env = os.environ.copy()
     env.update(
         {
@@ -135,13 +139,13 @@ def build_rust_lib(target_dir: Path, cc: Path, ar: Path, linker: Path, jobs: int
         "--lib",
         "--target",
         "aarch64-linux-android",
-        "--",
-        "-C",
-        "link-arg=-Wl,-z,max-page-size=0x4000",
     ]
+    if profile == "release":
+        cmd.append("--release")
+    cmd.extend(["--", "-C", "link-arg=-Wl,-z,max-page-size=0x4000"])
     last = ""
     for attempt in range(1, 9):
-        log(f"building Rust cdylib (attempt {attempt}/8)")
+        log(f"building Rust cdylib [{profile}] (attempt {attempt}/8)")
         result = run(cmd, cwd=REPO, env=env, capture=True)
         if result.returncode == 0:
             break
@@ -161,7 +165,7 @@ def build_rust_lib(target_dir: Path, cc: Path, ar: Path, linker: Path, jobs: int
         time.sleep(0.5)
     else:
         raise SystemExit(f"[apk] cargo rustc failed after retries:\n{last}")
-    lib = target_dir / "aarch64-linux-android" / "debug" / "libamarkdown.so"
+    lib = target_dir / "aarch64-linux-android" / profile_dir(profile) / "libamarkdown.so"
     if not lib.is_file():
         raise SystemExit(f"[apk] built library missing: {lib}")
     verify_elf_alignment(lib)
@@ -566,6 +570,7 @@ def verify_final_apk(apk: Path, expected_lib_sha: str, apksigner: Path | None, v
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build and NP-sign the AMarkdown debug APK on this host")
     parser.add_argument("--output", default="/sdcard/Download/amarkdown-debug.apk", help="signed APK output path (must be /sdcard visible when signing)")
+    parser.add_argument("--profile", choices=("release", "dev"), default="release", help="Rust profile for the Android cdylib (default release: optimized + LTO + stripped)")
     parser.add_argument("--target-dir", default=os.environ.get("APK_CARGO_TARGET_DIR", "/tmp/opencode/amarkdown-target-apk"), help="cargo target dir for the Android library build")
     parser.add_argument("--build-dir", default="/tmp/opencode/apkbuild-debug", help="scratch build directory")
     parser.add_argument("--jobs", type=int, default=int(os.environ.get("CARGO_BUILD_JOBS", "4")), help="cargo jobs")
@@ -595,7 +600,7 @@ def main() -> None:
         sdk = android_sdk()
         jar = android_jar(sdk)
         cc, ar, linker = ndk_compiler_wrappers(build_dir)
-        lib = build_rust_lib(target_dir, cc, ar, linker, args.jobs)
+        lib = build_rust_lib(target_dir, cc, ar, linker, args.jobs, args.profile)
         lib_sha = hashlib.sha256(lib.read_bytes()).hexdigest()
         classes_dir = compile_kotlin(build_dir, jar)
         _, _, stdlib = find_kotlin_toolchain()

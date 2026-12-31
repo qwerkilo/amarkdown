@@ -1088,6 +1088,24 @@ object SafBridge {
 
 ---
 
+### 5.6 Android system back gesture (verified against Rune `0fd8df2`)
+
+- Android system Back (`onBackPressed` on API < 34, `OnBackInvokedCallback`/`OnBackAnimationCallback` on 33/34+)
+  is routed by `RuneActivity`/`RuneView` into Rune's Rust host as `Event::BackPressed`/predictive back events.
+- On `Committed`, `crates/rune/src/platform/android/stack.rs::handle_back_gesture` tries live topmost
+  `El::on_back_gesture` handlers, then `App::on_back_gesture`; if neither consumes it, it delivers
+  `Key::Escape`, then stacked-page close/pop, and finally returns `BackOutcome::Unhandled` so the
+  Activity finishes (the app exits to the launcher).
+- An app that only sets `AppSpec.on_key` and maps no back handler therefore exits on system back from
+  its root screen even when the UI has in-app back buttons. Install
+  `App::new(spec).on_back_gesture(|s, ev, tx| ...)` and consume `Committed` to perform in-app
+  navigation; return `false` on the library root so the system handles exit normally.
+- For predictive back, consume `Started`/`Progressed`/`Cancelled` to keep ownership of the gesture;
+  on `Committed` dismiss reading mode/top overlay first, then flush-and-return to the library.
+- Headless regression seam: `rt.back_gesture(BackGestureEvent::Committed)` returns whether a handler
+  consumed it; `rune::BackGestureEvent::{Started, Progressed, Cancelled, Committed}` is available in
+  the public crate exports (see `tests/headless_back_gesture.rs`).
+
 ## 6. Gotchas checklist
 
 1. **`cargo +1.99.1` required**; target dir on `/tmp` (noexec on /mnt/sdcard). Default cargo

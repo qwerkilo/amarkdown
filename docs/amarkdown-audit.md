@@ -5,7 +5,7 @@
 > 关于旧 `tabs`/`fold` info-string 围栏与嵌套围栏的记录属于当时审计历史，已由 P0 规范取代。
 >
 > 计数说明：各阶段段落中的测试数/审计区域数是当时提交的快照（如 P2/P3 段落的 234/86、234/110），
-> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾、测试质量跟进收尾、外部文件打开收尾与多目录浏览收尾段落（§23–§42）与 `tests/snapshots/theme/README.md`：
+> 保留作历史记录、不再回改。当前权威计数见最新主题切片收尾、测试质量跟进收尾、外部文件打开收尾、多目录浏览收尾、回顾工具改进与性能优化段落（§23–§44）与 `tests/snapshots/theme/README.md`：
 > **496 项测试、208 张主题 golden PNG（2026-12-30 文档顶栏主题入口修复刷新 156 张 = 52 `preview` + 52 `edit-palette` + 52 `blocks`、52 张 `library` 不变，总大小 18,084,095 字节、单张 42,046–137,720 字节；此前 Rune `0fd8df2` 升级为 208 张/18,019,026 字节，详见 §35 与 §34 历史；测试质量跟进工单 01–05 新增 13 项测试（455→468）、Android 系统返回 `headless_back_gesture` 4 项（468→472）、外部文件打开分支新增 12 项 `headless_external_open` 验收 + 2 项 `wire_protocol` 检查（472→486，§41）、多目录浏览新增 10 项（486→496：`headless_directories` 7 + `saf_protocol` +2 + `wire_protocol` +1，§42）、工单 06 实测扩围覆盖率至 24 个核心模块，均未改动任何 PNG，208 张逐字节不变，详见 §37–§42）、
 > 6,136 个文字区域 / 3,328 个边框区域**（其中书房子集 8 张 / 236 文字·128 边框；工单 10 历史 5,980/3,172、230/122；工单 14 历史 6,136/3,172、236/122）；
 > （§17 收尾时为 325 项；工单 03 新增 12 项至 337；工单 04 新增 4 项至 341；工单 05 扩展为 37 主题 × 4 屏 = 148 张 golden，测试函数数不变；工单 06 新增 12 项至 353；工单 07 新增 16 项至 369：`headless_theme_files` 7 + `theme_file_protocol` 7 + `headless_a11y` 1 + `saf_protocol` 1；工单 08 新增 14 项至 383：`headless_theme_motion` 8 + `theme_motion_protocol` 5 + `settings_protocol` 1；工单 09 新增 3 项至 **386**（`headless_theme_motion` 8→11），评审修复新增 1 项 `src/theme_motion.rs` 单元测试至 **387**，并将内置目录由 37 扩为 52 preset、golden 由 148 扩为 208 张（+60 新增，2 张 violet-diary 有意刷新，146 张逐字节不变）；本机全量复验 387 项全部通过，详见 §27–§30；工单 10 新增 14 项集成 + 9 项 `src/instant.rs` 单元测试至 **410**；两轴评审修复再新增 5 项集成 + 3 项 `src/instant.rs` 单元测试至 **418**，刷新 104 张 preview/blocks 并保持 104 张 library/edit-palette 不变，审计保持 5,980/3,172（§31）；工单 14 新增 6 项集成测试至 **424**，仅刷新 52 张 blocks（2 张书房根文件 + 50 张上游），保持 156 张 preview/library/edit-palette 逐字节不变，审计 6,136/3,172、书房 236/122（§32）；工单 11 初次落地新增 10 项 `tests/headless_instant_writing.rs` 集成 + 3 项 `src/instant.rs` 单元测试至 **431**（分支快照；与工单 14 合并后 437 = 424 + 13），两轴评审修复再新增 5 项 `headless_instant_writing` 集成（10→15）与 2 项单元（`src/instant.rs` 15→16、`src/blocks.rs` 7→8）至当前合并树 **444**（424 + 13 + 7），208 张主题 golden 逐字节不变，当前审计保持 6,136/3,172、书房 236/122（工单 11 分支 5,980/3,172、书房 230/122；§33）；工单 14 两轴评审修复新增 4 项 `headless_instant_preview` + 1 项 `headless_code_blocks` 集成测试与 2 项 `src/blocks.rs` 单元测试至工单 14 分支 **431**，208 张 golden 与 `8b5ce90` 逐字节一致，审计保持 6,136/3,172、书房 236/122；合并工单 14 评审修复后当前合并树 **451**（444 + 7），随后首次引导/授权失效页主题入口修复 +1 至 **452**、文档顶栏主题入口修复 +1 至 **453**（§35）；工单 14 初始 424、工单 11 初次分支 431、工单 11 评审修复后合并树 444（§32/§33））。
@@ -18,7 +18,7 @@
 | 场景 | 断言 | 结果 |
 |---|---|---|
 | 空文档 | 预览页正常渲染（空白卡片，无报错/崩溃），可点「编辑」，输入后防抖自动保存写回真实字节，回预览可见内容；浅/深色两套主题都跑 | 通过 |
-| 超长文档 | 288,780 字节、1000 节（2000 个块）：元素树 2018 个元素；headless 启动+渲染 4.08s（断言 < 15s），30 次滚轮滚动 1.28s（断言 < 10s），滚动偏移 45000，树规模保持有界（断言 < 40,000）；Q17 已接受的整篇渲染保留，无需 `.windowed(true)` | 通过 |
+| 超长文档 | 288,780 字节、1000 节（2000 个块）：预览虚拟化后首屏仅挂载 86 个元素（断言 < 4,000、article < 200），headless 启动+渲染 0.90s（断言 < 30s；2026-12-31 回顾由 15s 放宽以避免并发主机负载误报，见 §43），30 次滚轮滚动 1.33s（断言 < 10s），滚动偏移 45,194，远处标题未挂载时可通过大纲面板跳转挂载；历史全量渲染为 2018 个元素 / 4.08s（§44 性能优化） | 通过 |
 | 多自定义块顺序 | 同一文档交错 2 个 `tabs`、2 个 `fold`、2 个增强代码块与标准 Markdown：元素 y 坐标严格按源顺序递增，锚点文本各只出现一次，自定义块 id 为 0..5 且不重复、不丢失 | 通过 |
 | 畸形围栏 / 损坏图片 / 读取失败 | 复用 `malformed.md`、`fold-malformed.md`、`code-block-malformed.md` 验证回退为普通代码/文本；外链/损坏/非图片 data URL 显示带 alt 的缺失图占位；无效 UTF-8 与列表后被移走的文件显示非阻断 `alert` 横幅且可关闭，文件库仍可继续打开正常文件 | 通过 |
 | 全量 fixture 明暗回归 | 全部 9 个仓库 fixture + 3 个生成边界文档（空文档、多块顺序、坏图）在浅色与深色下逐个打开：预览主区域与「编辑」FAB 存在、首行标题渲染进元素树与无障碍树、`app` 画布颜色跟随 `system_dark` | 通过 |
@@ -1422,3 +1422,28 @@ cargo test --offline --test offline_audit
 - **真机项仍全部 UNVERIFIED**：多目录添加/切换/移除、SharedPreferences 根列表与活动根持久化、旧
   `tree_uri` 迁移、显示名解析、失效活动根在门禁管理器切换/移除、权限释放、缓存/可达性刷新与 TalkBack/
   键盘/几何按 `docs/android-saf-manual-verification.md` §21 手工验证；本机 headless 结果不代表真机通过。
+
+## 43. 回顾工具改进（2026-12-31）
+
+- **范围**：仅流程、脚本、测试与文档改进；不修改应用行为、wire、依赖、权限或 golden PNG；测试静态计数保持 **496**，仍为 208 张主题 golden PNG 逐字节一致。
+  - `docs/agents/issue-tracker.md`：新增规则——用户明确提出但待确认/延后的功能请求，立即写入 `.scratch/<slug>/issues/01-<slug>.md`（`**Status:** needs-info`，已确定则为 `ready-for-agent`），不再只留在聊天里；完成后按常规更新状态/注释。
+  - `scripts/test_apk_build.py`（5 项 unittest）+ `scripts/check.sh`：覆盖 `ndk_compiler_wrappers`（aarch64 + box64 必须返回 wrapper 作为 cargo linker，以及原生分支）、`so_layout` 的 `(method, offset, size)` 顺序与缺少 `lib/arm64-v8a/libamarkdown.so` 的拒绝、`device_path` 映射。回归此前 APK 构建脚本的三个缺陷（`bin_dir.parent.name` 判定、原始 clang 误作 linker、`so_layout` tuple 解包顺序；修复提交见 `d1e5154`）。
+  - `scripts/check-docs.py`（内置自检）+ `scripts/check.sh`：检查 `docs/amarkdown-audit.md` `## N.` 与 `docs/android-saf-manual-verification.md` `### N.` 唯一且连续、关键文档中的 `§N` 引用不越界、audit/README/qa-process/snapshot README 的当前测试数一致；文档目录/QA/AGENTS 已同步脚本说明，`AGENTS.md` 移除易变的计数分解并改为指向本文件摘要与 `docs/qa-process.md`。
+  - `tests/headless_edge_cases.rs`：超长文档启动+渲染预算由 15s 放宽至 30s（正常 ~14s；并发主机曾测得 15.23s/15.32s 误报），元素树/顺序/滚动断言不变。
+  - `scripts/coverage.sh --fast`：跳过最慢的 `theme_snapshot_baselines_match_png_and_tree` 并打印说明，仍执行 24 个核心模块阈值；README/`docs/qa-process.md` 明确默认合并门禁为 `scripts/check.sh`，覆盖率只在核心模块改动或 CI/发布前运行。
+  - `docs/research/rune-kit-and-android.md` §5.6 与 `docs/research/README.md`：记录已验证的 Rune Android 返回派发链（`El::on_back_gesture` → `App::on_back_gesture` → `Key::Escape` → 未处理则 Activity 结束）及 `Runtime::back_gesture(BackGestureEvent::Committed)` 回归接缝；`CODING_STANDARDS.md` 明确手动清单条目不是实现证据。
+- **验证**：
+  - `python3 scripts/test_apk_build.py` → 5 项通过（0.03s）。
+  - `python3 scripts/check-docs.py` → `[docs] OK: audit sections 1..43, manual sections 1..21, current tests 496`。
+  - 定向 `headless_edge_cases` 通过；`bash -n scripts/*.sh` 与 `cargo fmt --check` 通过；最终全量 `scripts/check.sh`（`CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target-retro`）通过，日志 `/tmp/opencode/retro-full-check.log`（详见收尾汇报）。
+
+
+## 44. 大文档性能与安装包优化（2026-12-31）
+
+- **问题复盘（logs/31_12-08-13-35_809.log）**：打开大 Markdown 后主线程在 `RuneView.nativeFrame` 持续渲染旧的全量块树，`MIUIScout App` 记录 `APP_SCOUT_WARNING`（2.5s）→ `APP_SCOUT_HANG`（5.0s）并触发 ANR；同时 release 未优化导致 Rune 帧循环很慢。此前 `libamarkdown.so` 为未剥离 debug 产物（约 201 MB），APK 约 202 MB。
+  - **Cargo release profile**：`[profile.release] opt-level = 3`、`lto = "fat"`、`codegen-units = 1`、`strip = "symbols"`（`Cargo.toml`）。
+  - **APK 构建**：`scripts/apk-build.py` 新增 `--profile release|dev`，默认 `release`（`--release` + 读取 `target/aarch64-linux-android/release/libamarkdown.so`）；保留 Android 16 KiB 对齐与 NP 签名校验；`scripts/test_apk_build.py` 增补 `profile_dir` 测试（6 项 unittest 通过）。
+  - **长文档预览虚拟化**：`src/instant.rs::PreviewModel` 按文档 revision 缓存标准/自定义预览槽位、reference definitions、editable blocks 与稳定行键；`src/view.rs::render_preview_document` 在超过 `PREVIEW_VIRTUAL_THRESHOLD = 256` 个槽位时使用 `virtual_rows_key_with`（估算 88pt + overscan 0.75/0.5）只构建与挂载可见块；未匹配活动块（临时 trailing-gap/未提交编辑）时保留 legacy 动态槽位回退。（尝试同时启用 Rune `Markdown::windowed(true)` 时 `headless_instant_writing::enter_splits_paragraph_and_continues_lists_and_tasks_with_undo_redo` 稳定栈溢出崩溃，已撤回该开关，长文档改由外层 `virtual_rows` 保护。）
+  - **大纲跳转与键查找**：虚拟化预览中 `jump_to_heading` 通过 `PreviewModel::row_key_for_offset` 使用稳定块行键调用 `scroll_into_view`；`Outline::block_keys_in` 改为按 offset 二分查找，避免每个块线性扫描全部标题。
+  - **大文档测试**：`tests/headless_edge_cases.rs::long_document_renders_within_budget_with_bounded_tree_and_scrolls` 改为断言首屏 `article < 200`、元素树 < 4,000、远处标题 “第 999 节” 初始未挂载、滚动后挂载后续章节，并通过「大纲」面板滚动点击远处标题验证虚拟行挂载；实测 86 元素 / 0.90s 渲染 / 1.33s 滚动（旧实现 2018 元素 / 4.08s，见 §1 历史行）。
+- **验证**：完整 `scripts/check.sh` **RC=0**（日志 `/tmp/opencode/perf-full-check3.log`）：**496 项测试全部通过**（0 failed / 0 ignored，45 个测试二进制/doc-tests 0），208 张主题 golden PNG 逐字节通过，`cargo fmt --check`、`clippy -D warnings`、Android target check、Kotlin 7 app + 23 Rune host sources → 147 classes 全部通过；`scripts/test_apk_build.py` 6 项通过；`scripts/check-docs.py` 报告 `audit sections 1..44, manual sections 1..22, current tests 496`。定向 `headless_edge_cases`（含虚拟化 + 大纲跳转）通过。最终 release-profile APK 经 `scripts/build-apk-debug.sh` 构建并经 NP Manager 签名：`/sdcard/Download/amarkdown-debug.apk`，size=45,003,533 bytes（此前 debug-profile 为 202,244,877 bytes，缩小约 77.7%），version=`0.1.0+6b51d93`（versionCode 1），SHA-256=`ba9caae3afbbc9d1449144cc345e6a8da5a154e43f5b96fc6bd793e3a624c3f7`；DEX 含 1001 个 `kotlin/*` 类，V2/V3 签名校验通过，`.so` 未压缩且 ZIP/ELF 16 KiB 对齐，`resources.arsc` 偏移 22232。真实 Android 设备上的大文档交互、ANR 消失与 APK 体积收益仍按 `docs/android-saf-manual-verification.md` §22 标记 **UNVERIFIED**。

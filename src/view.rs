@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use rune::{
-    Color, Cx, El, Icon, KeyEvent, Orientation, ScrollSpec, Shadow, Span, TextStyle, Tx, col, icon,
-    rich, row, text,
+    Color, Cx, El, GrowthSpec, Icon, KeyEvent, Orientation, ScrollSpec, Shadow, Span, TextStyle,
+    Tx, col, icon, rich, row, text,
 };
 use rune_kit::syntax::Highlighter;
 use rune_kit::{Markdown, MissingImage, TextArea};
@@ -554,8 +554,8 @@ fn render_block_view_item(
     }
 }
 
-/// One render slot in the instant-preview document order.
-enum PreviewSlot<'a> {
+/// One render slot in the dynamic (legacy fallback) instant-preview document order.
+enum DynamicPreviewSlot<'a> {
     Standard(EditableBlock),
     Active,
     Custom(&'a Block),
@@ -591,15 +591,15 @@ fn push_markdown_slots<'a>(
     source: &str,
     chunk: std::ops::Range<usize>,
     active: Option<&std::ops::Range<usize>>,
-    slots: &mut Vec<PreviewSlot<'a>>,
+    slots: &mut Vec<DynamicPreviewSlot<'a>>,
 ) -> bool {
-    let push_range = |range: std::ops::Range<usize>, slots: &mut Vec<PreviewSlot<'a>>| {
+    let push_range = |range: std::ops::Range<usize>, slots: &mut Vec<DynamicPreviewSlot<'a>>| {
         if range.start >= range.end || range.end > source.len() {
             return;
         }
         let slice = &source[range.clone()];
         for block in instant::scan_markdown_blocks(slice, range.start) {
-            slots.push(PreviewSlot::Standard(block));
+            slots.push(DynamicPreviewSlot::Standard(block));
         }
     };
     let Some(active) = active.filter(|active| active_in_chunk(active, &chunk)) else {
@@ -610,7 +610,7 @@ fn push_markdown_slots<'a>(
     if left_end > chunk.start {
         push_range(chunk.start..left_end, slots);
     }
-    slots.push(PreviewSlot::Active);
+    slots.push(DynamicPreviewSlot::Active);
     let right_start = active.end.clamp(chunk.start, chunk.end);
     if chunk.end > right_start {
         push_range(right_start..chunk.end, slots);
@@ -618,24 +618,21 @@ fn push_markdown_slots<'a>(
     true
 }
 
-fn collect_preview_slots<'a>(
+fn collect_dynamic_preview_slots<'a>(
     s: &'a State,
     source: &str,
     active: Option<&std::ops::Range<usize>>,
-) -> Vec<PreviewSlot<'a>> {
+) -> Vec<DynamicPreviewSlot<'a>> {
     let mut slots = Vec::new();
     let mut active_added = false;
     for block in s.blocks.blocks() {
-        // A single active slot is emitted at most once even if a stale range would overlap
-        // multiple chunks; app-side reconciliation also closes active state when its range no
-        // longer matches exactly one editable standard block.
         let candidate = if active_added { None } else { active };
         active_added |= push_block_slots(block, source, candidate, &mut slots);
     }
     if active_added || !(slots.is_empty() && source.trim().is_empty()) {
         return slots;
     }
-    slots.push(PreviewSlot::Standard(EditableBlock {
+    slots.push(DynamicPreviewSlot::Standard(EditableBlock {
         range: 0..source.len(),
         kind: InstantBlockKind::Paragraph,
     }));
@@ -646,69 +643,75 @@ fn push_block_slots<'a>(
     block: &'a Block,
     source: &str,
     active: Option<&std::ops::Range<usize>>,
-    slots: &mut Vec<PreviewSlot<'a>>,
+    slots: &mut Vec<DynamicPreviewSlot<'a>>,
 ) -> bool {
     let BlockKind::Markdown { start, text } = &block.kind else {
-        slots.push(PreviewSlot::Custom(block));
+        slots.push(DynamicPreviewSlot::Custom(block));
         return false;
     };
     push_markdown_slots(source, *start..*start + text.len(), active, slots)
 }
 
-fn render_preview_slots(
+fn standard_preview_block(
+    s: &State,
+    theme: &StudyTheme,
+    source: &str,
+    block: &EditableBlock,
+    ordinal: usize,
+    definitions: &str,
+) -> El {
+    let block_text = source.get(block.range.clone()).unwrap_or("");
+    let keys = s.outline.block_keys_in(block.range.start, block.range.end);
+    let memo_key = instant::rendered_block_key(ordinal);
+    let version = StandardBlockVersion {
+        text: block_text,
+        kind: block.kind,
+        definitions,
+        keys: &keys,
+        palette: theme.palette.token_colors(),
+        syntax: theme.syntax,
+        font_scale_bits: theme.font_scale.to_bits(),
+        wrap_code: s.settings.wrap_code,
+        math_version: rune_kit::math::version(&memo_key),
+    };
+    let build_keys = keys.clone();
+    let collect_key = memo_key.clone();
+    rune::memo(memo_key, version, move || {
+        rune_kit::math::collect(&collect_key, || {
+            instant_block_item_source(s, theme, source, block, ordinal, definitions, build_keys)
+        })
+    })
+}
+
+fn render_dynamic_preview_slots(
     s: &State,
     theme: &StudyTheme,
     frame: &ScreenFrame,
     source: &str,
     definitions: &str,
-    slots: Vec<PreviewSlot<'_>>,
+    slots: Vec<DynamicPreviewSlot<'_>>,
 ) -> Vec<El> {
     let mut children = Vec::with_capacity(slots.len());
     let mut ordinal = 0usize;
     let mut toc_ordinal = 0usize;
-    let palette = theme.palette.token_colors();
-    let syntax = theme.syntax;
-    let font_scale_bits = theme.font_scale.to_bits();
     for slot in slots {
         match slot {
-            PreviewSlot::Standard(block) => {
-                let block_text = source.get(block.range.clone()).unwrap_or("");
-                let keys = s.outline.block_keys_in(block.range.start, block.range.end);
-                let memo_key = instant::rendered_block_key(ordinal);
-                let version = StandardBlockVersion {
-                    text: block_text,
-                    kind: block.kind,
+            DynamicPreviewSlot::Standard(block) => {
+                children.push(standard_preview_block(
+                    s,
+                    theme,
+                    source,
+                    &block,
+                    ordinal,
                     definitions,
-                    keys: &keys,
-                    palette,
-                    syntax,
-                    font_scale_bits,
-                    wrap_code: s.settings.wrap_code,
-                    math_version: rune_kit::math::version(&memo_key),
-                };
-                let build_keys = keys.clone();
-                let collect_key = memo_key.clone();
-                let child = rune::memo(memo_key, version, move || {
-                    rune_kit::math::collect(&collect_key, || {
-                        instant_block_item_source(
-                            s,
-                            theme,
-                            source,
-                            &block,
-                            ordinal,
-                            definitions,
-                            build_keys,
-                        )
-                    })
-                });
-                children.push(child);
+                ));
                 ordinal += 1;
             }
-            PreviewSlot::Active => {
+            DynamicPreviewSlot::Active => {
                 children.push(active_block_item(s, theme, frame, ordinal, definitions));
                 ordinal += 1;
             }
-            PreviewSlot::Custom(block) => {
+            DynamicPreviewSlot::Custom(block) => {
                 children.push(render_block_view_item(
                     s,
                     theme,
@@ -723,9 +726,46 @@ fn render_preview_slots(
     children
 }
 
-/// Renders the instant-preview document: standard top-level Markdown blocks are individually
-/// clickable rendered blocks (no source markers), custom blocks keep their interactive rendering,
-/// and the active block becomes an inline source editor with a live re-render. Reading mode keeps
+/// Renders one cached preview slot (standard rendered block, active inline editor, or custom
+/// block) by its stable root key so virtual rows and outline/scroll targets keep matching keys.
+fn preview_slot_inner(
+    s: &State,
+    theme: &StudyTheme,
+    frame: &ScreenFrame,
+    index: usize,
+    source: &str,
+    definitions: &str,
+) -> El {
+    let Some(slot) = s.preview.slots().get(index) else {
+        return col();
+    };
+    match slot {
+        instant::PreviewSlot::Standard { ordinal, block, .. } => {
+            let active = s.instant.active_range();
+            if active.as_ref() == Some(&block.range) {
+                active_block_item(s, theme, frame, *ordinal, definitions)
+            } else {
+                standard_preview_block(s, theme, source, block, *ordinal, definitions)
+            }
+        }
+        instant::PreviewSlot::Custom {
+            ordinal,
+            block_index,
+            toc_ordinal,
+            ..
+        } => {
+            let Some(block) = s.blocks.blocks().get(*block_index) else {
+                return col();
+            };
+            let mut toc = *toc_ordinal;
+            render_block_view_item(s, theme, block, *ordinal, &mut toc, true)
+        }
+    }
+}
+
+/// Renders the instant-preview document: for ordinary documents the cached preview slots render
+/// as clickable blocks; long documents (> [`instant::PREVIEW_VIRTUAL_THRESHOLD`] slots) use Rune's
+/// `virtual_rows` so only the visible blocks plus overscan build and lay out. Reading mode keeps
 /// the whole-chunk read-only rendering path.
 fn render_preview_document(
     s: &State,
@@ -738,9 +778,44 @@ fn render_preview_document(
     }
     let source = s.session.source();
     let active_range = s.instant.active_range();
-    let slots = collect_preview_slots(s, source, active_range.as_ref());
-    let definitions = instant::document_reference_definitions(source, s.blocks.blocks());
-    let children = render_preview_slots(s, theme, frame, source, &definitions, slots);
+    if !s.preview.active_matches_slot(active_range.as_ref()) {
+        let slots = collect_dynamic_preview_slots(s, source, active_range.as_ref());
+        let definitions = instant::document_reference_definitions(source, s.blocks.blocks());
+        let children = render_dynamic_preview_slots(s, theme, frame, source, &definitions, slots);
+        return col().key("preview-document").w_full().children(children);
+    }
+    if s.preview.is_virtualized() {
+        let row_theme = theme.clone();
+        let row_frame = *frame;
+        let count = s.preview.slots().len();
+        let rows = col()
+            .key("preview-document")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_overscan(0.75, 0.5)
+            .virtual_rows_key_with(
+                count,
+                88.0,
+                |s: &State, index, emit| {
+                    let active = s.instant.active_range();
+                    emit(s.preview.row_key(index, active.as_ref()));
+                },
+                move |s: &State, index| {
+                    preview_slot_inner(
+                        s,
+                        &row_theme,
+                        &row_frame,
+                        index,
+                        s.session.source(),
+                        s.preview.definitions(),
+                    )
+                },
+            );
+        return rows;
+    }
+    let children: Vec<El> = (0..s.preview.slots().len())
+        .map(|index| preview_slot_inner(s, theme, frame, index, source, s.preview.definitions()))
+        .collect();
     col().key("preview-document").w_full().children(children)
 }
 

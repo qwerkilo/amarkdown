@@ -68,6 +68,8 @@ pub struct State {
     pub blocks: BlockView,
     /// Block-level instant preview editing state: active inline block and mode-switch anchor.
     pub instant: InstantPreview,
+    /// Cached preview slots, reference definitions and editable blocks for the current source.
+    pub(crate) preview: crate::instant::PreviewModel,
     /// Headings of the open document's source, recomputed whenever the source changes.
     pub outline: crate::outline::Outline,
     /// Edit-screen find & replace session: query/replacement buffers, matches and panel state.
@@ -135,6 +137,7 @@ impl State {
             session: EditingSession::default(),
             blocks: BlockView::default(),
             instant: InstantPreview::default(),
+            preview: crate::instant::PreviewModel::default(),
             outline: crate::outline::Outline::default(),
             find: FindSession::default(),
             stats: DocumentStats::default(),
@@ -781,6 +784,7 @@ impl State {
         }
         self.session.close();
         self.blocks = BlockView::default();
+        self.preview = crate::instant::PreviewModel::default();
         self.instant.reset();
         self.outline = crate::outline::Outline::default();
         self.find.reset();
@@ -1069,9 +1073,12 @@ impl State {
     pub fn activate_instant_block_by_ordinal(&mut self, tx: &mut Tx, ordinal: usize) {
         self.commit_block_editor_state(tx);
         let source = self.session.source().to_owned();
-        let editable = instant::editable_blocks(&source, self.blocks.blocks());
-        if let Some(block) = editable.get(ordinal) {
-            let (range, kind) = (block.range.clone(), block.kind);
+        let target = self
+            .preview
+            .editable()
+            .get(ordinal)
+            .map(|block| (block.range.clone(), block.kind));
+        if let Some((range, kind)) = target {
             self.instant.open(&source, range, kind, None);
         } else {
             self.instant.close();
@@ -1106,8 +1113,10 @@ impl State {
         self.apply_edit_outcome(outcome, tx);
         if outcome.source_changed {
             let source = self.session.source().to_owned();
-            let editable = instant::editable_blocks(&source, self.blocks.blocks());
-            if self.instant.reconcile_active(&source, &editable) {
+            if self
+                .instant
+                .reconcile_active(&source, self.preview.editable())
+            {
                 tx.focus_when_shown("block-editor", false);
             }
         }
@@ -1171,10 +1180,9 @@ impl State {
         }
         let source = self.session.source().to_owned();
         let change = instant::source_change(&old_source, &source);
-        let editable = instant::editable_blocks(&source, self.blocks.blocks());
         self.instant.resync_after_source_change(
             &source,
-            &editable,
+            self.preview.editable(),
             change.as_ref(),
             &old_active,
             old_selection,
@@ -1190,8 +1198,8 @@ impl State {
     pub fn close_instant_block(&mut self, tx: &mut Tx) {
         self.commit_block_editor_state(tx);
         let ordinal = self.instant.active().and_then(|active| {
-            let source = self.session.source().to_owned();
-            instant::editable_blocks(&source, self.blocks.blocks())
+            self.preview
+                .editable()
                 .iter()
                 .position(|block| block.range == active.range)
         });
@@ -1311,7 +1319,7 @@ impl State {
                 instant::floor_char_boundary(&source, editor.focus),
             )
         };
-        let blocks = instant::editable_blocks(&source, self.blocks.blocks());
+        let blocks = self.preview.editable().to_vec();
         let had_active = self.instant.active().is_some();
         let selection_start = anchor.min(focus);
         let Some(target) =
@@ -1359,7 +1367,13 @@ impl State {
         let offset = entry.offset;
         match self.surface.screen() {
             Screen::Preview => {
-                if let Some(key) = self.outline.anchor_key(index) {
+                let active = self.instant.active_range();
+                let virtual_key = (self.preview.is_virtualized() && !self.surface.is_reading())
+                    .then(|| self.preview.row_key_for_offset(offset, active.as_ref()))
+                    .flatten();
+                if let Some(key) = virtual_key {
+                    tx.scroll_into_view(key.to_owned());
+                } else if let Some(key) = self.outline.anchor_key(index) {
                     tx.scroll_into_view(key.to_owned());
                 }
             }
@@ -1502,6 +1516,7 @@ impl State {
     fn refresh_document_derived(&mut self) {
         let source = self.session.source();
         self.blocks.sync(source);
+        self.preview = crate::instant::PreviewModel::build(source, self.blocks.blocks());
         self.outline = crate::outline::Outline::from_source(source);
         self.stats = DocumentStats::from_source(source);
         self.theme_motion.sync_document(source);

@@ -18,6 +18,15 @@ Create a new file under `.scratch/<feature-slug>/` (creating the directory if ne
 
 Read the file at the referenced path. The user will normally pass the path or the issue number directly.
 
+## When the user asks for a feature or change outside a spec
+
+When the user explicitly asks for a feature or change that is deferred pending approval, design, or other work, do not leave it only in chat:
+
+- Immediately create `.scratch/<slug>/issues/01-<slug>.md` recording the user's request, any proposed options/default, and `**Status:** needs-info` (use `ready-for-agent` when the requested scope is already settled).
+- Mention the ticket path in the reply and keep it open until the work is implemented and merged, then update its status/comments like any other ticket.
+
+This keeps explicit requests visible across compaction and long sessions instead of relying on chat history.
+
 ## Wayfinding operations
 
 Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.

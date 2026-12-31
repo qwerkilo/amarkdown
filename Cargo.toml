@@ -20,6 +20,14 @@ rune-core = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b64
 debug = 0
 incremental = false
 
+# Android APK builds use the release profile: optimized Rune rendering plus a stripped, LTO-linked
+# cdylib to keep the APK small and avoid debug-build frame-time stalls on large documents.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
 # The pure-Rust JPEG encoder is loop-heavy; optimize it even in dev/test builds so image
 # embedding (and the headless compression tests) stay responsive.
 [profile.dev.package.rune-image]

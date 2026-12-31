@@ -82,9 +82,10 @@ impl Outline {
     /// `(offset relative to chunk start, stable anchor key)` pairs for headings inside the
     /// top-level Markdown chunk `start..end`, for `Markdown::block_keys`.
     pub(crate) fn block_keys_in(&self, start: usize, end: usize) -> Vec<(usize, String)> {
-        self.entries
+        let first = self.entries.partition_point(|entry| entry.offset < start);
+        self.entries[first..]
             .iter()
-            .filter(|entry| entry.offset >= start && entry.offset < end)
+            .take_while(|entry| entry.offset < end)
             .map(|entry| (entry.offset - start, entry.key.clone()))
             .collect()
     }

@@ -22,7 +22,7 @@ golden PNG**（多目录浏览新增 10 项：`tests/headless_directories.rs` 7 
 
 | 层 | 位置 | 内容 | 缺失工具行为 |
 | --- | --- | --- | --- |
-| 本地快速校验 | `scripts/check.sh` | `cargo fmt --check` → `cargo clippy --offline --all-targets -- -D warnings` → `cargo test --offline`（当前静态 **496** 项（含 208 张 golden 逐字节校验；外部文件打开与系统返回收尾见审计 §41；多目录浏览收尾见审计 §42；测试质量跟进收尾见审计 §37–§40；引导页/文档顶栏主题入口修复见 §35；历史 455/451 见 §36/§34）；工单 11 评审修复合并树 444 见审计 §33，工单 14 评审修复分支 431 见审计 §32，合并树定向验证见后文）→ `cargo check --target aarch64-linux-android --offline` → `bash scripts/kotlin-check.sh`（当前 Rune `0fd8df2`：7 应用 + 23 Rune 宿主 Kotlin 源 → 145 classes；旧 Rune `fe9b5cf` 历史为 19 源 → 113 classes）；按 worktree 派生 `/tmp/opencode` target dir | Android target 缺失：打印 `[skip] android-check`，`STRICT=1`/`ANDROID_CHECK_STRICT=1` 失败（`SKIP_ANDROID_CHECK=1` 显式跳过，严格模式下也不失败）；Kotlin 缺失：打印 `[skip] kotlin-check`，`KOTLIN_CHECK_STRICT=1` 失败（`SKIP_KOTLIN_CHECK=1` 显式跳过） |
+| 本地快速校验 | `scripts/check.sh` | `cargo fmt --check` → `python3 scripts/test_apk_build.py` → `python3 scripts/check-docs.py` → `cargo clippy --offline --all-targets -- -D warnings` → `cargo test --offline`（当前静态 **496** 项（含 208 张 golden 逐字节校验；外部文件打开与系统返回收尾见审计 §41；多目录浏览收尾见审计 §42；测试质量跟进收尾见审计 §37–§40；引导页/文档顶栏主题入口修复见 §35；历史 455/451 见 §36/§34）；工单 11 评审修复合并树 444 见审计 §33，工单 14 评审修复分支 431 见审计 §32，合并树定向验证见后文）→ `cargo check --target aarch64-linux-android --offline` → `bash scripts/kotlin-check.sh`（当前 Rune `0fd8df2`：7 应用 + 23 Rune 宿主 Kotlin 源 → 145 classes；旧 Rune `fe9b5cf` 历史为 19 源 → 113 classes）；按 worktree 派生 `/tmp/opencode` target dir | Android target 缺失：打印 `[skip] android-check`，`STRICT=1`/`ANDROID_CHECK_STRICT=1` 失败（`SKIP_ANDROID_CHECK=1` 显式跳过，严格模式下也不失败）；Kotlin 缺失：打印 `[skip] kotlin-check`，`KOTLIN_CHECK_STRICT=1` 失败（`SKIP_KOTLIN_CHECK=1` 显式跳过） |
 | CI test | `.github/workflows/ci.yml` `test` 任务 | Rust 1.99.1（rustfmt/clippy + `aarch64-linux-android` target）、JDK 17、Kotlin 2.0.21、Android platform `android-34`；fmt、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`KOTLIN_CHECK_STRICT=1 bash scripts/kotlin-check.sh`、`cargo check --target aarch64-linux-android --locked` | 本机只验证了 YAML 语法与命令审阅，GitHub Actions **UNVERIFIED** |
 | CI quality（阻塞） | `.github/workflows/ci.yml` `quality` 任务 | 安装 Rust 1.99.1 + `llvm-tools-preview` 与固定版本预编译二进制 `cargo-llvm-cov 0.9.4`、`cargo-crap 0.13.0`（cargo-crap 用 `SHA256SUMS` 校验）；`STRICT=1 CI=1 bash scripts/coverage.sh`（24 个核心模块（23 个可执行 + `wire.rs` N/A）行覆盖 ≥80%，`wire.rs` 显式 N/A；CI 模式联网获取依赖）；`STRICT=1 CI=1 bash scripts/crap-gate.sh --lcov ... --base "$CRAP_BASE"`（改动函数 CRAP ≤10 + 基线无回归；base 取 PR base SHA / push 前提交 / `origin/main`）；始终上传 `coverage-out/lcov.info`、`coverage-out/coverage-report.md` 与 CRAP Markdown/JSON 报告（`actions/upload-artifact@v4`） | 本机未执行 workflow；脚本本机实际运行通过 |
 | 手动/定时 mutation | `.github/workflows/mutation.yml` + `scripts/mutants.sh` | `workflow_dispatch` 或每周日 03:00 UTC；安装固定版本预编译 `cargo-mutants 27.1.0`，覆盖 `src/{outline,find,format,stats,settings}.rs`；JSON 报告记录运行 commit、killed/total 与 survived 列表；≥80% killed 仅报告，不阻塞 PR | 缺失 `cargo-mutants`：打印 `[skip] mutants`，`STRICT=1`/`CI=1` 失败；本机无 aarch64 预编译二进制，真实变异分数 **UNVERIFIED** |
@@ -33,6 +33,8 @@ golden PNG**（多目录浏览新增 10 项：`tests/headless_directories.rs` 7 
 ```sh
 # 覆盖率（24 个核心模块（23 个可执行 + `wire.rs` N/A） >=80% 行覆盖，wire.rs 显式 N/A；缺 cargo-llvm-cov 或 llvm-tools-preview 时 skip，STRICT=1/CI=1 失败）
 bash scripts/coverage.sh
+# 快速模式：仅跳过 208 张 golden 的慢速测试（仍执行全部 80% 模块阈值；插桩运行仍较慢，发布前用完整模式）
+bash scripts/coverage.sh --fast
 # 仅生成 lcov，跳过阈值与可读报告（供其他门禁复用）
 bash scripts/coverage.sh --lcov-only
 
@@ -50,8 +52,11 @@ bash scripts/mutants.sh --file src/find.rs --shard 1/2 \
 
 `coverage.sh` 通过 `LLVM_COV`/`LLVM_PROFDATA`（或 `LLVM_TOOLS_DIR`）支持指定与 1.99.1 匹配的
 LLVM 23 工具；默认从当前 Rust sysroot 读取 `llvm-tools-preview`，写 `lcov.info` 同时生成可读
-`coverage-report.md`；本地用 `--offline`，`CI=1` 或 `CHECK_ONLINE=1` 时联网。只有 `wire.rs`
-允许无 `DA` 记录（常量表）；其余 23 个模块若 LCOV 无记录按失败处理；`android.rs` 不纳入 host 门禁。`crap-gate.sh` 接收
+`coverage-report.md`；本地用 `--offline`，`CI=1` 或 `CHECK_ONLINE=1` 时联网。`--fast` 跳过
+`theme_snapshot_baselines_match_png_and_tree` 这一最慢的 208 张 golden 测试，但仍执行模块覆盖阈值（完整
+覆盖运行通常需较长时间，普通功能合并以 `scripts/check.sh` 为默认门禁，覆盖率仅在改动核心模块或 CI/发布
+前运行）。只有 `wire.rs` 允许无 `DA` 记录（常量表）；其余 23 个模块若 LCOV 无记录按失败处理；
+`android.rs` 不纳入 host 门禁。`crap-gate.sh` 接收
 `--lcov FILE` 或复用 `COVERAGE_OUT`/目标目录默认 `coverage/lcov.info`（缺失时以该目录为
 `COVERAGE_OUT` 调用 `coverage.sh --lcov-only`）。`mutants.sh` 默认输出目录为
 `$CARGO_TARGET_DIR/mutants`，写入 `mutants.out/outcomes.json` 与包含运行 commit、killed/total、

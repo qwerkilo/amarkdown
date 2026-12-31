@@ -6,10 +6,13 @@ the on-device behavioural checklist in [`android-saf-manual-verification.md`](an
 ## Current status (2026-12-30 host)
 
 - **Local debug APK build works via `bash scripts/build-apk-debug.sh`.** The script builds the
-  Rust `cdylib` for `aarch64-linux-android` (retrying box64 linker crashes and probing the
-  NDK toolchain), compiles the Kotlin shell plus pinned Rune Android host sources, packages
-  `classes.dex` **with Kotlin stdlib**, builds/aligns the APK (16 KiB `.so` ZIP/ELF alignment,
-  4-byte `resources.arsc`), signs through NP Manager `np_sign_apk`, and verifies the result.
+  Rust `cdylib` for `aarch64-linux-android` using the **release profile by default**
+  (`opt-level = 3`, fat LTO, `codegen-units = 1`, `strip = "symbols"`) so the APK is much smaller
+  and large-document rendering is not slowed by unoptimized debug frames (retrying box64 linker
+  crashes and probing the NDK toolchain), compiles the Kotlin shell plus pinned Rune Android host
+  sources, packages `classes.dex` **with Kotlin stdlib**, builds/aligns the APK (16 KiB `.so`
+  ZIP/ELF alignment, 4-byte `resources.arsc`), signs through NP Manager `np_sign_apk`, and
+  verifies the result. Pass `--profile dev` to reproduce the earlier debug-profile cdylib.
 - `bash scripts/kotlin-check.sh` still type-checks the Kotlin shell alone against
   `android-34/android.jar` and the pinned Rune host sources (7 app + 23 Rune host sources →
   145 classes with the current Rune `0fd8df2`; `ExternalFileBridge.kt` is included).
@@ -70,14 +73,15 @@ iteration and is never a substitute for the full check before merge or CI.
 bash scripts/build-apk-debug.sh
 # signed output: /sdcard/Download/amarkdown-debug.apk  (also /mnt/sdcard/Download/...)
 bash scripts/build-apk-debug.sh --no-sign --output /tmp/opencode/amarkdown-debug-unsigned.apk
-bash scripts/build-apk-debug.sh --keep-build --version-name 0.1.0+manual
+bash scripts/build-apk-debug.sh --profile dev --keep-build --version-name 0.1.0+debug-manual
 ```
 
 The script prints each stage and fails loudly on packaging mistakes that previously crashed the
 device at startup:
 
-- Rust `cdylib` build with `-Wl,-z,max-page-size=0x4000` (16 KiB ELF LOAD alignment) and up to
-  8 retries for the box64 clang `free(): invalid next size` link crash.
+- Rust `cdylib` build with `--release` by default (`opt-level = 3`, fat LTO, stripped symbols),
+  `-Wl,-z,max-page-size=0x4000` (16 KiB ELF LOAD alignment) and up to 8 retries for the box64
+  clang `free(): invalid next size` link crash.
 - Kotlin compile + D8 **with `kotlin-stdlib`**, then a DEX check requiring
   `Ldev/amarkdown/MainActivity;` and `Lkotlin/jvm/internal/Intrinsics;` (the first APK crashed
   because stdlib was omitted).

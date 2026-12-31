@@ -17,8 +17,9 @@ framework behaviour or lose it with `/tmp`.
   probe log showing what was actually executed on this aarch64 host.
 - [`rune-kit-and-android.md`](rune-kit-and-android.md) — `Kit`/theme tokens (书房 mapping),
   `Markdown` component + `fence_renderer` findings and the info-string first-word limitation,
-  `TextArea`/`TextEdit` editing APIs, shell widgets/Popover/accessibility, and Rune's
-  Gradle-free Android build pipeline + JNI notes.
+  `TextArea`/`TextEdit` editing APIs, shell widgets/Popover/accessibility, Rune's
+  Gradle-free Android build pipeline + JNI notes, and Android system back dispatch
+  (`App::on_back_gesture` / `Runtime::back_gesture`, verified against `0fd8df2`).
 - [`upstream-theme-palettes.md`](upstream-theme-palettes.md) — pinned AutumnMark 50-theme
   (35 static + 15 featured added in ticket 09) palette/syntax extraction rules, MIT attribution,
   syntax fallbacks and the per-theme minimal contrast deviation table (430 adjustments) for the

@@ -38,6 +38,8 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-5}"
 echo "==> CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
 
 cargo fmt --check
+python3 scripts/test_apk_build.py
+python3 scripts/check-docs.py
 
 if [[ "${CHECK_ONLINE:-0}" == "1" ]]; then
   cargo clippy --all-targets -- -D warnings

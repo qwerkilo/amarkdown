@@ -394,8 +394,10 @@ Tickets 01–11 plus the P1/P2/P3/P4 navigation, writing, file-management, setti
 | `docs/research/` | Verified Rune framework notes (headless setup, kit/Markdown/TextArea/Android APIs) + probe examples. |
 | `CODING_STANDARDS.md` | Review-agent judgement calls (headless test seam, failing regression test per bug fix, draft-safe errors, non-truncating writes, wire sync). |
 | `quality/crap-baseline.json` | Committed full-row CRAP baseline (1011 entries; 39 CC ≥10 legacy functions tracked as debt; ticket-07 closeout refreshed only 5 stale/regressed entries—4 are minimal stale-drift exceptions from pre-branch main commits `d495da2`/`5dcc89f`/`ebe2317`, see audit §39–§40) for `scripts/crap-gate.sh`. |
-| `scripts/check.sh` | One-shot local verification: fmt + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir. Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
-| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 24 core modules = 23 executable ≥80% + `wire.rs` N/A (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); expanded from 14 modules by the ticket-06 measurement in audit §38; writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report. |
+| `scripts/check.sh` | One-shot local verification: fmt + Python script/doc consistency checks (`scripts/test_apk_build.py`, `scripts/check-docs.py`) + clippy + offline tests + Android target type-check + Kotlin shell type-check; per-worktree target dir. Missing Android target/Kotlin prerequisites print `[skip]` unless `STRICT=1`/`KOTLIN_CHECK_STRICT=1`; `SKIP_ANDROID_CHECK=1`/`SKIP_KOTLIN_CHECK=1` skip explicitly. |
+| `scripts/test_apk_build.py` | Unit tests for `scripts/apk-build.py` host helpers (NDK/box64 wrapper selection, linker path, ZIP `.so` layout tuple order, device path mapping); run by `scripts/check.sh`. |
+| `scripts/check-docs.py` | Mechanical doc consistency check (sequential unique `## N.` audit and `### N.` manual sections, valid `§N` references, current test-count sync across audit/README/QA/snapshot docs); run by `scripts/check.sh`. |
+| `scripts/coverage.sh` | Optional line-coverage gate via `cargo-llvm-cov` + LLVM 23 tools: 24 core modules = 23 executable ≥80% + `wire.rs` N/A (`wire.rs` explicitly allowed as N/A constants-only; other missing modules fail); expanded from 14 modules by the ticket-06 measurement in audit §38; writes `lcov.info` + readable `coverage-report.md`; skips loudly if tools missing unless `STRICT=1`/`CI=1`; `--lcov-only` generates LCOV without threshold/report; `--fast` skips only `theme_snapshot_baselines_match_png_and_tree` while still enforcing thresholds (expect heavy instrumented tests; keep coverage to explicit quality runs/CI). |
 | `scripts/crap-gate.sh` | Optional CRAP gate: changed functions ≤10 vs base (`--fail-changed`) and baseline regression check (`--fail-regression`); `--update-baseline` refreshes `quality/crap-baseline.json`; a base resolving to HEAD skips the changed-function gate locally (baseline regression still runs, no OK claim) and fails under `STRICT=1`/`CI=1`; missing tool/baseline skips locally unless strict. |
 | `scripts/mutants.sh` | Optional `cargo-mutants` (27.1.0) report for five pure-logic modules; supports `--file`, `--shard M/N`, `--output-dir`, `--report`; JSON summary records commit, killed/total and survived list; ≥80% killed is report-only and non-blocking; skips loudly if tool missing unless `STRICT=1`/`CI=1`. |
 | `scripts/kotlin-check.sh` | Kotlin shell type-check against Rune Android host sources via `kotlinc` or Gradle's embedded compiler (skips loudly if prerequisites are missing). |
@@ -428,6 +430,12 @@ budget read the same values instead of parallel literals (top bars, format bar, 
 source-card border, find-panel/palette reserve, FAB/notice clearance and library header/search/
 gear placement).
 
+`PreviewModel` (`src/instant.rs`) caches preview slots, reference definitions and editable block
+ranges per source revision; instant preview uses Rune's `virtual_rows` above 256 slots (visible
+blocks plus overscan, stable row keys for outline/mode-switch scroll targets), while
+`Outline::block_keys_in` binary-searches heading offsets. Android APK builds default to the
+optimized stripped release profile (`--profile dev` keeps the debug cdylib).
+
 ## Toolchain and build
 
 `rust-toolchain.toml` pins Rust 1.99.1 (Rune's manifest needs Cargo ≥ 1.99). Rune and Rune kit are
@@ -458,11 +466,13 @@ bash scripts/build-apk-debug.sh
 # signed output: /sdcard/Download/amarkdown-debug.apk (versionName 0.1.0+<short sha>)
 ```
 
-On this host the script runs the working local pipeline: Rust cdylib (16 KiB ELF alignment,
-box64 link retry), Kotlin + D8 **including Kotlin stdlib**, aapt2 resources, 16 KiB-aligned ZIP,
+On this host the script runs the working local pipeline: **release-profile Rust cdylib**
+(`opt-level = 3`, fat LTO, `codegen-units = 1`, stripped symbols; 16 KiB ELF alignment, box64
+link retry), Kotlin + D8 **including Kotlin stdlib**, aapt2 resources, 16 KiB-aligned ZIP,
 NP Manager `np_sign_apk`, and hard verification (DEX contains `Intrinsics`/`MainActivity`,
-`resources.arsc` 4-byte aligned, `.so` stored 16 KiB aligned, V2/V3 signature). `--no-sign`
-builds only the unsigned APK; `--keep-build` keeps `/tmp/opencode/apkbuild-debug`. See
+`resources.arsc` 4-byte aligned, `.so` stored 16 KiB aligned, V2/V3 signature). `--profile dev`
+builds the previous debug cdylib for comparison; `--no-sign` builds only the unsigned APK;
+`--keep-build` keeps `/tmp/opencode/apkbuild-debug`. See
 [`docs/android-build.md`](docs/android-build.md) for prerequisites, logs and device checklists.
 
 ## Verification
@@ -475,13 +485,15 @@ bash scripts/check.sh --fast # inner loop: skips only theme_snapshot_baselines_m
 ```
 
 It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber
-each other), runs the commands below, checks the Android target, and calls
-`bash scripts/kotlin-check.sh` unless `SKIP_KOTLIN_CHECK=1`:
+each other), runs the commands below, checks script/doc consistency and the Android target, and
+calls `bash scripts/kotlin-check.sh` unless `SKIP_KOTLIN_CHECK=1`:
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target
 CARGO_BUILD_JOBS=5 cargo test --offline
 cargo fmt --check
+python3 scripts/test_apk_build.py   # APK build helper unit tests (no APK build)
+python3 scripts/check-docs.py      # audit/manual numbering, §refs, current test count sync
 cargo clippy --offline --all-targets -- -D warnings
 cargo check --target aarch64-linux-android --offline
 bash scripts/kotlin-check.sh   # Kotlin shell vs Rune host sources; skips loudly if toolchain missing
@@ -502,6 +514,7 @@ Optional quality gates (not part of the fast `scripts/check.sh` path; see `docs/
 ```sh
 bash scripts/quality-doctor.sh    # read-only readiness report + local PATH/LLVM_TOOLS_DIR hints
 bash scripts/coverage.sh          # 24 core modules = 23 executable >=80% lines + wire.rs N/A; writes coverage-report.md; skips without tools unless STRICT=1/CI=1
+bash scripts/coverage.sh --fast   # same thresholds, skips the heavy 208-PNG golden test for faster local feedback
 bash scripts/crap-gate.sh --lcov <lcov.info> --base <merge-base>   # changed functions <=10 + baseline regression
 bash scripts/mutants.sh --file src/find.rs --shard 1/2 --output-dir /tmp/opencode/mutants
 ```

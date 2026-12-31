@@ -107,6 +107,181 @@ pub struct EditableBlock {
     pub kind: InstantBlockKind,
 }
 
+/// Above this many preview slots the instant-preview document renders through Rune's
+/// `virtual_rows`, mounting only the visible blocks plus overscan.
+pub(crate) const PREVIEW_VIRTUAL_THRESHOLD: usize = 256;
+
+/// One render slot in the instant-preview document order, cached per source revision.
+#[derive(Clone, Debug)]
+pub(crate) enum PreviewSlot {
+    Standard {
+        ordinal: usize,
+        block: EditableBlock,
+        range: Range<usize>,
+        key: String,
+    },
+    Custom {
+        ordinal: usize,
+        block_index: usize,
+        toc_ordinal: usize,
+        range: Range<usize>,
+        key: String,
+    },
+}
+
+impl PreviewSlot {
+    pub(crate) fn range(&self) -> &Range<usize> {
+        match self {
+            PreviewSlot::Standard { range, .. } | PreviewSlot::Custom { range, .. } => range,
+        }
+    }
+
+    pub(crate) fn base_key(&self) -> &str {
+        match self {
+            PreviewSlot::Standard { key, .. } | PreviewSlot::Custom { key, .. } => key,
+        }
+    }
+
+    pub(crate) fn standard(&self) -> Option<&EditableBlock> {
+        match self {
+            PreviewSlot::Standard { block, .. } => Some(block),
+            PreviewSlot::Custom { .. } => None,
+        }
+    }
+}
+
+/// Source-derived preview slots, definitions, and editable block ranges cached once per
+/// document revision so the view does not rescan the whole Markdown source every frame.
+#[derive(Default, Clone, Debug)]
+pub(crate) struct PreviewModel {
+    slots: Vec<PreviewSlot>,
+    editable: Vec<EditableBlock>,
+    definitions: String,
+}
+
+impl PreviewModel {
+    pub(crate) fn build(source: &str, blocks: &[Block]) -> Self {
+        let mut slots = Vec::new();
+        let mut editable = Vec::new();
+        let mut ordinal = 0usize;
+        let mut toc_ordinal = 0usize;
+        for (block_index, block) in blocks.iter().enumerate() {
+            match &block.kind {
+                BlockKind::Markdown { start, text } => {
+                    let slice = source.get(*start..*start + text.len()).unwrap_or("");
+                    for block in scan_markdown_blocks(slice, *start) {
+                        let key = rendered_block_key(ordinal);
+                        editable.push(block.clone());
+                        slots.push(PreviewSlot::Standard {
+                            ordinal,
+                            range: block.range.clone(),
+                            block,
+                            key,
+                        });
+                        ordinal += 1;
+                    }
+                }
+                kind => {
+                    let range = block.range.clone();
+                    let slot = if matches!(kind, BlockKind::Toc) {
+                        let toc = toc_ordinal;
+                        toc_ordinal += 1;
+                        PreviewSlot::Custom {
+                            ordinal,
+                            block_index,
+                            toc_ordinal: toc,
+                            range,
+                            key: format!("toc-block-{toc}"),
+                        }
+                    } else {
+                        let key = custom_source_keys(kind)
+                            .map(|(key, _)| key)
+                            .unwrap_or_else(|| format!("preview-row-{}", slots.len()));
+                        PreviewSlot::Custom {
+                            ordinal,
+                            block_index,
+                            toc_ordinal,
+                            range,
+                            key,
+                        }
+                    };
+                    slots.push(slot);
+                }
+            }
+        }
+        if slots.is_empty() && source.trim().is_empty() {
+            let block = EditableBlock {
+                range: 0..source.len(),
+                kind: InstantBlockKind::Paragraph,
+            };
+            editable.push(block.clone());
+            slots.push(PreviewSlot::Standard {
+                ordinal: 0,
+                range: block.range.clone(),
+                block,
+                key: rendered_block_key(0),
+            });
+        }
+        Self {
+            slots,
+            editable,
+            definitions: document_reference_definitions(source, blocks),
+        }
+    }
+
+    pub(crate) fn slots(&self) -> &[PreviewSlot] {
+        &self.slots
+    }
+
+    /// Cached standard editable blocks in document order (same result as [`editable_blocks`]).
+    pub(crate) fn editable(&self) -> &[EditableBlock] {
+        &self.editable
+    }
+
+    pub(crate) fn definitions(&self) -> &str {
+        &self.definitions
+    }
+
+    pub(crate) fn is_virtualized(&self) -> bool {
+        self.slots.len() > PREVIEW_VIRTUAL_THRESHOLD
+    }
+
+    /// Row key for slot `index`, accounting for the currently active inline block.
+    pub(crate) fn row_key(&self, index: usize, active: Option<&Range<usize>>) -> &str {
+        let slot = &self.slots[index];
+        match slot {
+            PreviewSlot::Standard { block, .. } if active == Some(&block.range) => ACTIVE_BLOCK_KEY,
+            _ => slot.base_key(),
+        }
+    }
+
+    /// Whether `active` exactly matches a cached standard slot (otherwise the view falls back to
+    /// the legacy dynamic split path for pending trailing-gap / transient ranges).
+    pub(crate) fn active_matches_slot(&self, active: Option<&Range<usize>>) -> bool {
+        match active {
+            None => true,
+            Some(range) => self
+                .slots
+                .iter()
+                .any(|slot| slot.standard().is_some_and(|block| block.range == *range)),
+        }
+    }
+
+    /// Row key of the slot containing source byte `offset`, for outline jumps in virtualized
+    /// preview lists.
+    pub(crate) fn row_key_for_offset(
+        &self,
+        offset: usize,
+        active: Option<&Range<usize>>,
+    ) -> Option<&str> {
+        let index = self.slots.iter().position(|slot| {
+            let range = slot.range();
+            range.start <= offset && offset < range.end
+        })?;
+        Some(self.row_key(index, active))
+    }
+}
+
 /// The block currently open in its inline source editor. `range` tracks the edited region in the
 /// shared source as the local field text grows or shrinks.
 #[derive(Clone, Debug, PartialEq, Eq)]

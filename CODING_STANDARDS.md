@@ -43,7 +43,9 @@ diff.
 - **Android-only behaviour stays behind the platform seam.** Core modules remain
   platform-agnostic; anything requiring Android types/JNI is gated (`cfg(target_os = "android")`
   or the `RootBackend`/`SafTransport`/`ImagePicker` seams). Document what is device-unverified
-  in `docs/android-saf-manual-verification.md` instead of claiming local verification.
+  in `docs/android-saf-manual-verification.md` instead of claiming local verification. A manual
+  checklist entry is not implementation evidence: add the seam-level/headless regression test
+  when possible and reserve UNVERIFIED for genuinely device-only behavior.
 - **Preference entry points are reachable from the surfaces they affect.** When adding a
   user preference that changes document reading or editing (theme, typography, wrapping,
   motion), verify its entry point from the screens a user actually dwells on: first-run /

@@ -161,25 +161,32 @@ fn long_document_renders_within_budget_with_bounded_tree_and_scrolls() {
             element.role == "heading" && element.accessible_name.as_deref() == Some("第 0 节")
         })
         .expect("first section heading rendered");
-    let last = elements
+    let mounted_articles = elements
         .iter()
-        .find(|element| {
-            element.role == "heading" && element.accessible_name.as_deref() == Some("第 999 节")
-        })
-        .expect("last section heading rendered");
+        .filter(|element| element.role == "article")
+        .count();
     assert!(
-        last.rect[1] > first.rect[1] + 20_000.0,
-        "whole document laid out in order: first y={}, last y={}",
-        first.rect[1],
-        last.rect[1]
+        mounted_articles < 200,
+        "virtualized preview mounts only a bounded window of blocks: {mounted_articles} articles"
     );
     assert!(
-        elements.len() < 40_000,
+        first.rect[1] > 0.0,
+        "first heading laid out near the top: y={}",
+        first.rect[1]
+    );
+    assert!(
+        !elements.iter().any(|element| {
+            element.role == "heading" && element.accessible_name.as_deref() == Some("第 999 节")
+        }),
+        "far-off blocks stay unmounted until scrolled into view"
+    );
+    assert!(
+        elements.len() < 4_000,
         "element tree stays bounded for 2000 blocks: {} elements",
         elements.len()
     );
     assert!(
-        render_elapsed.as_secs_f64() < 15.0,
+        render_elapsed.as_secs_f64() < 30.0,
         "headless render completed in reasonable time: {:.2}s",
         render_elapsed.as_secs_f64()
     );
@@ -212,7 +219,40 @@ fn long_document_renders_within_budget_with_bounded_tree_and_scrolls() {
         "scrolling stayed responsive: {:.2}s",
         scroll_elapsed.as_secs_f64()
     );
-    assert!(rt.elements().len() < 40_000);
+    let after_scroll = rt.elements();
+    assert!(after_scroll.len() < 4_000);
+    assert!(
+        after_scroll
+            .iter()
+            .filter(|element| element.role == "article")
+            .count()
+            < 200,
+        "scrolling keeps the mounted preview window bounded"
+    );
+    assert!(
+        after_scroll.iter().any(|element| {
+            element.role == "heading"
+                && element
+                    .accessible_name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with("第 ") && name != "第 0 节")
+        }),
+        "scrolling mounts later sections from the long document"
+    );
+
+    // Outline jump reaches a far virtualized block that was never mounted before.
+    rt.click_by_role("button", "大纲");
+    pump(&mut rt);
+    rt.wheel(195.0, 480.0, -100_000.0);
+    pump(&mut rt);
+    rt.click_by_role("button", "第 999 节");
+    pump(&mut rt);
+    assert!(
+        rt.elements().iter().any(|element| {
+            element.role == "heading" && element.accessible_name.as_deref() == Some("第 999 节")
+        }),
+        "outline jump mounts and reveals the far heading in the virtualized preview"
+    );
 
     eprintln!(
         "long document: {} bytes / 1000 sections; elements={}; render={:.2}s; scroll={:.2}s; scroll_offset={:.0}",
