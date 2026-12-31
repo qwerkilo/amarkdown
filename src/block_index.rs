@@ -71,6 +71,8 @@ impl LeafBlock {
 pub(crate) struct LeafUpdate {
     pub(crate) rescanned: usize,
     pub(crate) shifted: usize,
+    pub(crate) replace_start: usize,
+    pub(crate) replace_end: usize,
     pub(crate) old_window: Range<usize>,
     pub(crate) new_window: Range<usize>,
     pub(crate) delta: isize,
@@ -184,6 +186,8 @@ impl LeafIndex {
         Some(LeafUpdate {
             rescanned,
             shifted: self.leaves.len() - shifted_start,
+            replace_start: plan.include_start,
+            replace_end: plan.include_end,
             old_window,
             new_window: plan.window_start..plan.window_end,
             delta: plan.delta,

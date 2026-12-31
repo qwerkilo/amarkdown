@@ -26,6 +26,30 @@ fn long_document() -> String {
     source
 }
 
+fn long_document_with_toc() -> String {
+    let mut source = String::from(
+        "# Long Document\n\n[TOC]\n\n```rust title=\"demo.rs\"\nfn demo() {}\n```\n\n",
+    );
+    for index in 0..160 {
+        let marker = match index {
+            80 => " needle ",
+            120 => " secondtoken ",
+            _ => " filler ",
+        };
+        source.push_str(&format!(
+            "## Section {index}\n\nParagraph {index}{marker}text for the long document regression.\n\n"
+        ));
+    }
+    source
+}
+
+fn mounted_articles(rt: &Runtime<State>) -> usize {
+    rt.elements()
+        .iter()
+        .filter(|element| !element.exiting && element.role == "article")
+        .count()
+}
+
 fn assert_preview_meta(rt: &Runtime<State>, rel_path: &str, bytes: usize, words: usize) {
     let expected = format!(
         "{rel_path} · {} · {}",
@@ -112,6 +136,7 @@ fn long_document_edit_matches_full_preview_blocks_autosave_and_draft_failure() {
     let root = TempRoot::new("long-document-edit");
     let original = long_document();
     root.file("long.md", &original);
+    root.file("other.md", "# Other\n");
     let (mut rt, local) = launch_with_local(root.path());
     open_doc(&mut rt, "long.md");
 
@@ -169,12 +194,111 @@ fn long_document_edit_matches_full_preview_blocks_autosave_and_draft_failure() {
         rt.find_by_role("button", strings::RETRY_SAVE).is_ok(),
         "failed draft retry remains available"
     );
+    tap_button(&mut rt, strings::BACK);
+    advance(&mut rt, 0.2);
+    assert!(rt.find_by_role("navigation", strings::DOC_NAV).is_ok());
+    rt.update(|s, _| assert!(!s.open_note("other.md")));
+    advance(&mut rt, 0.2);
+    assert_eq!(source_textbox_text(&rt), draft);
+    assert!(has_text(&rt.elements(), strings::SAVE_FAILED));
     local.set_writable(true);
     tap_button(&mut rt, strings::RETRY_SAVE);
     advance(&mut rt, 0.2);
     assert_eq!(root.bytes("long.md"), draft.as_bytes());
     assert!(has_text(&rt.elements(), strings::SAVED));
     assert!(!has_text(&rt.elements(), strings::SAVE_FAILED));
+}
+
+#[test]
+fn long_document_preview_slots_toc_active_block_and_draft_navigation() {
+    let root = TempRoot::new("long-preview-slots");
+    let original = long_document_with_toc();
+    root.file("long.md", &original);
+    root.file("other.md", "# Other\n");
+    let (mut rt, _local) = launch_with_local(root.path());
+    open_doc(&mut rt, "long.md");
+
+    assert!(
+        mounted_articles(&rt) < 200,
+        "long virtualized preview mounts a bounded article window"
+    );
+    assert!(
+        rt.find_by_role("list", strings::TOC_LIST).is_ok(),
+        "inactive [TOC] is mounted near the document start"
+    );
+
+    // Jump through the outline to a section after the TOC row, then edit that paragraph inline.
+    tap_button(&mut rt, strings::OUTLINE);
+    advance(&mut rt, 0.2);
+    rt.click_by_role("button", "Section 0");
+    pump(&mut rt);
+    advance(&mut rt, 0.5);
+    rt.set_wheel_glide(false);
+    rt.wheel(195.0, 400.0, -200.0);
+    pump(&mut rt);
+    let paragraph_label = strings::edit_block_label(4, strings::BLOCK_PARAGRAPH);
+    rt.click_by_role("article", &paragraph_label);
+    advance(&mut rt, 0.15);
+    let active_label = strings::editing_block_label(4, strings::BLOCK_PARAGRAPH);
+    assert!(
+        rt.find_by_role("group", &active_label).is_ok(),
+        "inline paragraph editor opens after the TOC jump"
+    );
+
+    // An inline body edit autosaves the long virtualized document while keeping the active block
+    // and its inline selection mounted, with later preview slots shifted without full rebuild.
+    type_text(&mut rt, "X");
+    let edited = original.replace(
+        "Paragraph 0 filler text for the long document regression.",
+        "Paragraph 0 filler text for the long document regression.X",
+    );
+    advance(&mut rt, 0.8);
+    assert_eq!(root.bytes("long.md"), edited.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVED));
+    assert!(rt.find_by_role("group", &active_label).is_ok());
+    let editor = rt
+        .find_by_role("textbox", strings::BLOCK_EDITOR_LABEL)
+        .expect("active inline editor stays mounted after commit");
+    assert!(editor.focused);
+    assert!(
+        editor
+            .text
+            .as_deref()
+            .is_some_and(|text| text.ends_with('X'))
+    );
+    assert!(
+        mounted_articles(&rt) < 200,
+        "active virtualized document keeps a bounded article window"
+    );
+    tap_button(&mut rt, strings::BLOCK_DONE);
+    advance(&mut rt, 0.15);
+    assert!(mounted_articles(&rt) < 200);
+
+    // A length-changing heading edit updates the shared incremental outline/TOC and shifts later
+    // preview slots without breaking the bounded virtualized window.
+    tap_button(&mut rt, strings::SOURCE);
+    ensure_editor_focused(&mut rt);
+    replace_all(&mut rt, "Section 80", "Section 80 Renamed");
+    let edited = edited.replace("Section 80", "Section 80 Renamed");
+    advance(&mut rt, 0.8);
+    assert_eq!(root.bytes("long.md"), edited.as_bytes());
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.3);
+    rt.set_wheel_glide(false);
+    rt.wheel(195.0, 400.0, 100_000.0);
+    pump(&mut rt);
+    let toc = rt
+        .find_by_role("list", strings::TOC_LIST)
+        .expect("TOC stays mounted after heading edit");
+    assert!(
+        rt.find_by_role_in(&toc.path, "button", "Section 80 Renamed")
+            .is_ok(),
+        "inactive TOC consumes the incremental outline entry"
+    );
+    assert!(
+        mounted_articles(&rt) < 200,
+        "preview slots stay virtualized after the length-changing edit"
+    );
 }
 
 #[test]

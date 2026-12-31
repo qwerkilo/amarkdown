@@ -36,6 +36,12 @@ pub struct IndexCounters {
     pub block_rescans: u64,
     /// Later leaf blocks whose offsets were translated without reparsing.
     pub shifted_blocks: u64,
+    /// Preview slots constructed (full rebuild counts every slot; incremental counts affected).
+    pub preview_slots_rebuilt: u64,
+    /// Later preview slots whose ranges were translated without rebuilding.
+    pub preview_slots_shifted: u64,
+    /// Times the document-wide reference-definition string was rebuilt.
+    pub definition_rebuilds: u64,
 }
 
 /// Deterministic derived-state snapshot used by the full-oracle differential seam.
@@ -113,19 +119,25 @@ impl DocumentIndex {
         }
         if !self.outline.apply_incremental(
             source,
-            update.old_window,
-            update.new_window,
+            update.old_window.clone(),
+            update.new_window.clone(),
             update.delta,
         ) {
             return false;
         }
+        if !self
+            .preview
+            .apply_incremental(&update, self.blocks.blocks(), self.leaf_index.leaves())
+        {
+            return false;
+        }
         self.counters.block_rescans += update.rescanned as u64;
         self.counters.shifted_blocks += update.shifted as u64;
+        self.counters.preview_slots_rebuilt += update.rescanned as u64;
+        self.counters.preview_slots_shifted += update.shifted as u64;
         self.stats = self.leaf_index.stats();
         self.theme_motion
             .sync_counts(source.len(), self.stats.chars_with_spaces);
-        self.preview =
-            PreviewModel::build_from_leaves(source, self.blocks.blocks(), self.leaf_index.leaves());
         true
     }
 
@@ -147,6 +159,8 @@ impl DocumentIndex {
         self.blocks.sync(source);
         self.leaf_index = LeafIndex::from_source(source, self.blocks.blocks());
         self.preview = PreviewModel::build(source, self.blocks.blocks());
+        self.counters.preview_slots_rebuilt += self.preview.slots().len() as u64;
+        self.counters.definition_rebuilds += 1;
         self.outline = Outline::from_source(source);
         self.stats = DocumentStats::from_source(source);
         self.theme_motion.sync_document(source);
@@ -299,6 +313,7 @@ fn source_line_at(source: &str, offset: usize) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instant::InstantBlockKind;
 
     #[test]
     fn refresh_counts_full_fallback_then_incremental_hit_for_unchanged_source() {
@@ -312,6 +327,9 @@ mod tests {
                 full_fallbacks: 1,
                 block_rescans: 0,
                 shifted_blocks: 0,
+                preview_slots_rebuilt: 2,
+                preview_slots_shifted: 0,
+                definition_rebuilds: 1,
             }
         );
         assert_eq!(index.refresh("# Title\n\nbody"), RefreshPath::Incremental);
@@ -322,6 +340,9 @@ mod tests {
                 full_fallbacks: 1,
                 block_rescans: 0,
                 shifted_blocks: 0,
+                preview_slots_rebuilt: 2,
+                preview_slots_shifted: 0,
+                definition_rebuilds: 1,
             }
         );
         index.reset_counters();
@@ -341,6 +362,9 @@ mod tests {
                 full_fallbacks: 2,
                 block_rescans: 0,
                 shifted_blocks: 0,
+                preview_slots_rebuilt: 2,
+                preview_slots_shifted: 0,
+                definition_rebuilds: 2,
             }
         );
     }
@@ -739,6 +763,372 @@ mod tests {
             counters.shifted_blocks
         );
         assert_eq!(index.snapshot().leaf_blocks.len(), before_leaf_blocks);
+    }
+
+    #[test]
+    fn ordinary_edit_updates_only_affected_preview_slots_and_keeps_definitions() {
+        let mut source =
+            "# Title\n\n[a]: example.com \"Title\"\n\n".to_owned() + &long_document(60);
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        let before = index.snapshot();
+        let total_slots = before.preview_slots.len();
+        assert_eq!(total_slots, index.snapshot().leaf_blocks.len());
+        assert_eq!(before.reference_definitions, "[a]: example.com \"Title\"");
+        index.reset_counters();
+
+        let needle = "with";
+        let position = source.find(needle).expect("middle paragraph text");
+        source.replace_range(position..position + 1, "WW");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        let after = index.snapshot();
+        assert_eq!(after, DocumentIndex::oracle_snapshot(&source, "", false));
+        assert_eq!(after.reference_definitions, before.reference_definitions);
+        assert_eq!(after.preview_slots.len(), total_slots);
+        assert_eq!(
+            after.preview_slots[0].base_key(),
+            before.preview_slots[0].base_key()
+        );
+        let counters = index.counters();
+        assert_eq!(counters.incremental_hits, 1);
+        assert_eq!(counters.full_fallbacks, 0);
+        assert!(
+            (1..=3).contains(&counters.preview_slots_rebuilt),
+            "rebuilt slots: {}",
+            counters.preview_slots_rebuilt
+        );
+        assert!(
+            counters.preview_slots_rebuilt < total_slots as u64,
+            "ordinary edit must not rebuild the whole preview model"
+        );
+        assert!(
+            counters.preview_slots_shifted > 0,
+            "later slots shift without rebuilding"
+        );
+        assert_eq!(counters.definition_rebuilds, 0);
+    }
+
+    fn slot_keys(snapshot: &DerivedSnapshot) -> Vec<String> {
+        snapshot
+            .preview_slots
+            .iter()
+            .map(|slot| slot.base_key().to_owned())
+            .collect()
+    }
+
+    fn assert_preview_slots_consistent(snapshot: &DerivedSnapshot) {
+        use crate::block_index::LeafKind;
+        use crate::instant::{custom_source_keys, rendered_block_key};
+        assert_eq!(snapshot.preview_slots.len(), snapshot.leaf_blocks.len());
+        for (slot, leaf) in snapshot.preview_slots.iter().zip(&snapshot.leaf_blocks) {
+            assert_eq!(slot.range(), &leaf.range);
+            match slot {
+                PreviewSlot::Standard {
+                    ordinal,
+                    block,
+                    range,
+                    key,
+                } => {
+                    assert_eq!(block.range, *range);
+                    assert_eq!(key, &rendered_block_key(*ordinal));
+                    assert_eq!(leaf.kind, LeafKind::Standard(block.kind));
+                }
+                PreviewSlot::Custom {
+                    block_index,
+                    range,
+                    key,
+                    ..
+                } => {
+                    assert_eq!(leaf.kind, LeafKind::Custom);
+                    let block = &snapshot.blocks[*block_index];
+                    assert_eq!(block.range, *range);
+                    if let Some((expected, _)) = custom_source_keys(&block.kind) {
+                        assert_eq!(key, &expected);
+                    }
+                }
+            }
+        }
+        let editable: Vec<EditableBlock> = snapshot
+            .preview_slots
+            .iter()
+            .filter_map(|slot| slot.standard().cloned())
+            .collect();
+        assert_eq!(snapshot.preview_editable, editable);
+    }
+
+    fn assert_custom_source_entries(snapshot: &DerivedSnapshot, source: &str) {
+        use crate::instant::{CustomSourceKind, source_entry_range};
+        for block in &snapshot.blocks {
+            let entry = match &block.kind {
+                BlockKind::Tabs { id, .. } => Some((*id, CustomSourceKind::Tabs)),
+                BlockKind::Fold { id, .. } => Some((*id, CustomSourceKind::Fold)),
+                BlockKind::Code { id, .. } => Some((*id, CustomSourceKind::Code)),
+                _ => None,
+            };
+            if let Some((id, kind)) = entry {
+                assert_eq!(
+                    source_entry_range(&snapshot.blocks, id, kind),
+                    Some(block.range.clone())
+                );
+                assert!(source.get(block.range.clone()).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn definition_edits_rebuild_definitions_and_ordinary_edits_keep_them_cached() {
+        let mut source = "# Ref [a]\n\n[a]: example.com \"A\"\n\nBody [a] and [b].\n\n[b]: example.org \"B\"\n\nTail [b].\n".to_owned();
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        let original_defs = index.snapshot().reference_definitions;
+        assert!(original_defs.contains("[a]: example.com \"A\""));
+        assert!(original_defs.contains("[b]: example.org \"B\""));
+        index.reset_counters();
+
+        let body = source.find("Body").expect("body") + 1;
+        source.replace_range(body..body + 1, "oddy");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        assert_eq!(index.snapshot().reference_definitions, original_defs);
+        assert_eq!(index.counters().definition_rebuilds, 0);
+        assert!(index.counters().preview_slots_shifted > 0);
+
+        let heading = source.find("Ref").expect("heading");
+        source.replace_range(heading..heading + 1, "Reff");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        assert_eq!(index.snapshot().reference_definitions, original_defs);
+        assert_eq!(index.counters().definition_rebuilds, 0);
+
+        let total_slots = index.snapshot().preview_slots.len() as u64;
+        index.reset_counters();
+        let destination = source.find("example.com").expect("definition");
+        source.replace_range(
+            destination..destination + "example.com".len(),
+            "example.net",
+        );
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        assert!(
+            index
+                .snapshot()
+                .reference_definitions
+                .contains("example.net")
+        );
+        assert!(
+            !index
+                .snapshot()
+                .reference_definitions
+                .contains("example.com")
+        );
+        let counters = index.counters();
+        assert_eq!(counters.full_fallbacks, 1);
+        assert_eq!(counters.definition_rebuilds, 1);
+        assert_eq!(counters.preview_slots_rebuilt, total_slots);
+
+        index.reset_counters();
+        let tail = source.find("Tail").expect("tail") + 1;
+        source.replace_range(tail..tail + 1, "ail");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        assert_eq!(index.counters().definition_rebuilds, 0);
+    }
+
+    #[test]
+    fn core_and_custom_preview_slots_match_oracle_after_edits() {
+        let mut source = "# Title\n\nIntro paragraph with words.\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n$$x^2 + y^2$$\n\n![alt](pic.png)\n\n[TOC]\n\n<!-- tabs -->\n# | One\nbody one\n<!-- /tabs -->\n\n<!-- fold -->\n**Summary**\nfold body\n<!-- /fold -->\n\n```rust title=\"a.rs\" {1-2} max-lines=2\nfn a() {}\nfn b() {}\n```\n\n## Ending\n\nTail paragraph.\n".to_owned();
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        let initial = index.snapshot();
+        assert_preview_slots_consistent(&initial);
+        assert_custom_source_entries(&initial, &source);
+        for kind in [
+            InstantBlockKind::Table,
+            InstantBlockKind::Math,
+            InstantBlockKind::Image,
+            InstantBlockKind::Toc,
+        ] {
+            assert!(
+                initial
+                    .preview_editable
+                    .iter()
+                    .any(|block| block.kind == kind),
+                "editable core block {kind:?}"
+            );
+        }
+        assert!(
+            initial
+                .blocks
+                .iter()
+                .any(|block| matches!(block.kind, BlockKind::Tabs { .. }))
+        );
+        assert!(
+            initial
+                .blocks
+                .iter()
+                .any(|block| matches!(block.kind, BlockKind::Fold { .. }))
+        );
+        assert!(
+            initial
+                .blocks
+                .iter()
+                .any(|block| matches!(block.kind, BlockKind::Code { .. }))
+        );
+        index.reset_counters();
+
+        let intro = source.find("Intro").expect("intro");
+        source.replace_range(intro..intro + 1, "Inntro");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        let after_intro = index.snapshot();
+        assert_eq!(
+            after_intro,
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        assert_preview_slots_consistent(&after_intro);
+        assert_custom_source_entries(&after_intro, &source);
+        assert_eq!(slot_keys(&after_intro), slot_keys(&initial));
+        assert!(index.counters().preview_slots_shifted > 0);
+
+        let cell = source.find("| 1 |").expect("table cell") + 2;
+        source.replace_range(cell..cell + 1, "9");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        let after_table = index.snapshot();
+        assert_eq!(
+            after_table,
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        assert_preview_slots_consistent(&after_table);
+        assert!(
+            after_table
+                .preview_editable
+                .iter()
+                .any(|block| block.kind == InstantBlockKind::Table)
+        );
+
+        let alt = source.find("![alt]").expect("image") + 2;
+        source.replace_range(alt..alt + 1, "A");
+        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        let after_image = index.snapshot();
+        assert_eq!(
+            after_image,
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        assert_preview_slots_consistent(&after_image);
+        assert!(
+            after_image
+                .preview_editable
+                .iter()
+                .any(|block| block.kind == InstantBlockKind::Image)
+        );
+
+        for (needle, replacement, label) in [
+            ("x^2", "y", "math"),
+            ("[TOC]", "S", "toc"),
+            ("body one", "B", "tabs"),
+            ("fold body", "F", "fold"),
+            ("fn a()", "g", "enhanced code"),
+        ] {
+            let position = source.find(needle).expect(label);
+            source.replace_range(position..position + 1, replacement);
+            assert_eq!(index.refresh(&source), RefreshPath::FullFallback, "{label}");
+            let snapshot = index.snapshot();
+            assert_eq!(
+                snapshot,
+                DocumentIndex::oracle_snapshot(&source, "", false),
+                "{label}"
+            );
+            assert_preview_slots_consistent(&snapshot);
+            assert_custom_source_entries(&snapshot, &source);
+        }
+    }
+
+    fn random_body_edit(source: &str, state: u64) -> Option<(Range<usize>, String)> {
+        let mut candidates = Vec::new();
+        let mut offset = 0usize;
+        for line in source.split_inclusive('\n') {
+            let start = offset;
+            offset += line.len();
+            for (relative, ch) in line.char_indices() {
+                let position = start + relative;
+                if ch.is_alphanumeric() && position > 0 && source.as_bytes()[position - 1] != b'\n'
+                {
+                    candidates.push((position, ch.len_utf8()));
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        let (start, len) = candidates[(state as usize) % candidates.len()];
+        let replacement = if state & 1 == 0 {
+            "q".to_owned()
+        } else {
+            "qq".to_owned()
+        };
+        Some((start..start + len, replacement))
+    }
+
+    #[test]
+    fn random_preview_edits_match_oracle_and_keep_slot_keys() {
+        let mut sources = fixtures();
+        sources.extend(
+            edge_documents()
+                .into_iter()
+                .map(|(name, source)| (name.to_owned(), source)),
+        );
+        let mut incremental = 0usize;
+        let mut fallback = 0usize;
+        for (doc_index, (name, initial)) in sources.into_iter().enumerate() {
+            let mut source = initial;
+            let mut index = DocumentIndex::default();
+            let _ = index.refresh(&source);
+            let _ = index.find.open(&source, Some("a"));
+            let mut state = 0xd1b5_4a32_d192_ed03u64 ^ doc_index as u64;
+            for step in 0..16 {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let Some((range, replacement)) = random_body_edit(&source, state) else {
+                    break;
+                };
+                let before_keys = slot_keys(&index.snapshot());
+                source.replace_range(range.clone(), &replacement);
+                let path = index.refresh(&source);
+                let _ = index.refresh_find(&source);
+                let snapshot = index.snapshot();
+                assert_eq!(
+                    snapshot,
+                    DocumentIndex::oracle_snapshot(&source, "a", false),
+                    "doc {name} step {step} diverged after replacing {range:?} with {replacement:?} in {source:?}"
+                );
+                assert_preview_slots_consistent(&snapshot);
+                assert_custom_source_entries(&snapshot, &source);
+                match path {
+                    RefreshPath::Incremental => {
+                        incremental += 1;
+                        assert_eq!(slot_keys(&snapshot), before_keys, "doc {name} step {step}");
+                    }
+                    RefreshPath::FullFallback => fallback += 1,
+                }
+            }
+        }
+        assert!(
+            incremental > 0,
+            "random body edits exercise incremental path"
+        );
+        assert!(fallback > 0, "random body edits exercise fallback path");
     }
 
     #[test]
