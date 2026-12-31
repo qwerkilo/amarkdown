@@ -1644,7 +1644,18 @@ impl State {
             let outcome = self.session.insert_snippet(markdown, tx.clock());
             self.apply_edit_outcome(outcome, tx);
         } else if self.surface.screen() == Screen::Preview {
-            self.insert_snippet_on_preview(markdown, tx);
+            if self
+                .instant
+                .active()
+                .is_some_and(|active| active.kind == InstantBlockKind::Image)
+            {
+                self.commit_block_editor_state(tx);
+                if self.instant.replace_all_local(markdown) {
+                    self.commit_instant_local_edit(tx);
+                }
+            } else {
+                self.insert_snippet_on_preview(markdown, tx);
+            }
         }
     }
 

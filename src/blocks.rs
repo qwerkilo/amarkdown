@@ -514,8 +514,9 @@ fn append_markdown_chunks(
     let mut cursor = range.start;
     for (start, end) in tocs {
         push_markdown_chunk(source, cursor..start, blocks, markdown_spans);
+        let trimmed_end = trim_custom_block_end(source, start, end);
         blocks.push(Block {
-            range: start..end,
+            range: start..trimmed_end,
             kind: BlockKind::Toc,
         });
         cursor = end;
