@@ -176,3 +176,48 @@ fn long_document_edit_matches_full_preview_blocks_autosave_and_draft_failure() {
     assert!(has_text(&rt.elements(), strings::SAVED));
     assert!(!has_text(&rt.elements(), strings::SAVE_FAILED));
 }
+
+#[test]
+fn long_document_outline_jump_scroll_and_autosave_after_edit() {
+    let root = TempRoot::new("long-outline-edit");
+    let original = long_document();
+    root.file("long.md", &original);
+    let (mut rt, _local) = launch_with_local(root.path());
+    open_doc(&mut rt, "long.md");
+
+    // Edit a heading in the middle with a length change, shifting every later heading offset.
+    tap_button(&mut rt, strings::SOURCE);
+    ensure_editor_focused(&mut rt);
+    replace_all(&mut rt, "Section 80", "Section 80 Renamed");
+    let edited = original.replace("Section 80", "Section 80 Renamed");
+    assert_eq!(source_textbox_text(&rt), edited);
+    advance(&mut rt, 0.8);
+    assert_eq!(root.bytes("long.md"), edited.as_bytes());
+    assert!(has_text(&rt.elements(), strings::SAVED));
+
+    // The preview outline consumes the same incremental heading index: the renamed heading is
+    // listed and jumping to a far heading scrolls to its translated offset.
+    tap_button(&mut rt, strings::PREVIEW);
+    advance(&mut rt, 0.2);
+    tap_button(&mut rt, strings::OUTLINE);
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.find_by_role("button", "Section 80 Renamed").is_ok(),
+        "outline lists the edited heading"
+    );
+    rt.set_wheel_glide(false);
+    rt.wheel(195.0, 480.0, -100_000.0);
+    pump(&mut rt);
+    rt.click_by_role("button", "Section 159");
+    pump(&mut rt);
+    advance(&mut rt, 1.0);
+    assert!(rt.find_by_role("dialog", strings::OUTLINE).is_err());
+    let target = rt
+        .find_by_role("heading", "Section 159")
+        .expect("far heading mounts after outline jump")
+        .rect;
+    assert!(
+        target[1] >= 0.0 && target[1] + target[3] <= WINDOW.1 + 1.0,
+        "far heading is inside the viewport after the jump: {target:?}"
+    );
+}

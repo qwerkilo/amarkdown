@@ -66,6 +66,16 @@ impl LeafBlock {
     }
 }
 
+/// Result of a successful local leaf update, including the rescan windows in both sources.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LeafUpdate {
+    pub(crate) rescanned: usize,
+    pub(crate) shifted: usize,
+    pub(crate) old_window: Range<usize>,
+    pub(crate) new_window: Range<usize>,
+    pub(crate) delta: isize,
+}
+
 /// Ordered leaf blocks plus the incremental statistics/definition metadata derived from them.
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LeafIndex {
@@ -136,7 +146,7 @@ impl LeafIndex {
 
     /// Attempts a local incremental update for `change` inside the Markdown block `owner`.
     ///
-    /// Returns `(rescanned_blocks, shifted_blocks)` on success, or `None` when the edit needs the
+    /// Returns the rescan windows and counters on success, or `None` when the edit needs the
     /// full oracle fallback (the index is left unchanged).
     pub(crate) fn try_update(
         &mut self,
@@ -144,9 +154,13 @@ impl LeafIndex {
         change: &SourceChange,
         owner: usize,
         old_owner_range: Range<usize>,
-    ) -> Option<(usize, usize)> {
+    ) -> Option<LeafUpdate> {
         let plan = self.plan_update(new_source, change, owner, &old_owner_range)?;
         let old_included = &self.leaves[plan.include_start..plan.include_end];
+        let (Some(first_old), Some(last_old)) = (old_included.first(), old_included.last()) else {
+            return None;
+        };
+        let old_window = first_old.range.start..last_old.range.end;
         let scanned = scan_markdown_blocks(
             &new_source[plan.window_start..plan.window_end],
             plan.window_start,
@@ -167,7 +181,13 @@ impl LeafIndex {
         let shifted_start = plan.include_start + rescanned;
         self.shift_from(shifted_start, plan.delta)?;
         self.recompute_range(new_source, plan.include_start, shifted_start);
-        Some((rescanned, self.leaves.len() - shifted_start))
+        Some(LeafUpdate {
+            rescanned,
+            shifted: self.leaves.len() - shifted_start,
+            old_window,
+            new_window: plan.window_start..plan.window_end,
+            delta: plan.delta,
+        })
     }
 
     fn plan_update(

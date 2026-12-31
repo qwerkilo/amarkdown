@@ -99,7 +99,7 @@ impl DocumentIndex {
         let Some((change, owner, old_owner_range)) = self.incremental_target(source) else {
             return false;
         };
-        let Some((rescanned, shifted)) =
+        let Some(update) =
             self.leaf_index
                 .try_update(source, &change, owner, old_owner_range.clone())
         else {
@@ -111,21 +111,30 @@ impl DocumentIndex {
         {
             return false;
         }
-        self.counters.block_rescans += rescanned as u64;
-        self.counters.shifted_blocks += shifted as u64;
+        if !self.outline.apply_incremental(
+            source,
+            update.old_window,
+            update.new_window,
+            update.delta,
+        ) {
+            return false;
+        }
+        self.counters.block_rescans += update.rescanned as u64;
+        self.counters.shifted_blocks += update.shifted as u64;
         self.stats = self.leaf_index.stats();
         self.theme_motion
             .sync_counts(source.len(), self.stats.chars_with_spaces);
         self.preview =
             PreviewModel::build_from_leaves(source, self.blocks.blocks(), self.leaf_index.leaves());
-        self.outline = Outline::from_blocks(source, self.blocks.blocks());
         true
     }
 
     fn incremental_target(&self, source: &str) -> Option<(SourceChange, usize, Range<usize>)> {
         let old_source = self.blocks.synced_source()?;
         let change = source_change(old_source, source)?;
-        if self.leaf_index.malformed_custom() || !ordinary_edit_allowed(old_source, source, &change)
+        if self.leaf_index.malformed_custom()
+            || !ordinary_edit_allowed(old_source, source, &change)
+            || edit_touches_definition(old_source, source, &change)
         {
             return None;
         }
@@ -264,6 +273,27 @@ fn ordinary_edit_allowed(old: &str, new: &str, change: &SourceChange) -> bool {
 fn has_structural_char(text: &str) -> bool {
     const STRUCTURAL: &str = "\n\r\t`~<>#-+*_|$\\[]!=";
     text.chars().any(|ch| STRUCTURAL.contains(ch))
+}
+
+/// Whether the edited line was or becomes a link-reference definition. Definitions affect
+/// shortcut-link cleaning in headings document-wide, so those edits use the full oracle.
+fn edit_touches_definition(old: &str, new: &str, change: &SourceChange) -> bool {
+    source_line_at(old, change.old.start)
+        .is_some_and(|line| crate::blocks::reference_definition_label(line).is_some())
+        || source_line_at(new, change.new.start)
+            .is_some_and(|line| crate::blocks::reference_definition_label(line).is_some())
+}
+
+fn source_line_at(source: &str, offset: usize) -> Option<&str> {
+    if offset > source.len() || !source.is_char_boundary(offset) {
+        return None;
+    }
+    let start = source[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let end = source[offset..]
+        .find('\n')
+        .map_or(source.len(), |index| offset + index);
+    let line = &source[start..end];
+    Some(line.strip_suffix('\r').unwrap_or(line))
 }
 
 #[cfg(test)]
@@ -412,6 +442,145 @@ mod tests {
             5 => (a..a, "[ref]: example.com\n".to_owned()),
             _ => (0..0, "---\r\n".to_owned()),
         }
+    }
+
+    fn heading_edit(source: &str, step: usize, state: u64) -> (Range<usize>, String) {
+        let len = source.len();
+        let op = ((state >> 32) as usize + step) % 6;
+        match op {
+            0 => {
+                if let Some(start) = source.find("# ") {
+                    let tail = &source[start + 2..];
+                    if let Some((rel, ch)) = tail.char_indices().find(|(_, ch)| ch.is_alphabetic())
+                    {
+                        let pos = start + 2 + rel;
+                        let replacement = if ch == 'a' { "b" } else { "a" };
+                        return (pos..pos + ch.len_utf8(), replacement.to_owned());
+                    }
+                }
+            }
+            1 => {
+                let mid = char_boundary_at_or_before(source, len / 2);
+                let pos = source[mid..]
+                    .find('\n')
+                    .map_or(len, |index| mid + index + 1);
+                let pos = char_boundary_at_or_before(source, pos);
+                return (pos..pos, format!("\n## Inserted {step}\n\n"));
+            }
+            2 => {
+                if let Some(start) = source.find("# ") {
+                    let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
+                    let line_end = source[line_start..]
+                        .find('\n')
+                        .map_or(len, |index| line_start + index);
+                    return (line_start..line_end, String::new());
+                }
+            }
+            3 => {
+                if let Some(start) = source.find("# ") {
+                    return (start..start + 1, "##".to_owned());
+                }
+            }
+            4 => {
+                if let Some(start) = source.rfind("# ") {
+                    let tail = &source[start + 2..];
+                    if let Some((rel, ch)) = tail.char_indices().find(|(_, ch)| ch.is_alphabetic())
+                    {
+                        let pos = start + 2 + rel;
+                        return (pos..pos + ch.len_utf8(), "Same".to_owned());
+                    }
+                }
+            }
+            _ => {
+                if let Some(start) = source.find("# ") {
+                    let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
+                    return (line_start..line_start, "# ".to_owned());
+                }
+            }
+        }
+        let pos = char_boundary_at_or_before(source, len / 2);
+        if pos < len {
+            let ch = source[pos..].chars().next().expect("char at boundary");
+            let replacement = if ch == 'x' { "y" } else { "x" };
+            (pos..pos + ch.len_utf8(), replacement.to_owned())
+        } else {
+            (len..len, "x".to_owned())
+        }
+    }
+
+    #[test]
+    fn incremental_heading_text_edit_updates_duplicate_ordinals_and_keys() {
+        let source = "# Same\n\n# Same\n\n## Same\n";
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(source), RefreshPath::FullFallback);
+        let before: Vec<String> = index
+            .outline
+            .entries()
+            .iter()
+            .map(|entry| entry.key().to_owned())
+            .collect();
+        index.reset_counters();
+        let second = source
+            .match_indices("# Same")
+            .nth(1)
+            .expect("second duplicate")
+            .0;
+        let mut edited = source.to_owned();
+        let pos = second + "# Sam".len();
+        edited.replace_range(pos..pos + 1, "x");
+        assert_eq!(index.refresh(&edited), RefreshPath::Incremental);
+        assert_eq!(
+            index.snapshot().outline,
+            DocumentIndex::oracle_snapshot(&edited, "", false).outline
+        );
+        let after: Vec<String> = index
+            .outline
+            .entries()
+            .iter()
+            .map(|entry| entry.key().to_owned())
+            .collect();
+        assert_eq!(after[0], before[0], "earlier heading key stays stable");
+        assert!(after[1].ends_with("-1"));
+        assert!(after[2].ends_with("-2"), "third duplicate ordinal shifts");
+        assert_ne!(after[2], before[2]);
+    }
+
+    #[test]
+    fn random_heading_edits_match_outline_oracle_across_all_fixtures() {
+        let mut incremental = 0usize;
+        let mut fallback = 0usize;
+        for (doc_index, (name, initial)) in fixtures().into_iter().enumerate() {
+            let mut source = initial;
+            let mut index = DocumentIndex::default();
+            let _ = index.refresh(&source);
+            let _ = index.find.open(&source, Some("a"));
+            let mut state = 0x243f_6a88_85a3_08d3u64 ^ doc_index as u64;
+            for step in 0..16 {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let (range, replacement) = heading_edit(&source, step, state);
+                source.replace_range(range.clone(), &replacement);
+                let path = index.refresh(&source);
+                match path {
+                    RefreshPath::Incremental => incremental += 1,
+                    RefreshPath::FullFallback => fallback += 1,
+                }
+                let _ = index.refresh_find(&source);
+                assert_eq!(
+                    index.snapshot().outline,
+                    DocumentIndex::oracle_snapshot(&source, "a", false).outline,
+                    "fixture {name} step {step} diverged after replacing {range:?} with {replacement:?} in {source:?}"
+                );
+                assert_eq!(
+                    index.snapshot(),
+                    DocumentIndex::oracle_snapshot(&source, "a", false),
+                    "fixture {name} step {step} full snapshot"
+                );
+            }
+        }
+        assert!(incremental > 0, "heading edits exercise incremental path");
+        assert!(fallback > 0, "heading edits exercise full fallback");
     }
 
     fn apply_sequence(
