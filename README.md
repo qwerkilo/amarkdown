@@ -549,6 +549,8 @@ The one-shot local check is:
 ```sh
 bash scripts/check.sh        # full: includes the ~5-minute 208-PNG golden snapshot test
 bash scripts/check.sh --fast # inner loop: skips heavy headless_theme*.rs suites (incl. 208-PNG goldens)
+bash scripts/check.sh --jobs 4 # run test shards in parallel via scripts/test-shards.sh
+bash scripts/test-shards.sh --list # list theme/snapshot shards
 ```
 
 It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber

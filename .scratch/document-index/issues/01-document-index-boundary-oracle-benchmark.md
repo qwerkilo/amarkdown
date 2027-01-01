@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `DocumentIndex` 成为派生状态的唯一所有者；`State` 不再在每次 source 变化时分别驱动多套全量计算，现有外部行为保持不变
 - [ ] 差分测试接缝可对同一文档/编辑序列比较全量 oracle 与增量实现，覆盖块、预览槽位、引用定义、大纲、统计、主题门控与查找匹配
