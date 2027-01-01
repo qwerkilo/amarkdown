@@ -5,4 +5,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+if [[ "${SKIP_DISK_CHECK:-0}" != "1" ]]; then
+  bash scripts/clean-targets.sh --check
+fi
 exec python3 scripts/apk-build.py "$@"

@@ -6,7 +6,9 @@
 ## 门禁
 
 - 本地默认：`bash scripts/check.sh`（`--fast` 仅跳过重型 `headless_theme*.rs` 套件；合并/CI 前跑完整）。`--jobs N` 通过 `scripts/test-shards.sh` 并行运行分片测试；`scripts/test-shards.sh --list` 可查看主题/快照分片。
-  脚本执行 fmt、脚本/文档/工单/测试卫生检查、clippy `-D warnings`、离线测试、Android target check、Kotlin check。
+  脚本执行磁盘预检（`scripts/clean-targets.sh --check`）、fmt、脚本/文档/工单/测试卫生检查（含 `check-version.py` 的版本与覆盖率模块计数一致性）、clippy `-D warnings`、离线测试、Android target check、Kotlin check。
+- 磁盘清理：`bash scripts/clean-targets.sh --auto` 清理旧 target 与已合并的干净 worktree；`bash scripts/clean-targets.sh --check` 在可用空间不足时失败。
+- 版本/发布：`python3 scripts/bump-version.py X.Y.Z` 同步版本引用；`bash scripts/release.sh [--version X.Y.Z] [--publish]` 构建、签名并可选发布 APK。
 - CI：`.github/workflows/ci.yml` 的 `test` 与 `quality`；`.github/workflows/mutation.yml` 手动/定时变异报告。
 - 可选质量：`bash scripts/quality-doctor.sh` → `bash scripts/coverage.sh`、`bash scripts/crap-gate.sh`
   （改动函数 ≤10 + 基线无回归；传 merge-base）、`bash scripts/mutants.sh`（五模块 report-only）。

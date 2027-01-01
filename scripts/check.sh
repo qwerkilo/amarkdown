@@ -102,10 +102,15 @@ run_tests() {
   return "$rc"
 }
 
+if [[ "${SKIP_DISK_CHECK:-0}" != "1" ]]; then
+  bash scripts/clean-targets.sh --check
+fi
+
 cargo fmt --check
 mark_stage fmt
 
 python3 scripts/test_apk_build.py
+python3 scripts/check-version.py
 python3 scripts/check-docs.py
 python3 scripts/check-issues.py
 python3 scripts/check-tests.py

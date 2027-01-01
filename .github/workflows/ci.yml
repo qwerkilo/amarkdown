@@ -42,20 +42,53 @@ jobs:
       - name: Python script, docs, issue and test-hygiene checks
         run: |
           python3 scripts/test_apk_build.py
+          python3 scripts/check-version.py
           python3 scripts/check-docs.py
           python3 scripts/check-issues.py
           python3 scripts/check-tests.py
           python3 scripts/rules-ablation.py self-test
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Headless tests (integration suites + 208 theme golden snapshots)
-        run: cargo test --locked
       - name: Kotlin shell type-check
         env:
           KOTLIN_CHECK_STRICT: "1"
         run: bash scripts/kotlin-check.sh
       - name: Android target type-check
         run: cargo check --target aarch64-linux-android --locked
+
+  tests:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - light
+          - theme-snapshots
+          - theme-matrix
+          - theme-study
+          - theme-motion
+          - theme-picker
+          - theme-editor
+          - theme-files
+          - theme-instant
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin snapshot fallback fonts (DejaVu + Droid CJK, same versions as local)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-dejavu-core=2.37-8 \
+            fonts-droid-fallback=1:8.1.0r7-1~1.gbp36536b
+          fc-cache -f
+      - name: Install pinned Rust toolchain (rust-toolchain.toml pins 1.99.1)
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
+          rustup default 1.99.1
+      - name: Headless tests (${{ matrix.shard }})
+        env:
+          CHECK_ONLINE: "1"
+          CI: "1"
+        run: bash scripts/test-shards.sh --shard "${{ matrix.shard }}"
 
   quality:
     runs-on: ubuntu-24.04
@@ -85,7 +118,7 @@ jobs:
           tar xzf cargo-crap-x86_64-unknown-linux-gnu.tar.gz -C "$HOME/.cargo/bin"
           cargo llvm-cov --version
           cargo crap --version
-      - name: Coverage gate (24 core modules = 23 executable + wire.rs N/A >= 80% lines)
+      - name: Coverage gate (26 core modules = 25 executable + wire.rs N/A >= 80% lines)
         env:
           STRICT: "1"
           CI: "1"

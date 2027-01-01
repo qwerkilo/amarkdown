@@ -90,6 +90,13 @@ class ApkBuildTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             apk_build.device_path(Path("/tmp/elsewhere.apk"))
 
+    def test_crate_version_matches_cargo_toml(self) -> None:
+        import re
+        text = (apk_build.REPO / "Cargo.toml").read_text(encoding="utf-8")
+        match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+        self.assertIsNotNone(match)
+        self.assertEqual(apk_build.crate_version(), match.group(1))
+
     def test_finish_target_dir_keeps_or_cleans(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "target"

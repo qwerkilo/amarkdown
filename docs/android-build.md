@@ -76,6 +76,8 @@ bash scripts/build-apk-debug.sh
 bash scripts/build-apk-debug.sh --no-sign --output /tmp/opencode/amarkdown-debug-unsigned.apk
 bash scripts/build-apk-debug.sh --profile dev --keep-build --version-name 0.1.1+debug-manual
 bash scripts/build-apk-debug.sh --clean-target   # remove the target dir after the final build
+bash scripts/release.sh --version 0.1.2          # bump refs, build/sign/verify, copy release asset
+bash scripts/release.sh --publish --notes-file release-notes.md  # also push main/tag and create release
 ```
 
 The script prints each stage, the target-dir state and total elapsed time, and fails loudly on
@@ -97,7 +99,7 @@ reuse it for the next rebuild):
   sizes until NP's re-layout keeps `.so` at a 16 KiB-aligned offset.
 - Final gate: `zipfile.testzip`, ELF `PT_LOAD` alignment ≥ `0x4000`, stored-entry alignment,
   `apksigner verify --verbose --print-certs` (V2/V3) and SHA-256/size printout. Default
-  `versionName` is `0.1.1+<short git sha>`; `--version-code` defaults to 1. Scratch files live
+  `versionName` is `0.1.1+<short git sha>`; `--version-code` defaults to 2. Scratch files live
   under `/tmp/opencode/apkbuild-debug` unless `--keep-build`; the Android target dir defaults to
   `/tmp/opencode/amarkdown-target-apk` (`APK_CARGO_TARGET_DIR` overrides).
 - `--no-sign` builds and verifies the unsigned APK locally (must be under `/sdcard` only when
