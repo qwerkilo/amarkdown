@@ -5,7 +5,9 @@
 #[cfg(target_os = "android")]
 mod android;
 pub mod app;
+mod block_index;
 pub mod blocks;
+pub mod document_index;
 pub mod editor;
 pub mod external;
 pub mod files;

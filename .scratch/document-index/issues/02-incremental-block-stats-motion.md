@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: DocumentIndex 深模块边界与差分/基准护栏
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 单字符编辑只重算受影响块及必要邻块；后续块只做偏移平移，不重新解析
 - [ ] 统计结果在空文档、CJK/拉丁词 run、跨块段落、BOM/CRLF/孤立 CR、Unicode/emoji 下与 `DocumentStats` 全量结果完全一致

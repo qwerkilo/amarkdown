@@ -549,6 +549,8 @@ The one-shot local check is:
 ```sh
 bash scripts/check.sh        # full: includes the ~5-minute 208-PNG golden snapshot test
 bash scripts/check.sh --fast # inner loop: skips heavy headless_theme*.rs suites (incl. 208-PNG goldens)
+bash scripts/check.sh --jobs 4 # run test shards in parallel via scripts/test-shards.sh
+bash scripts/test-shards.sh --list # list theme/snapshot shards
 ```
 
 It derives a per-worktree target dir under `/tmp/opencode` (so parallel worktrees never clobber
@@ -580,9 +582,10 @@ Optional quality gates (not part of the fast `scripts/check.sh` path; see `docs/
 
 ```sh
 bash scripts/quality-doctor.sh    # read-only readiness report + local PATH/LLVM_TOOLS_DIR hints
-bash scripts/coverage.sh          # 24 core modules = 23 executable >=80% lines + wire.rs N/A; writes coverage-report.md; skips without tools unless STRICT=1/CI=1
+bash scripts/coverage.sh          # 26 core modules = 25 executable >=80% lines + wire.rs N/A; writes coverage-report.md; skips without tools unless STRICT=1/CI=1
 bash scripts/coverage.sh --fast   # same thresholds, skips the heavy 208-PNG golden test for faster local feedback
 bash scripts/crap-gate.sh --lcov <lcov.info> --base <merge-base>   # changed functions <=10 + baseline regression
+bash scripts/bench-document-index.sh [report.md]  # debug+release 288,780-byte / 2,000-block DocumentIndex refresh median/p95/RSS
 bash scripts/mutants.sh --file src/find.rs --shard 1/2 --output-dir /tmp/opencode/mutants
 ```
 
@@ -602,7 +605,7 @@ If base resolves to HEAD, local runs skip only the changed-function gate (baseli
 runs with an explicit `[skip]`/`PASS baseline only` line), while `STRICT=1`/`CI=1` fail instead of
 claiming a vacuous pass. `mutants.sh` writes a JSON summary (commit, counts, survived list) via
 `--report` and treats ≥80% killed as a report-only, non-blocking metric. Missing tools skip loudly
-locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **530 tests,
+locally (`STRICT=1`/`CI=1` fail). The current authoritative test/audit count is **569 tests,
 208 theme golden PNGs (ticket 13 intentionally refreshed the 104 `preview`/`blocks` baselines for the new preview 「查找」 top-bar button and action spacing while the 104 `library`/`edit-palette` baselines stayed byte-identical; ticket 13's review fixes added 8 tests without changing any golden PNG, ticket 12 and prior follow-ups kept all 208 byte-identical, and ticket 15's final integration added 4 cross-slice regression tests (526→530) with all 208 golden PNGs still byte-identical and no production source changes), 6,136 text / 3,432 border regions** (see `docs/amarkdown-audit.md`
 §23–§42, ticket 12 §47, ticket 13 §48 and ticket 15 §49, the ticket-07 closeout in §39, review-fix record in §40, external-file-open §41 and
 multi-directory §42). The ticket-07 full closeout run

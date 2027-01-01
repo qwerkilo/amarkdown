@@ -43,7 +43,7 @@ def scan(root: Path) -> dict[str, dict[str, int]]:
     for path in sorted(tests.rglob("*.rs")):
         rel = path.relative_to(tests).as_posix()
         text = path.read_text(encoding="utf-8")
-        if rel == "common/mod.rs" or rel in ALLOWED_SUPPLEMENTARY:
+        if rel == "common/mod.rs" or rel.startswith("common/") or rel in ALLOWED_SUPPLEMENTARY:
             pass
         elif rel.startswith("headless_") and rel.endswith(".rs"):
             if "mod common;" not in text:

@@ -12,6 +12,7 @@ use std::ops::Range;
 
 use rune::TextEdit;
 
+use crate::block_index::{LeafBlock, LeafKind, LeafUpdate};
 use crate::blocks::{
     Block, BlockKind, ListKind, ListPrefix, instant_atx_heading_content as atx_heading_content,
     instant_block_starter_line as block_starter_line, instant_is_closing_fence as is_closing_fence,
@@ -19,7 +20,7 @@ use crate::blocks::{
     instant_leading_indent_columns as leading_indent_columns,
     instant_opening_fence as opening_fence_raw,
     instant_setext_underline_level as setext_underline_level,
-    instant_thematic_break as thematic_break, parse_list_prefix,
+    instant_thematic_break as thematic_break, parse_list_prefix, shift_offset,
 };
 use crate::format::{self, FormatAction};
 use crate::session::{EditOutcome, EditingSession};
@@ -114,7 +115,7 @@ pub struct EditableBlock {
 pub(crate) const PREVIEW_VIRTUAL_THRESHOLD: usize = 256;
 
 /// One render slot in the instant-preview document order, cached per source revision.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PreviewSlot {
     Standard {
         ordinal: usize,
@@ -147,6 +148,12 @@ impl PreviewSlot {
         match self {
             PreviewSlot::Standard { block, .. } => Some(block),
             PreviewSlot::Custom { .. } => None,
+        }
+    }
+
+    fn ordinal(&self) -> usize {
+        match self {
+            PreviewSlot::Standard { ordinal, .. } | PreviewSlot::Custom { ordinal, .. } => *ordinal,
         }
     }
 }
@@ -230,6 +237,104 @@ impl PreviewModel {
         }
     }
 
+    /// Applies an ordinary in-text leaf update without rebuilding the whole preview model:
+    /// only the affected leaf window's slots/editable blocks are rebuilt, later slots and
+    /// editable ranges shift by the edit delta, and document-wide definitions stay cached.
+    /// Returns `false` without mutating when the update shape or ranges cannot be applied.
+    pub(crate) fn apply_incremental(
+        &mut self,
+        update: &LeafUpdate,
+        blocks: &[Block],
+        leaves: &[LeafBlock],
+    ) -> bool {
+        let Some((standard_before, old_standard)) = self.replacement_bounds(update, leaves.len())
+        else {
+            return false;
+        };
+        let Some((new_slots, new_editable, standard_after)) = build_leaf_slots(
+            blocks,
+            leaves,
+            update.replace_start,
+            update.replace_end,
+            standard_before,
+        ) else {
+            return false;
+        };
+        let Some(editable_end) = replacement_editable_end(
+            standard_before,
+            old_standard,
+            standard_after,
+            self.editable.len(),
+        ) else {
+            return false;
+        };
+        if !tail_shiftable(
+            &self.slots,
+            &self.editable,
+            update.replace_end,
+            editable_end,
+            update.delta,
+        ) {
+            return false;
+        }
+        self.replace_and_shift(
+            update,
+            standard_before,
+            editable_end,
+            new_slots,
+            new_editable,
+        );
+        true
+    }
+
+    fn replacement_bounds(&self, update: &LeafUpdate, leaf_count: usize) -> Option<(usize, usize)> {
+        if self.slots.len() != leaf_count
+            || update.replace_start > update.replace_end
+            || update.replace_end > self.slots.len()
+            || update.replace_end - update.replace_start != update.rescanned
+        {
+            return None;
+        }
+        let standard_before = self.standard_before(update.replace_start)?;
+        let old_standard =
+            standard_in_slots(&self.slots, update.replace_start, update.replace_end)?;
+        Some((standard_before, old_standard))
+    }
+
+    fn standard_before(&self, slot_index: usize) -> Option<usize> {
+        if let Some(slot) = self.slots.get(slot_index) {
+            return Some(slot.ordinal());
+        }
+        (slot_index == self.slots.len()).then_some(self.editable.len())
+    }
+
+    fn replace_and_shift(
+        &mut self,
+        update: &LeafUpdate,
+        standard_before: usize,
+        editable_end: usize,
+        new_slots: Vec<PreviewSlot>,
+        new_editable: Vec<EditableBlock>,
+    ) {
+        replace_in_place(
+            &mut self.slots,
+            update.replace_start..update.replace_end,
+            new_slots,
+        );
+        replace_in_place(
+            &mut self.editable,
+            standard_before..editable_end,
+            new_editable,
+        );
+        shift_after(
+            &mut self.slots,
+            &mut self.editable,
+            update.replace_end,
+            editable_end,
+            update.delta,
+        );
+    }
+
     pub(crate) fn slots(&self) -> &[PreviewSlot] {
         &self.slots
     }
@@ -241,6 +346,12 @@ impl PreviewModel {
 
     pub(crate) fn definitions(&self) -> &str {
         &self.definitions
+    }
+
+    /// Rebuilds only the cached document-wide reference-definition string after a definition
+    /// block edit; preview slots/editable ranges remain incrementally maintained.
+    pub(crate) fn rebuild_definitions(&mut self, source: &str, blocks: &[Block]) {
+        self.definitions = document_reference_definitions(source, blocks);
     }
 
     pub(crate) fn is_virtualized(&self) -> bool {
@@ -280,6 +391,143 @@ impl PreviewModel {
             range.start <= offset && offset < range.end
         })?;
         Some(self.row_key(index, active))
+    }
+}
+
+fn standard_in_slots(slots: &[PreviewSlot], start: usize, end: usize) -> Option<usize> {
+    let range = slots.get(start..end)?;
+    Some(
+        range
+            .iter()
+            .filter(|slot| slot.standard().is_some())
+            .count(),
+    )
+}
+
+fn replacement_editable_end(
+    standard_before: usize,
+    old_standard: usize,
+    standard_after: usize,
+    editable_len: usize,
+) -> Option<usize> {
+    let editable_end = standard_before.checked_add(old_standard)?;
+    if standard_after < standard_before
+        || standard_after - standard_before != old_standard
+        || editable_end > editable_len
+    {
+        return None;
+    }
+    Some(editable_end)
+}
+
+fn build_leaf_slots(
+    blocks: &[Block],
+    leaves: &[LeafBlock],
+    start: usize,
+    end: usize,
+    standard_before: usize,
+) -> Option<(Vec<PreviewSlot>, Vec<EditableBlock>, usize)> {
+    let new_leaves = leaves.get(start..end)?;
+    let mut slots = Vec::with_capacity(new_leaves.len());
+    let mut editable = Vec::new();
+    let mut ordinal = standard_before;
+    for (offset, leaf) in new_leaves.iter().enumerate() {
+        match leaf.kind {
+            LeafKind::Standard(kind) => {
+                let block = EditableBlock {
+                    range: leaf.range.clone(),
+                    kind,
+                };
+                let key = rendered_block_key(ordinal);
+                slots.push(PreviewSlot::Standard {
+                    ordinal,
+                    range: leaf.range.clone(),
+                    block: block.clone(),
+                    key,
+                });
+                editable.push(block);
+                ordinal += 1;
+            }
+            LeafKind::Custom => {
+                let slot_index = start + offset;
+                let key = blocks
+                    .get(leaf.owner)
+                    .and_then(|block| custom_source_keys(&block.kind))
+                    .map(|(key, _)| key)
+                    .unwrap_or_else(|| format!("preview-row-{slot_index}"));
+                slots.push(PreviewSlot::Custom {
+                    ordinal,
+                    block_index: leaf.owner,
+                    range: leaf.range.clone(),
+                    key,
+                });
+            }
+        }
+    }
+    Some((slots, editable, ordinal))
+}
+
+fn shifted_range(range: &Range<usize>, delta: isize) -> Option<Range<usize>> {
+    Some(shift_offset(range.start, delta)?..shift_offset(range.end, delta)?)
+}
+
+fn replace_in_place<T>(target: &mut [T], range: Range<usize>, replacement: Vec<T>) {
+    for (slot, new_value) in target[range].iter_mut().zip(replacement) {
+        *slot = new_value;
+    }
+}
+
+fn tail_shiftable(
+    slots: &[PreviewSlot],
+    editable: &[EditableBlock],
+    slot_start: usize,
+    editable_start: usize,
+    delta: isize,
+) -> bool {
+    let slots_ok = crate::blocks::shiftable_bounds(
+        slots.get(slot_start).map(|slot| slot.range().start),
+        slots.last().map(|slot| slot.range().end),
+        delta,
+    );
+    let editable_ok = crate::blocks::shiftable_bounds(
+        editable.get(editable_start).map(|block| block.range.start),
+        editable.last().map(|block| block.range.end),
+        delta,
+    );
+    slots_ok && editable_ok
+}
+
+fn shift_after(
+    slots: &mut [PreviewSlot],
+    editable: &mut [EditableBlock],
+    slot_start: usize,
+    editable_start: usize,
+    delta: isize,
+) {
+    for slot in &mut slots[slot_start..] {
+        shift_slot(slot, delta);
+    }
+    for block in &mut editable[editable_start..] {
+        if let Some(range) = shifted_range(&block.range, delta) {
+            block.range = range;
+        }
+    }
+}
+
+fn shift_slot(slot: &mut PreviewSlot, delta: isize) {
+    match slot {
+        PreviewSlot::Standard { range, block, .. } => {
+            let Some(new) = shifted_range(range, delta) else {
+                return;
+            };
+            block.range = new.clone();
+            *range = new;
+        }
+        PreviewSlot::Custom { range, .. } => {
+            if let Some(new) = shifted_range(range, delta) {
+                *range = new;
+            }
+        }
     }
 }
 
@@ -933,6 +1181,15 @@ pub struct SourceChange {
 }
 
 impl SourceChange {
+    /// Byte-length delta of the replacement (`new_len - old_len`), or `None` on invalid ranges.
+    pub(crate) fn delta(&self) -> Option<isize> {
+        let old_len = self.old.end.checked_sub(self.old.start)?;
+        let new_len = self.new.end.checked_sub(self.new.start)?;
+        isize::try_from(new_len)
+            .ok()?
+            .checked_sub(isize::try_from(old_len).ok()?)
+    }
+
     /// Maps a byte offset in the old source to the corresponding offset in the new source.
     /// Offsets before/after the replaced range shift by the length delta; offsets inside the
     /// old range clamp into the replacement range. A zero-width old range at `offset` maps to
@@ -958,10 +1215,10 @@ impl SourceChange {
 
 /// Minimal single byte replacement from `old` to `new`, or `None` when equal.
 pub fn source_change(old: &str, new: &str) -> Option<SourceChange> {
-    if old == new {
+    let prefix = minimal_prefix_boundary(old, new);
+    if prefix == old.len() && prefix == new.len() {
         return None;
     }
-    let prefix = minimal_prefix_boundary(old, new);
     let suffix = minimal_suffix_boundary(&old[prefix..], &new[prefix..]);
     Some(SourceChange {
         old: prefix..old.len() - suffix,
@@ -979,14 +1236,56 @@ fn minimal_change(old: &str, new: &str) -> Option<(usize, usize, String)> {
     ))
 }
 
-fn minimal_prefix_boundary(old: &str, new: &str) -> usize {
-    let old_bytes = old.as_bytes();
-    let new_bytes = new.as_bytes();
-    let max_prefix = old_bytes.len().min(new_bytes.len());
-    let mut prefix = 0usize;
-    while prefix < max_prefix && old_bytes[prefix] == new_bytes[prefix] {
-        prefix += 1;
+/// Compare bytes in large chunks so a long unchanged prefix/suffix uses the optimized slice
+/// comparison instead of a byte-at-a-time Rust loop.
+const CHANGE_SCAN_CHUNK: usize = 4096;
+
+fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
+    let max = a.len().min(b.len());
+    let mut index = 0usize;
+    while index + CHANGE_SCAN_CHUNK <= max
+        && a[index..index + CHANGE_SCAN_CHUNK] == b[index..index + CHANGE_SCAN_CHUNK]
+    {
+        index += CHANGE_SCAN_CHUNK;
     }
+    if index + CHANGE_SCAN_CHUNK <= max {
+        let end = index + CHANGE_SCAN_CHUNK;
+        while index < end && a[index] == b[index] {
+            index += 1;
+        }
+        return index;
+    }
+    while index < max && a[index] == b[index] {
+        index += 1;
+    }
+    index
+}
+
+fn common_suffix_len(a: &[u8], b: &[u8]) -> usize {
+    let max = a.len().min(b.len());
+    let mut suffix = 0usize;
+    while suffix + CHANGE_SCAN_CHUNK <= max {
+        let a_start = a.len() - suffix - CHANGE_SCAN_CHUNK;
+        let b_start = b.len() - suffix - CHANGE_SCAN_CHUNK;
+        if a[a_start..a_start + CHANGE_SCAN_CHUNK] != b[b_start..b_start + CHANGE_SCAN_CHUNK] {
+            let mut matched = 0usize;
+            while matched < CHANGE_SCAN_CHUNK
+                && a[a.len() - 1 - suffix - matched] == b[b.len() - 1 - suffix - matched]
+            {
+                matched += 1;
+            }
+            return suffix + matched;
+        }
+        suffix += CHANGE_SCAN_CHUNK;
+    }
+    while suffix < max && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix] {
+        suffix += 1;
+    }
+    suffix
+}
+
+fn minimal_prefix_boundary(old: &str, new: &str) -> usize {
+    let mut prefix = common_prefix_len(old.as_bytes(), new.as_bytes());
     while prefix > 0 && (!old.is_char_boundary(prefix) || !new.is_char_boundary(prefix)) {
         prefix -= 1;
     }
@@ -994,15 +1293,7 @@ fn minimal_prefix_boundary(old: &str, new: &str) -> usize {
 }
 
 fn minimal_suffix_boundary(old: &str, new: &str) -> usize {
-    let old_bytes = old.as_bytes();
-    let new_bytes = new.as_bytes();
-    let max_suffix = old_bytes.len().min(new_bytes.len());
-    let mut suffix = 0usize;
-    while suffix < max_suffix
-        && old_bytes[old_bytes.len() - 1 - suffix] == new_bytes[new_bytes.len() - 1 - suffix]
-    {
-        suffix += 1;
-    }
+    let mut suffix = common_suffix_len(old.as_bytes(), new.as_bytes());
     while suffix > 0
         && (!old.is_char_boundary(old.len() - suffix) || !new.is_char_boundary(new.len() - suffix))
     {
@@ -1387,7 +1678,7 @@ pub fn document_reference_definitions(source: &str, blocks: &[Block]) -> String 
     definitions.join("\n\n")
 }
 
-fn is_link_definition_text(text: &str) -> bool {
+pub(crate) fn is_link_definition_text(text: &str) -> bool {
     let mut any = false;
     for line in text.lines() {
         if line.trim().is_empty() {
@@ -1827,6 +2118,29 @@ mod tests {
         assert_eq!(deleted.map_offset(4, true), 3);
         assert_eq!(deleted.map_offset(7, true), 4);
         assert_eq!(source_change("same", "same"), None);
+    }
+
+    #[test]
+    fn source_change_scans_long_prefixes_suffixes_and_utf8_boundaries() {
+        let prefix = "a".repeat(5_000);
+        let suffix = "🚀".repeat(2_000);
+        let old = format!("{prefix}old{suffix}");
+        let new = format!("{prefix}new{suffix}");
+        let change = source_change(&old, &new).unwrap();
+        assert_eq!(change.old, 5_000..5_003);
+        assert_eq!(change.new, 5_000..5_003);
+
+        let old = format!("{prefix}中{suffix}");
+        let new = format!("{prefix}文{suffix}");
+        let change = source_change(&old, &new).unwrap();
+        assert_eq!(change.old, 5_000..5_003);
+        assert_eq!(change.new, 5_000..5_003);
+
+        let old = "b".repeat(8_192);
+        let new = format!("{}X{}", &old[..4_096], &old[4_096..]);
+        let change = source_change(&old, &new).unwrap();
+        assert_eq!(change.old, 4_096..4_096);
+        assert_eq!(change.new, 4_096..4_097);
     }
 
     #[test]

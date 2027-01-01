@@ -173,6 +173,21 @@ impl FindSession {
         }
     }
 
+    /// Installs already-computed source-change matches (incremental path), keeping the
+    /// panel-open/current-index semantics of [`Self::source_changed`].
+    pub(crate) fn apply_source_matches(&mut self, matches: Vec<Range<usize>>) -> bool {
+        if !self.open {
+            return false;
+        }
+        let old_current = self.current;
+        let changed = matches != self.matches;
+        self.matches = matches;
+        if self.current >= self.matches.len() {
+            self.current = 0;
+        }
+        changed || old_current != self.current
+    }
+
     /// Replaces the active match through `session`, keeping the caret at the end of the
     /// replacement and refreshing matches/current.
     pub fn replace_current(&mut self, session: &mut EditingSession, now: f64) -> FindEffect {

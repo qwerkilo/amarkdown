@@ -188,8 +188,6 @@ pub struct TabsSection {
 /// per-block view state (selected tab, expanded fold, expanded clipped code block).
 #[derive(Default)]
 pub struct BlockView {
-    /// Last source synchronised into this view; `None` before the first sync.
-    synced_source: Option<String>,
     blocks: Vec<Block>,
     shape: Vec<CustomKind>,
     active_tabs: HashMap<usize, usize>,
@@ -198,13 +196,10 @@ pub struct BlockView {
 }
 
 impl BlockView {
-    /// Synchronises the block view with `source`. An identical source is a no-op; a changed
-    /// source is re-parsed once. If the custom-block kind sequence changed, per-block view state
-    /// is cleared so it cannot migrate to another block; otherwise it is preserved.
+    /// Synchronises the block view with `source`. The source is re-parsed from scratch (no second
+    /// full-source copy is retained). If the custom-block kind sequence changed, per-block view
+    /// state is cleared so it cannot migrate to another block; otherwise it is preserved.
     pub fn sync(&mut self, source: &str) {
-        if self.synced_source.as_deref() == Some(source) {
-            return;
-        }
         let blocks = parse(source);
         let shape = custom_shape(&blocks);
         if shape != self.shape {
@@ -214,7 +209,84 @@ impl BlockView {
         }
         self.shape = shape;
         self.blocks = blocks;
-        self.synced_source = Some(source.to_owned());
+    }
+
+    /// Applies an ordinary in-text edit to the Markdown block `owner` without reparsing the
+    /// document: only that block's text is spliced and every later block's offsets are shifted.
+    /// Returns `false` (without mutating) when the edit cannot be applied locally.
+    pub(crate) fn apply_incremental(
+        &mut self,
+        source: &str,
+        change: &crate::instant::SourceChange,
+        owner: usize,
+        old_owner_range: Range<usize>,
+    ) -> bool {
+        let Some((delta, new_end)) =
+            self.incremental_target(source, change, owner, &old_owner_range)
+        else {
+            return false;
+        };
+        let replacement = &source[change.new.clone()];
+        let relative =
+            change.old.start - old_owner_range.start..change.old.end - old_owner_range.start;
+        let owner_block = &mut self.blocks[owner];
+        let BlockKind::Markdown { start, text } = &mut owner_block.kind else {
+            return false;
+        };
+        if relative.end > text.len() {
+            return false;
+        }
+        text.replace_range(relative, replacement);
+        *start = old_owner_range.start;
+        owner_block.range = old_owner_range.start..new_end;
+        self.shift_later_blocks(owner, delta)
+    }
+
+    fn shift_later_blocks(&mut self, owner: usize, delta: isize) -> bool {
+        for block in &mut self.blocks[owner + 1..] {
+            let Some(new_start) = shift_offset(block.range.start, delta) else {
+                return false;
+            };
+            let Some(new_end) = shift_offset(block.range.end, delta) else {
+                return false;
+            };
+            if let BlockKind::Markdown { start, .. } = &mut block.kind {
+                *start = new_start;
+            }
+            block.range = new_start..new_end;
+        }
+        true
+    }
+
+    fn incremental_target(
+        &self,
+        source: &str,
+        change: &crate::instant::SourceChange,
+        owner: usize,
+        old_owner_range: &Range<usize>,
+    ) -> Option<(isize, usize)> {
+        let block = self.blocks.get(owner)?;
+        let owner_matches =
+            matches!(block.kind, BlockKind::Markdown { .. }) && block.range == *old_owner_range;
+        if !owner_matches || !range_inside(&change.old, old_owner_range) {
+            return None;
+        }
+        let delta = change.delta()?;
+        let new_end = shift_offset(old_owner_range.end, delta)?;
+        if !valid_block_end(source, old_owner_range.start, new_end) {
+            return None;
+        }
+        self.later_blocks_shiftable(owner, delta)
+            .then_some((delta, new_end))
+    }
+
+    fn later_blocks_shiftable(&self, owner: usize, delta: isize) -> bool {
+        let tail = &self.blocks[owner + 1..];
+        shiftable_bounds(
+            tail.first().map(|block| block.range.start),
+            tail.last().map(|block| block.range.end),
+            delta,
+        )
     }
 
     /// Ordered blocks recognised in the last synced source.
@@ -562,6 +634,32 @@ fn emit_custom_block(
     });
     *next_custom_id += 1;
     *markdown_start = close_end;
+}
+
+fn range_inside(inner: &Range<usize>, outer: &Range<usize>) -> bool {
+    inner.start >= outer.start && inner.end <= outer.end
+}
+
+/// Whether the first and last offsets of a tail slice can both shift by `delta`.
+pub(crate) fn shiftable_bounds(first: Option<usize>, last: Option<usize>, delta: isize) -> bool {
+    match (first, last) {
+        (Some(first), Some(last)) => {
+            shift_offset(first, delta).is_some() && shift_offset(last, delta).is_some()
+        }
+        _ => true,
+    }
+}
+
+fn valid_block_end(source: &str, start: usize, end: usize) -> bool {
+    end >= start && end <= source.len() && source.is_char_boundary(end)
+}
+
+pub(crate) fn shift_offset(offset: usize, delta: isize) -> Option<usize> {
+    if delta >= 0 {
+        offset.checked_add(delta as usize)
+    } else {
+        offset.checked_sub(delta.unsigned_abs())
+    }
 }
 
 fn trim_custom_block_end(source: &str, open_start: usize, close_end: usize) -> usize {

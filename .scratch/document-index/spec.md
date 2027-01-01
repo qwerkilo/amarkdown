@@ -1,6 +1,6 @@
 # 长文档派生状态增量刷新规格
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 

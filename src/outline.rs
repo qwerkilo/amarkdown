@@ -2,6 +2,7 @@
 //! level, plain display text, source byte offset and a content-derived preview anchor key.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crate::blocks::{self, TopLevelMarkdownItem};
 
@@ -16,6 +17,10 @@ pub struct OutlineEntry {
     pub offset: usize,
     /// Content-derived stable anchor key (see [`Outline::from_source`]).
     key: String,
+    /// FNV-1a hash of the normalized display text, cached for incremental key updates.
+    hash: u64,
+    /// 1-based occurrence ordinal among headings sharing `hash`.
+    ordinal: usize,
 }
 
 impl OutlineEntry {
@@ -33,6 +38,16 @@ impl OutlineEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outline {
     entries: Vec<OutlineEntry>,
+    /// Link-reference labels resolved while cleaning heading inline text. Kept so incremental
+    /// window rescans use the same shortcut-link resolution without rescanning the document.
+    definitions: HashSet<String>,
+}
+
+struct RawHeading {
+    level: usize,
+    text: String,
+    offset: usize,
+    hash: u64,
 }
 
 impl Outline {
@@ -43,30 +58,118 @@ impl Outline {
     /// same-hash occurrence ordinal.
     pub fn from_source(source: &str) -> Self {
         let definitions = collect_reference_definitions(source);
+        Self::from_spans(source, blocks::markdown_spans(source), definitions)
+    }
+
+    fn from_spans(
+        source: &str,
+        spans: impl IntoIterator<Item = Range<usize>>,
+        definitions: HashSet<String>,
+    ) -> Self {
         let mut hash_occurrences = HashMap::new();
         let mut entries = Vec::new();
-        for span in blocks::markdown_spans(source) {
-            for item in blocks::scan_top_level_markdown(&source[span.clone()], span.start) {
-                if let TopLevelMarkdownItem::Heading {
-                    level,
-                    text,
-                    offset,
-                } = item
-                {
-                    let text = plain_heading_text(&text, &definitions);
-                    if !text.is_empty() {
-                        let key = heading_key(&text, &mut hash_occurrences);
-                        entries.push(OutlineEntry {
-                            level,
-                            text,
-                            offset,
-                            key,
-                        });
-                    }
-                }
+        for span in spans {
+            for heading in scan_headings(source, span, &definitions).unwrap_or_default() {
+                let hash = heading.hash;
+                let ordinal = hash_occurrences.entry(hash).or_insert(0);
+                *ordinal += 1;
+                entries.push(OutlineEntry {
+                    level: heading.level,
+                    text: heading.text,
+                    offset: heading.offset,
+                    key: format_key(hash, *ordinal),
+                    hash,
+                    ordinal: *ordinal,
+                });
             }
         }
-        Self { entries }
+        Self {
+            entries,
+            definitions,
+        }
+    }
+
+    /// Applies an ordinary in-text edit to the outline: headings inside `old_window` are
+    /// replaced by a scan of `new_window` (already translated into the new source), later entries
+    /// only shift by `delta`, and anchor keys are recomputed only for hashes whose occurrence
+    /// sequence changed. Returns `false` without mutating when the ranges are invalid.
+    pub(crate) fn apply_incremental(
+        &mut self,
+        new_source: &str,
+        old_window: Range<usize>,
+        new_window: Range<usize>,
+        delta: isize,
+    ) -> bool {
+        if old_window.start > old_window.end
+            || new_window.start > new_window.end
+            || !line_boundary(new_source, new_window.start)
+        {
+            return false;
+        }
+        let Some(new_headings) = scan_headings(new_source, new_window, &self.definitions) else {
+            return false;
+        };
+        let first = self
+            .entries
+            .partition_point(|entry| entry.offset < old_window.start);
+        let end = self
+            .entries
+            .partition_point(|entry| entry.offset < old_window.end);
+        if !tail_shiftable(&self.entries[end..], delta) {
+            return false;
+        }
+        if headings_unchanged(&self.entries[first..end], &new_headings) {
+            for (entry, heading) in self.entries[first..end].iter_mut().zip(new_headings) {
+                entry.offset = heading.offset;
+            }
+            shift_offsets_in_place(&mut self.entries[end..], delta);
+            return true;
+        }
+        self.replace_window(new_headings, first, end, delta);
+        true
+    }
+
+    /// Shifts every heading at or after `offset` by `delta` when a local leaf update is known
+    /// not to change headings (for example an interior edit of a single-line paragraph leaf).
+    pub(crate) fn shift_after(&mut self, offset: usize, delta: isize) -> bool {
+        let start = self.entries.partition_point(|entry| entry.offset < offset);
+        if !tail_shiftable(&self.entries[start..], delta) {
+            return false;
+        }
+        shift_offsets_in_place(&mut self.entries[start..], delta);
+        true
+    }
+
+    fn replace_window(
+        &mut self,
+        new_headings: Vec<RawHeading>,
+        first: usize,
+        end: usize,
+        delta: isize,
+    ) {
+        shift_offsets_in_place(&mut self.entries[end..], delta);
+        let mut affected: HashMap<u64, usize> = HashMap::new();
+        for entry in &self.entries[first..end] {
+            affected.insert(entry.hash, 0);
+        }
+        for heading in &new_headings {
+            affected.insert(heading.hash, 0);
+        }
+        for entry in &self.entries[..first] {
+            if let Some(count) = affected.get_mut(&entry.hash) {
+                *count += 1;
+            }
+        }
+        let new_entries = build_window_entries(new_headings, &mut affected);
+        let new_len = new_entries.len();
+        if new_len == end - first {
+            for (slot, new_entry) in self.entries[first..end].iter_mut().zip(new_entries) {
+                *slot = new_entry;
+            }
+        } else {
+            self.entries.splice(first..end, new_entries);
+        }
+        recompute_tail_keys(&mut self.entries[first + new_len..], &mut affected);
     }
 
     /// Headings in source order.
@@ -91,9 +194,110 @@ impl Outline {
     }
 }
 
-/// FNV-1a 64-bit anchor key for `text`, with a 1-based ordinal among headings sharing the same
-/// normalized-text hash so duplicate headings (and hash collisions) stay distinct.
-fn heading_key(text: &str, occurrences: &mut HashMap<u64, usize>) -> String {
+fn tail_shiftable(entries: &[OutlineEntry], delta: isize) -> bool {
+    blocks::shiftable_bounds(
+        entries.first().map(|entry| entry.offset),
+        entries.last().map(|entry| entry.offset),
+        delta,
+    )
+}
+
+fn headings_unchanged(old: &[OutlineEntry], new: &[RawHeading]) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new).all(|(entry, heading)| {
+            entry.level == heading.level && entry.text == heading.text && entry.hash == heading.hash
+        })
+}
+
+fn shift_offsets_in_place(entries: &mut [OutlineEntry], delta: isize) {
+    for entry in entries {
+        if let Some(offset) = blocks::shift_offset(entry.offset, delta) {
+            entry.offset = offset;
+        }
+    }
+}
+
+fn build_window_entries(
+    headings: Vec<RawHeading>,
+    affected: &mut HashMap<u64, usize>,
+) -> Vec<OutlineEntry> {
+    let mut entries = Vec::with_capacity(headings.len());
+    for heading in headings {
+        let count = affected.entry(heading.hash).or_insert(0);
+        *count += 1;
+        let ordinal = *count;
+        entries.push(OutlineEntry {
+            level: heading.level,
+            text: heading.text,
+            offset: heading.offset,
+            key: format_key(heading.hash, ordinal),
+            hash: heading.hash,
+            ordinal,
+        });
+    }
+    entries
+}
+
+fn recompute_tail_keys(entries: &mut [OutlineEntry], affected: &mut HashMap<u64, usize>) {
+    if affected.is_empty() {
+        return;
+    }
+    for entry in entries {
+        if let Some(count) = affected.get_mut(&entry.hash) {
+            *count += 1;
+            if entry.ordinal != *count {
+                entry.ordinal = *count;
+                entry.key = format_key(entry.hash, *count);
+            }
+        }
+    }
+}
+
+fn valid_window(source: &str, window: &Range<usize>) -> bool {
+    window.end <= source.len()
+        && source.is_char_boundary(window.start)
+        && source.is_char_boundary(window.end)
+}
+
+/// A heading scan window must begin at the document start or just after a newline so a slice
+/// starting mid-line (for example after a leading UTF-8 BOM) cannot invent line context.
+fn line_boundary(source: &str, offset: usize) -> bool {
+    offset == 0 || (offset <= source.len() && source.as_bytes().get(offset - 1) == Some(&b'\n'))
+}
+
+fn scan_headings(
+    source: &str,
+    window: Range<usize>,
+    definitions: &HashSet<String>,
+) -> Option<Vec<RawHeading>> {
+    if !valid_window(source, &window) {
+        return None;
+    }
+    let mut headings = Vec::new();
+    for item in blocks::scan_top_level_markdown(&source[window.clone()], window.start) {
+        if let TopLevelMarkdownItem::Heading {
+            level,
+            text,
+            offset,
+        } = item
+        {
+            let text = plain_heading_text(&text, definitions);
+            if !text.is_empty() {
+                let hash = heading_hash(&text);
+                headings.push(RawHeading {
+                    level,
+                    text,
+                    offset,
+                    hash,
+                });
+            }
+        }
+    }
+    Some(headings)
+}
+
+/// FNV-1a 64-bit hash of the normalized heading display text.
+fn heading_hash(text: &str) -> u64 {
     let normalized = text
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -104,8 +308,10 @@ fn heading_key(text: &str, occurrences: &mut HashMap<u64, usize>) -> String {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    let ordinal = occurrences.entry(hash).or_insert(0);
-    *ordinal += 1;
+    hash
+}
+
+fn format_key(hash: u64, ordinal: usize) -> String {
     format!("outline-heading-{hash:016x}-{ordinal}")
 }
 
@@ -561,6 +767,51 @@ mod tests {
         assert_eq!(keys_after[4], keys_before[3], "second Repeat key unchanged");
         assert_ne!(keys_after[0], keys_before[0], "new heading has its own key");
         assert_ne!(keys_after[5], keys_before[1]);
+    }
+
+    #[test]
+    fn incremental_update_shifts_offsets_and_recomputes_duplicate_ordinals() {
+        let source = "# Same\n\nBody\n\n## Other\n\n# Same\n\n### Last\n";
+        let mut outline = Outline::from_source(source);
+
+        let body = source.find("Body").expect("body line");
+        let mut edited = source.replacen("Body", "Bodies", 1);
+        let delta = 2isize;
+        let old_window = body..body + "Body".len();
+        let new_window = body..body + "Bodies".len();
+        assert!(outline.apply_incremental(&edited, old_window, new_window, delta));
+        assert_eq!(outline, Outline::from_source(&edited));
+
+        let first_line_end = edited.find('\n').expect("first heading line");
+        let old_window = 0..first_line_end;
+        edited.replace_range(2..6, "Samx");
+        let new_window = 0..edited.find('\n').expect("edited heading line");
+        assert!(outline.apply_incremental(&edited, old_window, new_window, 0));
+        assert_eq!(outline, Outline::from_source(&edited));
+        let keys: Vec<String> = outline
+            .entries()
+            .iter()
+            .map(|entry| entry.key().to_owned())
+            .collect();
+        assert_ne!(keys[0], keys[1]);
+        assert!(keys[0].ends_with("-1"));
+        assert!(keys[1].ends_with("-1"));
+    }
+
+    #[test]
+    fn incremental_update_rejects_invalid_windows_without_mutating() {
+        let source = "# Title\n";
+        let mut outline = Outline::from_source(source);
+        let before = outline.clone();
+        assert!(!outline.apply_incremental(source, 0..0, 0..99, 0));
+        let reversed = std::ops::Range { start: 5, end: 2 };
+        assert!(!outline.apply_incremental(source, reversed, 0..0, 0));
+        assert_eq!(outline, before);
+        let bom = "\u{feff}# Title\r\n\r\nBody\r\n";
+        let mut bom_outline = Outline::from_source(bom);
+        let bom_before = bom_outline.clone();
+        assert!(!bom_outline.apply_incremental(bom, 3..12, 3..12, 0));
+        assert_eq!(bom_outline, bom_before);
     }
 
     #[test]

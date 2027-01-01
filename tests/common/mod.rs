@@ -4,20 +4,29 @@
 
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+pub use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+pub use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use amarkdown::external::{ExternalDocuments, ExternalOpenState};
-use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
-use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+pub use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
+pub use amarkdown::root::{FolderState, NotesRoot, RootBackend};
+#[allow(unused_imports)]
+pub use amarkdown::settings::{
+    AppearanceMode, FontSize, KEY_CUSTOM_THEMES, MemorySettings, SettingsStore,
+};
 use amarkdown::share::{ShareError, Sharer};
 use amarkdown::theme_file::{ThemeFileIo, ThemeFileOpenOutcome, ThemeFileSaveOutcome};
-use amarkdown::{State, app_with_state, strings};
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
-use rune_json::Value as Json;
+pub use amarkdown::{State, app_with_state, strings, theme};
+pub use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
+pub use rune_json::Value as Json;
+pub use rune_kit::syntax::Syntax;
+
+mod theme_helpers;
+#[allow(unused_imports)]
+pub use theme_helpers::*;
 
 pub const WINDOW: (f32, f32) = (390.0, 844.0);
 
