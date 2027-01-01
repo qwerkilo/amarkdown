@@ -701,16 +701,12 @@ fn runtime_system_dark_switch_keeps_active_tab_and_theme_follows_on_preview() {
     pump(&mut rt);
     rt.click("tabs-tab-0-1");
     pump(&mut rt);
-    assert_eq!(rt.state.index.blocks.active_tab(0), 1);
+    assert_eq!(rt.state.index.active_tab(0), 1);
     assert!(text_containing(&rt.elements(), "面包、鸡蛋").text.is_some());
 
     rt.set_system_dark(true);
     pump(&mut rt);
-    assert_eq!(
-        rt.state.index.blocks.active_tab(0),
-        1,
-        "active tab preserved"
-    );
+    assert_eq!(rt.state.index.active_tab(0), 1, "active tab preserved");
     let elements = rt.elements();
     assert_eq!(by_key(&elements, "preview-card").fill, color("#111914"));
     assert_eq!(by_key(&elements, "tabs-tab-0-1").fill, color("#45c092"));

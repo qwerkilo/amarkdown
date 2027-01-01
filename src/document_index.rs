@@ -1,18 +1,21 @@
 //! Single owner of derived document state and the refresh path boundary.
 //!
 //! `DocumentIndex` owns the block view, preview model, outline, statistics, theme-motion gate
-//! runtime and find session. `State` coordinates it; callers refresh derived state through
-//! [`DocumentIndex::refresh`] instead of driving parallel full computations. Ticket 01 keeps the
-//! full recomputation as the correctness oracle and exposes the path/counter boundary for later
-//! incremental slices.
+//! runtime and find session behind a narrow query/command interface. `State` coordinates it;
+//! callers read and mutate derived document state only through those methods, so sub-model
+//! layout and refresh/find ordering stay internal. Ticket 01 keeps the full recomputation as the
+//! correctness oracle and exposes the path/counter boundary for later incremental slices.
 
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
+
+use rune::{TextEdit, Tx, WakeKey};
 
 use crate::block_index::{LeafBlock, LeafIndex, LeafUpdate};
 use crate::blocks::{Block, BlockKind, BlockView, shift_offset};
 use crate::find::{FindEffect, FindSession};
 use crate::instant::{EditableBlock, PreviewModel, PreviewSlot, SourceChange};
-use crate::outline::Outline;
+use crate::outline::{Outline, OutlineEntry};
 use crate::stats::DocumentStats;
 use crate::theme_motion::ThemeMotionRuntime;
 
@@ -235,17 +238,17 @@ pub fn benchmark_document_source() -> String {
 #[derive(Default)]
 pub struct DocumentIndex {
     /// Block view: ordered blocks and per-block view state.
-    pub blocks: BlockView,
+    blocks: BlockView,
     /// Cached preview slots, editable blocks and reference definitions.
-    pub(crate) preview: PreviewModel,
+    preview: PreviewModel,
     /// Headings of the open document's source.
-    pub outline: Outline,
+    outline: Outline,
     /// Shared find & replace session (query, replacement, matches and panel state).
-    pub find: FindSession,
+    find: FindSession,
     /// Word/character/paragraph statistics of the open document.
-    pub stats: DocumentStats,
+    stats: DocumentStats,
     /// Theme motion lifecycle and cached document-size gate state.
-    pub(crate) theme_motion: ThemeMotionRuntime,
+    theme_motion: ThemeMotionRuntime,
     leaf_index: LeafIndex,
     counters: IndexCounters,
     sync: Box<IndexSyncState>,
@@ -257,21 +260,16 @@ struct IndexSyncState {
     find_synced: bool,
     find_sync_changed: bool,
     find_pre_synced: bool,
-    pending_changes: Vec<SourceChange>,
 }
 
 impl DocumentIndex {
     /// Refreshes every source-derived slice from `source` and returns the selected path.
     ///
     /// Incremental updates consume explicit edit changes via [`Self::refresh_with_change`] /
-    /// [`Self::refresh_with_changes`] or [`Self::set_pending_changes`]; direct callers with no
-    /// change compare a lightweight source fingerprint and fall back to the full oracle when the
-    /// source differs. The find slice is always synchronized while its panel is open.
+    /// [`Self::refresh_with_changes`]; direct callers with no change compare a lightweight source
+    /// fingerprint and fall back to the full oracle when the source differs. The find slice is
+    /// always synchronized while its panel is open.
     pub fn refresh(&mut self, source: &str) -> RefreshPath {
-        if !self.sync.pending_changes.is_empty() {
-            let changes = std::mem::take(&mut self.sync.pending_changes);
-            return self.refresh_with_changes(source, changes);
-        }
         let fingerprint = source_fingerprint(source);
         if self.sync.source_fingerprint == Some(fingerprint) {
             self.counters.incremental_hits += 1;
@@ -279,12 +277,6 @@ impl DocumentIndex {
             return RefreshPath::Incremental;
         }
         self.refresh_with_change(source, None)
-    }
-
-    /// Registers the minimal source changes of the next edit (used by replace flows that mutate
-    /// the session before the coordinator calls [`Self::refresh`]).
-    pub fn set_pending_changes(&mut self, changes: Vec<SourceChange>) {
-        self.sync.pending_changes = changes;
     }
 
     /// Refreshes derived state for a batch of non-overlapping edits against the final `source`.
@@ -632,7 +624,8 @@ impl DocumentIndex {
         effect
     }
 
-    /// Replaces the active match through the session, preserving find/autosave semantics.
+    /// Replaces the active match through the session, preserving find/autosave semantics, and
+    /// refreshes derived document state (including find synchronization) before returning.
     pub fn replace_find_current(
         &mut self,
         session: &mut crate::session::EditingSession,
@@ -649,11 +642,12 @@ impl DocumentIndex {
             })
             .unwrap_or_default();
         let effect = self.find.replace_current(session, now);
-        self.mark_replaced(effect, changes);
+        self.finish_replace(effect, changes, session.source());
         effect
     }
 
-    /// Replaces every match through the session, preserving find/autosave semantics.
+    /// Replaces every match through the session, preserving find/autosave semantics, and
+    /// refreshes derived document state (including find synchronization) before returning.
     pub fn replace_find_all(
         &mut self,
         session: &mut crate::session::EditingSession,
@@ -661,7 +655,7 @@ impl DocumentIndex {
     ) -> FindEffect {
         let changes = self.replace_all_changes();
         let effect = self.find.replace_all(session, now);
-        self.mark_replaced(effect, changes);
+        self.finish_replace(effect, changes, session.source());
         effect
     }
 
@@ -683,15 +677,19 @@ impl DocumentIndex {
         changes
     }
 
-    fn mark_replaced(&mut self, effect: FindEffect, changes: Vec<SourceChange>) {
+    fn finish_replace(&mut self, effect: FindEffect, changes: Vec<SourceChange>, source: &str) {
         if effect.source_changed {
-            if !changes.is_empty() {
-                self.set_pending_changes(changes);
-            }
             self.sync.find_pre_synced = true;
         }
         self.sync.find_synced = true;
         self.sync.find_sync_changed = effect.changed;
+        if effect.source_changed {
+            if changes.is_empty() {
+                let _ = self.refresh(source);
+            } else {
+                let _ = self.refresh_with_changes(source, changes);
+            }
+        }
     }
 
     /// Clears every derived slice when no document is open.
@@ -704,10 +702,259 @@ impl DocumentIndex {
         self.sync.find_synced = false;
         self.sync.find_sync_changed = false;
         self.sync.find_pre_synced = false;
-        self.sync.pending_changes.clear();
         self.sync.source_fingerprint = None;
         self.stats = DocumentStats::default();
         self.theme_motion.clear_document();
+    }
+
+    /// Ordered top-level blocks derived from the open document source.
+    pub fn blocks(&self) -> &[Block] {
+        self.blocks.blocks()
+    }
+
+    /// Whether a fold block's UI state is expanded.
+    pub fn fold_expanded(&self, id: usize) -> bool {
+        self.blocks.fold_expanded(id)
+    }
+
+    /// Toggles a fold block's UI state only.
+    pub fn toggle_fold(&mut self, id: usize) {
+        self.blocks.toggle_fold(id);
+    }
+
+    /// Whether an enhanced code block is expanded beyond its line cap.
+    pub fn code_expanded(&self, id: usize) -> bool {
+        self.blocks.code_expanded(id)
+    }
+
+    /// Toggles an enhanced code block's expanded UI state.
+    pub fn toggle_code(&mut self, id: usize) {
+        self.blocks.toggle_code(id);
+    }
+
+    /// Active section index of a tabs block.
+    pub fn active_tab(&self, id: usize) -> usize {
+        self.blocks.active_tab(id)
+    }
+
+    /// Selects a tabs block's active section.
+    pub fn select_tab(&mut self, id: usize, tab: usize) {
+        self.blocks.select_tab(id, tab);
+    }
+
+    /// Cached standard editable preview blocks in document order.
+    pub fn editable_blocks(&self) -> &[EditableBlock] {
+        self.preview.editable()
+    }
+
+    /// Cached preview slot at `index`, if any.
+    pub(crate) fn preview_slot(&self, index: usize) -> Option<&PreviewSlot> {
+        self.preview.slots().get(index)
+    }
+
+    /// Cached document-wide reference definitions for preview rendering.
+    pub(crate) fn preview_definitions(&self) -> &str {
+        self.preview.definitions()
+    }
+
+    /// Whether the preview has enough slots to render through virtual rows.
+    pub(crate) fn preview_is_virtualized(&self) -> bool {
+        self.preview.is_virtualized()
+    }
+
+    /// Row key for preview slot `index`, accounting for the active inline block.
+    pub(crate) fn preview_row_key(&self, index: usize, active: Option<&Range<usize>>) -> &str {
+        self.preview.row_key(index, active)
+    }
+
+    /// Whether the active inline block range matches a cached standard preview slot.
+    pub(crate) fn preview_active_matches_slot(&self, active: Option<&Range<usize>>) -> bool {
+        self.preview.active_matches_slot(active)
+    }
+
+    /// Row key of the preview slot containing source byte `offset`.
+    pub(crate) fn preview_row_key_for_offset(
+        &self,
+        offset: usize,
+        active: Option<&Range<usize>>,
+    ) -> Option<&str> {
+        self.preview.row_key_for_offset(offset, active)
+    }
+
+    /// Base key of the custom preview slot containing source byte `offset`, if any.
+    pub(crate) fn preview_custom_slot_key_for_offset(&self, offset: usize) -> Option<&str> {
+        self.preview
+            .slots()
+            .iter()
+            .find(|slot| {
+                slot.standard().is_none()
+                    && slot.range().start <= offset
+                    && offset < slot.range().end
+            })
+            .map(|slot| slot.base_key())
+    }
+
+    /// Ordered outline heading entries of the open document.
+    pub fn outline_entries(&self) -> &[OutlineEntry] {
+        self.outline.entries()
+    }
+
+    /// Outline heading entry at `index`, if any.
+    pub fn outline_entry(&self, index: usize) -> Option<&OutlineEntry> {
+        self.outline.entries().get(index)
+    }
+
+    /// Stable preview anchor key for outline entry `index`, if any.
+    pub fn outline_anchor_key(&self, index: usize) -> Option<&str> {
+        self.outline.anchor_key(index)
+    }
+
+    /// Preview block keys for headings within `start..end`.
+    pub fn outline_block_keys_in(&self, start: usize, end: usize) -> Vec<(usize, String)> {
+        self.outline.block_keys_in(start, end)
+    }
+
+    /// Stable signature of the outline's heading structure and text.
+    pub fn outline_signature(&self) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let entries = self.outline.entries();
+        entries.len().hash(&mut hasher);
+        for entry in entries {
+            entry.level.hash(&mut hasher);
+            entry.text.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Word/character/paragraph statistics of the open document.
+    pub fn document_stats(&self) -> DocumentStats {
+        self.stats
+    }
+
+    /// Whether the inline find panel is showing.
+    pub fn find_panel_open(&self) -> bool {
+        self.find.panel_open()
+    }
+
+    /// Query text currently typed in the find panel.
+    pub fn find_query_text(&self) -> &str {
+        self.find.query_text()
+    }
+
+    /// Whether the find session currently has any matches.
+    pub fn find_has_matches(&self) -> bool {
+        !self.find.matches().is_empty()
+    }
+
+    /// Number of matches for the current query.
+    pub fn find_match_count(&self) -> usize {
+        self.find.matches().len()
+    }
+
+    /// 0-based index of the active find match.
+    pub fn find_current_index(&self) -> usize {
+        self.find.current_index()
+    }
+
+    /// Active find match range, if there is one.
+    pub fn find_current_range(&self) -> Option<Range<usize>> {
+        self.find.current_range()
+    }
+
+    /// Computed non-overlapping literal match ranges in source byte offsets.
+    pub fn find_matches(&self) -> &[Range<usize>] {
+        self.find.matches()
+    }
+
+    /// Whether matching is case-sensitive (`Aa` toggled on).
+    pub fn find_case_sensitive(&self) -> bool {
+        self.find.case_sensitive()
+    }
+
+    /// Bound find query buffer (read).
+    pub fn find_query_edit(&self) -> &TextEdit {
+        self.find.query_edit()
+    }
+
+    /// Bound find query buffer (mutable, for the Rune `TextInput` edit lens).
+    pub fn find_query_edit_mut(&mut self) -> &mut TextEdit {
+        self.find.query_mut()
+    }
+
+    /// Bound find replacement buffer (read).
+    pub fn find_replacement_edit(&self) -> &TextEdit {
+        self.find.replacement_edit()
+    }
+
+    /// Bound find replacement buffer (mutable, for the Rune `TextInput` edit lens).
+    pub fn find_replacement_edit_mut(&mut self) -> &mut TextEdit {
+        self.find.replacement_mut()
+    }
+
+    /// Byte length of the current replacement text.
+    pub fn find_replacement_len(&self) -> usize {
+        self.find.replacement_edit().text.len()
+    }
+
+    /// Advances to the next find match, wrapping around.
+    pub fn find_next_match(&mut self) -> FindEffect {
+        self.find.next_match()
+    }
+
+    /// Steps to the previous find match, wrapping around.
+    pub fn find_prev_match(&mut self) -> FindEffect {
+        self.find.prev_match()
+    }
+
+    /// Clears the theme-motion typing pause (used when the protection is turned off).
+    pub fn clear_theme_motion_typing_pause(&mut self) {
+        self.theme_motion.clear_typing_pause();
+    }
+
+    /// Records user input for theme motion and returns the typing-pause deadline, if armed.
+    pub fn note_theme_motion_input(&mut self, now: f64, protection: bool) -> Option<f64> {
+        self.theme_motion.note_input(now, protection)
+    }
+
+    /// Records the window focus state for theme motion.
+    pub fn set_theme_motion_focused(&mut self, focused: bool) {
+        self.theme_motion.set_focused(focused);
+    }
+
+    /// Records the window visibility state for theme motion.
+    pub fn set_theme_motion_visible(&mut self, visible: bool) {
+        self.theme_motion.set_visible(visible);
+    }
+
+    /// Whether the open document trips the large-file theme-motion gate.
+    pub fn theme_motion_large_document(&self) -> bool {
+        self.theme_motion.large_document()
+    }
+
+    /// Whether the theme-motion typing pause is currently active.
+    pub fn theme_motion_typing_paused(&self) -> bool {
+        self.theme_motion.typing_paused()
+    }
+
+    /// Whether the window currently has focus.
+    pub fn theme_motion_focused(&self) -> bool {
+        self.theme_motion.focused()
+    }
+
+    /// Whether the window is currently visible.
+    pub fn theme_motion_visible(&self) -> bool {
+        self.theme_motion.visible()
+    }
+
+    /// Polls the theme-motion typing-pause deadline through the shared wake handle.
+    pub fn poll_theme_motion_typing(
+        &mut self,
+        now: f64,
+        protection: bool,
+        tx: &mut Tx,
+        wake: WakeKey,
+    ) -> bool {
+        self.theme_motion.poll_typing(now, protection, tx, wake)
     }
 
     /// Number of preview slots derived for the current source (benchmark/diagnostic seam).
@@ -2221,8 +2468,8 @@ mod tests {
                     1 => {
                         let source = session.source().to_owned();
                         let query = queries[(state as usize) % queries.len()];
-                        index.find.query_mut().replace_text(query.to_owned());
-                        index.find.query_mut().set_caret(query.len());
+                        index.find_query_edit_mut().replace_text(query.to_owned());
+                        index.find_query_edit_mut().set_caret(query.len());
                         let _ = index.query_find(&source);
                     }
                     2 => {
@@ -2232,27 +2479,21 @@ mod tests {
                     3 => {
                         let replacement = replacements[(state as usize) % replacements.len()];
                         index
-                            .find
-                            .replacement_mut()
+                            .find_replacement_edit_mut()
                             .replace_text(replacement.to_owned());
                         let _ = index.replace_find_current(&mut session, step as f64);
-                        let source = session.source().to_owned();
-                        let _ = index.refresh(&source);
                     }
                     _ => {
                         let replacement = replacements[(state as usize) % replacements.len()];
                         index
-                            .find
-                            .replacement_mut()
+                            .find_replacement_edit_mut()
                             .replace_text(replacement.to_owned());
                         let _ = index.replace_find_all(&mut session, step as f64);
-                        let source = session.source().to_owned();
-                        let _ = index.refresh(&source);
                     }
                 }
                 let source = session.source().to_owned();
-                let query = index.find.query_text().to_owned();
-                let case = index.find.case_sensitive();
+                let query = index.find_query_text().to_owned();
+                let case = index.find_case_sensitive();
                 assert_eq!(
                     index.snapshot(),
                     DocumentIndex::oracle_snapshot(&source, &query, case),
@@ -2485,11 +2726,13 @@ mod tests {
         let mut index = DocumentIndex::default();
         let _ = index.refresh(&source);
         let _ = index.open_find(&source, Some("with"));
-        index.find.replacement_mut().replace_text("and".to_owned());
+        index
+            .find_replacement_edit_mut()
+            .replace_text("and".to_owned());
         let effect = index.replace_find_current(&mut session, 1.0);
         assert!(effect.source_changed);
         source = session.source().to_owned();
-        let _ = index.refresh(&source);
+        // Replace owns the index refresh and find sync; no explicit refresh is needed here.
         assert_eq!(
             index.snapshot(),
             DocumentIndex::oracle_snapshot(&source, "with", false)
@@ -2505,5 +2748,58 @@ mod tests {
         );
         assert_eq!(index.counters().find_full_recomputes, 0);
         assert!(index.counters().find_segments_rescanned > 0);
+    }
+
+    #[test]
+    fn replace_commands_own_derived_refresh_undo_and_autosave() {
+        let original = "# Title\n\nalpha alpha\n\n## Next\n\nalpha end\n";
+        let files = MemoryNote::new(original);
+        let mut session = crate::session::EditingSession::default();
+        session.open(&files, "doc.md").expect("open memory note");
+        let mut index = DocumentIndex::default();
+        let _ = index.refresh(original);
+        let _ = index.open_find(original, Some("alpha"));
+        index
+            .find_replacement_edit_mut()
+            .replace_text("omega".to_owned());
+
+        // Replace-current refreshes every derived slice and find matches before returning.
+        let effect = index.replace_find_current(&mut session, 1.0);
+        assert!(effect.changed && effect.source_changed);
+        assert!(effect.due.is_some());
+        assert_eq!(session.due(), effect.due);
+        let source = session.source().to_owned();
+        assert_eq!(source, "# Title\n\nomega alpha\n\n## Next\n\nalpha end\n");
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "alpha", false)
+        );
+        assert_eq!(index.find_matches().len(), 2);
+
+        // Replace-all likewise leaves derived state synced without a separate refresh.
+        let effect = index.replace_find_all(&mut session, 2.0);
+        assert!(effect.changed && effect.source_changed);
+        assert!(effect.due.is_some());
+        assert_eq!(session.due(), effect.due);
+        let source = session.source().to_owned();
+        assert_eq!(source, "# Title\n\nomega omega\n\n## Next\n\nomega end\n");
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "alpha", false)
+        );
+        assert_eq!(index.find_matches().len(), 0);
+
+        // Undo through the shared history keeps autosave armed and the derived state
+        // consistent once the normal edit-outcome refresh path applies.
+        let outcome = session.undo(3.0);
+        assert!(outcome.source_changed);
+        assert!(outcome.due.is_some());
+        let source = session.source().to_owned();
+        assert_eq!(source, "# Title\n\nomega alpha\n\n## Next\n\nalpha end\n");
+        let _ = index.refresh_with_changes(&source, outcome.changes);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "alpha", false)
+        );
     }
 }

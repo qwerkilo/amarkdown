@@ -40,6 +40,10 @@ _Avoid_: search box, find controller, replace state.
 Pure counts derived from the open document's source: CJK-aware word count, characters with and without whitespace, and blank-line separated paragraphs, shown in the outline sheet summary and preview metadata.
 _Avoid_: word counter, stats cache, analysis pane.
 
+**Document index**:
+The single owner of derived document state for the open document: block view, preview projection, document outline, find session, document statistics, and theme-motion gate, together with incremental/full refresh bookkeeping. Callers query and command it through one interface rather than reaching into those sub-models.
+_Avoid_: derived state cache, index service, document model.
+
 **Reading mode**:
 A chrome-free preview of the open document that hides navigation, metadata, and editing affordances until dismissed; entering it also closes any open outline overlay, and it never edits the document.
 _Avoid_: distraction-free mode, immersive view, focus mode.

@@ -210,7 +210,7 @@ impl State {
             self.settings.set_theme_motion_pause_typing(on, store);
         }
         if !on {
-            self.index.theme_motion.clear_typing_pause();
+            self.index.clear_theme_motion_typing_pause();
         }
     }
 
@@ -233,7 +233,7 @@ impl State {
     fn note_theme_motion_input(&mut self, tx: &mut Tx) -> bool {
         let now = tx.clock();
         let protection = self.settings.theme_motion.pause_while_typing;
-        if let Some(due) = self.index.theme_motion.note_input(now, protection) {
+        if let Some(due) = self.index.note_theme_motion_input(now, protection) {
             tx.wake_at_key(THEME_MOTION_TYPING_WAKE, due);
             true
         } else {
@@ -876,7 +876,7 @@ impl State {
             Ok(()) => {
                 self.refresh_document_derived();
                 self.instant.reset();
-                self.index.theme_motion.clear_typing_pause();
+                self.index.clear_theme_motion_typing_pause();
                 self.index.reset_find();
                 self.image_session.reset();
                 self.surface.open_document();
@@ -1023,7 +1023,7 @@ impl State {
         self.external_active = true;
         self.refresh_document_derived();
         self.instant.reset();
-        self.index.theme_motion.clear_typing_pause();
+        self.index.clear_theme_motion_typing_pause();
         self.index.reset_find();
         self.image_session.reset();
         self.surface.open_document();
@@ -1054,8 +1054,7 @@ impl State {
         let source = self.session.source().to_owned();
         let target = self
             .index
-            .preview
-            .editable()
+            .editable_blocks()
             .get(ordinal)
             .map(|block| (block.range.clone(), block.kind));
         if let Some((range, kind)) = target {
@@ -1096,7 +1095,7 @@ impl State {
             let source = self.session.source().to_owned();
             if self
                 .instant
-                .reconcile_active(&source, self.index.preview.editable())
+                .reconcile_active(&source, self.index.editable_blocks())
             {
                 tx.focus_when_shown("block-editor", false);
             }
@@ -1163,7 +1162,7 @@ impl State {
         let change = instant::source_change(&old_source, &source);
         self.instant.resync_after_source_change(
             &source,
-            self.index.preview.editable(),
+            self.index.editable_blocks(),
             change.as_ref(),
             &old_active,
             old_selection,
@@ -1179,7 +1178,7 @@ impl State {
     pub fn close_instant_block(&mut self, tx: &mut Tx) {
         self.commit_block_editor_state(tx);
         let ordinal = self.instant.active().and_then(|active| {
-            let blocks = self.index.preview.editable();
+            let blocks = self.index.editable_blocks();
             blocks
                 .iter()
                 .position(|block| block.range == active.range)
@@ -1239,7 +1238,7 @@ impl State {
         // exact post-commit range from the current parsed blocks by stable id + kind; if the block
         // no longer exists, leave preview unchanged instead of selecting stale bytes.
         self.commit_block_editor_state(tx);
-        let Some(range) = instant::source_entry_range(self.index.blocks.blocks(), id, kind) else {
+        let Some(range) = instant::source_entry_range(self.index.blocks(), id, kind) else {
             return;
         };
         let source = self.session.source().to_owned();
@@ -1296,7 +1295,7 @@ impl State {
         if self.instant.has_custom_source_return()
             && let Some(target) = self
                 .instant
-                .finish_custom_source_return(&source, self.index.blocks.blocks())
+                .finish_custom_source_return(&source, self.index.blocks())
         {
             return Some(target);
         }
@@ -1307,7 +1306,7 @@ impl State {
                 instant::floor_char_boundary(&source, editor.focus),
             )
         };
-        let blocks = self.index.preview.editable().to_vec();
+        let blocks = self.index.editable_blocks().to_vec();
         let had_active = self.instant.active().is_some();
         let selection_start = anchor.min(focus);
         let Some(target) =
@@ -1349,24 +1348,23 @@ impl State {
     /// Jumps to the outline heading at `index`: preview scrolls the heading into view; edit
     /// collapses the caret at the heading's source offset and focuses the source editor.
     pub fn jump_to_heading(&mut self, index: usize, tx: &mut Tx) {
-        let Some(entry) = self.index.outline.entries().get(index) else {
+        let Some(entry) = self.index.outline_entry(index) else {
             return;
         };
         let offset = entry.offset;
         match self.surface.screen() {
             Screen::Preview => {
                 let active = self.instant.active_range();
-                let virtual_key = (self.index.preview.is_virtualized()
+                let virtual_key = (self.index.preview_is_virtualized()
                     && !self.surface.is_reading())
                 .then(|| {
                     self.index
-                        .preview
-                        .row_key_for_offset(offset, active.as_ref())
+                        .preview_row_key_for_offset(offset, active.as_ref())
                 })
                 .flatten();
                 if let Some(key) = virtual_key {
                     tx.scroll_into_view(key.to_owned());
-                } else if let Some(key) = self.index.outline.anchor_key(index) {
+                } else if let Some(key) = self.index.outline_anchor_key(index) {
                     tx.scroll_into_view(key.to_owned());
                 }
             }
@@ -1449,7 +1447,7 @@ impl State {
             return;
         }
         self.settle_preview_find_edit(tx);
-        let effect = self.index.find.next_match();
+        let effect = self.index.find_next_match();
         self.reveal_find_effect(effect, tx);
     }
 
@@ -1459,7 +1457,7 @@ impl State {
             return;
         }
         self.settle_preview_find_edit(tx);
-        let effect = self.index.find.prev_match();
+        let effect = self.index.find_prev_match();
         self.reveal_find_effect(effect, tx);
     }
 
@@ -1481,7 +1479,7 @@ impl State {
         &self,
         range: &std::ops::Range<usize>,
     ) -> Option<instant::EditableBlock> {
-        let editable = self.index.preview.editable();
+        let editable = self.index.editable_blocks();
         editable
             .iter()
             .find(|block| block.range.start <= range.start && range.end <= block.range.end)
@@ -1495,23 +1493,15 @@ impl State {
 
     fn preview_custom_slot_key_for_offset(&self, offset: usize) -> Option<String> {
         self.index
-            .preview
-            .slots()
-            .iter()
-            .find(|slot| {
-                slot.standard().is_none()
-                    && slot.range().start <= offset
-                    && offset < slot.range().end
-            })
-            .map(|slot| slot.base_key().to_owned())
+            .preview_custom_slot_key_for_offset(offset)
+            .map(str::to_owned)
     }
 
     fn scroll_preview_block_into_view(&self, tx: &mut Tx, offset: usize) {
         let active = self.instant.active_range();
         let key = self
             .index
-            .preview
-            .row_key_for_offset(offset, active.as_ref())
+            .preview_row_key_for_offset(offset, active.as_ref())
             .map(str::to_owned)
             .unwrap_or_else(|| instant::ACTIVE_BLOCK_KEY.to_owned());
         tx.scroll_into_view(key);
@@ -1541,7 +1531,7 @@ impl State {
         target_offset: usize,
         selection: Option<(usize, usize)>,
     ) {
-        let blocks = self.index.preview.editable().to_vec();
+        let blocks = self.index.editable_blocks().to_vec();
         let Some(block) = instant::block_at_offset(&blocks, target_offset, source.len()).cloned()
         else {
             self.instant.reset();
@@ -1552,7 +1542,7 @@ impl State {
     }
 
     fn reveal_find_match_preview(&mut self, tx: &mut Tx) {
-        let Some(range) = self.index.find.current_range() else {
+        let Some(range) = self.index.find_current_range() else {
             return;
         };
         let source = self.session.source().to_owned();
@@ -1573,7 +1563,7 @@ impl State {
         // Fallback for matches in inter-block whitespace: open the nearest standard block with
         // the clamped match offset so the panel never stalls.
         if let Some(block) =
-            instant::block_at_offset(self.index.preview.editable(), range.start, source.len())
+            instant::block_at_offset(self.index.editable_blocks(), range.start, source.len())
                 .cloned()
         {
             self.open_preview_block_selection(&source, &block, range);
@@ -1583,7 +1573,7 @@ impl State {
 
     /// Selects the active match in the source editor when a find command changed the view.
     fn select_find_match(&mut self) {
-        if let Some(range) = self.index.find.current_range() {
+        if let Some(range) = self.index.find_current_range() {
             self.session.select_range(range);
         }
     }
@@ -1592,7 +1582,7 @@ impl State {
     /// the active inline preview block, or the preview 查找 button when no block is active. Query,
     /// replacement and case mode are retained for this document.
     pub fn close_find(&mut self, tx: &mut Tx) {
-        if !self.index.find.panel_open() {
+        if !self.index.find_panel_open() {
             return;
         }
         let _ = self.index.close_find();
@@ -1671,9 +1661,9 @@ impl State {
         let old_active = self.instant.active().cloned();
         let old_selection = self.instant.selection_in_source();
         let old_anchor = self.instant.anchor();
-        let old_matches = self.index.find.matches().to_vec();
-        let current_range = self.index.find.current_range();
-        let replacement_len = self.index.find.replacement_edit().text.len();
+        let old_matches = self.index.find_matches().to_vec();
+        let current_range = self.index.find_current_range();
+        let replacement_len = self.index.find_replacement_len();
         let now = tx.clock();
         let effect = if all {
             self.index.replace_find_all(&mut self.session, now)
@@ -1685,7 +1675,6 @@ impl State {
         }
         if effect.source_changed {
             let new_source = self.session.source().to_owned();
-            self.refresh_document_derived();
             self.note_theme_motion_input(tx);
             // Replace-current edits only the active match, never the whole old match list.
             let current_only = current_range.clone().map(|range| [range]);
@@ -1744,7 +1733,6 @@ impl State {
 
     fn apply_find_effect(&mut self, effect: FindEffect, tx: &mut Tx) {
         if effect.source_changed {
-            self.refresh_document_derived();
             self.note_theme_motion_input(tx);
         }
         if let Some(due) = effect.due {
@@ -2097,8 +2085,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let pause_typing = s.settings.theme_motion.pause_while_typing;
     changed |= s
         .index
-        .theme_motion
-        .poll_typing(t, pause_typing, tx, THEME_MOTION_TYPING_WAKE);
+        .poll_theme_motion_typing(t, pause_typing, tx, THEME_MOTION_TYPING_WAKE);
     changed
 }
 
@@ -2147,7 +2134,7 @@ pub fn app_with_state(state: State) -> rune::App<State> {
     rune::App::new(app_spec())
         .with_state(state)
         .on_focus(|s: &mut State, focused, tx| {
-            s.index.theme_motion.set_focused(focused);
+            s.index.set_theme_motion_focused(focused);
             if focused {
                 // Returning from the system folder picker / another app is the only time folder
                 // authorization is re-checked on Android (no high-frequency SAF polling); also
@@ -2159,7 +2146,7 @@ pub fn app_with_state(state: State) -> rune::App<State> {
             }
         })
         .on_visibility(|s: &mut State, visible, tx| {
-            s.index.theme_motion.set_visible(visible);
+            s.index.set_theme_motion_visible(visible);
             if visible {
                 s.sync_folder();
                 let _ = s.poll_external_open(tx);
