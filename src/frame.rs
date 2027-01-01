@@ -40,6 +40,8 @@ impl ScreenFrame {
 
 /// Shared 38pt header button size used by the top bars and height budgets.
 pub(crate) const ROUND_BUTTON_SIZE: f32 = 38.0;
+/// Android 48dp touch-target size used by library header and row controls.
+pub(crate) const LIB_ROUND_BUTTON_SIZE: f32 = 48.0;
 /// Horizontal padding of the preview/edit top bars.
 pub(crate) const TOPBAR_PX: f32 = 14.0;
 /// Top padding of the preview/edit top bars.
@@ -109,12 +111,12 @@ pub(crate) const LIB_HEADER_PX: f32 = 18.0;
 pub(crate) const LIB_HEADER_PT: f32 = 18.0;
 /// Bottom padding of the library header and gap between its rows.
 pub(crate) const LIB_HEADER_GAP: f32 = 8.0;
-/// Height of the library title row (matches the round header buttons).
-pub(crate) const LIB_TITLE_ROW_HEIGHT: f32 = ROUND_BUTTON_SIZE;
-/// Height of the library path-pill row.
-pub(crate) const LIB_PATH_ROW_HEIGHT: f32 = 24.0;
-/// Height of the reserved search slot in the library header.
-pub(crate) const LIB_SEARCH_ROW_HEIGHT: f32 = 28.0;
+/// Height of the library title row (matches the 48dp round header buttons).
+pub(crate) const LIB_TITLE_ROW_HEIGHT: f32 = LIB_ROUND_BUTTON_SIZE;
+/// Height of the library path-pill row (48dp touch target).
+pub(crate) const LIB_PATH_ROW_HEIGHT: f32 = LIB_ROUND_BUTTON_SIZE;
+/// Height of the reserved search slot in the library header (48dp touch target).
+pub(crate) const LIB_SEARCH_ROW_HEIGHT: f32 = LIB_ROUND_BUTTON_SIZE;
 /// Top offset of the persistent search field below the library header's top inset.
 pub(crate) const LIB_SEARCH_TOP: f32 =
     LIB_HEADER_PT + LIB_TITLE_ROW_HEIGHT + LIB_HEADER_GAP + LIB_PATH_ROW_HEIGHT + LIB_HEADER_GAP;

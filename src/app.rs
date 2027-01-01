@@ -835,6 +835,12 @@ impl State {
         self.apply_library_effect(effect, None);
     }
 
+    /// Opens the create-note form directly from the library empty state.
+    pub fn open_library_new_note(&mut self) {
+        let effect = self.library.open_new_note_form("");
+        self.apply_library_effect(effect, None);
+    }
+
     /// Opens a note row's action menu.
     pub fn open_library_note_menu(&mut self, rel_path: &str) {
         let effect = self.library.open_note_menu(rel_path);

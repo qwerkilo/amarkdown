@@ -7,7 +7,8 @@ use rune_kit::{Dialog, root};
 
 use crate::app::{Screen, State};
 use crate::frame::{
-    LIB_HEADER_GAP, LIB_HEADER_PT, LIB_HEADER_PX, LIB_SEARCH_TOP, ROUND_BUTTON_SIZE, ScreenFrame,
+    LIB_HEADER_GAP, LIB_HEADER_PT, LIB_HEADER_PX, LIB_ROUND_BUTTON_SIZE, LIB_SEARCH_TOP,
+    ScreenFrame,
 };
 use crate::root::FolderState;
 use crate::strings;
@@ -176,16 +177,18 @@ fn settings_gear_layer(s: &State, theme: &StudyTheme, cx: &mut Cx<State>) -> El 
         s.library.folder_state() != FolderState::Ready && s.surface.screen() == Screen::Library;
     let visible = gate || s.surface.screen() == Screen::Library;
     let left = if gate {
-        (frame.window.0 - right - LIB_HEADER_PX - ROUND_BUTTON_SIZE).max(0.0)
+        (frame.window.0 - right - LIB_HEADER_PX - LIB_ROUND_BUTTON_SIZE).max(0.0)
     } else {
-        (frame.window.0 - right - LIB_HEADER_PX - 2.0 * ROUND_BUTTON_SIZE - LIB_HEADER_GAP).max(0.0)
+        (frame.window.0 - right - LIB_HEADER_PX - 2.0 * LIB_ROUND_BUTTON_SIZE - LIB_HEADER_GAP)
+            .max(0.0)
     };
-    app_view::round_button(
+    app_view::round_button_sized(
         theme,
         "library-settings",
         strings::SETTINGS,
         &app_view::ICON_SETTINGS,
         18.0,
+        LIB_ROUND_BUTTON_SIZE,
     )
     .help(strings::SETTINGS_HELP)
     .pin(Some(left), Some(top + LIB_HEADER_PT), None, None)

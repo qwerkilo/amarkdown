@@ -542,6 +542,24 @@ impl LibrarySession {
         LibraryEffect::default()
     }
 
+    /// Opens the create-note form directly for a folder (`""` for the root), used by the library
+    /// empty-state primary action so users do not need a second menu tap.
+    pub fn open_new_note_form(&mut self, dir: &str) -> LibraryEffect {
+        let effect = LibraryEffect {
+            folder_sync: self.ensure_loaded_sync(dir),
+            ..LibraryEffect::default()
+        };
+        let name = self.default_note_name(dir);
+        self.open_form(
+            FormKind::CreateNote {
+                dir: dir.to_owned(),
+            },
+            name,
+            "library-empty-new".to_owned(),
+        );
+        effect
+    }
+
     /// Opens a note row's action menu.
     pub fn open_note_menu(&mut self, rel_path: &str) -> LibraryEffect {
         let title = self

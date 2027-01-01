@@ -12,8 +12,8 @@ use rune_kit::search::Fold;
 use crate::app::State;
 use crate::files::{Entry, FileError, FileProvider, valid_entry_name};
 use crate::frame::{
-    LIB_HEADER_GAP, LIB_HEADER_PT, LIB_HEADER_PX, LIB_PATH_ROW_HEIGHT, LIB_SEARCH_ROW_HEIGHT,
-    LIB_TITLE_ROW_HEIGHT, ROUND_BUTTON_SIZE, ScreenFrame,
+    LIB_HEADER_GAP, LIB_HEADER_PT, LIB_HEADER_PX, LIB_PATH_ROW_HEIGHT, LIB_ROUND_BUTTON_SIZE,
+    LIB_SEARCH_ROW_HEIGHT, LIB_TITLE_ROW_HEIGHT, ScreenFrame,
 };
 use crate::library_session::{self, LibraryDialog, MenuAction, MenuKind};
 use crate::root::{FolderState, RootInfo};
@@ -612,10 +612,11 @@ fn library_path_pill(theme: &StudyTheme) -> El {
         .help(strings::DIRECTORY_HELP)
         .focusable(true)
         .press_on_return()
+        .h(LIB_ROUND_BUTTON_SIZE)
+        .items_center()
         .radius(999.0)
         .fill(p.accent_surface)
-        .px(10.0)
-        .py(4.0)
+        .px(12.0)
         .child(
             text(strings::LIB_PATH)
                 .font(TextStyle::new(11.5, 600.0).lh(16.0))
@@ -638,7 +639,7 @@ fn primary_round_button(
         .label(label)
         .focusable(true)
         .press_on_return()
-        .size(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
+        .size(LIB_ROUND_BUTTON_SIZE, LIB_ROUND_BUTTON_SIZE)
         .center()
         .radius(999.0)
         .fill(p.accent)
@@ -665,7 +666,7 @@ pub(crate) fn library_search_field(s: &State, theme: &StudyTheme) -> El {
             .label(strings::CLEAR_SEARCH)
             .focusable(true)
             .press_on_return()
-            .size(28.0, 28.0)
+            .size(LIB_ROUND_BUTTON_SIZE, LIB_ROUND_BUTTON_SIZE)
             .center()
             .radius(999.0)
             .fill(p.accent_surface)
@@ -676,11 +677,13 @@ pub(crate) fn library_search_field(s: &State, theme: &StudyTheme) -> El {
     let input = builder
         .build(&theme.kit)
         .key("library-search")
+        .h(40.0)
         .grow(1.0)
         .min_w(0.0);
     row()
         .key("library-search-field")
         .w_full()
+        .h(LIB_SEARCH_ROW_HEIGHT)
         .items_center()
         .radius(14.0)
         .fill(p.paper)
@@ -689,8 +692,9 @@ pub(crate) fn library_search_field(s: &State, theme: &StudyTheme) -> El {
 }
 
 /// Header shared by the library and folder-gate surfaces: big title plus a path-pill row. The
-/// authorized library variant adds the primary 「新建」 button, autosave status and search bar.
-fn library_header(s: &State, theme: &StudyTheme, show_new: bool, show_status: bool) -> El {
+/// authorized library variant adds the primary 「新建」 button and search bar. Document autosave
+/// status belongs to document surfaces, not the library homepage.
+fn library_header(theme: &StudyTheme, show_new: bool) -> El {
     let p = theme.palette;
     let mut title_row = row()
         .w_full()
@@ -711,19 +715,13 @@ fn library_header(s: &State, theme: &StudyTheme, show_new: bool, show_status: bo
                 .on_press(|s: &mut State| s.open_library_new_menu()),
         );
     }
-    let mut path_row = row()
+    let path_row = row()
         .key("library-path-row")
         .w_full()
         .h(LIB_PATH_ROW_HEIGHT)
         .items_center()
         .gap(10.0)
         .child(library_path_pill(theme));
-    if show_status {
-        // Push the autosave status to the right edge, aligned with the path pill.
-        path_row = path_row
-            .justify_between()
-            .child(app_view::save_status(s, theme));
-    }
     let mut header = col()
         .key("library-header")
         .role("navigation")
@@ -835,7 +833,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
         )
     };
 
-    let header = library_header(s, theme, false, false);
+    let header = library_header(theme, false);
 
     let action_button = row()
         .key("pick-folder")
@@ -919,7 +917,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let [top, right, _, left] = frame.safe_area;
     let bottom_inset = frame.bottom_inset;
 
-    let header = library_header(s, theme, true, true);
+    let header = library_header(theme, true);
 
     let mut scroller = col()
         .key("library-scroll")
@@ -1097,7 +1095,7 @@ fn toggle_button(theme: &StudyTheme, rel_dir: &str, name: &str, expanded: bool) 
         .label(label)
         .focusable(true)
         .press_on_return()
-        .size(28.0, 28.0)
+        .size(LIB_ROUND_BUTTON_SIZE, LIB_ROUND_BUTTON_SIZE)
         .center()
         .radius(999.0)
         .fill(p.paper)
@@ -1119,7 +1117,7 @@ fn row_action_button(
         .label(label)
         .focusable(true)
         .press_on_return()
-        .size(30.0, 30.0)
+        .size(LIB_ROUND_BUTTON_SIZE, LIB_ROUND_BUTTON_SIZE)
         .center()
         .radius(999.0)
         .fill(p.paper)
@@ -1182,8 +1180,8 @@ fn folder_row(s: &State, rel_dir: &str, depth: usize, theme: &StudyTheme) -> El 
     col()
         .w_full()
         .pl(16.0 * depth as f32)
-        .pt(8.0)
-        .pb(8.0)
+        .pt(4.0)
+        .pb(4.0)
         .child(outer)
 }
 
@@ -1221,12 +1219,13 @@ fn root_group_row(s: &State, theme: &StudyTheme) -> El {
     );
     let outer = row()
         .w_full()
+        .h(LIB_ROUND_BUTTON_SIZE)
         .items_center()
         .gap(8.0)
         .child(row().w(28.0))
         .child(heading)
         .child(action);
-    col().w_full().pt(8.0).pb(8.0).child(outer)
+    col().w_full().pt(4.0).pb(4.0).child(outer)
 }
 
 fn file_row(s: &State, note: &Note, depth: usize, is_search: bool, theme: &StudyTheme) -> El {
@@ -1406,6 +1405,24 @@ fn folder_error_row(s: &State, rel_dir: &str, depth: usize, theme: &StudyTheme) 
 }
 
 fn empty_state(theme: &StudyTheme) -> El {
+    let p = theme.palette;
+    let new_note = row()
+        .key("library-empty-new")
+        .role("button")
+        .label(strings::TITLE_NEW_NOTE)
+        .focusable(true)
+        .press_on_return()
+        .h(LIB_ROUND_BUTTON_SIZE)
+        .items_center()
+        .radius(999.0)
+        .fill(p.accent)
+        .px(18.0)
+        .child(
+            text(strings::TITLE_NEW_NOTE)
+                .font(TextStyle::new(13.0, 700.0).lh(18.0))
+                .color(p.on_accent),
+        )
+        .on_press(|s: &mut State| s.open_library_new_note());
     state_panel(
         theme,
         "library-empty",
@@ -1416,7 +1433,7 @@ fn empty_state(theme: &StudyTheme) -> El {
         false,
         strings::LIB_EMPTY_BODY,
         56.0,
-        Vec::new(),
+        vec![new_note],
     )
 }
 

@@ -66,15 +66,47 @@ fn library_groups_cards_and_navigates_to_preview_and_back() {
         !has_text(&elements, "山间小记"),
         "preview must not be the first screen"
     );
-    // Library header carries the autosave status beside the path pill.
-    let status = by_key(&elements, "save-status");
-    assert_eq!(status.label.as_deref(), Some(strings::SAVED));
-    assert_eq!(status.role, "status");
-    let path_row = by_key(&elements, "library-path-row");
+    // Document autosave status belongs to document surfaces, not the library homepage.
     assert!(
-        status.path.starts_with(&format!("{}/", path_row.path)),
-        "autosave status sits in the path-pill row"
+        rt.find_by_role("status", strings::SAVED).is_err(),
+        "library homepage must not show document autosave status"
     );
+    // Homepage controls meet the Android 48dp touch-target floor.
+    for (name, min) in [(strings::NEW, 48.0), (strings::SETTINGS, 48.0)] {
+        let button = rt
+            .find_by_role("button", name)
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert!(
+            button.rect[2] >= min && button.rect[3] >= min,
+            "{name} touch target too small: {:?}",
+            button.rect
+        );
+    }
+    let search_field = by_key(&elements, "library-search-field");
+    assert!(
+        search_field.rect[3] >= 48.0,
+        "search field touch height too small: {:?}",
+        search_field.rect
+    );
+    let path_pill = by_key(&elements, "library-path-pill");
+    assert!(
+        path_pill.rect[3] >= 48.0,
+        "path pill touch height too small: {:?}",
+        path_pill.rect
+    );
+    for name in [
+        strings::collapse_folder("旅行"),
+        strings::folder_action_label("旅行", "旅行"),
+    ] {
+        let button = rt
+            .find_by_role("button", &name)
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert!(
+            button.rect[2] >= 48.0 && button.rect[3] >= 48.0,
+            "{name} touch target too small: {:?}",
+            button.rect
+        );
+    }
 
     // Folders grouped with headers and counts; root group last.
     for folder in ["旅行", "项目", "根目录"] {

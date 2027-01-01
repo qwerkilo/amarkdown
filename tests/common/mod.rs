@@ -685,6 +685,41 @@ pub fn open_doc(rt: &mut Runtime<State>, name: &str) {
 }
 
 pub fn open_card(rt: &mut Runtime<State>, name: &str) {
+    // The library header is taller with 48dp touch targets; scroll a virtualized card into view
+    // before clicking when it is just below/above the visible scrollport.
+    for _ in 0..24 {
+        let elements = rt.elements();
+        let Some(card) = elements.iter().find(|element| {
+            !element.exiting
+                && element.role == "button"
+                && element.accessible_name.as_deref() == Some(name)
+        }) else {
+            break;
+        };
+        let Some(scroller) = elements
+            .iter()
+            .find(|element| !element.exiting && element.key.as_deref() == Some("library-scroll"))
+        else {
+            break;
+        };
+        let visible_top = scroller.rect[1];
+        let visible_bottom = scroller.rect[1] + scroller.rect[3];
+        if card.rect[1] >= visible_top && card.rect[1] + card.rect[3] <= visible_bottom {
+            break;
+        }
+        let delta = if card.rect[1] < visible_top {
+            240.0
+        } else {
+            -240.0
+        };
+        rt.wheel(
+            scroller.rect[0] + scroller.rect[2] / 2.0,
+            scroller.rect[1] + scroller.rect[3] / 2.0,
+            delta,
+        );
+        rt.frame(1.0 / 60.0);
+        advance(rt, 0.08);
+    }
     rt.click_by_role("button", name);
     pump(rt);
 }

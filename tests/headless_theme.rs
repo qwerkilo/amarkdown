@@ -421,8 +421,7 @@ fn dark_tabs_fold_and_enhanced_code_blocks_follow_dark_palette() {
     let _guard = lock_theme_tests();
     // Content tabs: accent selected pill, accent-surface idle pills, dark paper panel.
     let mut rt = launch_theme(&fixtures_dir(), true);
-    rt.click_by_role("button", "tabs.md");
-    pump(&mut rt);
+    open_card(&mut rt, "tabs.md");
     let elements = rt.elements();
     assert_eq!(by_key(&elements, "tabs-tab-0-0").fill, color("#45c092"));
     assert_eq!(
@@ -445,8 +444,7 @@ fn dark_tabs_fold_and_enhanced_code_blocks_follow_dark_palette() {
     // Fold block: dark paper card, accent-surface icon square, ink summary and expanded body.
     rt.click("nav-back");
     pump(&mut rt);
-    rt.click_by_role("button", "fold.md");
-    pump(&mut rt);
+    open_card(&mut rt, "fold.md");
     let elements = rt.elements();
     let fold = by_key(&elements, "fold-block-0");
     assert_eq!(fold.fill, color("#111914"));
@@ -478,8 +476,7 @@ fn dark_tabs_fold_and_enhanced_code_blocks_follow_dark_palette() {
     // Enhanced code block: dark code card, code ink header, muted tag, dark highlight row.
     rt.click("nav-back");
     pump(&mut rt);
-    rt.click_by_role("button", "code-block-titled.md");
-    pump(&mut rt);
+    open_card(&mut rt, "code-block-titled.md");
     let elements = rt.elements();
     let card = by_key(&elements, "code-block-0");
     assert_eq!(card.fill, color("#0a100d"));
@@ -697,8 +694,7 @@ fn runtime_system_dark_switch_updates_ui_and_preserves_edit_state() {
 fn runtime_system_dark_switch_keeps_active_tab_and_theme_follows_on_preview() {
     let _guard = lock_theme_tests();
     let mut rt = launch_theme(&fixtures_dir(), false);
-    rt.click_by_role("button", "tabs.md");
-    pump(&mut rt);
+    open_card(&mut rt, "tabs.md");
     rt.click("tabs-tab-0-1");
     pump(&mut rt);
     assert_eq!(rt.state.index.active_tab(0), 1);

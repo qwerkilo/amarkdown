@@ -37,16 +37,17 @@ Controls expose descriptive accessible names and help text; manual save uses `�
 metadata before opening.
 
 Homepage review (ui-ux-pro-max; Minimalism & Swiss Style + productivity tool micro-interactions)
-identified these follow-up improvements:
+drove these changes:
 
-1. Raise Android touch targets to at least 48dp: header round buttons are 38pt, folder toggles
-   28pt, row `⋯` buttons 30pt, and search clear 28pt; keep visual glyphs small but expand hit areas.
-2. Increase search field and search-clear hit height; current reserved search row is 28pt.
-3. Do not show document-level `已自动保存` on the library when no document is open; use a
-   notes/folder count or label it as the last document's save state.
-4. Make the whole folder header row expand/collapse (with a separate overflow action) and add a
-   primary `新建笔记` action to the empty state.
-5. Keep 4/8dp spacing rhythm and verify muted metadata contrast (4.5:1) on both themes.
+1. Implemented 48dp touch targets for library header buttons, folder toggles, row `⋯` actions,
+   search clear, search field, and path pill.
+2. Implemented a 48dp search row and 48dp clear action.
+3. Removed document-level `已自动保存` from the library header; autosave status stays on document
+   surfaces only.
+4. Added a primary `新建笔记` action to the empty state that opens the create-note form directly.
+5. Remaining follow-up: make the entire folder heading row expand/collapse (currently the 48dp
+   chevron button expands/collapses and `⋯` stays separate), and verify muted metadata contrast
+   at 4.5:1 across both themes.
 
 ## Linearizability
 

@@ -2088,6 +2088,19 @@ pub(crate) fn round_button(
     glyph: &'static Icon,
     size: f32,
 ) -> El {
+    round_button_sized(theme, key, label, glyph, size, ROUND_BUTTON_SIZE)
+}
+
+/// Round paper button with an explicit outer size, used where Android 48dp touch targets are
+/// required (library header/gate controls) while document top bars keep their compact 38pt size.
+pub(crate) fn round_button_sized(
+    theme: &StudyTheme,
+    key: &'static str,
+    label: &'static str,
+    glyph: &'static Icon,
+    icon_size: f32,
+    button_size: f32,
+) -> El {
     let p = theme.palette;
     row()
         .key(key)
@@ -2095,12 +2108,12 @@ pub(crate) fn round_button(
         .label(label)
         .focusable(true)
         .press_on_return()
-        .size(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
+        .size(button_size, button_size)
         .center()
         .radius(999.0)
         .fill(p.paper)
         .border(1.0, p.border)
-        .child(icon(glyph, size).color(p.ink))
+        .child(icon(glyph, icon_size).color(p.ink))
 }
 
 /// Bottom-anchored, non-blocking copy/share toast for preview/edit in normal mode. Pinned in the

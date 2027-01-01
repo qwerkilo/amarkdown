@@ -1230,3 +1230,30 @@ fn dialogs_and_buttons_stay_above_keyboard_inset_on_both_viewports() {
         assert!(input.focused);
     }
 }
+
+#[test]
+fn empty_library_primary_action_opens_new_note_form_directly() {
+    let root = TempRoot::new("empty-new-note");
+    let mut rt = launch_in(root.path());
+    let button = rt
+        .find_by_role("button", strings::TITLE_NEW_NOTE)
+        .expect("empty-state new note button");
+    assert!(button.focusable);
+    assert!(
+        button.rect[3] >= 44.0,
+        "empty-state action touch height: {:?}",
+        button.rect
+    );
+    tap_button(&mut rt, strings::TITLE_NEW_NOTE);
+    let dialog = rt
+        .find_by_role("dialog", strings::TITLE_NEW_NOTE)
+        .expect("direct new note form");
+    assert!(
+        rt.find_by_role_in(&dialog.path, "textbox", strings::NAME_LABEL)
+            .is_ok()
+    );
+    assert!(
+        rt.find_by_role_in(&dialog.path, "button", strings::CREATE)
+            .is_ok()
+    );
+}
