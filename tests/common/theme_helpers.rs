@@ -23,7 +23,7 @@ a^2 + b^2 = c^2
 $$
 
 ```rust title="safety.rs" {2}
-pub fn check(seatbelt: bool) {
+fn check(seatbelt: bool) {
     let ready = seatbelt && true;
 }
 ```
@@ -248,7 +248,7 @@ pub fn verify_all_builtin_surfaces(viewport_name: &str, viewport: (f32, f32)) {
                 element
                     .text
                     .as_deref()
-                    .is_some_and(|text| text.starts_with("pub fn check(seatbelt: bool) {"))
+                    .is_some_and(|text| text.starts_with("fn check(seatbelt: bool) {"))
             })
             .unwrap_or_else(|| panic!("{label}: code text missing"));
         assert_eq!(code_text.text_color, Some(p.code_ink), "{label}: code ink");
@@ -672,7 +672,7 @@ pub const BLOCKS_DOC: &str = r#"# 书房区块
 <!-- /fold -->
 
 ```rust title="safety.rs" {2}
-pub fn check(seatbelt: bool) {
+fn check(seatbelt: bool) {
     let ready = seatbelt && true;
     println!("{}", ready);
 }
