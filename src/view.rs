@@ -19,7 +19,6 @@ use crate::frame::{
 };
 use crate::instant::{self, EditableBlock, InstantBlockKind};
 use crate::library;
-use crate::outline::Outline;
 use crate::root::FolderState;
 use crate::session::SaveStatus;
 use crate::sheet::{SheetHeight, StudySheet};
@@ -221,10 +220,10 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         crate::theme_motion::MotionContext {
             rendered_surface: true,
             system_reduced_motion: cx.system_reduced_motion(),
-            large_document: s.index.theme_motion.large_document(),
-            typing_paused: s.index.theme_motion.typing_paused(),
-            focused: s.index.theme_motion.focused(),
-            visible: s.index.theme_motion.visible(),
+            large_document: s.index.theme_motion_large_document(),
+            typing_paused: s.index.theme_motion_typing_paused(),
+            focused: s.index.theme_motion_focused(),
+            visible: s.index.theme_motion_visible(),
         },
     );
     let decor =
@@ -267,7 +266,7 @@ fn preview(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
                 .w_full()
                 .h(TOPBAR_PT + ROUND_BUTTON_SIZE),
         );
-        if s.index.find.panel_open() {
+        if s.index.find_panel_open() {
             body = body.child(
                 col()
                     .key("preview-find-slot")
@@ -358,7 +357,11 @@ fn preview_meta_row(s: &State, theme: &StudyTheme) -> El {
     let (category, sub_info) = match s.session.doc() {
         Some(doc) => (
             library::folder_group(&doc.rel_path),
-            strings::preview_meta(&doc.rel_path, doc.source.len(), s.index.stats.words),
+            strings::preview_meta(
+                &doc.rel_path,
+                doc.source.len(),
+                s.index.document_stats().words,
+            ),
         ),
         None => (strings::ROOT_GROUP.to_owned(), String::new()),
     };
@@ -510,7 +513,7 @@ pub(crate) fn save_status(s: &State, theme: &StudyTheme) -> El {
 /// Renders the document for reading mode through the whole-chunk block pipeline unchanged:
 /// standard Markdown chunks stay selectable and no editing wrappers or inline editors appear.
 fn render_reading_blocks(s: &State, theme: &StudyTheme) -> El {
-    let blocks = s.index.blocks.blocks();
+    let blocks = s.index.blocks();
     if let [
         Block {
             kind: BlockKind::Markdown { start, text },
@@ -518,13 +521,7 @@ fn render_reading_blocks(s: &State, theme: &StudyTheme) -> El {
         },
     ] = blocks
     {
-        return markdown_chunk(
-            text,
-            s,
-            theme,
-            "preview-markdown",
-            Some((*start, &s.index.outline)),
-        );
+        return markdown_chunk(text, s, theme, "preview-markdown", Some(*start));
     }
     let mut children = Vec::with_capacity(blocks.len());
     for (index, block) in blocks.iter().enumerate() {
@@ -547,7 +544,7 @@ fn render_block_view_item(
             s,
             theme,
             format!("preview-markdown-{index}"),
-            Some((*start, &s.index.outline)),
+            Some(*start),
         ),
         BlockKind::Toc => toc_block(s, theme, index, false),
         BlockKind::Tabs { id, tabs } => tabs_block(s, theme, *id, tabs, source),
@@ -628,7 +625,7 @@ fn collect_dynamic_preview_slots<'a>(
 ) -> Vec<DynamicPreviewSlot<'a>> {
     let mut slots = Vec::new();
     let mut active_added = false;
-    for block in s.index.blocks.blocks() {
+    for block in s.index.blocks() {
         let candidate = if active_added { None } else { active };
         active_added |= push_block_slots(block, source, candidate, &mut slots);
     }
@@ -682,11 +679,10 @@ fn standard_preview_block(
     let block_text = source.get(block.range.clone()).unwrap_or("");
     let keys = s
         .index
-        .outline
-        .block_keys_in(block.range.start, block.range.end);
+        .outline_block_keys_in(block.range.start, block.range.end);
     let memo_key = instant::rendered_block_key(ordinal);
     let toc_signature = if block.kind == InstantBlockKind::Toc {
-        outline_signature(&s.index.outline)
+        s.index.outline_signature()
     } else {
         0
     };
@@ -756,7 +752,7 @@ fn preview_slot_inner(
     source: &str,
     definitions: &str,
 ) -> El {
-    let Some(slot) = s.index.preview.slots().get(index) else {
+    let Some(slot) = s.index.preview_slot(index) else {
         return col();
     };
     match slot {
@@ -773,7 +769,7 @@ fn preview_slot_inner(
             block_index,
             ..
         } => {
-            let Some(block) = s.index.blocks.blocks().get(*block_index) else {
+            let Some(block) = s.index.blocks().get(*block_index) else {
                 return col();
             };
             render_block_view_item(s, theme, block, *ordinal, true)
@@ -796,16 +792,16 @@ fn render_preview_document(
     }
     let source = s.session.source();
     let active_range = s.instant.active_range();
-    if !s.index.preview.active_matches_slot(active_range.as_ref()) {
+    if !s.index.preview_active_matches_slot(active_range.as_ref()) {
         let slots = collect_dynamic_preview_slots(s, source, active_range.as_ref());
-        let definitions = instant::document_reference_definitions(source, s.index.blocks.blocks());
+        let definitions = instant::document_reference_definitions(source, s.index.blocks());
         let children = render_dynamic_preview_slots(s, theme, frame, source, &definitions, slots);
         return col().key("preview-document").w_full().children(children);
     }
-    if s.index.preview.is_virtualized() {
+    if s.index.preview_is_virtualized() {
         let row_theme = theme.clone();
         let row_frame = *frame;
-        let count = s.index.preview.slots().len();
+        let count = s.index.preview_slot_count();
         let rows = col()
             .key("preview-document")
             .w_full()
@@ -816,7 +812,7 @@ fn render_preview_document(
                 88.0,
                 |s: &State, index, emit| {
                     let active = s.instant.active_range();
-                    emit(s.index.preview.row_key(index, active.as_ref()));
+                    emit(s.index.preview_row_key(index, active.as_ref()));
                 },
                 move |s: &State, index| {
                     preview_slot_inner(
@@ -825,13 +821,13 @@ fn render_preview_document(
                         &row_frame,
                         index,
                         s.session.source(),
-                        s.index.preview.definitions(),
+                        s.index.preview_definitions(),
                     )
                 },
             );
         return rows;
     }
-    let children: Vec<El> = (0..s.index.preview.slots().len())
+    let children: Vec<El> = (0..s.index.preview_slot_count())
         .map(|index| {
             preview_slot_inner(
                 s,
@@ -839,7 +835,7 @@ fn render_preview_document(
                 frame,
                 index,
                 source,
-                s.index.preview.definitions(),
+                s.index.preview_definitions(),
             )
         })
         .collect();
@@ -1159,7 +1155,7 @@ fn toc_list(
     for &node_index in node_indices {
         let node = &nodes[node_index];
         let entry_index = node.entry_index;
-        let entry = &s.index.outline.entries()[entry_index];
+        let entry = &s.index.outline_entries()[entry_index];
         let button = heading_row_button(
             theme,
             format!("toc-{block_index}-item-{entry_index}"),
@@ -1210,7 +1206,7 @@ fn toc_block(s: &State, theme: &StudyTheme, block_index: usize, editable: bool) 
 }
 
 fn toc_block_list(s: &State, theme: &StudyTheme, block_index: usize) -> El {
-    let entries = s.index.outline.entries();
+    let entries = s.index.outline_entries();
     if entries.is_empty() {
         col()
             .key(format!("toc-block-{block_index}"))
@@ -1261,17 +1257,6 @@ fn toc_editable_block(theme: &StudyTheme, block_index: usize, list: El) -> El {
         .child(list)
 }
 
-fn outline_signature(outline: &Outline) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    outline.entries().len().hash(&mut hasher);
-    for entry in outline.entries() {
-        entry.level.hash(&mut hasher);
-        entry.text.hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
 /// One standard Markdown chunk rendered by the built-in component with selectable text,
 /// embedded data-URL images and the missing-image fallback. Ready pictures are framed full
 /// content width with a 20pt radius and 1pt theme hairline border via Rune's image hook.
@@ -1282,10 +1267,10 @@ fn markdown_chunk(
     s: &State,
     theme: &StudyTheme,
     key: impl Into<String>,
-    anchors: Option<(usize, &Outline)>,
+    anchors: Option<usize>,
 ) -> El {
     let keys = anchors
-        .map(|(start, outline)| outline.block_keys_in(start, start + text.len()))
+        .map(|start| s.index.outline_block_keys_in(start, start + text.len()))
         .unwrap_or_default();
     markdown_rendered(text, s, theme, key, keys, None, true)
 }
@@ -1397,7 +1382,7 @@ pub(crate) fn outline_sheet(
     } else {
         "nav-outline"
     };
-    let entries = s.index.outline.entries();
+    let entries = s.index.outline_entries();
     let mut list = col()
         .key("outline-list")
         .role("list")
@@ -1461,7 +1446,7 @@ pub(crate) fn outline_sheet(
 /// accessible name.
 fn stats_summary(s: &State, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let stats = s.index.stats;
+    let stats = s.index.document_stats();
     let cell = |key: &'static str, label: &'static str, value: usize| {
         let value_text = value.to_string();
         col()
@@ -1569,7 +1554,7 @@ fn code_block(
 ) -> El {
     let p = theme.palette;
     let wrap = s.settings.wrap_code;
-    let expanded = s.index.blocks.code_expanded(id);
+    let expanded = s.index.code_expanded(id);
     let all_spans = code_spans(theme, code);
     let header = code_header(theme, id, code, source);
     let line_rows = code_line_rows(theme, id, code, &all_spans, wrap, expanded);
@@ -1825,7 +1810,7 @@ fn code_toggle(theme: &StudyTheme, id: usize, expanded: bool) -> El {
         .px(14.0)
         .py(9.0)
         .fill(p.accent_surface)
-        .on_press(move |s: &mut State| s.index.blocks.toggle_code(id))
+        .on_press(move |s: &mut State| s.index.toggle_code(id))
         .child(
             text(label)
                 .font(TextStyle::new(12.5 * scale, 700.0).lh(18.0 * scale))
@@ -1847,7 +1832,6 @@ fn tabs_block(
     let p = theme.palette;
     let selected = s
         .index
-        .blocks
         .active_tab(id)
         .min(tabs.sections.len().saturating_sub(1));
     let strip = row()
@@ -1879,7 +1863,7 @@ fn tabs_block(
                         )
                         .color(if active { p.on_accent } else { p.accent }),
                 )
-                .on_press(move |s: &mut State| s.index.blocks.select_tab(id, index))
+                .on_press(move |s: &mut State| s.index.select_tab(id, index))
         }));
     let strip = tabs_strip_row(theme, id, strip, source);
     let body = tabs
@@ -1994,7 +1978,7 @@ fn fold_block(
     source: Option<std::ops::Range<usize>>,
 ) -> El {
     let p = theme.palette;
-    let open = s.index.blocks.fold_expanded(id);
+    let open = s.index.fold_expanded(id);
     let summary = fold_summary_text(&fold.summary);
     let toggle = row()
         .key(format!("fold-toggle-{id}"))
@@ -2045,7 +2029,7 @@ fn fold_block(
                 .nowrap()
                 .truncate(),
         )
-        .on_press(move |s: &mut State| s.index.blocks.toggle_fold(id));
+        .on_press(move |s: &mut State| s.index.toggle_fold(id));
     let header = fold_header(theme, id, toggle, source);
     let mut card = col()
         .key(format!("fold-block-{id}"))

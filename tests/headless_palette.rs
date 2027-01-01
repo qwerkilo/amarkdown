@@ -960,7 +960,7 @@ fn inserted_tabs_and_fold_render_in_preview_with_first_tab_active_and_fold_colla
     pump(&mut rt);
     advance(&mut rt, 0.5);
     let elements = rt.elements();
-    assert_eq!(rt.state.index.blocks.active_tab(0), 1);
+    assert_eq!(rt.state.index.active_tab(0), 1);
     let tab1 = rt.find_by_role("tab", "标签一").expect("first tab");
     let tab2 = rt.find_by_role("tab", "标签二").expect("second tab");
     assert!(!tab1.item_selected);

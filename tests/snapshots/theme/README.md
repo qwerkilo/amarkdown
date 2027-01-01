@@ -333,7 +333,7 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   upstream 2.23:1。测试静态计数由 509 增至 518（工单 13 初始新增 9 项
   `tests/headless_instant_find.rs`，§48），两轴评审修复再新增 7 项 `headless_instant_find`
   回归与 1 项 `headless_theme` 52 主题查找面板矩阵至 526，工单 15 最终整合再新增 3 项
-  `tests/headless_theme_instant_integration.rs` + 1 项 `tests/headless_directories.rs` 整合回归至 530，工单 01–06 的文档派生索引切片与两轴评审修复累计新增 39 项至 **569 项**（§50–§56），未改动任何 golden PNG，208 张仍与上述基线逐字节一致；
+  `tests/headless_theme_instant_integration.rs` + 1 项 `tests/headless_directories.rs` 整合回归至 530，工单 01–06 的文档派生索引切片与两轴评审修复累计新增 39 项至 **570 项**（§50–§56），未改动任何 golden PNG，208 张仍与上述基线逐字节一致；
   `tests/headless_theme.rs::theme_controls_exist_only_in_the_settings_dialog`
   同步预览顶栏 7 按钮断言；详见 `docs/amarkdown-audit.md` §48–§49。
 

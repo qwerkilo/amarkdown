@@ -296,8 +296,8 @@ fn fold_collapsed_default_and_fold_open_expanded_render_summary_and_body() {
     assert_eq!(toggle1.role, "button");
     assert_eq!(toggle1.label.as_deref(), Some("第二段折叠内容的首行。"));
     assert_eq!(toggle1.expanded, Some(true), "fold open starts expanded");
-    assert!(!rt.state.index.blocks.fold_expanded(0));
-    assert!(rt.state.index.blocks.fold_expanded(1));
+    assert!(!rt.state.index.fold_expanded(0));
+    assert!(rt.state.index.fold_expanded(1));
 
     // ATX summary is overlong: deterministic ellipsis + Rune single-line truncation.
     let summary0 = by_key(&elements, "fold-summary-0");
@@ -364,8 +364,8 @@ fn tapping_fold_overrides_default_state_and_expanded_body_renders_markdown() {
     // Expand the default-collapsed first fold.
     rt.click_by_role("button", FIRST_FOLD_SUMMARY);
     pump(&mut rt);
-    assert!(rt.state.index.blocks.fold_expanded(0));
-    assert!(rt.state.index.blocks.fold_expanded(1));
+    assert!(rt.state.index.fold_expanded(0));
+    assert!(rt.state.index.fold_expanded(1));
     let elements = rt.elements();
     let toggle0 = by_key(&elements, "fold-toggle-0");
     assert_eq!(toggle0.expanded, Some(true));
@@ -424,7 +424,7 @@ fn tapping_fold_overrides_default_state_and_expanded_body_renders_markdown() {
     rt.click_by_role("button", "第二段折叠内容的首行。");
     pump(&mut rt);
     assert!(
-        !rt.state.index.blocks.fold_expanded(1),
+        !rt.state.index.fold_expanded(1),
         "user override collapses fold open"
     );
     let elements = rt.elements();
@@ -437,14 +437,14 @@ fn tapping_fold_overrides_default_state_and_expanded_body_renders_markdown() {
     // Tapping again expands it back; the first fold is independent.
     rt.click_by_role("button", "第二段折叠内容的首行。");
     pump(&mut rt);
-    assert!(rt.state.index.blocks.fold_expanded(1));
-    assert!(rt.state.index.blocks.fold_expanded(0));
+    assert!(rt.state.index.fold_expanded(1));
+    assert!(rt.state.index.fold_expanded(0));
     assert!(rt.find("fold-body-1").is_some());
 
     // Collapse the first fold too.
     rt.click_by_role("button", FIRST_FOLD_SUMMARY);
     pump(&mut rt);
-    assert!(!rt.state.index.blocks.fold_expanded(0));
+    assert!(!rt.state.index.fold_expanded(0));
     let elements = rt.elements();
     assert!(rt.find("fold-body-0").is_none());
     assert!(rt.find("fold-body-1").is_some());
@@ -516,7 +516,7 @@ fn fold_missing_summary_unclosed_and_old_fences_fall_back_to_ordinary_markdown()
     rt.click_by_role("button", "唯一有效的折叠块。");
     pump(&mut rt);
     let elements = rt.elements();
-    assert!(rt.state.index.blocks.fold_expanded(0));
+    assert!(rt.state.index.fold_expanded(0));
     assert!(has_text(&elements, "展开后可见正文。"));
     assert_eq!(rt.state.session.source(), on_disk);
 
@@ -574,7 +574,7 @@ fn fold_missing_summary_unclosed_and_old_fences_fall_back_to_ordinary_markdown()
     assert_eq!(old.text_color, Some(color("#e6f1ea")));
     rt.click_by_role("button", "标题摘要");
     pump(&mut rt);
-    assert!(rt.state.index.blocks.fold_expanded(0));
+    assert!(rt.state.index.fold_expanded(0));
     assert!(has_text(&rt.elements(), "正文。"));
 }
 
@@ -622,7 +622,7 @@ fn fold_open_override_persists_on_unchanged_sync_and_clears_on_shape_change() {
     let source = "<!-- fold open -->\n**默认展开**\n\n折叠正文。\n<!-- /fold -->";
     root.file("open.md", source);
     let mut rt = open_in(root.path(), "open.md");
-    assert!(rt.state.index.blocks.fold_expanded(0));
+    assert!(rt.state.index.fold_expanded(0));
     assert!(rt.find("fold-body-0").is_some());
     let elements = rt.elements();
     let toggle = by_key(&elements, "fold-toggle-0");
@@ -632,7 +632,7 @@ fn fold_open_override_persists_on_unchanged_sync_and_clears_on_shape_change() {
     // User override collapses the default-open fold.
     rt.click("fold-toggle-0");
     pump(&mut rt);
-    assert!(!rt.state.index.blocks.fold_expanded(0));
+    assert!(!rt.state.index.fold_expanded(0));
     assert!(rt.find("fold-body-0").is_none());
 
     // Reopening the same note syncs identical source (no-op): override survives.
@@ -640,10 +640,7 @@ fn fold_open_override_persists_on_unchanged_sync_and_clears_on_shape_change() {
     pump(&mut rt);
     rt.click_by_role("button", "open.md");
     pump(&mut rt);
-    assert!(
-        !rt.state.index.blocks.fold_expanded(0),
-        "override preserved"
-    );
+    assert!(!rt.state.index.fold_expanded(0), "override preserved");
     assert!(rt.find("fold-body-0").is_none());
 
     // Insert a tabs block before the fold: custom-block shape changes, clearing the override
@@ -665,7 +662,7 @@ fn fold_open_override_persists_on_unchanged_sync_and_clears_on_shape_change() {
         "tabs block inserted before fold"
     );
     assert!(
-        rt.state.index.blocks.fold_expanded(1),
+        rt.state.index.fold_expanded(1),
         "default open restored after clearing"
     );
     let elements = rt.elements();
@@ -809,7 +806,7 @@ fn fold_state_resets_when_opening_another_note() {
     let mut rt = open_in(root.path(), "first.md");
     rt.click_by_role("button", "折叠摘要。");
     pump(&mut rt);
-    assert!(rt.state.index.blocks.fold_expanded(0));
+    assert!(rt.state.index.fold_expanded(0));
     assert!(rt.find("fold-body-0").is_some());
 
     // Returning to the library and opening another note clears fold view state.
@@ -821,14 +818,14 @@ fn fold_state_resets_when_opening_another_note() {
         rt.state.session.doc().map(|doc| doc.name.as_str()),
         Some("second.md")
     );
-    assert!(!rt.state.index.blocks.fold_expanded(0));
+    assert!(!rt.state.index.fold_expanded(0));
 
     rt.click_by_role("button", strings::BACK);
     pump(&mut rt);
     rt.click_by_role("button", "first.md");
     pump(&mut rt);
     assert!(
-        !rt.state.index.blocks.fold_expanded(0),
+        !rt.state.index.fold_expanded(0),
         "reopened fold defaults to collapsed"
     );
     assert!(rt.find("fold-body-0").is_none());

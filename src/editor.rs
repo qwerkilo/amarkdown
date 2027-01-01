@@ -30,7 +30,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let bottom_inset = frame.bottom_inset;
     // Height left for the TextArea inside the bounded source card: window minus safe areas and
     // the fixed chrome, minus the open find panel so the editor/card reflow instead of clipping.
-    let find_panel_extra = if s.index.find.panel_open() {
+    let find_panel_extra = if s.index.find_panel_open() {
         FIND_PANEL_EXTRA_HEIGHT
     } else {
         0.0
@@ -182,7 +182,7 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .px(12.0)
         .pt(EDIT_SCROLL_PT)
         .pb(FAB_CLEARANCE);
-    if s.index.find.panel_open() {
+    if s.index.find_panel_open() {
         content = content.gap(EDIT_CONTENT_GAP).child(find_panel(s, theme));
     }
     if let Some(banner) = error_banner {
@@ -384,10 +384,10 @@ pub(crate) fn format_toolbar(theme: &StudyTheme) -> El {
 /// close on row 1; replacement field with 替换 / 全部替换 on row 2.
 pub(crate) fn find_panel(s: &State, theme: &StudyTheme) -> El {
     let p = theme.palette;
-    let query_nonempty = !s.index.find.query_text().is_empty();
-    let has_matches = !s.index.find.matches().is_empty();
+    let query_nonempty = !s.index.find_query_text().is_empty();
+    let has_matches = s.index.find_has_matches();
 
-    let query = TextInput::new(s.index.find.query_edit())
+    let query = TextInput::new(s.index.find_query_edit())
         .label(strings::FIND_QUERY_LABEL)
         .placeholder(strings::FIND_QUERY_PLACEHOLDER)
         .input_mode(rune::InputMode::Search)
@@ -396,7 +396,7 @@ pub(crate) fn find_panel(s: &State, theme: &StudyTheme) -> El {
         .width(None)
         .leading_icon(&ICON_SEARCH)
         .leading_icon_size(14.0)
-        .on_edit(|s: &mut State| s.index.find.query_mut())
+        .on_edit(|s: &mut State| s.index.find_query_edit_mut())
         .on_change(|s: &mut State, tx: &mut Tx| s.on_find_query_change(tx))
         .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_find_query_key(ev, tx))
         .build(&theme.kit)
@@ -415,8 +415,8 @@ pub(crate) fn find_panel(s: &State, theme: &StudyTheme) -> El {
         let (status_text, no_match) = if has_matches {
             (
                 strings::find_match_status(
-                    s.index.find.current_index(),
-                    s.index.find.matches().len(),
+                    s.index.find_current_index(),
+                    s.index.find_match_count(),
                 ),
                 false,
             )
@@ -439,7 +439,7 @@ pub(crate) fn find_panel(s: &State, theme: &StudyTheme) -> El {
                 ),
         );
     }
-    let case_on = s.index.find.case_sensitive();
+    let case_on = s.index.find_case_sensitive();
     let case_toggle = row()
         .key("find-case")
         .role("switch")
@@ -486,12 +486,12 @@ pub(crate) fn find_panel(s: &State, theme: &StudyTheme) -> El {
             PanelButtonContent::Icon(&ICON_CLOSE),
         ));
 
-    let replacement = TextInput::new(s.index.find.replacement_edit())
+    let replacement = TextInput::new(s.index.find_replacement_edit())
         .label(strings::FIND_REPLACE_LABEL)
         .placeholder(strings::FIND_REPLACE_PLACEHOLDER)
         .plain()
         .width(None)
-        .on_edit(|s: &mut State| s.index.find.replacement_mut())
+        .on_edit(|s: &mut State| s.index.find_replacement_edit_mut())
         .on_change(|_s: &mut State, _tx: &mut Tx| {})
         .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.on_find_panel_key(ev, tx))
         .build(&theme.kit)
