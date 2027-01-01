@@ -810,7 +810,7 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
             .focusable
     );
 
-    // Edit + palette: back / find / outline / theme / share, `/` and 预览, and the twelve commands.
+    // Edit + palette: back / save / find / outline / theme / share, `/` and 预览, and the twelve commands.
     tap_button(&mut rt, strings::SOURCE);
     let edit = rt.elements();
     assert_no_theme_toggle(&edit);
@@ -825,8 +825,8 @@ fn theme_controls_exist_only_in_the_settings_dialog() {
         })
         .count();
     assert_eq!(
-        edit_top, 5,
-        "edit top bar has back, find, outline, theme, share"
+        edit_top, 6,
+        "edit top bar has back, save, find, outline, theme, share"
     );
     assert!(
         rt.find_by_role("button", strings::THEME)

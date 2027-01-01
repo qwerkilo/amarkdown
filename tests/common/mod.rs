@@ -243,6 +243,7 @@ pub struct TestBackendControl {
     denied_lists: Arc<Mutex<HashSet<String>>>,
     revoke_on_create: Arc<AtomicBool>,
     read_errors: Arc<Mutex<HashMap<String, FileError>>>,
+    write_error: Arc<Mutex<Option<FileError>>>,
     rename_calls: Arc<AtomicUsize>,
     delete_calls: Arc<AtomicUsize>,
 }
@@ -254,6 +255,7 @@ impl TestBackendControl {
             denied_lists: Arc::new(Mutex::new(HashSet::new())),
             revoke_on_create: Arc::new(AtomicBool::new(false)),
             read_errors: Arc::new(Mutex::new(HashMap::new())),
+            write_error: Arc::new(Mutex::new(None)),
             rename_calls: Arc::new(AtomicUsize::new(0)),
             delete_calls: Arc::new(AtomicUsize::new(0)),
         }
@@ -297,6 +299,11 @@ impl TestBackendControl {
                 errors.remove(name);
             }
         }
+    }
+
+    /// Scripts the next `write` calls to fail with `error`; `None` restores normal writes.
+    pub fn fail_write(&self, error: Option<FileError>) {
+        *self.write_error.lock().unwrap() = error;
     }
 
     fn read_error(&self, name: &str) -> Option<FileError> {
@@ -359,6 +366,9 @@ impl FileProvider for TestBackend {
 
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), FileError> {
         self.check_ready()?;
+        if let Some(error) = *self.control.write_error.lock().unwrap() {
+            return Err(error);
+        }
         FileProvider::write(&self.dir, name, bytes)
     }
 

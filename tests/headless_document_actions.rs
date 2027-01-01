@@ -205,7 +205,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
             .is_err()
     );
 
-    // Edit top bar: 返回 / 查找 / 大纲 / 主题 / 分享, with help on share.
+    // Edit top bar: 返回 / 保存 / 查找 / 大纲 / 主题 / 分享, with help on share.
     tap_button(&mut rt, strings::SOURCE);
     let topbar = rt
         .find_by_role("navigation", strings::DOC_NAV)
@@ -222,6 +222,7 @@ fn share_buttons_are_in_topbar_order_and_sheet_close_paths_return_focus() {
         names,
         vec![
             strings::BACK.to_string(),
+            strings::SAVE.to_string(),
             strings::FIND.to_string(),
             strings::OUTLINE.to_string(),
             strings::THEME.to_string(),

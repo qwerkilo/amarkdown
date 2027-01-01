@@ -570,6 +570,36 @@ impl State {
         }
     }
 
+    /// Explicitly saves the open document through its active provider, flushing any pending
+    /// inline/IME edit first. Reports a transient confirmation or failure notice; a failed write
+    /// keeps the in-memory draft and the existing retry affordance.
+    pub fn save_document(&mut self, tx: &mut Tx) -> bool {
+        if self.session.doc().is_none() {
+            return false;
+        }
+        self.commit_block_editor_state(tx);
+        match self.active_provider_flush() {
+            Ok(_) => {
+                let now = tx.clock();
+                self.show_document_notice(
+                    DocumentNoticeKind::Status,
+                    strings::SAVED_MANUAL,
+                    now,
+                    tx,
+                );
+                true
+            }
+            Err(_) => {
+                if !self.external_active {
+                    let _ = self.apply_library_failure();
+                }
+                let now = tx.clock();
+                self.show_document_notice(DocumentNoticeKind::Alert, strings::SAVE_FAILED, now, tx);
+                false
+            }
+        }
+    }
+
     /// Copies the current in-memory source (including unsaved edits) to the clipboard, closes
     /// the share sheet, and reports success/failure with a transient notice.
     pub fn copy_markdown(&mut self, tx: &mut Tx) {

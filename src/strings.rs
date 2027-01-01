@@ -341,6 +341,8 @@ pub const PREVIEW: &str = "预览";
 pub const SAVING: &str = "保存中…";
 /// Autosave status copy: the latest source is on disk.
 pub const SAVED: &str = "已自动保存";
+/// Non-blocking confirmation after an explicit manual save succeeds.
+pub const SAVED_MANUAL: &str = "已保存";
 /// Autosave status copy: the last write failed.
 pub const SAVE_FAILED: &str = "保存失败";
 /// Accessible name of the retry action shown next to a failed autosave.
