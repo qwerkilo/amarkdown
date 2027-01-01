@@ -94,20 +94,6 @@ pub struct State {
     external_active: bool,
 }
 
-impl std::ops::Deref for State {
-    type Target = DocumentIndex;
-
-    fn deref(&self) -> &DocumentIndex {
-        &self.index
-    }
-}
-
-impl std::ops::DerefMut for State {
-    fn deref_mut(&mut self) -> &mut DocumentIndex {
-        &mut self.index
-    }
-}
-
 impl State {
     /// Builds state for a local notes root and loads the library listing. The app opens on the
     /// library.
@@ -1104,8 +1090,9 @@ impl State {
         let Some(outcome) = self.instant.commit_edit(&mut self.session, now) else {
             return false;
         };
+        let source_changed = outcome.source_changed;
         self.apply_edit_outcome(outcome, tx);
-        if outcome.source_changed {
+        if source_changed {
             let source = self.session.source().to_owned();
             if self
                 .instant
@@ -1772,6 +1759,14 @@ impl State {
         let _ = self.index.refresh(source);
     }
 
+    fn refresh_document_derived_with_changes(
+        &mut self,
+        changes: Vec<crate::instant::SourceChange>,
+    ) {
+        let source = self.session.source();
+        let _ = self.index.refresh_with_changes(source, changes);
+    }
+
     /// True when an open document surface can accept an embedded image (full-page Source editor
     /// or non-reading instant preview).
     fn can_embed(&self) -> bool {
@@ -1968,7 +1963,7 @@ impl State {
     fn apply_edit_outcome(&mut self, outcome: EditOutcome, tx: &mut Tx) {
         self.note_theme_motion_input(tx);
         if outcome.source_changed {
-            self.refresh_document_derived();
+            self.refresh_document_derived_with_changes(outcome.changes);
             let source = self.session.source();
             let _ = self.index.refresh_find(source);
         }
@@ -2152,7 +2147,7 @@ pub fn app_with_state(state: State) -> rune::App<State> {
     rune::App::new(app_spec())
         .with_state(state)
         .on_focus(|s: &mut State, focused, tx| {
-            s.theme_motion.set_focused(focused);
+            s.index.theme_motion.set_focused(focused);
             if focused {
                 // Returning from the system folder picker / another app is the only time folder
                 // authorization is re-checked on Android (no high-frequency SAF polling); also
@@ -2164,7 +2159,7 @@ pub fn app_with_state(state: State) -> rune::App<State> {
             }
         })
         .on_visibility(|s: &mut State, visible, tx| {
-            s.theme_motion.set_visible(visible);
+            s.index.theme_motion.set_visible(visible);
             if visible {
                 s.sync_folder();
                 let _ = s.poll_external_open(tx);

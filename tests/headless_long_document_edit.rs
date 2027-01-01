@@ -10,9 +10,8 @@ use amarkdown::strings;
 use common::*;
 use rune::{Key, Mods, Runtime};
 
-fn long_document() -> String {
-    let mut source =
-        String::from("# Long Document\n\n```rust title=\"demo.rs\"\nfn demo() {}\n```\n\n");
+fn long_document_with_prefix(prefix: &str) -> String {
+    let mut source = String::from(prefix);
     for index in 0..160 {
         let marker = match index {
             80 => " needle ",
@@ -26,21 +25,14 @@ fn long_document() -> String {
     source
 }
 
+fn long_document() -> String {
+    long_document_with_prefix("# Long Document\n\n```rust title=\"demo.rs\"\nfn demo() {}\n```\n\n")
+}
+
 fn long_document_with_toc() -> String {
-    let mut source = String::from(
+    long_document_with_prefix(
         "# Long Document\n\n[TOC]\n\n```rust title=\"demo.rs\"\nfn demo() {}\n```\n\n",
-    );
-    for index in 0..160 {
-        let marker = match index {
-            80 => " needle ",
-            120 => " secondtoken ",
-            _ => " filler ",
-        };
-        source.push_str(&format!(
-            "## Section {index}\n\nParagraph {index}{marker}text for the long document regression.\n\n"
-        ));
-    }
-    source
+    )
 }
 
 fn mounted_articles(rt: &Runtime<State>) -> usize {
@@ -160,10 +152,10 @@ fn long_document_edit_matches_full_preview_blocks_autosave_and_draft_failure() {
     // Ordinary middle-document edit: only the affected block and neighbours are rescanned.
     tap_button(&mut rt, strings::SOURCE);
     ensure_editor_focused(&mut rt);
-    rt.update(|state, _| state.reset_counters());
+    rt.update(|state, _| state.index.reset_counters());
     replace_all(&mut rt, "needle", "found");
     rt.update(|state, _| {
-        let counters = state.counters();
+        let counters = state.index.counters();
         assert!(
             counters.incremental_hits >= 1,
             "ordinary edit hits incremental path"

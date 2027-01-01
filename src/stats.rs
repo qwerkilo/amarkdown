@@ -16,47 +16,10 @@ pub struct DocumentStats {
 }
 
 impl DocumentStats {
-    /// Calculates statistics from `source`.
+    /// Calculates statistics from `source` (the same line-aligned summary monoid used by the
+    /// incremental block index, applied to the whole source as one segment).
     pub fn from_source(source: &str) -> Self {
-        let mut words = 0usize;
-        let mut chars_with_spaces = 0usize;
-        let mut chars_no_spaces = 0usize;
-        let mut in_word_run = false;
-        for ch in source.chars() {
-            chars_with_spaces += 1;
-            if !ch.is_whitespace() {
-                chars_no_spaces += 1;
-            }
-            if is_cjk_char(ch) {
-                words += 1;
-                in_word_run = false;
-            } else if ch.is_alphanumeric() {
-                if !in_word_run {
-                    words += 1;
-                    in_word_run = true;
-                }
-            } else {
-                in_word_run = false;
-            }
-        }
-
-        let mut paragraphs = 0usize;
-        let mut in_paragraph = false;
-        for line in source.lines() {
-            if line.trim().is_empty() {
-                in_paragraph = false;
-            } else if !in_paragraph {
-                paragraphs += 1;
-                in_paragraph = true;
-            }
-        }
-
-        Self {
-            words,
-            chars_with_spaces,
-            chars_no_spaces,
-            paragraphs,
-        }
+        BlockSummary::from_text(source).to_document_stats()
     }
 }
 
@@ -112,6 +75,30 @@ impl BlockSummary {
         }
     }
 
+    /// Adjusts a single-line segment summary for an interior inline edit that does not add or
+    /// remove newlines. `left`/`right` are the characters immediately outside the replaced slice.
+    pub(crate) fn apply_inline_edit(
+        &mut self,
+        old: &str,
+        new: &str,
+        left: Option<char>,
+        right: Option<char>,
+    ) -> Option<()> {
+        let old_chars = old.chars().count();
+        let new_chars = new.chars().count();
+        self.chars = self
+            .chars
+            .checked_add_signed(new_chars as isize - old_chars as isize)?;
+        let old_no_spaces = old.chars().filter(|ch| !ch.is_whitespace()).count();
+        let new_no_spaces = new.chars().filter(|ch| !ch.is_whitespace()).count();
+        self.chars_no_spaces = self
+            .chars_no_spaces
+            .checked_add_signed(new_no_spaces as isize - old_no_spaces as isize)?;
+        let delta = inline_word_delta(old, new, left, right)?;
+        self.words = self.words.checked_add_signed(delta)?;
+        Some(())
+    }
+
     /// Converts the aggregated summary into document statistics.
     pub(crate) fn to_document_stats(self) -> DocumentStats {
         DocumentStats {
@@ -121,6 +108,52 @@ impl BlockSummary {
             paragraphs: self.paragraphs,
         }
     }
+}
+
+fn word_char(ch: char) -> bool {
+    !is_cjk_char(ch) && ch.is_alphanumeric()
+}
+
+fn inline_word_delta(
+    old: &str,
+    new: &str,
+    left: Option<char>,
+    right: Option<char>,
+) -> Option<isize> {
+    let left_word = left.is_some_and(word_char);
+    let right_word = right.is_some_and(word_char);
+    let before = inline_word_effect(old, left_word, right_word)?;
+    let after = inline_word_effect(new, left_word, right_word)?;
+    Some(after - before)
+}
+
+fn inline_word_effect(text: &str, left_word: bool, right_word: bool) -> Option<isize> {
+    if text.is_empty() {
+        return Some(-isize::from(left_word && right_word));
+    }
+    let mut words = 0isize;
+    let mut in_word_run = false;
+    let mut leading_word = false;
+    let mut trailing_word = false;
+    for (index, ch) in text.chars().enumerate() {
+        let is_word = word_char(ch);
+        if index == 0 {
+            leading_word = is_word;
+        }
+        trailing_word = is_word;
+        if is_cjk_char(ch) {
+            words += 1;
+            in_word_run = false;
+        } else if ch.is_alphanumeric() {
+            if !in_word_run {
+                words += 1;
+            }
+            in_word_run = true;
+        } else {
+            in_word_run = false;
+        }
+    }
+    Some(words - isize::from(left_word && leading_word) - isize::from(trailing_word && right_word))
 }
 
 fn word_summary(text: &str) -> (usize, usize, usize, bool, bool) {

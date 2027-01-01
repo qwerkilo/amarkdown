@@ -23,7 +23,7 @@ a^2 + b^2 = c^2
 $$
 
 ```rust title="safety.rs" {2}
-pub fn check(seatbelt: bool) {
+fn check(seatbelt: bool) {
     let ready = seatbelt && true;
 }
 ```
@@ -672,7 +672,7 @@ pub const BLOCKS_DOC: &str = r#"# 书房区块
 <!-- /fold -->
 
 ```rust title="safety.rs" {2}
-pub fn check(seatbelt: bool) {
+fn check(seatbelt: bool) {
     let ready = seatbelt && true;
     println!("{}", ready);
 }

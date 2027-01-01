@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use crate::blocks::{Block, BlockKind, shift_offset};
+use crate::blocks::{Block, BlockKind, shift_offset, shiftable_bounds};
 use crate::instant::{
     InstantBlockKind, SourceChange, is_link_definition_text, scan_markdown_blocks,
 };
@@ -22,13 +22,15 @@ pub(crate) enum LeafKind {
     Custom,
 }
 
-const EDITABLE_LEAF_KINDS: [InstantBlockKind; 8] = [
+const EDITABLE_LEAF_KINDS: [InstantBlockKind; 10] = [
     InstantBlockKind::Paragraph,
     InstantBlockKind::Heading,
     InstantBlockKind::List,
     InstantBlockKind::TaskList,
     InstantBlockKind::Quote,
+    InstantBlockKind::Code,
     InstantBlockKind::Table,
+    InstantBlockKind::Math,
     InstantBlockKind::Image,
     InstantBlockKind::Other,
 ];
@@ -52,6 +54,7 @@ pub(crate) struct LeafBlock {
     pub(crate) owner: usize,
     summary: BlockSummary,
     pub(crate) link_definition: bool,
+    single_line: bool,
 }
 
 impl LeafBlock {
@@ -62,6 +65,7 @@ impl LeafBlock {
             owner,
             summary: BlockSummary::default(),
             link_definition: false,
+            single_line: false,
         }
     }
 }
@@ -76,6 +80,8 @@ pub(crate) struct LeafUpdate {
     pub(crate) old_window: Range<usize>,
     pub(crate) new_window: Range<usize>,
     pub(crate) delta: isize,
+    pub(crate) definitions_changed: bool,
+    pub(crate) headings_stable: bool,
 }
 
 /// Ordered leaf blocks plus the incremental statistics/definition metadata derived from them.
@@ -136,6 +142,24 @@ impl LeafIndex {
         self.malformed_custom
     }
 
+    pub(crate) fn leaf_kind_at(&self, offset: usize) -> Option<LeafKind> {
+        let index = self.leaves.partition_point(|leaf| leaf.range.end <= offset);
+        let leaf = self.leaves.get(index)?;
+        (leaf.range.start <= offset).then_some(leaf.kind)
+    }
+
+    /// Old-source byte window (affected leaf plus its immediate neighbours within the owner)
+    /// touched by an ordinary edit, for checking that batched edits stay independent.
+    pub(crate) fn batch_edit_window(&self, change: &SourceChange) -> Option<Range<usize>> {
+        let affected = find_affected(&self.leaves, change)?;
+        let owner = self.leaves[affected].owner;
+        let (owner_start, owner_end) = self.owner_bounds(owner)?;
+        let (include_start, include_end) = window_indices(owner_start, owner_end, affected);
+        let first = self.leaves.get(include_start)?;
+        let last = self.leaves.get(include_end - 1)?;
+        Some(first.range.start..last.range.end)
+    }
+
     /// Aggregated document statistics from the per-block summaries.
     pub(crate) fn stats(&self) -> DocumentStats {
         self.leaves
@@ -153,16 +177,25 @@ impl LeafIndex {
     pub(crate) fn try_update(
         &mut self,
         new_source: &str,
+        old_owner_text: &str,
         change: &SourceChange,
         owner: usize,
         old_owner_range: Range<usize>,
     ) -> Option<LeafUpdate> {
+        if let Some(update) =
+            self.try_fast_inline_update(new_source, old_owner_text, change, owner, &old_owner_range)
+        {
+            return Some(update);
+        }
         let plan = self.plan_update(new_source, change, owner, &old_owner_range)?;
         let old_included = &self.leaves[plan.include_start..plan.include_end];
         let (Some(first_old), Some(last_old)) = (old_included.first(), old_included.last()) else {
             return None;
         };
         let old_window = first_old.range.start..last_old.range.end;
+        let old_affected_definition = old_included
+            .get(plan.affected_offset)
+            .is_some_and(|leaf| leaf.link_definition);
         let scanned = scan_markdown_blocks(
             &new_source[plan.window_start..plan.window_end],
             plan.window_start,
@@ -178,21 +211,17 @@ impl LeafIndex {
             .into_iter()
             .map(|block| LeafBlock::new(block.range, LeafKind::Standard(block.kind), owner))
             .collect();
-        let old_len = plan.include_end - plan.include_start;
-        if new_leaves.len() == old_len {
-            for (slot, new_leaf) in self.leaves[plan.include_start..plan.include_end]
-                .iter_mut()
-                .zip(new_leaves)
-            {
-                *slot = new_leaf;
-            }
-        } else {
-            self.leaves
-                .splice(plan.include_start..plan.include_end, new_leaves);
+        for (slot, new_leaf) in self.leaves[plan.include_start..plan.include_end]
+            .iter_mut()
+            .zip(new_leaves)
+        {
+            *slot = new_leaf;
         }
         let shifted_start = plan.include_start + rescanned;
         self.shift_from(shifted_start, plan.delta)?;
         self.recompute_range(new_source, plan.include_start, shifted_start);
+        let new_affected_definition =
+            self.leaves[plan.include_start + plan.affected_offset].link_definition;
         Some(LeafUpdate {
             rescanned,
             shifted: self.leaves.len() - shifted_start,
@@ -201,6 +230,74 @@ impl LeafIndex {
             old_window,
             new_window: plan.window_start..plan.window_end,
             delta: plan.delta,
+            definitions_changed: old_affected_definition || new_affected_definition,
+            headings_stable: false,
+        })
+    }
+
+    /// Fast path for an interior single-line inline edit (no newlines or block syntax in the
+    /// replaced slices): the leaf range/summary are adjusted locally without rescanning the whole
+    /// leaf text, so editing a large paragraph stays O(edit + later offsets) rather than O(leaf).
+    fn try_fast_inline_update(
+        &mut self,
+        new_source: &str,
+        old_owner_text: &str,
+        change: &SourceChange,
+        owner: usize,
+        old_owner_range: &Range<usize>,
+    ) -> Option<LeafUpdate> {
+        let plan =
+            self.plan_fast_inline(new_source, old_owner_text, change, owner, old_owner_range)?;
+        self.apply_fast_inline(change, plan)
+    }
+
+    fn plan_fast_inline(
+        &self,
+        new_source: &str,
+        old_owner_text: &str,
+        change: &SourceChange,
+        owner: usize,
+        old_owner_range: &Range<usize>,
+    ) -> Option<FastInlinePlan> {
+        let delta = change.delta()?;
+        let affected = find_affected(&self.leaves, change)?;
+        let leaf = self.leaves.get(affected)?;
+        if !fast_inline_target(leaf, change, owner) {
+            return None;
+        }
+        let summary =
+            fast_inline_summary(leaf, old_owner_text, old_owner_range, new_source, change)?;
+        if !self.can_shift_from(affected + 1, delta) {
+            return None;
+        }
+        let new_end = shift_offset(leaf.range.end, delta)?;
+        Some(FastInlinePlan {
+            affected,
+            delta,
+            new_end,
+            definitions_changed: leaf.link_definition,
+            summary,
+        })
+    }
+
+    fn apply_fast_inline(
+        &mut self,
+        change: &SourceChange,
+        plan: FastInlinePlan,
+    ) -> Option<LeafUpdate> {
+        self.leaves[plan.affected].range.end = plan.new_end;
+        self.leaves[plan.affected].summary = plan.summary;
+        self.shift_from(plan.affected + 1, plan.delta)?;
+        Some(LeafUpdate {
+            rescanned: 1,
+            shifted: self.leaves.len() - plan.affected - 1,
+            replace_start: plan.affected,
+            replace_end: plan.affected + 1,
+            old_window: change.old.clone(),
+            new_window: change.new.clone(),
+            delta: plan.delta,
+            definitions_changed: plan.definitions_changed,
+            headings_stable: true,
         })
     }
 
@@ -211,7 +308,7 @@ impl LeafIndex {
         owner: usize,
         old_owner_range: &Range<usize>,
     ) -> Option<UpdatePlan> {
-        let delta = change_delta(change)?;
+        let delta = change.delta()?;
         let (owner_start, owner_end) = self.owner_bounds(owner)?;
         let affected = find_affected(&self.leaves[owner_start..owner_end], change)? + owner_start;
         if !self.leaves[affected].kind.allows_ordinary_edit() {
@@ -246,13 +343,11 @@ impl LeafIndex {
 
     fn can_shift_from(&self, index: usize, delta: isize) -> bool {
         let tail = &self.leaves[index..];
-        match (tail.first(), tail.last()) {
-            (Some(first), Some(last)) => {
-                shift_offset(first.range.start, delta).is_some()
-                    && shift_offset(last.range.end, delta).is_some()
-            }
-            _ => true,
-        }
+        shiftable_bounds(
+            tail.first().map(|leaf| leaf.range.start),
+            tail.last().map(|leaf| leaf.range.end),
+            delta,
+        )
     }
 
     fn shift_from(&mut self, index: usize, delta: isize) -> Option<()> {
@@ -273,19 +368,85 @@ impl LeafIndex {
                 .map_or(source.len(), |next| next.range.start);
             self.leaves[index].summary =
                 BlockSummary::from_text(&source[segment_start..segment_end]);
+            let leaf_text = &source[range.clone()];
+            self.leaves[index].single_line = !leaf_text.contains('\n');
             self.leaves[index].link_definition =
                 matches!(self.leaves[index].kind, LeafKind::Standard(_))
-                    && is_link_definition_text(&source[range]);
+                    && (is_link_definition_text(leaf_text)
+                        || leaf_text
+                            .lines()
+                            .any(|line| crate::blocks::reference_definition_label(line).is_some()));
         }
     }
 }
 
-fn change_delta(change: &SourceChange) -> Option<isize> {
-    let old_len = change.old.end.checked_sub(change.old.start)?;
-    let new_len = change.new.end.checked_sub(change.new.start)?;
-    isize::try_from(new_len)
-        .ok()?
-        .checked_sub(isize::try_from(old_len).ok()?)
+fn fast_inline_kind(kind: LeafKind) -> bool {
+    matches!(kind, LeafKind::Standard(InstantBlockKind::Paragraph))
+}
+
+struct FastInlinePlan {
+    affected: usize,
+    delta: isize,
+    new_end: usize,
+    definitions_changed: bool,
+    summary: BlockSummary,
+}
+
+fn fast_inline_target(leaf: &LeafBlock, change: &SourceChange, owner: usize) -> bool {
+    leaf.owner == owner
+        && fast_inline_kind(leaf.kind)
+        && change.old.start > leaf.range.start
+        && change.old.end < leaf.range.end
+}
+
+fn owner_leaf_text<'a>(
+    old_owner_text: &'a str,
+    old_owner_range: &Range<usize>,
+    leaf: &LeafBlock,
+) -> Option<&'a str> {
+    let start = leaf.range.start.checked_sub(old_owner_range.start)?;
+    let end = leaf.range.end.checked_sub(old_owner_range.start)?;
+    old_owner_text.get(start..end)
+}
+
+fn fast_inline_summary(
+    leaf: &LeafBlock,
+    old_owner_text: &str,
+    old_owner_range: &Range<usize>,
+    new_source: &str,
+    change: &SourceChange,
+) -> Option<BlockSummary> {
+    let old_leaf_text = owner_leaf_text(old_owner_text, old_owner_range, leaf)?;
+    if !leaf.single_line {
+        return None;
+    }
+    let changed_relative = change.old.start - leaf.range.start..change.old.end - leaf.range.start;
+    let old_changed = old_leaf_text.get(changed_relative.clone())?;
+    let new_changed = new_source.get(change.new.clone())?;
+    if !plain_inline_slice(old_changed) || !plain_inline_slice(new_changed) {
+        return None;
+    }
+    if !old_leaf_text
+        .trim_start()
+        .chars()
+        .next()
+        .is_some_and(char::is_alphanumeric)
+    {
+        return None;
+    }
+    let left = old_leaf_text
+        .get(..changed_relative.start)
+        .and_then(|prefix| prefix.chars().next_back());
+    let right = old_leaf_text
+        .get(changed_relative.end..)
+        .and_then(|suffix| suffix.chars().next());
+    let mut summary = leaf.summary;
+    summary.apply_inline_edit(old_changed, new_changed, left, right)?;
+    Some(summary)
+}
+
+fn plain_inline_slice(text: &str) -> bool {
+    text.chars().all(|ch| ch.is_alphanumeric() || ch == ' ')
 }
 
 fn find_affected(leaves: &[LeafBlock], change: &SourceChange) -> Option<usize> {
@@ -403,17 +564,41 @@ const CUSTOM_DELIMITERS: [&str; 5] = [
 ];
 
 fn malformed_custom(source: &str, blocks: &[Block]) -> bool {
+    let code_ranges = markdown_code_ranges(blocks);
     let mut offset = 0usize;
     for raw in source.split_inclusive('\n') {
         let start = offset;
         offset += raw.len();
         let text = raw.strip_suffix('\n').unwrap_or(raw);
         let text = text.strip_suffix('\r').unwrap_or(text);
-        if CUSTOM_DELIMITERS.contains(&text.trim()) && !line_in_custom_block(blocks, start) {
+        if CUSTOM_DELIMITERS.contains(&text.trim())
+            && !line_in_custom_block(blocks, start)
+            && !line_in_ranges(&code_ranges, start)
+        {
             return true;
         }
     }
     false
+}
+
+fn markdown_code_ranges(blocks: &[Block]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    for block in blocks {
+        if let BlockKind::Markdown { start, text } = &block.kind {
+            for leaf in scan_markdown_blocks(text, *start) {
+                if leaf.kind == InstantBlockKind::Code {
+                    ranges.push(leaf.range);
+                }
+            }
+        }
+    }
+    ranges
+}
+
+fn line_in_ranges(ranges: &[Range<usize>], offset: usize) -> bool {
+    ranges
+        .iter()
+        .any(|range| range.start <= offset && offset < range.end)
 }
 
 fn line_in_custom_block(blocks: &[Block], offset: usize) -> bool {
@@ -443,5 +628,34 @@ mod tests {
         let index = LeafIndex::from_source(source, view.blocks());
         assert!(!index.malformed_custom());
         let _ = DocumentIndex::default();
+    }
+
+    #[test]
+    fn custom_delimiters_inside_code_fences_are_not_malformed() {
+        let source = "```markdown\n<!-- fold -->\nbody\n<!-- /fold -->\n```\n";
+        let mut view = BlockView::default();
+        view.sync(source);
+        let index = LeafIndex::from_source(source, view.blocks());
+        assert!(!index.malformed_custom());
+    }
+
+    #[test]
+    fn block_view_sync_reparses_after_incremental_source_change() {
+        let old = "# A\n\nbody text\n";
+        let new = "# A\n\n<!-- fold -->\n**A**\nbody\n<!-- /fold -->\n";
+        let mut view = BlockView::default();
+        view.sync(old);
+        let change = SourceChange {
+            old: 5..14,
+            new: 5..new.len() - 5,
+        };
+        assert!(view.apply_incremental(new, &change, 0, 0..old.len()));
+        view.sync(new);
+        assert!(
+            view.blocks()
+                .iter()
+                .any(|block| matches!(block.kind, BlockKind::Fold { .. })),
+            "sync must reparse from source instead of trusting the incremental splice"
+        );
     }
 }

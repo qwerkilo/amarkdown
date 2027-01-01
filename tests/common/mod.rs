@@ -25,6 +25,7 @@ pub use rune_json::Value as Json;
 pub use rune_kit::syntax::Syntax;
 
 mod theme_helpers;
+#[allow(unused_imports)]
 pub use theme_helpers::*;
 
 pub const WINDOW: (f32, f32) = (390.0, 844.0);

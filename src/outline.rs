@@ -129,6 +129,17 @@ impl Outline {
         true
     }
 
+    /// Shifts every heading at or after `offset` by `delta` when a local leaf update is known
+    /// not to change headings (for example an interior edit of a single-line paragraph leaf).
+    pub(crate) fn shift_after(&mut self, offset: usize, delta: isize) -> bool {
+        let start = self.entries.partition_point(|entry| entry.offset < offset);
+        if !tail_shiftable(&self.entries[start..], delta) {
+            return false;
+        }
+        shift_offsets_in_place(&mut self.entries[start..], delta);
+        true
+    }
+
     fn replace_window(
         &mut self,
         new_headings: Vec<RawHeading>,
@@ -184,13 +195,11 @@ impl Outline {
 }
 
 fn tail_shiftable(entries: &[OutlineEntry], delta: isize) -> bool {
-    match (entries.first(), entries.last()) {
-        (Some(first), Some(last)) => {
-            blocks::shift_offset(first.offset, delta).is_some()
-                && blocks::shift_offset(last.offset, delta).is_some()
-        }
-        _ => true,
-    }
+    blocks::shiftable_bounds(
+        entries.first().map(|entry| entry.offset),
+        entries.last().map(|entry| entry.offset),
+        delta,
+    )
 }
 
 fn headings_unchanged(old: &[OutlineEntry], new: &[RawHeading]) -> bool {

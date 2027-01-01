@@ -10,6 +10,7 @@ use std::ops::Range;
 use rune::TextEdit;
 
 use crate::files::{FileError, FileProvider};
+use crate::instant::{SourceChange, source_change};
 use crate::library;
 use crate::strings;
 
@@ -87,12 +88,14 @@ pub enum OpenFailure {
 }
 
 /// Result of applying an editor change or snippet insertion.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EditOutcome {
     /// True when the open document's source changed.
     pub source_changed: bool,
     /// Debounce deadline to arm when a write is pending.
     pub due: Option<f64>,
+    /// Minimal source changes for this edit (one per replacement range), when known.
+    pub changes: Vec<SourceChange>,
 }
 
 /// Result of polling the session for a due debounced write.
@@ -157,19 +160,34 @@ impl EditingSession {
     /// Mirrors the editor buffer's text into the open document after an edit and updates the
     /// debounce deadline. Rapid edits only push the deadline out; the latest source wins.
     pub fn edit_changed(&mut self, now: f64) -> EditOutcome {
+        self.edit_changed_with_change(now, None)
+    }
+
+    fn edit_changed_with_change(
+        &mut self,
+        now: f64,
+        known_change: Option<SourceChange>,
+    ) -> EditOutcome {
+        self.edit_changed_with_changes(now, known_change.map(|change| vec![change]))
+    }
+
+    fn edit_changed_with_changes(
+        &mut self,
+        now: f64,
+        known_changes: Option<Vec<SourceChange>>,
+    ) -> EditOutcome {
         let text = self.editor.text.clone();
         let Some(doc) = self.doc.as_mut() else {
-            return EditOutcome {
-                source_changed: false,
-                due: None,
-            };
+            return EditOutcome::unchanged();
         };
         if doc.source == text {
-            return EditOutcome {
-                source_changed: false,
-                due: None,
-            };
+            return EditOutcome::unchanged();
         }
+        let changes = known_changes.unwrap_or_else(|| {
+            source_change(&doc.source, &text)
+                .map(|change| vec![change])
+                .unwrap_or_default()
+        });
         doc.source = text;
         let due = if doc.source == self.autosave.saved_source {
             // Reverted to exactly what is on disk: nothing to write.
@@ -185,6 +203,7 @@ impl EditingSession {
         EditOutcome {
             source_changed: true,
             due,
+            changes,
         }
     }
 
@@ -194,10 +213,7 @@ impl EditingSession {
     /// [`Self::edit_changed`]. Palette/focus effects belong to the app coordinator.
     pub fn insert_snippet(&mut self, snippet: &str, now: f64) -> EditOutcome {
         let Some(doc) = self.doc.as_ref() else {
-            return EditOutcome {
-                source_changed: false,
-                due: None,
-            };
+            return EditOutcome::unchanged();
         };
         let source = doc.source.clone();
         let synced = self.editor.text == source;
@@ -404,6 +420,7 @@ impl EditingSession {
             return EditOutcome::unchanged();
         };
         let next = splice(&source, start, end, &edit.replacement);
+        let change = splice_change(&source, start, end, &edit.replacement);
         self.apply_editor_edit(
             start,
             end,
@@ -411,6 +428,7 @@ impl EditingSession {
             &next,
             edit.selection.start..edit.selection.end,
             now,
+            Some(change),
         )
     }
 
@@ -430,11 +448,21 @@ impl EditingSession {
         };
         let next = splice(&source, start, end, replacement);
         let caret = start + replacement.len();
-        self.apply_editor_edit(start, end, replacement, &next, caret..caret, now)
+        let change = splice_change(&source, start, end, replacement);
+        self.apply_editor_edit(
+            start,
+            end,
+            replacement,
+            &next,
+            caret..caret,
+            now,
+            Some(change),
+        )
     }
 
     /// Replaces `start..end` in the synchronized editor buffer (preserving undo history) and moves
     /// the selection to `selection`, floored to character boundaries in `next`.
+    #[allow(clippy::too_many_arguments)]
     fn apply_editor_edit(
         &mut self,
         start: usize,
@@ -443,6 +471,7 @@ impl EditingSession {
         next: &str,
         selection: Range<usize>,
         now: f64,
+        change: Option<SourceChange>,
     ) -> EditOutcome {
         self.sync_editor_with_source();
         self.editor.set_selection(start, end);
@@ -450,34 +479,25 @@ impl EditingSession {
         let sel_start = floor_char_boundary(next, selection.start);
         let sel_end = floor_char_boundary(next, selection.end);
         self.editor.set_selection(sel_start, sel_end);
-        self.edit_changed(now)
+        self.edit_changed_with_change(now, change)
     }
 
     /// Replaces sorted non-overlapping `edits` in one pass through the editor buffer, placing the
     /// caret at the end of the last replacement. Empty or invalid edits are a no-op.
     pub fn replace_ranges(&mut self, edits: &[(Range<usize>, String)], now: f64) -> EditOutcome {
-        let unchanged = EditOutcome {
-            source_changed: false,
-            due: None,
-        };
         if edits.is_empty() {
-            return unchanged;
+            return EditOutcome::unchanged();
         }
         let Some(source) = self.doc.as_ref().map(|doc| doc.source.clone()) else {
-            return unchanged;
+            return EditOutcome::unchanged();
         };
         let mut next = String::with_capacity(source.len());
         let mut cursor = 0usize;
         let mut out_len = 0usize;
         let mut caret = 0usize;
         for (range, replacement) in edits {
-            if range.start < cursor
-                || range.end < range.start
-                || range.end > source.len()
-                || !source.is_char_boundary(range.start)
-                || !source.is_char_boundary(range.end)
-            {
-                return unchanged;
+            if !valid_batch_edit(&source, cursor, range) {
+                return EditOutcome::unchanged();
             }
             let unchanged_chunk = &source[cursor..range.start];
             next.push_str(unchanged_chunk);
@@ -488,11 +508,24 @@ impl EditingSession {
             cursor = range.end;
         }
         next.push_str(&source[cursor..]);
+        let mut changes = Vec::with_capacity(edits.len());
+        let mut cumulative_delta = 0isize;
+        for (range, replacement) in edits {
+            let Some(new_start) = shift_offset(range.start, cumulative_delta) else {
+                return EditOutcome::unchanged();
+            };
+            let new_end = new_start + replacement.len();
+            changes.push(SourceChange {
+                old: range.clone(),
+                new: new_start..new_end,
+            });
+            cumulative_delta += replacement.len() as isize - (range.end - range.start) as isize;
+        }
         // Record the multi-range batch as one discrete undo step so replace-all participates in
         // the shared undo/redo history instead of discarding prior steps.
         self.editor.replace_text_recorded(next);
         self.editor.set_caret(caret);
-        self.edit_changed(now)
+        self.edit_changed_with_changes(now, Some(changes))
     }
 
     /// Mutable access to the bound editor buffer, only for the `TextArea` binding and its
@@ -507,7 +540,84 @@ impl EditOutcome {
         Self {
             source_changed: false,
             due: None,
+            changes: Vec::new(),
         }
+    }
+}
+
+fn shift_offset(offset: usize, delta: isize) -> Option<usize> {
+    if delta >= 0 {
+        offset.checked_add(delta as usize)
+    } else {
+        offset.checked_sub(delta.unsigned_abs())
+    }
+}
+
+fn valid_batch_edit(source: &str, cursor: usize, range: &Range<usize>) -> bool {
+    range.start >= cursor
+        && range.end >= range.start
+        && range.end <= source.len()
+        && source.is_char_boundary(range.start)
+        && source.is_char_boundary(range.end)
+}
+
+fn common_prefix_bytes(a: &[u8], b: &[u8]) -> usize {
+    let mut count = 0usize;
+    let max = a.len().min(b.len());
+    while count < max && a[count] == b[count] {
+        count += 1;
+    }
+    count
+}
+
+fn common_suffix_bytes(a: &[u8], b: &[u8]) -> usize {
+    let mut count = 0usize;
+    let max = a.len().min(b.len());
+    while count < max && a[a.len() - 1 - count] == b[b.len() - 1 - count] {
+        count += 1;
+    }
+    count
+}
+
+fn floor_dual_prefix(mut prefix: usize, old: &str, start: usize, replacement: &str) -> usize {
+    while prefix > 0
+        && (!old.is_char_boundary(start + prefix) || !replacement.is_char_boundary(prefix))
+    {
+        prefix -= 1;
+    }
+    prefix
+}
+
+fn floor_dual_suffix(mut suffix: usize, old: &str, end: usize, replacement: &str) -> usize {
+    while suffix > 0
+        && (!old.is_char_boundary(end - suffix)
+            || !replacement.is_char_boundary(replacement.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    suffix
+}
+
+/// Minimal `SourceChange` for replacing `start..end` in `old` with `replacement`.
+fn splice_change(old: &str, start: usize, end: usize, replacement: &str) -> SourceChange {
+    let old_slice = &old[start..end];
+    let prefix = floor_dual_prefix(
+        common_prefix_bytes(old_slice.as_bytes(), replacement.as_bytes()),
+        old,
+        start,
+        replacement,
+    );
+    let old_rest = &old_slice[prefix..];
+    let new_rest = &replacement[prefix..];
+    let suffix = floor_dual_suffix(
+        common_suffix_bytes(old_rest.as_bytes(), new_rest.as_bytes()),
+        old,
+        end,
+        replacement,
+    );
+    SourceChange {
+        old: start + prefix..end - suffix,
+        new: start + prefix..start + prefix + replacement.len() - prefix - suffix,
     }
 }
 
