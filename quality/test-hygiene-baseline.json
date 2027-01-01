@@ -69,8 +69,8 @@
   },
   "tests/headless_theme.rs": {
     "by_key": 51,
-    "hex_color": 133,
-    "rt_state": 10
+    "rt_state": 10,
+    "hex_color": 123
   },
   "tests/headless_theme_editor.rs": {
     "hex_color": 48
@@ -89,5 +89,10 @@
   },
   "tests/theme_file_protocol.rs": {
     "hex_color": 9
-  }
+  },
+  "tests/common/theme_helpers.rs": {
+    "hex_color": 10
+  },
+  "tests/headless_theme_matrix.rs": {},
+  "tests/headless_theme_snapshots.rs": {}
 }
