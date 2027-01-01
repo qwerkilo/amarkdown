@@ -316,12 +316,12 @@ impl PreviewModel {
         new_slots: Vec<PreviewSlot>,
         new_editable: Vec<EditableBlock>,
     ) {
-        replace_in_place_or_splice(
+        replace_in_place(
             &mut self.slots,
             update.replace_start..update.replace_end,
             new_slots,
         );
-        replace_in_place_or_splice(
+        replace_in_place(
             &mut self.editable,
             standard_before..editable_end,
             new_editable,
@@ -346,6 +346,12 @@ impl PreviewModel {
 
     pub(crate) fn definitions(&self) -> &str {
         &self.definitions
+    }
+
+    /// Rebuilds only the cached document-wide reference-definition string after a definition
+    /// block edit; preview slots/editable ranges remain incrementally maintained.
+    pub(crate) fn rebuild_definitions(&mut self, source: &str, blocks: &[Block]) {
+        self.definitions = document_reference_definitions(source, blocks);
     }
 
     pub(crate) fn is_virtualized(&self) -> bool {
@@ -465,13 +471,9 @@ fn shifted_range(range: &Range<usize>, delta: isize) -> Option<Range<usize>> {
     Some(shift_offset(range.start, delta)?..shift_offset(range.end, delta)?)
 }
 
-fn replace_in_place_or_splice<T>(target: &mut Vec<T>, range: Range<usize>, replacement: Vec<T>) {
-    if replacement.len() == range.len() {
-        for (slot, new_value) in target[range].iter_mut().zip(replacement) {
-            *slot = new_value;
-        }
-    } else {
-        target.splice(range, replacement);
+fn replace_in_place<T>(target: &mut [T], range: Range<usize>, replacement: Vec<T>) {
+    for (slot, new_value) in target[range].iter_mut().zip(replacement) {
+        *slot = new_value;
     }
 }
 
@@ -482,20 +484,16 @@ fn tail_shiftable(
     editable_start: usize,
     delta: isize,
 ) -> bool {
-    let slots_ok = match (slots.get(slot_start), slots.last()) {
-        (Some(first), Some(last)) => {
-            shift_offset(first.range().start, delta).is_some()
-                && shift_offset(last.range().end, delta).is_some()
-        }
-        _ => true,
-    };
-    let editable_ok = match (editable.get(editable_start), editable.last()) {
-        (Some(first), Some(last)) => {
-            shift_offset(first.range.start, delta).is_some()
-                && shift_offset(last.range.end, delta).is_some()
-        }
-        _ => true,
-    };
+    let slots_ok = crate::blocks::shiftable_bounds(
+        slots.get(slot_start).map(|slot| slot.range().start),
+        slots.last().map(|slot| slot.range().end),
+        delta,
+    );
+    let editable_ok = crate::blocks::shiftable_bounds(
+        editable.get(editable_start).map(|block| block.range.start),
+        editable.last().map(|block| block.range.end),
+        delta,
+    );
     slots_ok && editable_ok
 }
 
@@ -1183,6 +1181,15 @@ pub struct SourceChange {
 }
 
 impl SourceChange {
+    /// Byte-length delta of the replacement (`new_len - old_len`), or `None` on invalid ranges.
+    pub(crate) fn delta(&self) -> Option<isize> {
+        let old_len = self.old.end.checked_sub(self.old.start)?;
+        let new_len = self.new.end.checked_sub(self.new.start)?;
+        isize::try_from(new_len)
+            .ok()?
+            .checked_sub(isize::try_from(old_len).ok()?)
+    }
+
     /// Maps a byte offset in the old source to the corresponding offset in the new source.
     /// Offsets before/after the replaced range shift by the length delta; offsets inside the
     /// old range clamp into the replacement range. A zero-width old range at `offset` maps to

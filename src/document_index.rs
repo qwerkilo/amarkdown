@@ -11,7 +11,7 @@ use std::ops::Range;
 use crate::block_index::{LeafBlock, LeafIndex, LeafUpdate};
 use crate::blocks::{Block, BlockKind, BlockView, shift_offset};
 use crate::find::{FindEffect, FindSession};
-use crate::instant::{EditableBlock, PreviewModel, PreviewSlot, SourceChange, source_change};
+use crate::instant::{EditableBlock, PreviewModel, PreviewSlot, SourceChange};
 use crate::outline::Outline;
 use crate::stats::DocumentStats;
 use crate::theme_motion::ThemeMotionRuntime;
@@ -19,7 +19,7 @@ use crate::theme_motion::ThemeMotionRuntime;
 /// Which path a document-index refresh selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefreshPath {
-    /// Incremental path selected (later slices implement local block updates).
+    /// Incremental path selected (local block/window updates and offset shifting).
     Incremental,
     /// Full recomputation fallback selected.
     FullFallback,
@@ -68,195 +68,167 @@ pub struct DerivedSnapshot {
     pub(crate) leaf_malformed: bool,
 }
 
-/// Per-leaf find match cache used for incremental source-change updates.
-#[derive(Clone, Debug)]
-struct FindCache {
-    query: String,
-    case_sensitive: bool,
-    leaf_ranges: Vec<Range<usize>>,
-    segments: Vec<Vec<Range<usize>>>,
-    refreshed: bool,
-    refreshed_changed: bool,
-}
-
-/// Result of applying one leaf update to the find cache.
+/// Result of applying one leaf update to the open find session's match list.
 struct FindUpdateResult {
     matches: Vec<Range<usize>>,
     segments_rescanned: usize,
     matches_shifted: usize,
 }
 
-impl FindCache {
-    fn matches_context(&self, find: &FindSession) -> bool {
-        self.query == find.query_text() && self.case_sensitive == find.case_sensitive()
-    }
+/// Padding (in source bytes) guaranteed to cover any match overlapping the edited leaf window,
+/// including multiline and Unicode case-folded queries.
+fn find_padding(query: &str) -> usize {
+    query
+        .len()
+        .max(query.chars().count())
+        .saturating_mul(4)
+        .saturating_add(16)
+}
 
-    fn leaf_ranges_match(&self, leaves: &[LeafBlock]) -> bool {
-        self.leaf_ranges.len() == leaves.len()
-            && self
-                .leaf_ranges
-                .iter()
-                .zip(leaves)
-                .all(|(range, leaf)| *range == leaf.range)
-    }
-
-    fn from_matches(
-        source: &str,
-        leaves: &[LeafBlock],
-        query: &str,
-        case_sensitive: bool,
-        matches: &[Range<usize>],
-    ) -> Option<Self> {
-        if query.contains('\n') {
-            return None;
-        }
-        let segments = segment_ranges(source, leaves)?;
-        let mut grouped: Vec<Vec<Range<usize>>> = vec![Vec::new(); segments.len()];
-        let mut segment_index = 0usize;
-        for matched in matches {
-            while segment_index < segments.len() && matched.start >= segments[segment_index].end {
-                segment_index += 1;
-            }
-            let segment = segments.get(segment_index)?;
-            if matched.start < segment.start || matched.end > segment.end {
-                return None;
-            }
-            grouped[segment_index].push(matched.clone());
-        }
-        Some(Self {
-            query: query.to_owned(),
-            case_sensitive,
-            leaf_ranges: leaf_ranges(leaves),
-            segments: grouped,
-            refreshed: false,
-            refreshed_changed: false,
-        })
-    }
-
-    fn apply_update(
-        &mut self,
-        source: &str,
-        leaves: &[LeafBlock],
-        update: &LeafUpdate,
-        query: &str,
-        case_sensitive: bool,
-    ) -> Option<FindUpdateResult> {
-        if self.query != query || self.case_sensitive != case_sensitive {
-            return None;
-        }
-        let old_count = self.segments.len();
-        if update.replace_start > update.replace_end || update.replace_end > old_count {
-            return None;
-        }
-        let new_count = old_count - (update.replace_end - update.replace_start) + update.rescanned;
-        if new_count != leaves.len() {
-            return None;
-        }
-        let new_segments = new_segment_matches(
-            source,
-            leaves,
-            update.replace_start,
-            update.rescanned,
-            query,
-            case_sensitive,
-        )?;
-        let shifted_index = update.replace_start + update.rescanned;
-        let matches_shifted =
-            count_shiftable_matches(&self.segments[update.replace_end..], update.delta)?;
-        self.segments
-            .splice(update.replace_start..update.replace_end, new_segments);
-        shift_segment_matches(&mut self.segments[shifted_index..], update.delta)?;
-        self.leaf_ranges = leaf_ranges(leaves);
-        Some(FindUpdateResult {
-            matches: self.flatten(),
+/// Recomputes find matches only in the edited window expanded by query padding, retaining and
+/// shifting matches outside it. Works for single-line and multiline queries alike.
+fn incremental_find_update(
+    source: &str,
+    old_matches: &[Range<usize>],
+    old_len: usize,
+    query: &str,
+    case_sensitive: bool,
+    update: &LeafUpdate,
+) -> Option<FindUpdateResult> {
+    if query.is_empty() {
+        return Some(FindUpdateResult {
+            matches: Vec::new(),
             segments_rescanned: update.rescanned,
-            matches_shifted,
-        })
+            matches_shifted: 0,
+        });
     }
-
-    fn flatten(&self) -> Vec<Range<usize>> {
-        self.segments
-            .iter()
-            .flat_map(|segment| segment.iter().cloned())
-            .collect()
-    }
+    let padding = find_padding(query);
+    let old_region_start = update.old_window.start.saturating_sub(padding);
+    let old_region_end = old_len.min(update.old_window.end.saturating_add(padding));
+    let classified = classify_old_matches(old_matches, old_region_start, old_region_end)?;
+    let shifted_after = shift_matches(classified.after, update.delta)?;
+    let region = find_region(source, old_region_start, old_region_end, update.delta)?;
+    let middle = matches_in_region(source, region, query, case_sensitive)?;
+    let matches_shifted = shifted_after.len();
+    let matches = merge_find_matches(classified.before, middle, shifted_after)?;
+    Some(FindUpdateResult {
+        matches,
+        segments_rescanned: update.rescanned.max(1),
+        matches_shifted,
+    })
 }
 
-fn leaf_ranges(leaves: &[LeafBlock]) -> Vec<Range<usize>> {
-    leaves.iter().map(|leaf| leaf.range.clone()).collect()
+struct ClassifiedMatches {
+    before: Vec<Range<usize>>,
+    after: Vec<Range<usize>>,
 }
 
-fn segment_ranges(source: &str, leaves: &[LeafBlock]) -> Option<Vec<Range<usize>>> {
-    if leaves.is_empty() {
-        return source.is_empty().then(Vec::new);
+fn classify_old_matches(
+    old_matches: &[Range<usize>],
+    region_start: usize,
+    region_end: usize,
+) -> Option<ClassifiedMatches> {
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for matched in old_matches {
+        if matched.end <= region_start {
+            before.push(matched.clone());
+        } else if matched.start >= region_end {
+            after.push(matched.clone());
+        } else if matched.start < region_start || matched.end > region_end {
+            return None;
+        }
     }
-    (0..leaves.len())
-        .map(|index| segment_range_at(source, leaves, index))
+    Some(ClassifiedMatches { before, after })
+}
+
+fn shift_matches(matches: Vec<Range<usize>>, delta: isize) -> Option<Vec<Range<usize>>> {
+    matches
+        .into_iter()
+        .map(|matched| Some(shift_offset(matched.start, delta)?..shift_offset(matched.end, delta)?))
         .collect()
 }
 
-fn segment_range_at(source: &str, leaves: &[LeafBlock], index: usize) -> Option<Range<usize>> {
-    let leaf = leaves.get(index)?;
-    let start = if index == 0 { 0 } else { leaf.range.start };
-    let end = leaves
-        .get(index + 1)
-        .map_or(source.len(), |next| next.range.start);
-    if start > end
-        || end > source.len()
-        || !source.is_char_boundary(start)
-        || !source.is_char_boundary(end)
-    {
-        return None;
+fn find_region(
+    source: &str,
+    old_start: usize,
+    old_end: usize,
+    delta: isize,
+) -> Option<Range<usize>> {
+    let mut start = old_start;
+    while start < source.len() && !source.is_char_boundary(start) {
+        start += 1;
     }
-    if index > 0 && (start == 0 || source.as_bytes()[start - 1] != b'\n') {
-        return None;
+    let mut end = shift_offset(old_end, delta)?.min(source.len());
+    while end > start && !source.is_char_boundary(end) {
+        end -= 1;
     }
-    Some(start..end)
+    (start <= end).then_some(start..end)
 }
 
-fn new_segment_matches(
+fn matches_in_region(
     source: &str,
-    leaves: &[LeafBlock],
-    replace_start: usize,
-    rescanned: usize,
+    region: Range<usize>,
     query: &str,
     case_sensitive: bool,
-) -> Option<Vec<Vec<Range<usize>>>> {
-    if query.contains('\n') {
+) -> Option<Vec<Range<usize>>> {
+    let start = region.start;
+    let slice = source.get(region)?;
+    Some(
+        crate::find::find_matches(slice, query, case_sensitive)
+            .into_iter()
+            .map(|matched| start + matched.start..start + matched.end)
+            .collect(),
+    )
+}
+
+fn merge_find_matches(
+    mut before: Vec<Range<usize>>,
+    mut middle: Vec<Range<usize>>,
+    mut after: Vec<Range<usize>>,
+) -> Option<Vec<Range<usize>>> {
+    before.append(&mut middle);
+    before.append(&mut after);
+    if before.windows(2).any(|pair| pair[0].end > pair[1].start) {
         return None;
     }
-    let mut segments = Vec::with_capacity(rescanned);
-    for index in replace_start..replace_start + rescanned {
-        let range = segment_range_at(source, leaves, index)?;
-        let matches = crate::find::find_matches(&source[range.clone()], query, case_sensitive)
-            .into_iter()
-            .map(|matched| range.start + matched.start..range.start + matched.end)
-            .collect();
-        segments.push(matches);
-    }
-    Some(segments)
+    Some(before)
 }
 
-fn count_shiftable_matches(segments: &[Vec<Range<usize>>], delta: isize) -> Option<usize> {
-    let mut count = 0usize;
-    for segment in segments {
-        for range in segment {
-            shift_offset(range.start, delta)?;
-            shift_offset(range.end, delta)?;
-            count += 1;
-        }
-    }
-    Some(count)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SourceFingerprint {
+    len: usize,
+    hash: u64,
 }
 
-fn shift_segment_matches(segments: &mut [Vec<Range<usize>>], delta: isize) -> Option<()> {
-    for segment in segments {
-        for range in segment {
-            range.start = shift_offset(range.start, delta)?;
-            range.end = shift_offset(range.end, delta)?;
-        }
+fn source_fingerprint(source: &str) -> SourceFingerprint {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in source.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    Some(())
+    SourceFingerprint {
+        len: source.len(),
+        hash,
+    }
+}
+
+/// Deterministic 288,780-byte / 2,000-block (1,000-section) benchmark document shared by the
+/// benchmark example and the long-document regression tests. Padding is concentrated in the
+/// final section paragraph exactly like the original ticket-01 benchmark shape.
+pub fn benchmark_document_source() -> String {
+    const FILLER: &str = "Paragraph filler text for the long document benchmark. ";
+    const TARGET_BYTES: usize = 288_780;
+    let mut source = String::new();
+    for index in 0..1_000 {
+        source.push_str(&format!("## Section {index}\n\n"));
+        source.push_str(FILLER);
+        source.push_str("\n\n");
+    }
+    let padding = TARGET_BYTES.saturating_sub(source.len());
+    let insert_at = source.len().saturating_sub(2);
+    source.insert_str(insert_at, &"x".repeat(padding));
+    source
 }
 
 /// Single owner of derived document state.
@@ -275,78 +247,187 @@ pub struct DocumentIndex {
     /// Theme motion lifecycle and cached document-size gate state.
     pub(crate) theme_motion: ThemeMotionRuntime,
     leaf_index: LeafIndex,
-    find_cache: Option<Box<FindCache>>,
     counters: IndexCounters,
+    sync: Box<IndexSyncState>,
+}
+
+#[derive(Default)]
+struct IndexSyncState {
+    source_fingerprint: Option<SourceFingerprint>,
+    find_synced: bool,
+    find_sync_changed: bool,
+    find_pre_synced: bool,
+    pending_changes: Vec<SourceChange>,
 }
 
 impl DocumentIndex {
     /// Refreshes every source-derived slice from `source` and returns the selected path.
     ///
-    /// An unchanged source is an incremental no-op hit. A changed source uses the local
-    /// block-level incremental path when it is an ordinary in-text edit; structural, custom-block,
-    /// malformed or uncertain edits fall back to the full oracle implementation.
+    /// Incremental updates consume explicit edit changes via [`Self::refresh_with_change`] /
+    /// [`Self::refresh_with_changes`] or [`Self::set_pending_changes`]; direct callers with no
+    /// change compare a lightweight source fingerprint and fall back to the full oracle when the
+    /// source differs. The find slice is always synchronized while its panel is open.
     pub fn refresh(&mut self, source: &str) -> RefreshPath {
-        if let Some(cache) = self.find_cache.as_mut() {
-            cache.refreshed = false;
-            cache.refreshed_changed = false;
+        if !self.sync.pending_changes.is_empty() {
+            let changes = std::mem::take(&mut self.sync.pending_changes);
+            return self.refresh_with_changes(source, changes);
         }
-        if self.find_cache.is_some()
-            && (!self.find.panel_open()
-                || self.find_cache.as_ref().is_some_and(|cache| {
-                    !cache.matches_context(&self.find)
-                        || !cache.leaf_ranges_match(self.leaf_index.leaves())
-                }))
-        {
-            self.find_cache = None;
+        let fingerprint = source_fingerprint(source);
+        if self.sync.source_fingerprint == Some(fingerprint) {
+            self.counters.incremental_hits += 1;
+            self.sync_find_unchanged(source);
+            return RefreshPath::Incremental;
         }
-        match self.prepare_incremental(source) {
-            IncrementalPlan::Unchanged => {
-                self.counters.incremental_hits += 1;
-                RefreshPath::Incremental
+        self.refresh_with_change(source, None)
+    }
+
+    /// Registers the minimal source changes of the next edit (used by replace flows that mutate
+    /// the session before the coordinator calls [`Self::refresh`]).
+    pub fn set_pending_changes(&mut self, changes: Vec<SourceChange>) {
+        self.sync.pending_changes = changes;
+    }
+
+    /// Refreshes derived state for a batch of non-overlapping edits against the final `source`.
+    /// Independent single-leaf edits are applied incrementally in old-coordinate order; any
+    /// overlap, structural edit or failure falls back once to the full oracle over `source`.
+    pub fn refresh_with_changes(
+        &mut self,
+        source: &str,
+        changes: Vec<SourceChange>,
+    ) -> RefreshPath {
+        if changes.is_empty() {
+            return self.refresh_with_change(source, None);
+        }
+        if changes.len() == 1 {
+            let change = changes.into_iter().next();
+            return self.refresh_with_change(source, change);
+        }
+        if !self.batch_edits_independent(&changes) {
+            return self.refresh_with_change(source, None);
+        }
+        let pre_synced = self.sync.find_pre_synced;
+        let mut cumulative_delta = 0isize;
+        for change in changes {
+            let (Some(old_start), Some(old_end), Some(delta)) = (
+                shift_offset(change.old.start, cumulative_delta),
+                shift_offset(change.old.end, cumulative_delta),
+                change.delta(),
+            ) else {
+                return self.refresh_with_change(source, None);
+            };
+            let adjusted = SourceChange {
+                old: old_start..old_end,
+                new: change.new,
+            };
+            if pre_synced {
+                self.sync.find_pre_synced = true;
             }
-            IncrementalPlan::Fallback => {
-                self.refresh_full(source);
+            let path = self.refresh_with_change(source, Some(adjusted));
+            if path == RefreshPath::FullFallback {
+                return path;
+            }
+            cumulative_delta += delta;
+        }
+        RefreshPath::Incremental
+    }
+
+    fn batch_edits_independent(&self, changes: &[SourceChange]) -> bool {
+        let mut cumulative_delta = 0isize;
+        for (index, change) in changes.iter().enumerate() {
+            let Some(adjusted) = shifted_change(change, cumulative_delta) else {
+                return false;
+            };
+            let Some(window) = self.leaf_index.batch_edit_window(&adjusted) else {
+                return false;
+            };
+            if changes[index + 1..]
+                .iter()
+                .any(|later| overlaps_window(&window, later, cumulative_delta))
+            {
+                return false;
+            }
+            let Some(delta) = change.delta() else {
+                return false;
+            };
+            cumulative_delta += delta;
+        }
+        true
+    }
+
+    /// Refreshes every source-derived slice from `source` using an explicit edit change when
+    /// available. Structural, custom-block, malformed or uncertain edits fall back to full.
+    pub fn refresh_with_change(
+        &mut self,
+        source: &str,
+        change: Option<SourceChange>,
+    ) -> RefreshPath {
+        self.sync.find_sync_changed = false;
+        let pre_synced = std::mem::take(&mut self.sync.find_pre_synced);
+        if !pre_synced {
+            self.sync.find_synced = false;
+        }
+        match change {
+            None => {
+                self.refresh_full(source, pre_synced);
                 self.counters.full_fallbacks += 1;
                 RefreshPath::FullFallback
             }
-            IncrementalPlan::Ready {
-                change,
-                owner,
-                old_owner_range,
-            } => {
-                if self.apply_incremental(source, &change, owner, old_owner_range) {
+            Some(change) => match self.prepare_incremental(source, &change) {
+                IncrementalPlan::Unchanged => {
                     self.counters.incremental_hits += 1;
+                    self.sync_find_unchanged(source);
                     RefreshPath::Incremental
-                } else {
-                    self.refresh_full(source);
+                }
+                IncrementalPlan::Fallback => {
+                    self.refresh_full(source, pre_synced);
                     self.counters.full_fallbacks += 1;
                     RefreshPath::FullFallback
                 }
-            }
+                IncrementalPlan::Ready {
+                    owner,
+                    old_owner_range,
+                } => {
+                    if self.apply_incremental(source, &change, owner, old_owner_range, pre_synced) {
+                        self.counters.incremental_hits += 1;
+                        self.sync.source_fingerprint = None;
+                        RefreshPath::Incremental
+                    } else {
+                        self.refresh_full(source, pre_synced);
+                        self.counters.full_fallbacks += 1;
+                        RefreshPath::FullFallback
+                    }
+                }
+            },
         }
     }
 
-    fn prepare_incremental(&self, source: &str) -> IncrementalPlan {
-        let Some(old_source) = self.blocks.synced_source() else {
-            return IncrementalPlan::Fallback;
-        };
-        let Some(change) = source_change(old_source, source) else {
+    fn prepare_incremental(&self, source: &str, change: &SourceChange) -> IncrementalPlan {
+        if change.old.is_empty() && change.new.is_empty() {
             return IncrementalPlan::Unchanged;
-        };
-        if self.leaf_index.malformed_custom()
-            || !ordinary_edit_allowed(old_source, source, &change)
-            || edit_touches_definition(old_source, source, &change)
-        {
+        }
+        if self.leaf_index.malformed_custom() {
             return IncrementalPlan::Fallback;
         }
-        let Some(owner) = locate_owner(self.blocks.blocks(), &change) else {
+        let Some(owner) = locate_owner(self.blocks.blocks(), change) else {
             return IncrementalPlan::Fallback;
         };
         let Some(old_owner_range) = markdown_owner_range(self.blocks.blocks(), owner) else {
             return IncrementalPlan::Fallback;
         };
-        IncrementalPlan::Ready {
+        let Some(old_owner_text) = markdown_owner_text(self.blocks.blocks(), owner) else {
+            return IncrementalPlan::Fallback;
+        };
+        let affected_kind = self.leaf_index.leaf_kind_at(change.old.start);
+        if !ordinary_edit_allowed(
+            source,
+            old_owner_text,
+            &old_owner_range,
             change,
+            affected_kind,
+        ) {
+            return IncrementalPlan::Fallback;
+        }
+        IncrementalPlan::Ready {
             owner,
             old_owner_range,
         }
@@ -358,11 +439,18 @@ impl DocumentIndex {
         change: &SourceChange,
         owner: usize,
         old_owner_range: Range<usize>,
+        pre_synced: bool,
     ) -> bool {
-        let Some(update) =
-            self.leaf_index
-                .try_update(source, change, owner, old_owner_range.clone())
-        else {
+        let Some(old_owner_text) = markdown_owner_text(self.blocks.blocks(), owner) else {
+            return false;
+        };
+        let Some(update) = self.leaf_index.try_update(
+            source,
+            old_owner_text,
+            change,
+            owner,
+            old_owner_range.clone(),
+        ) else {
             return false;
         };
         if !self
@@ -371,7 +459,16 @@ impl DocumentIndex {
         {
             return false;
         }
-        if !self.outline.apply_incremental(
+        if update.definitions_changed {
+            self.outline = Outline::from_source(source);
+        } else if update.headings_stable {
+            if !self
+                .outline
+                .shift_after(update.old_window.start, update.delta)
+            {
+                return false;
+            }
+        } else if !self.outline.apply_incremental(
             source,
             update.old_window.clone(),
             update.new_window.clone(),
@@ -385,6 +482,11 @@ impl DocumentIndex {
         {
             return false;
         }
+        if update.definitions_changed {
+            self.preview
+                .rebuild_definitions(source, self.blocks.blocks());
+            self.counters.definition_rebuilds += 1;
+        }
         self.counters.block_rescans += update.rescanned as u64;
         self.counters.shifted_blocks += update.shifted as u64;
         self.counters.preview_slots_rebuilt += update.rescanned as u64;
@@ -392,42 +494,66 @@ impl DocumentIndex {
         self.stats = self.leaf_index.stats();
         self.theme_motion
             .sync_counts(source.len(), self.stats.chars_with_spaces);
-        if !self.apply_find_incremental(source, &update) {
-            self.find_cache = None;
-        }
+        self.sync_find_after_incremental(source, &update, pre_synced);
         true
     }
 
-    fn apply_find_incremental(&mut self, source: &str, update: &LeafUpdate) -> bool {
-        if self.find_cache.is_none() {
-            return false;
+    fn sync_find_after_incremental(&mut self, source: &str, update: &LeafUpdate, pre_synced: bool) {
+        if pre_synced {
+            self.sync.find_synced = true;
+            self.sync.find_sync_changed = true;
+            return;
         }
+        if !self.find.panel_open() {
+            self.sync.find_synced = false;
+            return;
+        }
+        let old_len = usize::try_from(source.len() as isize - update.delta).unwrap_or(0);
         let query = self.find.query_text().to_owned();
         let case_sensitive = self.find.case_sensitive();
-        let Some(cache) = self.find_cache.as_mut() else {
-            return false;
-        };
-        let Some(result) = cache.apply_update(
+        let result = incremental_find_update(
             source,
-            self.leaf_index.leaves(),
-            update,
+            self.find.matches(),
+            old_len,
             &query,
             case_sensitive,
-        ) else {
-            return false;
+            update,
+        );
+        let Some(result) = result else {
+            self.sync_find_full(source);
+            return;
         };
         self.counters.find_segments_rescanned += result.segments_rescanned as u64;
         self.counters.find_matches_shifted += result.matches_shifted as u64;
         let changed = self.find.apply_source_matches(result.matches);
-        if let Some(cache) = self.find_cache.as_mut() {
-            cache.refreshed = true;
-            cache.refreshed_changed = changed;
-        }
-        true
+        self.sync.find_synced = true;
+        self.sync.find_sync_changed = changed;
     }
 
-    fn refresh_full(&mut self, source: &str) {
-        self.find_cache = None;
+    fn sync_find_full(&mut self, source: &str) {
+        if !self.find.panel_open() {
+            self.sync.find_synced = false;
+            return;
+        }
+        let effect = self.find.source_changed(source);
+        self.counters.find_full_recomputes += 1;
+        self.sync.find_synced = true;
+        self.sync.find_sync_changed = effect.changed;
+    }
+
+    fn sync_find_unchanged(&mut self, source: &str) {
+        if !self.find.panel_open() {
+            self.sync.find_synced = false;
+            return;
+        }
+        if !self.sync.find_synced {
+            self.sync_find_full(source);
+        } else {
+            self.sync.find_sync_changed = false;
+        }
+    }
+
+    fn refresh_full(&mut self, source: &str, pre_synced: bool) {
         self.blocks.sync(source);
         self.leaf_index = LeafIndex::from_source(source, self.blocks.blocks());
         self.preview = PreviewModel::build(source, self.blocks.blocks());
@@ -436,66 +562,73 @@ impl DocumentIndex {
         self.outline = Outline::from_source(source);
         self.stats = DocumentStats::from_source(source);
         self.theme_motion.sync_document(source);
+        self.sync.source_fingerprint = Some(source_fingerprint(source));
+        if pre_synced {
+            self.sync.find_synced = true;
+            self.sync.find_sync_changed = true;
+        } else {
+            self.sync_find_full(source);
+        }
     }
 
     /// Recomputes find matches for a source change while the panel is open.
     pub fn refresh_find(&mut self, source: &str) -> FindEffect {
-        if self
-            .find_cache
-            .as_ref()
-            .is_some_and(|cache| cache.refreshed)
-        {
-            let changed = self.find_cache.as_mut().is_some_and(|cache| {
-                cache.refreshed = false;
-                cache.refreshed_changed
-            });
+        if self.sync.find_synced {
+            let changed = std::mem::take(&mut self.sync.find_sync_changed);
             return FindEffect {
                 changed,
                 ..FindEffect::default()
             };
         }
         if !self.find.panel_open() {
-            self.find_cache = None;
             return FindEffect::default();
         }
-        let effect = self.find.source_changed(source);
-        self.counters.find_full_recomputes += 1;
-        self.rebuild_find_cache(source);
-        effect
+        self.sync_find_full(source);
+        let changed = std::mem::take(&mut self.sync.find_sync_changed);
+        FindEffect {
+            changed,
+            ..FindEffect::default()
+        }
     }
 
-    /// Opens the find panel and caches per-leaf matches for incremental source edits.
+    /// Opens the find panel; its matches are current for subsequent incremental updates.
     pub fn open_find(&mut self, source: &str, selection: Option<&str>) -> FindEffect {
         let effect = self.find.open(source, selection);
-        self.rebuild_find_cache(source);
+        self.sync.find_synced = true;
+        self.sync.find_sync_changed = false;
         effect
     }
 
     /// Recomputes matches after a query edit using the existing full search semantics.
     pub fn query_find(&mut self, source: &str) -> FindEffect {
         let effect = self.find.query_changed(source);
-        self.rebuild_find_cache(source);
+        self.sync.find_synced = true;
+        self.sync.find_sync_changed = false;
         effect
     }
 
-    /// Toggles case matching with the existing full search semantics and refreshes the cache.
+    /// Toggles case matching with the existing full search semantics and refreshes matches.
     pub fn toggle_find_case(&mut self, source: &str) -> FindEffect {
         let effect = self.find.toggle_case(source);
-        self.rebuild_find_cache(source);
+        self.sync.find_synced = true;
+        self.sync.find_sync_changed = false;
         effect
     }
 
-    /// Closes the find panel and drops its incremental match cache.
+    /// Closes the find panel; matches are retained by the session per existing semantics.
     pub fn close_find(&mut self) -> FindEffect {
         let effect = self.find.close();
-        self.find_cache = None;
+        self.sync.find_synced = false;
+        self.sync.find_sync_changed = false;
         effect
     }
 
-    /// Resets find state and drops its incremental match cache.
+    /// Resets find state and its incremental synchronization flags.
     pub fn reset_find(&mut self) -> FindEffect {
         let effect = self.find.reset();
-        self.find_cache = None;
+        self.sync.find_synced = false;
+        self.sync.find_sync_changed = false;
+        self.sync.find_pre_synced = false;
         effect
     }
 
@@ -505,8 +638,18 @@ impl DocumentIndex {
         session: &mut crate::session::EditingSession,
         now: f64,
     ) -> FindEffect {
+        let changes = self
+            .find
+            .current_range()
+            .map(|range| {
+                vec![SourceChange {
+                    old: range.clone(),
+                    new: range.start..range.start + self.find.replacement_edit().text.len(),
+                }]
+            })
+            .unwrap_or_default();
         let effect = self.find.replace_current(session, now);
-        self.find_cache = None;
+        self.mark_replaced(effect, changes);
         effect
     }
 
@@ -516,26 +659,39 @@ impl DocumentIndex {
         session: &mut crate::session::EditingSession,
         now: f64,
     ) -> FindEffect {
+        let changes = self.replace_all_changes();
         let effect = self.find.replace_all(session, now);
-        self.find_cache = None;
+        self.mark_replaced(effect, changes);
         effect
     }
 
-    fn rebuild_find_cache(&mut self, source: &str) {
-        if !self.find.panel_open() {
-            self.find_cache = None;
-            return;
+    fn replace_all_changes(&self) -> Vec<SourceChange> {
+        let replacement_len = self.find.replacement_edit().text.len();
+        let mut cumulative_delta = 0isize;
+        let mut changes = Vec::with_capacity(self.find.matches().len());
+        for range in self.find.matches() {
+            let Some(new_start) = shift_offset(range.start, cumulative_delta) else {
+                return Vec::new();
+            };
+            let new_end = new_start + replacement_len;
+            changes.push(SourceChange {
+                old: range.clone(),
+                new: new_start..new_end,
+            });
+            cumulative_delta += replacement_len as isize - (range.end - range.start) as isize;
         }
-        let query = self.find.query_text().to_owned();
-        let case_sensitive = self.find.case_sensitive();
-        self.find_cache = FindCache::from_matches(
-            source,
-            self.leaf_index.leaves(),
-            &query,
-            case_sensitive,
-            self.find.matches(),
-        )
-        .map(Box::new);
+        changes
+    }
+
+    fn mark_replaced(&mut self, effect: FindEffect, changes: Vec<SourceChange>) {
+        if effect.source_changed {
+            if !changes.is_empty() {
+                self.set_pending_changes(changes);
+            }
+            self.sync.find_pre_synced = true;
+        }
+        self.sync.find_synced = true;
+        self.sync.find_sync_changed = effect.changed;
     }
 
     /// Clears every derived slice when no document is open.
@@ -545,7 +701,11 @@ impl DocumentIndex {
         self.preview = PreviewModel::default();
         self.outline = Outline::default();
         self.find.reset();
-        self.find_cache = None;
+        self.sync.find_synced = false;
+        self.sync.find_sync_changed = false;
+        self.sync.find_pre_synced = false;
+        self.sync.pending_changes.clear();
+        self.sync.source_fingerprint = None;
         self.stats = DocumentStats::default();
         self.theme_motion.clear_document();
     }
@@ -631,7 +791,6 @@ enum IncrementalPlan {
     Unchanged,
     Fallback,
     Ready {
-        change: SourceChange,
         owner: usize,
         old_owner_range: Range<usize>,
     },
@@ -658,32 +817,125 @@ fn markdown_owner_range(blocks: &[Block], owner: usize) -> Option<Range<usize>> 
     }
 }
 
-fn ordinary_edit_allowed(old: &str, new: &str, change: &SourceChange) -> bool {
-    if change.old.start > change.old.end
-        || change.old.end > old.len()
-        || change.new.start > change.new.end
-        || change.new.end > new.len()
+fn markdown_owner_text(blocks: &[Block], owner: usize) -> Option<&str> {
+    match &blocks.get(owner)?.kind {
+        BlockKind::Markdown { text, .. } => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+/// Ordinary in-text edits are allowed broadly (including line-start and inline punctuation);
+/// the local leaf rescan validates block boundaries/kinds and falls back when they change. Only
+/// edits that could turn a Markdown line into a custom-block delimiter or standalone `[TOC]`
+/// block (which live above the Markdown leaf scanner) are rejected up front.
+fn shifted_change(change: &SourceChange, delta: isize) -> Option<SourceChange> {
+    Some(SourceChange {
+        old: shift_offset(change.old.start, delta)?..shift_offset(change.old.end, delta)?,
+        new: change.new.clone(),
+    })
+}
+
+fn overlaps_window(window: &Range<usize>, later: &SourceChange, delta: isize) -> bool {
+    let Some(later) = shifted_change(later, delta) else {
+        return true;
+    };
+    later.old.start <= window.end && later.old.end >= window.start
+}
+
+fn range_within(range: &Range<usize>, min: usize, max: usize) -> bool {
+    range.start <= range.end && range.start >= min && range.end <= max
+}
+
+fn edit_changed_slices<'a>(
+    new: &'a str,
+    old_owner_text: &'a str,
+    old_owner_range: &Range<usize>,
+    change: &SourceChange,
+) -> Option<(&'a str, &'a str)> {
+    if !range_within(&change.old, old_owner_range.start, old_owner_range.end)
+        || !range_within(&change.new, 0, new.len())
     {
-        return false;
+        return None;
     }
-    if change.old.start == 0 || old.as_bytes().get(change.old.start - 1) == Some(&b'\n') {
-        return false;
-    }
-    !has_structural_char(&old[change.old.clone()]) && !has_structural_char(&new[change.new.clone()])
+    let old_relative =
+        change.old.start - old_owner_range.start..change.old.end - old_owner_range.start;
+    Some((
+        old_owner_text.get(old_relative)?,
+        new.get(change.new.clone())?,
+    ))
 }
 
-fn has_structural_char(text: &str) -> bool {
-    const STRUCTURAL: &str = "\n\r\t`~<>#-+*_|$\\[]!=";
-    text.chars().any(|ch| STRUCTURAL.contains(ch))
+fn is_code_leaf(affected_kind: Option<crate::block_index::LeafKind>) -> bool {
+    affected_kind
+        == Some(crate::block_index::LeafKind::Standard(
+            crate::instant::InstantBlockKind::Code,
+        ))
 }
 
-/// Whether the edited line was or becomes a link-reference definition. Definitions affect
-/// shortcut-link cleaning in headings document-wide, so those edits use the full oracle.
-fn edit_touches_definition(old: &str, new: &str, change: &SourceChange) -> bool {
-    source_line_at(old, change.old.start)
-        .is_some_and(|line| crate::blocks::reference_definition_label(line).is_some())
-        || source_line_at(new, change.new.start)
-            .is_some_and(|line| crate::blocks::reference_definition_label(line).is_some())
+fn line_touches_special(
+    new: &str,
+    old_owner_text: &str,
+    old_owner_range: &Range<usize>,
+    change: &SourceChange,
+) -> bool {
+    let old_line = source_line_at(old_owner_text, change.old.start - old_owner_range.start);
+    let new_line = source_line_at(new, change.new.start);
+    old_line.is_some_and(line_is_special) || new_line.is_some_and(line_is_special)
+}
+
+fn line_is_special(line: &str) -> bool {
+    is_toc_or_custom_line(line) || is_fence_line(line)
+}
+
+fn ordinary_edit_allowed(
+    new: &str,
+    old_owner_text: &str,
+    old_owner_range: &Range<usize>,
+    change: &SourceChange,
+    affected_kind: Option<crate::block_index::LeafKind>,
+) -> bool {
+    let Some((old_changed, new_changed)) =
+        edit_changed_slices(new, old_owner_text, old_owner_range, change)
+    else {
+        return false;
+    };
+    if structural_marker_text(old_changed) || structural_marker_text(new_changed) {
+        return false;
+    }
+    let simple_inline = plain_alnum_slice(old_changed) && plain_alnum_slice(new_changed);
+    if simple_inline && !is_code_leaf(affected_kind) {
+        return true;
+    }
+    !line_touches_special(new, old_owner_text, old_owner_range, change)
+}
+
+fn plain_alnum_slice(text: &str) -> bool {
+    text.chars().all(|ch| ch.is_alphanumeric() || ch == ' ')
+}
+
+fn is_fence_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("```") || trimmed.starts_with("~~~")
+}
+
+fn structural_marker_text(text: &str) -> bool {
+    text.contains("<!--") || text.contains("-->")
+}
+
+fn is_toc_or_custom_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed == "[TOC]" || is_custom_delimiter_line(trimmed)
+}
+
+fn is_custom_delimiter_line(trimmed: &str) -> bool {
+    const DELIMITERS: [&str; 5] = [
+        "<!-- tabs -->",
+        "<!-- /tabs -->",
+        "<!-- fold -->",
+        "<!-- fold open -->",
+        "<!-- /fold -->",
+    ];
+    DELIMITERS.contains(&trimmed)
 }
 
 fn source_line_at(source: &str, offset: usize) -> Option<&str> {
@@ -702,6 +954,21 @@ fn source_line_at(source: &str, offset: usize) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::instant::InstantBlockKind;
+
+    fn refresh_change(index: &mut DocumentIndex, old: &str, new: &str) -> RefreshPath {
+        index.refresh_with_change(new, crate::instant::source_change(old, new))
+    }
+
+    fn refresh_edit(
+        index: &mut DocumentIndex,
+        source: &mut String,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> RefreshPath {
+        let old = source.clone();
+        source.replace_range(range, replacement);
+        refresh_change(index, &old, source)
+    }
 
     #[test]
     fn refresh_counts_full_fallback_then_incremental_hit_for_unchanged_source() {
@@ -813,6 +1080,10 @@ mod tests {
             (
                 "enhanced_code",
                 "```rust title=\"a.rs\" {1-2} max-lines=2\nfn a() {}\nfn b() {}\nfn c() {}\n```\n".to_owned(),
+            ),
+            (
+                "unclosed_enhanced_code",
+                "```rust title=\"a.rs\" max-lines=2\nfn a() {}\nfn b() {}\n".to_owned(),
             ),
             ("toc", "# A\n\n[TOC]\n\n## B\n".to_owned()),
             (
@@ -949,7 +1220,10 @@ mod tests {
         let mut edited = source.to_owned();
         let pos = second + "# Sam".len();
         edited.replace_range(pos..pos + 1, "x");
-        assert_eq!(index.refresh(&edited), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_change(&mut index, source, &edited),
+            RefreshPath::Incremental
+        );
         assert_eq!(
             index.snapshot().outline,
             DocumentIndex::oracle_snapshot(&edited, "", false).outline
@@ -981,8 +1255,9 @@ mod tests {
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
                 let (range, replacement) = heading_edit(&source, step, state);
+                let old = source.clone();
                 source.replace_range(range.clone(), &replacement);
-                let path = index.refresh(&source);
+                let path = refresh_change(&mut index, &old, &source);
                 match path {
                     RefreshPath::Incremental => incremental += 1,
                     RefreshPath::FullFallback => fallback += 1,
@@ -1012,8 +1287,9 @@ mod tests {
     ) {
         for step in 0..7 {
             let (range, replacement) = edit_at(source, step);
+            let old = source.clone();
             source.replace_range(range, &replacement);
-            let _ = index.refresh(source);
+            let _ = refresh_change(index, &old, source);
             let _ = index.refresh_find(source);
             assert_eq!(
                 index.snapshot(),
@@ -1075,8 +1351,9 @@ mod tests {
         let _ = index.refresh_find(&source);
         assert!(!index.snapshot().motion_gate);
         assert_eq!(index.snapshot().motion_counts, (65_532, 16_383));
+        let old = source.clone();
         source.push('🚀');
-        let _ = index.refresh(&source);
+        let _ = refresh_change(&mut index, &old, &source);
         let _ = index.refresh_find(&source);
         assert!(index.snapshot().motion_gate, "64 KiB byte threshold");
         assert_eq!(index.snapshot().motion_counts, (65_536, 16_384));
@@ -1085,8 +1362,9 @@ mod tests {
         let _ = index.refresh(&source);
         let _ = index.refresh_find(&source);
         assert!(!index.snapshot().motion_gate);
+        let old = source.clone();
         source.push('a');
-        let _ = index.refresh(&source);
+        let _ = refresh_change(&mut index, &old, &source);
         let _ = index.refresh_find(&source);
         assert!(index.snapshot().motion_gate, "30,000 char threshold");
         assert_eq!(index.snapshot().motion_counts, (30_000, 30_000));
@@ -1130,25 +1408,7 @@ mod tests {
     }
 
     fn benchmark_document() -> String {
-        const FILLER: &str = "Paragraph filler text for the long document benchmark. ";
-        let mut base_len = 0usize;
-        for index in 0..1_000 {
-            base_len += format!("## Section {index}\n\n").len() + FILLER.len() + 2;
-        }
-        let extra = 288_780usize.saturating_sub(base_len);
-        let per_section = extra / 1_000;
-        let remainder = extra % 1_000;
-        let mut source = String::with_capacity(288_780);
-        for index in 0..1_000 {
-            source.push_str(&format!("## Section {index}\n\n"));
-            source.push_str(FILLER);
-            source.extend(std::iter::repeat_n(
-                'x',
-                per_section + usize::from(index < remainder),
-            ));
-            source.push_str("\n\n");
-        }
-        source
+        benchmark_document_source()
     }
 
     #[test]
@@ -1160,13 +1420,15 @@ mod tests {
         assert_eq!(index.preview_slot_count(), 2_000);
         assert_eq!(index.leaf_block_count(), 2_000);
         index.reset_counters();
-        let (paragraph, _) = source
-            .match_indices("Paragraph filler text for the long document benchmark. ")
-            .nth(500)
-            .expect("middle section paragraph");
-        let middle = paragraph + 10;
-        source.replace_range(middle..middle + 1, "y");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        let middle = source
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .min_by_key(|offset| offset.abs_diff(source.len() / 2))
+            .unwrap_or(0);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, middle..middle + 1, "y"),
+            RefreshPath::Incremental
+        );
         assert_eq!(
             index.snapshot(),
             DocumentIndex::oracle_snapshot(&source, "", false)
@@ -1174,15 +1436,15 @@ mod tests {
         let counters = index.counters();
         assert_eq!(counters.incremental_hits, 1);
         assert_eq!(counters.full_fallbacks, 0);
-        assert!((1..=3).contains(&counters.block_rescans));
-        assert!((1..=3).contains(&counters.preview_slots_rebuilt));
-        assert!(counters.shifted_blocks > 900);
-        assert!(counters.preview_slots_shifted > 900);
+        assert_eq!(counters.block_rescans, 1);
+        assert_eq!(counters.preview_slots_rebuilt, 1);
         assert_eq!(counters.definition_rebuilds, 0);
 
         let heading = source.find("## Section 500").expect("middle heading");
-        source.replace_range(heading..heading + 1, "x");
-        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, heading..heading + 1, "x"),
+            RefreshPath::FullFallback
+        );
         assert_eq!(index.counters().full_fallbacks, 1);
         assert_eq!(index.counters().incremental_hits, 1);
         assert_eq!(
@@ -1202,8 +1464,10 @@ mod tests {
 
         let needle = "with";
         let position = source.find(needle).expect("middle paragraph text") + 1;
-        source.replace_range(position..position + 1, "W");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, position..position + 1, "W"),
+            RefreshPath::Incremental
+        );
         assert_eq!(
             index.snapshot(),
             DocumentIndex::oracle_snapshot(&source, "", false)
@@ -1238,8 +1502,10 @@ mod tests {
 
         let needle = "with";
         let position = source.find(needle).expect("middle paragraph text");
-        source.replace_range(position..position + 1, "WW");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, position..position + 1, "WW"),
+            RefreshPath::Incremental
+        );
         let after = index.snapshot();
         assert_eq!(after, DocumentIndex::oracle_snapshot(&source, "", false));
         assert_eq!(after.reference_definitions, before.reference_definitions);
@@ -1345,8 +1611,10 @@ mod tests {
         index.reset_counters();
 
         let body = source.find("Body").expect("body") + 1;
-        source.replace_range(body..body + 1, "oddy");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, body..body + 1, "oddy"),
+            RefreshPath::Incremental
+        );
         assert_eq!(
             index.snapshot(),
             DocumentIndex::oracle_snapshot(&source, "", false)
@@ -1356,8 +1624,10 @@ mod tests {
         assert!(index.counters().preview_slots_shifted > 0);
 
         let heading = source.find("Ref").expect("heading");
-        source.replace_range(heading..heading + 1, "Reff");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, heading..heading + 1, "Reff"),
+            RefreshPath::Incremental
+        );
         assert_eq!(
             index.snapshot(),
             DocumentIndex::oracle_snapshot(&source, "", false)
@@ -1368,11 +1638,15 @@ mod tests {
         let total_slots = index.snapshot().preview_slots.len() as u64;
         index.reset_counters();
         let destination = source.find("example.com").expect("definition");
-        source.replace_range(
-            destination..destination + "example.com".len(),
-            "example.net",
+        assert_eq!(
+            refresh_edit(
+                &mut index,
+                &mut source,
+                destination..destination + "example.com".len(),
+                "example.net",
+            ),
+            RefreshPath::Incremental
         );
-        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
         assert_eq!(
             index.snapshot(),
             DocumentIndex::oracle_snapshot(&source, "", false)
@@ -1390,14 +1664,17 @@ mod tests {
                 .contains("example.com")
         );
         let counters = index.counters();
-        assert_eq!(counters.full_fallbacks, 1);
+        assert_eq!(counters.full_fallbacks, 0);
         assert_eq!(counters.definition_rebuilds, 1);
-        assert_eq!(counters.preview_slots_rebuilt, total_slots);
+        assert!(counters.preview_slots_rebuilt < total_slots);
+        assert!(counters.preview_slots_shifted > 0);
 
         index.reset_counters();
         let tail = source.find("Tail").expect("tail") + 1;
-        source.replace_range(tail..tail + 1, "ail");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, tail..tail + 1, "ail"),
+            RefreshPath::Incremental
+        );
         assert_eq!(
             index.snapshot(),
             DocumentIndex::oracle_snapshot(&source, "", false)
@@ -1448,8 +1725,10 @@ mod tests {
         index.reset_counters();
 
         let intro = source.find("Intro").expect("intro");
-        source.replace_range(intro..intro + 1, "Inntro");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, intro..intro + 1, "Inntro"),
+            RefreshPath::Incremental
+        );
         let after_intro = index.snapshot();
         assert_eq!(
             after_intro,
@@ -1461,8 +1740,10 @@ mod tests {
         assert!(index.counters().preview_slots_shifted > 0);
 
         let cell = source.find("| 1 |").expect("table cell") + 2;
-        source.replace_range(cell..cell + 1, "9");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, cell..cell + 1, "9"),
+            RefreshPath::Incremental
+        );
         let after_table = index.snapshot();
         assert_eq!(
             after_table,
@@ -1477,8 +1758,10 @@ mod tests {
         );
 
         let alt = source.find("![alt]").expect("image") + 2;
-        source.replace_range(alt..alt + 1, "A");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, alt..alt + 1, "A"),
+            RefreshPath::Incremental
+        );
         let after_image = index.snapshot();
         assert_eq!(
             after_image,
@@ -1492,16 +1775,19 @@ mod tests {
                 .any(|block| block.kind == InstantBlockKind::Image)
         );
 
-        for (needle, replacement, label) in [
-            ("x^2", "y", "math"),
-            ("[TOC]", "S", "toc"),
-            ("body one", "B", "tabs"),
-            ("fold body", "F", "fold"),
-            ("fn a()", "g", "enhanced code"),
+        for (needle, replacement, label, expected) in [
+            ("x^2", "y", "math", RefreshPath::Incremental),
+            ("[TOC]", "S", "toc", RefreshPath::FullFallback),
+            ("body one", "B", "tabs", RefreshPath::FullFallback),
+            ("fold body", "F", "fold", RefreshPath::FullFallback),
+            ("fn a()", "g", "enhanced code", RefreshPath::FullFallback),
         ] {
             let position = source.find(needle).expect(label);
-            source.replace_range(position..position + 1, replacement);
-            assert_eq!(index.refresh(&source), RefreshPath::FullFallback, "{label}");
+            assert_eq!(
+                refresh_edit(&mut index, &mut source, position..position + 1, replacement,),
+                expected,
+                "{label}"
+            );
             let snapshot = index.snapshot();
             assert_eq!(
                 snapshot,
@@ -1563,8 +1849,9 @@ mod tests {
                     break;
                 };
                 let before_keys = slot_keys(&index.snapshot());
+                let old = source.clone();
                 source.replace_range(range.clone(), &replacement);
-                let path = index.refresh(&source);
+                let path = refresh_change(&mut index, &old, &source);
                 let _ = index.refresh_find(&source);
                 let snapshot = index.snapshot();
                 assert_eq!(
@@ -1605,7 +1892,7 @@ mod tests {
                 }
                 1 => {
                     let start = current.find("paragraph one").expect("paragraph");
-                    (start, start, "`")
+                    (start, start, "\n\n## New Heading\n\n")
                 }
                 2 => {
                     let start = current.find("[TOC]").expect("toc");
@@ -1618,8 +1905,13 @@ mod tests {
                     (start, end, "merged")
                 }
             };
+            let old = current.clone();
             current.replace_range(start..end, replacement);
-            assert_eq!(index.refresh(&current), RefreshPath::FullFallback);
+            assert_eq!(
+                refresh_change(&mut index, &old, &current),
+                RefreshPath::FullFallback,
+                "edit {edit}"
+            );
             assert_eq!(
                 index.snapshot(),
                 DocumentIndex::oracle_snapshot(&current, "", false)
@@ -1633,8 +1925,10 @@ mod tests {
         let _ = index.refresh(&malformed);
         index.reset_counters();
         let position = malformed.find("body").expect("body") + 1;
-        malformed.replace_range(position..position + 1, "B");
-        assert_eq!(index.refresh(&malformed), RefreshPath::FullFallback);
+        assert_eq!(
+            refresh_edit(&mut index, &mut malformed, position..position + 1, "B"),
+            RefreshPath::FullFallback
+        );
         assert_eq!(index.counters().full_fallbacks, 1);
         assert_eq!(
             index.snapshot(),
@@ -1648,16 +1942,24 @@ mod tests {
         let mut index = DocumentIndex::default();
         assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
         assert!(!index.snapshot().motion_gate);
+        let old = source.clone();
         source.push('a');
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_change(&mut index, &old, &source),
+            RefreshPath::Incremental
+        );
         assert!(index.snapshot().motion_gate, "30,000 char threshold");
         assert_eq!(index.snapshot().motion_counts, (30_000, 30_000));
         assert_eq!(
             index.snapshot(),
             DocumentIndex::oracle_snapshot(&source, "", false)
         );
+        let old = source.clone();
         source.pop();
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_change(&mut index, &old, &source),
+            RefreshPath::Incremental
+        );
         assert!(!index.snapshot().motion_gate, "shrinking clears the gate");
         assert_eq!(index.snapshot().motion_counts, (29_999, 29_999));
         assert_eq!(
@@ -1669,8 +1971,12 @@ mod tests {
         let mut index = DocumentIndex::default();
         assert_eq!(index.refresh(&emoji), RefreshPath::FullFallback);
         assert!(!index.snapshot().motion_gate);
+        let old = emoji.clone();
         emoji.push('🚀');
-        assert_eq!(index.refresh(&emoji), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_change(&mut index, &old, &emoji),
+            RefreshPath::Incremental
+        );
         assert!(index.snapshot().motion_gate, "64 KiB byte threshold");
         assert_eq!(index.snapshot().motion_counts, (65_536, 16_384));
         assert_eq!(
@@ -1709,8 +2015,9 @@ mod tests {
                     )
                 };
                 let replacement = alphabet[(state >> 16) as usize % alphabet.len()];
+                let old = source.clone();
                 source.replace_range(start..end, replacement);
-                let path = index.refresh(&source);
+                let path = refresh_change(&mut index, &old, &source);
                 match path {
                     RefreshPath::Incremental => incremental += 1,
                     RefreshPath::FullFallback => fallback += 1,
@@ -1741,8 +2048,10 @@ mod tests {
         );
         index.reset_counters();
         let position = source.find("with").expect("first needle");
-        source.replace_range(position..position + 1, "ww");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, position..position + 1, "ww"),
+            RefreshPath::Incremental
+        );
         let effect = index.refresh_find(&source);
         assert!(effect.changed, "incremental find reports changed matches");
         assert_eq!(
@@ -1787,8 +2096,10 @@ mod tests {
         );
         index.reset_counters();
         let position = source.find("Title").expect("title") + 1;
-        source.replace_range(position..position + 1, "I");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, position..position + 1, "I"),
+            RefreshPath::Incremental
+        );
         let _ = index.refresh_find(&source);
         assert_eq!(
             index.snapshot(),
@@ -1801,8 +2112,10 @@ mod tests {
         let _ = index.query_find(&source);
         index.reset_counters();
         let position = source.find("TItle").expect("title");
-        source.replace_range(position..position + 1, "t");
-        assert_eq!(index.refresh(&source), RefreshPath::Incremental);
+        assert_eq!(
+            refresh_edit(&mut index, &mut source, position..position + 1, "t"),
+            RefreshPath::Incremental
+        );
         let _ = index.refresh_find(&source);
         assert_eq!(
             index.snapshot(),
@@ -1810,9 +2123,10 @@ mod tests {
         );
         assert_eq!(
             index.counters().find_full_recomputes,
-            1,
-            "newline queries fall back to full search on edits"
+            0,
+            "newline queries update incrementally on edits"
         );
+        assert!(index.counters().find_segments_rescanned > 0);
     }
 
     struct MemoryNote {
@@ -1899,7 +2213,7 @@ mod tests {
                             let outcome = session.replace_range(range, &replacement, step as f64);
                             let source = session.source().to_owned();
                             if outcome.source_changed {
-                                let _ = index.refresh(&source);
+                                let _ = index.refresh_with_changes(&source, outcome.changes);
                             }
                             let _ = index.refresh_find(&source);
                         }
@@ -1956,5 +2270,240 @@ mod tests {
             find_fallbacks > 0,
             "query changes/fallback exercise full find search"
         );
+    }
+
+    #[test]
+    fn late_incremental_failure_reparses_blocks_from_source() {
+        let mut source = "\u{feff}# Title\n\nfirst paragraph body\n".to_owned();
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        index.reset_counters();
+        let position = source.find("first").expect("paragraph") + 2;
+        let old = source.clone();
+        source.replace_range(position..position + 1, "X!");
+        let path = index.refresh_with_change(&source, crate::instant::source_change(&old, &source));
+        assert_eq!(path, RefreshPath::FullFallback);
+        assert_eq!(index.counters().full_fallbacks, 1);
+        assert_eq!(index.counters().incremental_hits, 0);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+    }
+
+    #[test]
+    fn math_and_inline_punctuation_edits_stay_incremental() {
+        let mut source =
+            "# Title\n\nintro line one\nwrapped line two\n\n$$x^2 + y^2$$\n\n- list item\n"
+                .to_owned();
+        let mut index = DocumentIndex::default();
+        assert_eq!(index.refresh(&source), RefreshPath::FullFallback);
+        index.reset_counters();
+        let math = source.find("x^2").expect("math");
+        let old = source.clone();
+        source.replace_range(math..math + 1, "z");
+        assert_eq!(
+            refresh_change(&mut index, &old, &source),
+            RefreshPath::Incremental,
+            "math"
+        );
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        let intro = source.find("intro").expect("intro");
+        let old = source.clone();
+        source.replace_range(intro..intro + "intro".len(), "in-tro");
+        assert_eq!(
+            refresh_change(&mut index, &old, &source),
+            RefreshPath::Incremental,
+            "inline punctuation"
+        );
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        // Editing at the start of a wrapped paragraph line stays incremental when the block
+        // structure does not change.
+        let line_start = source.find("wrapped").expect("wrapped line");
+        let old = source.clone();
+        source.insert_str(line_start, "pre");
+        assert_eq!(
+            refresh_change(&mut index, &old, &source),
+            RefreshPath::Incremental
+        );
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "", false)
+        );
+        assert!(index.counters().incremental_hits >= 3);
+        assert_eq!(index.counters().full_fallbacks, 0);
+    }
+
+    #[test]
+    fn refresh_always_syncs_find_matches_without_refresh_find() {
+        let mut source = "# Title\n\nalpha beta\n\ngamma delta\n".to_owned();
+        let mut index = DocumentIndex::default();
+        let _ = index.refresh(&source);
+        let _ = index.open_find(&source, None);
+        index
+            .find
+            .query_mut()
+            .replace_text("beta\n\ngamma".to_owned());
+        let _ = index.query_find(&source);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "beta\n\ngamma", false)
+        );
+        index.reset_counters();
+        let position = source.find("beta").expect("beta");
+        let old = source.clone();
+        source.replace_range(position..position + 1, "B");
+        let _ = index.refresh_with_change(&source, crate::instant::source_change(&old, &source));
+        // No separate refresh_find call: refresh itself keeps matches consistent.
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "beta\n\ngamma", false)
+        );
+        assert_eq!(index.counters().find_full_recomputes, 0);
+        assert!(index.counters().find_segments_rescanned > 0);
+    }
+
+    #[test]
+    fn undo_redo_sequences_match_full_oracle() {
+        let mut sources: Vec<(String, String)> = fixtures().into_iter().collect();
+        sources.extend(
+            edge_documents()
+                .into_iter()
+                .map(|(name, source)| (name.to_owned(), source)),
+        );
+        let mut incremental = 0u64;
+        let mut fallback = 0u64;
+        for (doc_index, (name, initial)) in sources.into_iter().enumerate() {
+            let files = MemoryNote::new(&initial);
+            let mut session = crate::session::EditingSession::default();
+            session.open(&files, "doc.md").expect("open memory note");
+            let mut index = DocumentIndex::default();
+            let _ = index.refresh(&initial);
+            let _ = index.open_find(&initial, Some("a"));
+            let mut state = 0xfeed_face_cafe_beefu64 ^ doc_index as u64;
+            for step in 0..12 {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let outcome = if step % 3 == 2 {
+                    if step % 2 == 0 {
+                        session.redo(step as f64)
+                    } else {
+                        session.undo(step as f64)
+                    }
+                } else {
+                    let source = session.source().to_owned();
+                    let (range, replacement) =
+                        random_session_edit(&source, state).expect("random edit");
+                    session.replace_range(range, &replacement, step as f64)
+                };
+                if outcome.source_changed {
+                    let source = session.source().to_owned();
+                    let path = index.refresh_with_changes(&source, outcome.changes);
+                    match path {
+                        RefreshPath::Incremental => incremental += 1,
+                        RefreshPath::FullFallback => fallback += 1,
+                    }
+                }
+                let source = session.source().to_owned();
+                assert_eq!(
+                    index.snapshot(),
+                    DocumentIndex::oracle_snapshot(&source, "a", false),
+                    "{name} step {step} diverged after undo/redo"
+                );
+            }
+        }
+        assert!(incremental > 0, "undo/redo exercises incremental path");
+        assert!(fallback > 0, "undo/redo exercises fallback path");
+    }
+
+    #[test]
+    fn long_document_random_edits_match_oracle_and_exercise_both_paths() {
+        let mut source = benchmark_document_source();
+        assert_eq!(source.len(), 288_780);
+        let mut index = DocumentIndex::default();
+        let _ = index.refresh(&source);
+        let _ = index.open_find(&source, Some("filler"));
+        let mut state = 0x5eed_1234_abcd_ef01u64;
+        let mut incremental = 0u64;
+        let mut fallback = 0u64;
+        for step in 0..12 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let old = source.clone();
+            let (start, end, replacement) = if step % 4 == 3 {
+                let heading = source
+                    .match_indices("## Section ")
+                    .nth(step % 50)
+                    .expect("heading")
+                    .0;
+                (heading, heading + 1, "x".to_owned())
+            } else {
+                let len = source.len();
+                let start = char_boundary_at_or_before(&source, (state as usize) % (len + 1));
+                let end = if state & 1 == 0 {
+                    start
+                } else {
+                    char_boundary_at_or_after(
+                        &source,
+                        (start + ((state >> 8) as usize % 5)).min(len),
+                    )
+                };
+                let alphabet = ["a", "Z", " ", "中", "🚀", "\n", "#", "-", "[", "  "];
+                let replacement = alphabet[(state >> 16) as usize % alphabet.len()];
+                (start, end, replacement.to_owned())
+            };
+            source.replace_range(start..end, &replacement);
+            let path = refresh_change(&mut index, &old, &source);
+            match path {
+                RefreshPath::Incremental => incremental += 1,
+                RefreshPath::FullFallback => fallback += 1,
+            }
+            assert_eq!(
+                index.snapshot(),
+                DocumentIndex::oracle_snapshot(&source, "filler", false),
+                "long document step {step} diverged"
+            );
+        }
+        assert!(incremental > 0);
+        assert!(fallback > 0);
+    }
+
+    #[test]
+    fn replace_find_preserves_incremental_find_for_following_edit() {
+        let mut source = long_document(40);
+        let files = MemoryNote::new(&source);
+        let mut session = crate::session::EditingSession::default();
+        session.open(&files, "doc.md").expect("open memory note");
+        let mut index = DocumentIndex::default();
+        let _ = index.refresh(&source);
+        let _ = index.open_find(&source, Some("with"));
+        index.find.replacement_mut().replace_text("and".to_owned());
+        let effect = index.replace_find_current(&mut session, 1.0);
+        assert!(effect.source_changed);
+        source = session.source().to_owned();
+        let _ = index.refresh(&source);
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "with", false)
+        );
+        index.reset_counters();
+        let position = source.find("and").expect("replacement");
+        let old = source.clone();
+        source.replace_range(position..position + 1, "A");
+        let _ = index.refresh_with_change(&source, crate::instant::source_change(&old, &source));
+        assert_eq!(
+            index.snapshot(),
+            DocumentIndex::oracle_snapshot(&source, "with", false)
+        );
+        assert_eq!(index.counters().find_full_recomputes, 0);
+        assert!(index.counters().find_segments_rescanned > 0);
     }
 }

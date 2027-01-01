@@ -188,8 +188,6 @@ pub struct TabsSection {
 /// per-block view state (selected tab, expanded fold, expanded clipped code block).
 #[derive(Default)]
 pub struct BlockView {
-    /// Last source synchronised into this view; `None` before the first sync.
-    synced_source: Option<String>,
     blocks: Vec<Block>,
     shape: Vec<CustomKind>,
     active_tabs: HashMap<usize, usize>,
@@ -198,13 +196,10 @@ pub struct BlockView {
 }
 
 impl BlockView {
-    /// Synchronises the block view with `source`. An identical source is a no-op; a changed
-    /// source is re-parsed once. If the custom-block kind sequence changed, per-block view state
-    /// is cleared so it cannot migrate to another block; otherwise it is preserved.
+    /// Synchronises the block view with `source`. The source is re-parsed from scratch (no second
+    /// full-source copy is retained). If the custom-block kind sequence changed, per-block view
+    /// state is cleared so it cannot migrate to another block; otherwise it is preserved.
     pub fn sync(&mut self, source: &str) {
-        if self.synced_source.as_deref() == Some(source) {
-            return;
-        }
         let blocks = parse(source);
         let shape = custom_shape(&blocks);
         if shape != self.shape {
@@ -214,12 +209,6 @@ impl BlockView {
         }
         self.shape = shape;
         self.blocks = blocks;
-        self.synced_source = Some(source.to_owned());
-    }
-
-    /// The last source synchronised into this view, when one exists.
-    pub(crate) fn synced_source(&self) -> Option<&str> {
-        self.synced_source.as_deref()
     }
 
     /// Applies an ordinary in-text edit to the Markdown block `owner` without reparsing the
@@ -250,14 +239,7 @@ impl BlockView {
         text.replace_range(relative, replacement);
         *start = old_owner_range.start;
         owner_block.range = old_owner_range.start..new_end;
-        if !self.shift_later_blocks(owner, delta) {
-            return false;
-        }
-        match self.synced_source.as_mut() {
-            Some(synced) => synced.replace_range(change.old.clone(), replacement),
-            None => self.synced_source = Some(source.to_owned()),
-        }
-        true
+        self.shift_later_blocks(owner, delta)
     }
 
     fn shift_later_blocks(&mut self, owner: usize, delta: isize) -> bool {
@@ -289,7 +271,7 @@ impl BlockView {
         if !owner_matches || !range_inside(&change.old, old_owner_range) {
             return None;
         }
-        let delta = edit_delta(change);
+        let delta = change.delta()?;
         let new_end = shift_offset(old_owner_range.end, delta)?;
         if !valid_block_end(source, old_owner_range.start, new_end) {
             return None;
@@ -300,13 +282,11 @@ impl BlockView {
 
     fn later_blocks_shiftable(&self, owner: usize, delta: isize) -> bool {
         let tail = &self.blocks[owner + 1..];
-        match (tail.first(), tail.last()) {
-            (Some(first), Some(last)) => {
-                shift_offset(first.range.start, delta).is_some()
-                    && shift_offset(last.range.end, delta).is_some()
-            }
-            _ => true,
-        }
+        shiftable_bounds(
+            tail.first().map(|block| block.range.start),
+            tail.last().map(|block| block.range.end),
+            delta,
+        )
     }
 
     /// Ordered blocks recognised in the last synced source.
@@ -660,9 +640,14 @@ fn range_inside(inner: &Range<usize>, outer: &Range<usize>) -> bool {
     inner.start >= outer.start && inner.end <= outer.end
 }
 
-fn edit_delta(change: &crate::instant::SourceChange) -> isize {
-    change.new.end.saturating_sub(change.new.start) as isize
-        - change.old.end.saturating_sub(change.old.start) as isize
+/// Whether the first and last offsets of a tail slice can both shift by `delta`.
+pub(crate) fn shiftable_bounds(first: Option<usize>, last: Option<usize>, delta: isize) -> bool {
+    match (first, last) {
+        (Some(first), Some(last)) => {
+            shift_offset(first, delta).is_some() && shift_offset(last, delta).is_some()
+        }
+        _ => true,
+    }
 }
 
 fn valid_block_end(source: &str, start: usize, end: usize) -> bool {
