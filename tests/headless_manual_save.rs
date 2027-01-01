@@ -25,7 +25,10 @@ fn preview_save_flushes_without_waiting_for_autosave_and_shows_notice() {
     assert_eq!(root.bytes("note.md"), original.as_bytes());
 
     tap_button(&mut rt, strings::PREVIEW);
-    assert!(rt.find_by_role("button", strings::SAVE).is_ok());
+    let save = rt
+        .find_by_role("button", strings::SAVE)
+        .expect("save button");
+    assert_eq!(save.help.as_deref(), Some(strings::SAVE_HELP));
     tap_button(&mut rt, strings::SAVE);
 
     assert_eq!(root.bytes("note.md"), edited.as_bytes());

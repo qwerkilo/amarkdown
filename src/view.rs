@@ -402,11 +402,11 @@ fn preview_meta_row(s: &State, theme: &StudyTheme) -> El {
                 .truncate(),
         )
         .child(
-            round_button(theme, "preview-save", strings::SAVE, &ICON_SAVE, 18.0).on_press(
-                |s: &mut State, tx: &mut Tx| {
+            round_button(theme, "preview-save", strings::SAVE, &ICON_SAVE, 18.0)
+                .help(strings::SAVE_HELP)
+                .on_press(|s: &mut State, tx: &mut Tx| {
                     s.save_document(tx);
-                },
-            ),
+                }),
         )
         .child(save_status(s, theme))
 }

@@ -7,7 +7,7 @@
 //! app coordinator to apply.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::image_picker::{ImagePickError, ImagePicker, PickOutcome};
 use crate::images::{self, EmbedError};
@@ -19,11 +19,15 @@ const PICK_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const ENCODE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Worker thread name for background image decode/re-encode jobs.
 const ENCODE_THREAD_NAME: &str = "amarkdown-image-encode";
+/// Upper bound for one background encode job, so a hung worker degrades to an error instead of
+/// leaving the session pending forever.
+const ENCODE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A background image decode/re-encode job whose result is collected by [`ImageSession::poll`].
 struct ImageJob {
     result: Receiver<Result<Vec<u8>, EmbedError>>,
     name: Option<String>,
+    started: Instant,
 }
 
 /// Observable outcome of an image-session operation, applied by the app coordinator.
@@ -120,6 +124,7 @@ impl ImageSession {
         self.job = Some(ImageJob {
             result: receiver,
             name: name.map(str::to_owned),
+            started: Instant::now(),
         });
         ImageEffect::changed_only()
     }
@@ -134,16 +139,25 @@ impl ImageSession {
             effect.merge(self.apply_pick_outcome(outcome));
         }
         if self.job.is_some() {
-            let received = self.job.as_ref().expect("checked above").result.try_recv();
-            match received {
-                Ok(result) => {
-                    let job = self.job.take().expect("checked above");
-                    effect.merge(self.finish_job(result, job.name));
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    let job = self.job.take().expect("checked above");
-                    effect.merge(self.finish_job(Err(EmbedError::InvalidImage), job.name));
+            let timed_out = self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.started.elapsed() >= ENCODE_TIMEOUT);
+            if timed_out {
+                let job = self.job.take().expect("checked above");
+                effect.merge(self.finish_job(Err(EmbedError::Timeout), job.name));
+            } else {
+                let received = self.job.as_ref().expect("checked above").result.try_recv();
+                match received {
+                    Ok(result) => {
+                        let job = self.job.take().expect("checked above");
+                        effect.merge(self.finish_job(result, job.name));
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => {
+                        let job = self.job.take().expect("checked above");
+                        effect.merge(self.finish_job(Err(EmbedError::InvalidImage), job.name));
+                    }
                 }
             }
         }
@@ -236,5 +250,27 @@ fn pick_error_message(error: ImagePickError) -> &'static str {
         ImagePickError::PickerUnavailable => strings::IMAGE_ERROR_PICKER,
         ImagePickError::ReadFailed => strings::IMAGE_ERROR_READ,
         ImagePickError::TooLarge => strings::IMAGE_ERROR_TOO_LARGE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image_picker::FileImagePicker;
+
+    #[test]
+    fn hung_encode_job_times_out_with_error_instead_of_pending_forever() {
+        let mut session = ImageSession::new(Box::new(FileImagePicker::unset()));
+        let (_sender, receiver) = mpsc::channel();
+        session.job = Some(ImageJob {
+            result: receiver,
+            name: Some("slow.png".to_owned()),
+            started: Instant::now() - ENCODE_TIMEOUT - Duration::from_millis(1),
+        });
+
+        let effect = session.poll();
+        assert!(effect.changed);
+        assert!(!session.encoding(), "timed-out job is cleared");
+        assert_eq!(session.error(), Some(strings::IMAGE_ERROR_TIMEOUT));
     }
 }

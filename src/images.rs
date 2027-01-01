@@ -38,6 +38,8 @@ pub enum EmbedError {
     InvalidImage,
     /// The image stayed over [`MAX_IMAGE_BYTES`] even at the smallest quality/scale tried.
     TooLarge,
+    /// Background encoding did not finish within the bounded deadline.
+    Timeout,
 }
 
 impl EmbedError {
@@ -46,6 +48,7 @@ impl EmbedError {
         match self {
             EmbedError::InvalidImage => strings::IMAGE_ERROR_INVALID,
             EmbedError::TooLarge => strings::IMAGE_ERROR_TOO_LARGE,
+            EmbedError::Timeout => strings::IMAGE_ERROR_TIMEOUT,
         }
     }
 }

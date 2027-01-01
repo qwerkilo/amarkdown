@@ -331,6 +331,8 @@ pub const IMAGE_ERROR_TOO_LARGE: &str = "无法嵌入图片：图片过大，无
 pub const IMAGE_ERROR_PICKER: &str = "无法打开系统相册选择器。";
 /// Non-blocking editor error when the chosen image URI could not be read.
 pub const IMAGE_ERROR_READ: &str = "无法读取所选图片文件。";
+/// Non-blocking editor error when background image encoding exceeds its bounded deadline.
+pub const IMAGE_ERROR_TIMEOUT: &str = "无法嵌入图片：处理超时。";
 /// Non-blocking folder-gate error when the system folder picker could not be launched.
 pub const FOLDER_PICK_ERROR: &str = "无法打开文件夹选择器，请稍后重试。";
 /// Non-blocking folder-gate error when the system refused persistable folder permission.
@@ -341,6 +343,8 @@ pub const PREVIEW: &str = "预览";
 pub const SAVING: &str = "保存中…";
 /// Autosave status copy: the latest source is on disk.
 pub const SAVED: &str = "已自动保存";
+/// Help text for the explicit manual-save action.
+pub const SAVE_HELP: &str = "立即保存当前文档";
 /// Non-blocking confirmation after an explicit manual save succeeds.
 pub const SAVED_MANUAL: &str = "已保存";
 /// Autosave status copy: the last write failed.
