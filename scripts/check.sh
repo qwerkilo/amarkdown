@@ -9,20 +9,26 @@
 # Set CHECK_ONLINE=1 to let cargo fetch (e.g. on a fresh machine).
 # Pass --fast for the inner loop: skips the heavy headless_theme*.rs suites (including the
 # 208-PNG golden snapshot test); full check (and CI) must still run before merge.
+# Pass --jobs N to run the full test suite in N parallel shards via scripts/test-shards.sh.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 fast=0
-for arg in "$@"; do
-  case "$arg" in
-    --fast) fast=1 ;;
+jobs=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --fast) fast=1; shift ;;
+    --jobs)
+      [[ $# -ge 2 ]] || { echo "--jobs needs a positive integer" >&2; exit 2; }
+      [[ "$2" =~ ^[1-9][0-9]*$ ]] || { echo "invalid --jobs: $2" >&2; exit 2; }
+      jobs="$2"; shift 2 ;;
     -h|--help)
-      echo "usage: bash scripts/check.sh [--fast]"
+      echo "usage: bash scripts/check.sh [--fast] [--jobs N]"
       exit 0
       ;;
     *)
-      echo "unknown argument: $arg (usage: bash scripts/check.sh [--fast])" >&2
+      echo "unknown argument: $1 (usage: bash scripts/check.sh [--fast] [--jobs N])" >&2
       exit 2
       ;;
   esac
@@ -113,10 +119,14 @@ else
 fi
 mark_stage clippy
 
-if [[ "${CHECK_ONLINE:-0}" == "1" ]]; then
-  run_tests 1
+if [[ "$fast" == "1" || "$jobs" == "1" ]]; then
+  if [[ "${CHECK_ONLINE:-0}" == "1" ]]; then
+    run_tests 1
+  else
+    run_tests 0
+  fi
 else
-  run_tests 0
+  bash scripts/test-shards.sh --jobs "$jobs"
 fi
 mark_stage tests
 
