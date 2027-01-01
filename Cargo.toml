@@ -1,6 +1,6 @@
 [package]
 name = "amarkdown"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "AMarkdown — a single-file Markdown editor and viewer built with Rust + Rune"
 publish = false

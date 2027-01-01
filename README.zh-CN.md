@@ -136,7 +136,7 @@ CARGO_BUILD_JOBS=5 cargo build --offline
 
 ```sh
 bash scripts/build-apk-debug.sh
-# signed output: /sdcard/Download/amarkdown-debug.apk (versionName 0.1.0+<short sha>)
+# signed output: /sdcard/Download/amarkdown-debug.apk (versionName 0.1.1+<short sha>)
 ```
 
 在此宿主上，脚本运行可用的本地管线：**release 配置 Rust cdylib**（`opt-level = 3`、fat LTO、`codegen-units = 1`、剥离符号；16 KiB ELF 对齐、box64 链接重试）、Kotlin + D8 **包含 Kotlin 标准库**、aapt2 资源、16 KiB 对齐 ZIP、NP Manager `np_sign_apk`，以及硬性验证（DEX 包含 `Intrinsics`/`MainActivity`，`resources.arsc` 4 字节对齐，`.so` 以 16 KiB 对齐存储，V2/V3 签名）。`--profile dev` 构建之前的调试 cdylib 以便对比；`--no-sign` 仅构建未签名 APK；`--keep-build` 保留 `/tmp/opencode/apkbuild-debug`。前置条件、日志和设备检查清单见 [`docs/android-build.md`](docs/android-build.md)。

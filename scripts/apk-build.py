@@ -575,6 +575,17 @@ def verify_final_apk(apk: Path, expected_lib_sha: str, apksigner: Path | None, v
     log(f"SHA-256: {hashlib.sha256(data).hexdigest()}")
 
 
+def crate_version() -> str:
+    try:
+        text = (REPO / "Cargo.toml").read_text(encoding="utf-8")
+        match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+        if match:
+            return match.group(1)
+    except Exception:
+        pass
+    return "0.1.1"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build and NP-sign the AMarkdown debug APK on this host")
     parser.add_argument("--output", default="/sdcard/Download/amarkdown-debug.apk", help="signed APK output path (must be /sdcard visible when signing)")
@@ -582,8 +593,8 @@ def main() -> None:
     parser.add_argument("--target-dir", default=os.environ.get("APK_CARGO_TARGET_DIR", "/tmp/opencode/amarkdown-target-apk"), help="cargo target dir for the Android library build")
     parser.add_argument("--build-dir", default="/tmp/opencode/apkbuild-debug", help="scratch build directory")
     parser.add_argument("--jobs", type=int, default=int(os.environ.get("CARGO_BUILD_JOBS", "4")), help="cargo jobs")
-    parser.add_argument("--version-code", type=int, default=1)
-    parser.add_argument("--version-name", default=None, help="default 0.1.0+<short git sha>")
+    parser.add_argument("--version-code", type=int, default=2)
+    parser.add_argument("--version-name", default=None, help="default <Cargo version>+<short git sha>")
     parser.add_argument("--no-sign", action="store_true", help="skip NP Manager signing (verify unsigned APK only)")
     parser.add_argument("--keep-build", action="store_true", help="keep the scratch build directory")
     target_group = parser.add_mutually_exclusive_group()
@@ -597,7 +608,7 @@ def main() -> None:
             sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, text=True).strip()
         except Exception:
             sha = "unknown"
-        args.version_name = f"0.1.0+{sha}"
+        args.version_name = f"{crate_version()}+{sha}"
 
     output = Path(args.output)
     if not args.no_sign:

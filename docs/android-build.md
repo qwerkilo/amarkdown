@@ -74,7 +74,7 @@ timings; it is only for local iteration and is never a substitute for the full c
 bash scripts/build-apk-debug.sh
 # signed output: /sdcard/Download/amarkdown-debug.apk  (also /mnt/sdcard/Download/...)
 bash scripts/build-apk-debug.sh --no-sign --output /tmp/opencode/amarkdown-debug-unsigned.apk
-bash scripts/build-apk-debug.sh --profile dev --keep-build --version-name 0.1.0+debug-manual
+bash scripts/build-apk-debug.sh --profile dev --keep-build --version-name 0.1.1+debug-manual
 bash scripts/build-apk-debug.sh --clean-target   # remove the target dir after the final build
 ```
 
@@ -97,7 +97,7 @@ reuse it for the next rebuild):
   sizes until NP's re-layout keeps `.so` at a 16 KiB-aligned offset.
 - Final gate: `zipfile.testzip`, ELF `PT_LOAD` alignment ≥ `0x4000`, stored-entry alignment,
   `apksigner verify --verbose --print-certs` (V2/V3) and SHA-256/size printout. Default
-  `versionName` is `0.1.0+<short git sha>`; `--version-code` defaults to 1. Scratch files live
+  `versionName` is `0.1.1+<short git sha>`; `--version-code` defaults to 1. Scratch files live
   under `/tmp/opencode/apkbuild-debug` unless `--keep-build`; the Android target dir defaults to
   `/tmp/opencode/amarkdown-target-apk` (`APK_CARGO_TARGET_DIR` overrides).
 - `--no-sign` builds and verifies the unsigned APK locally (must be under `/sdcard` only when
@@ -139,7 +139,7 @@ See Rune's `ANDROID.md` and `crates/rune-cli/README.md` for all flags.
 - Direct device reads via NP tools (`np_device_crash_report`, `np_device_logcat`) require
   **explicit user confirmation** for each call (`confirm=true`); explain what will be read and
   wait for the user before calling them. `np_device_status` is read-only and needs no confirm.
-- Include the `versionName` (now `0.1.0+<short sha>`) and APK SHA-256 when reporting a result
+- Include the `versionName` (now `0.1.1+<short sha>`) and APK SHA-256 when reporting a result
   so the exact build is identifiable.
 
 ## After install

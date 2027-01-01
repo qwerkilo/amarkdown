@@ -530,7 +530,7 @@ simulate a read-only target (tests run as root so chmod alone cannot exercise fa
 
 ```sh
 bash scripts/build-apk-debug.sh
-# signed output: /sdcard/Download/amarkdown-debug.apk (versionName 0.1.0+<short sha>)
+# signed output: /sdcard/Download/amarkdown-debug.apk (versionName 0.1.1+<short sha>)
 ```
 
 On this host the script runs the working local pipeline: **release-profile Rust cdylib**
