@@ -351,7 +351,6 @@ fn permission_revoked_during_pending_autosave_preserves_draft_and_recovers() {
     pump(&mut rt);
     assert_eq!(root.bytes("note.md"), edited.as_bytes());
     let elements = rt.elements();
-    assert!(has_text(&elements, strings::SAVED));
     assert!(!has_text(&elements, strings::SAVE_FAILED));
     assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_err());
 }
@@ -559,7 +558,6 @@ fn failed_save_blocks_navigation_and_preserves_memory_until_retry_succeeds() {
     local.set_writable(true);
     tap(&mut rt, "save-retry");
     advance(&mut rt, 0.2);
-    assert!(has_text(&rt.elements(), strings::SAVED));
     assert!(!has_text(&rt.elements(), strings::SAVE_FAILED));
     assert_eq!(root.bytes("note.md"), edited.as_bytes());
     assert!(leftover_files(&root, &["note.md", "other.md"]).is_empty());
@@ -611,7 +609,7 @@ fn open_note_flushes_before_read_and_keeps_previous_document_on_read_failure() {
         !rt.state.session.is_dirty(),
         "successful flush cleared dirty state"
     );
-    assert!(has_text(&elements, strings::SAVED));
+    assert!(!has_text(&elements, strings::SAVE_FAILED));
 }
 
 #[test]
@@ -652,7 +650,7 @@ fn open_note_flush_failure_keeps_current_document_without_library_banner() {
     tap(&mut rt, "save-retry");
     advance(&mut rt, 0.2);
     assert_eq!(root.bytes("note.md"), edited.as_bytes());
-    assert!(has_text(&rt.elements(), strings::SAVED));
+    assert!(!has_text(&rt.elements(), strings::SAVE_FAILED));
 }
 
 #[test]

@@ -15,7 +15,7 @@ pub use amarkdown::files::{Entry, FileError, FileProvider, LocalDir};
 pub use amarkdown::root::{FolderState, NotesRoot, RootBackend};
 #[allow(unused_imports)]
 pub use amarkdown::settings::{
-    AppearanceMode, FontSize, KEY_CUSTOM_THEMES, MemorySettings, SettingsStore,
+    AppearanceMode, FontSize, KEY_AUTOSAVE, KEY_CUSTOM_THEMES, MemorySettings, SettingsStore,
 };
 use amarkdown::share::{ShareError, Sharer};
 use amarkdown::theme_file::{ThemeFileIo, ThemeFileOpenOutcome, ThemeFileSaveOutcome};
@@ -92,15 +92,38 @@ pub fn pump_until_elements(
 // ---------------------------------------------------------------------------------------------
 
 pub fn launch_in(root: &Path) -> Runtime<State> {
-    let mut rt = app_with_state(State::new(root)).headless_runtime(WINDOW, Env::new(false, 2.0));
+    let mut rt =
+        app_with_state(autosave_on_state(root)).headless_runtime(WINDOW, Env::new(false, 2.0));
     pump(&mut rt);
     rt
+}
+
+/// Launches with an explicit autosave preference; `false` is the production default.
+pub fn launch_in_with_autosave(root: &Path, autosave: bool) -> Runtime<State> {
+    let mut rt = app_with_state(state_with_autosave(root, autosave))
+        .headless_runtime(WINDOW, Env::new(false, 2.0));
+    pump(&mut rt);
+    rt
+}
+
+pub fn autosave_on_state(root: &Path) -> State {
+    legacy_autosave_state(State::new(root))
+}
+
+pub fn state_with_autosave(root: &Path, autosave: bool) -> State {
+    let store = MemorySettings::new();
+    let _ = store.set(KEY_AUTOSAVE, if autosave { "true" } else { "false" });
+    State::with_settings(NotesRoot::local(LocalDir::new(root)), store)
 }
 
 pub fn launch_with_local(root: &Path) -> (Runtime<State>, LocalDir) {
     let dir = LocalDir::new(root);
     let handle = dir.clone();
-    let state = State::with_root(NotesRoot::local(dir));
+    let state = State::with_settings(NotesRoot::local(dir), {
+        let store = MemorySettings::new();
+        let _ = store.set(KEY_AUTOSAVE, "true");
+        store
+    });
     let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(false, 2.0));
     pump(&mut rt);
     (rt, handle)
@@ -111,9 +134,23 @@ pub fn launch_state(state: State, dark: bool) -> Runtime<State> {
 }
 
 pub fn launch_state_in(state: State, dark: bool, size: (f32, f32)) -> Runtime<State> {
-    let mut rt = app_with_state(state).headless_runtime(size, Env::new(dark, 2.0));
+    let mut rt =
+        app_with_state(legacy_autosave_state(state)).headless_runtime(size, Env::new(dark, 2.0));
     pump(&mut rt);
     rt
+}
+
+/// Launches without forcing the legacy debounce-autosave behavior (for default-off tests).
+pub fn launch_state_raw(state: State, dark: bool) -> Runtime<State> {
+    let mut rt = app_with_state(state).headless_runtime(WINDOW, Env::new(dark, 2.0));
+    pump(&mut rt);
+    rt
+}
+
+pub fn legacy_autosave_state(mut state: State) -> State {
+    state.settings.autosave = true;
+    state.session.set_autosave_enabled(true, 0.0);
+    state
 }
 
 pub fn launch_state_with_clipboard(
@@ -121,7 +158,8 @@ pub fn launch_state_with_clipboard(
     dark: bool,
     size: (f32, f32),
 ) -> (Runtime<State>, rune::clipboard::MemoryClipboard) {
-    let mut rt = app_with_state(state).headless_runtime(size, Env::new(dark, 2.0));
+    let mut rt =
+        app_with_state(legacy_autosave_state(state)).headless_runtime(size, Env::new(dark, 2.0));
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     pump(&mut rt);
@@ -129,16 +167,16 @@ pub fn launch_state_with_clipboard(
 }
 
 pub fn launch_local(root: &Path, dark: bool) -> Runtime<State> {
-    launch_state(State::new(root), dark)
+    launch_state(autosave_on_state(root), dark)
 }
 
 pub fn launch_theme(root: &Path, dark: bool) -> Runtime<State> {
-    launch_state(State::new(root), dark)
+    launch_state(autosave_on_state(root), dark)
 }
 
 /// Launches a local-notes app with an injected external file-manager seam.
 pub fn launch_in_with_external(root: &Path, docs: FakeExternalDocuments) -> Runtime<State> {
-    launch_state(State::new(root).with_external_documents(docs), false)
+    launch_state(autosave_on_state(root).with_external_documents(docs), false)
 }
 
 pub fn launch_default() -> Runtime<State> {
@@ -674,7 +712,8 @@ pub fn open_edit(rt: &mut Runtime<State>, name: &str) {
 
 /// Launches the app at an explicit viewport size for layout geometry checks.
 pub fn launch_in_viewport(root: &Path, size: (f32, f32)) -> Runtime<State> {
-    let mut rt = app_with_state(State::new(root)).headless_runtime(size, Env::new(false, 2.0));
+    let mut rt =
+        app_with_state(autosave_on_state(root)).headless_runtime(size, Env::new(false, 2.0));
     pump(&mut rt);
     rt
 }

@@ -754,7 +754,7 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
         has_text(&elements, "保存中…"),
         "insertion arms the autosave status"
     );
-    assert!(!has_text(&elements, "已自动保存"));
+    assert!(!has_text(&elements, "已保存"));
     assert_eq!(
         root.bytes("note.md"),
         "开头结尾".as_bytes(),
@@ -779,7 +779,7 @@ fn selecting_tabs_inserts_snippet_at_caret_closes_palette_and_autosaves() {
         "debounced autosave writes the inserted snippet bytes"
     );
     let elements = rt.elements();
-    assert!(has_text(&elements, "已自动保存"));
+    assert!(has_text(&elements, "已保存"));
     assert!(!has_text(&elements, "保存中…"));
 }
 
@@ -1048,7 +1048,7 @@ fn insertion_falls_back_to_appending_at_end_when_no_usable_caret() {
     assert_eq!(rt.state.session.source(), after);
     advance(&mut rt, 0.7);
     assert_eq!(root.bytes("note.md"), after.as_bytes());
-    assert!(has_text(&rt.elements(), "已自动保存"));
+    assert!(has_text(&rt.elements(), "已保存"));
 
     // (b) Out-of-range caret bytes on a synced editor also append at the end safely.
     let root = TempRoot::new("fallback-caret");

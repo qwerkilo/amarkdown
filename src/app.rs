@@ -120,10 +120,12 @@ impl State {
         sharer: Box<dyn Sharer>,
     ) -> Self {
         let settings = AppSettings::load(store.as_ref());
+        let mut session = EditingSession::default();
+        session.set_autosave_enabled(settings.autosave, 0.0);
         Self {
             surface: AppSurface::default(),
             library: LibrarySession::new(root),
-            session: EditingSession::default(),
+            session,
             index: DocumentIndex::default(),
             instant: InstantPreview::default(),
             images: ImageStore::default(),
@@ -187,6 +189,16 @@ impl State {
     pub fn set_wrap_code(&mut self, wrap_code: bool) {
         let store = self.settings_store.as_ref();
         self.settings.set_wrap_code(wrap_code, store);
+    }
+
+    /// Enables or disables debounced autosave, applies it to the current session immediately and
+    /// persists it. Disabling cancels a pending debounce and leaves a dirty draft unsaved.
+    pub fn set_autosave(&mut self, on: bool, tx: &mut Tx) {
+        let store = self.settings_store.as_ref();
+        self.settings.set_autosave(on, store);
+        if let Some(due) = self.session.set_autosave_enabled(on, tx.clock()) {
+            tx.wake_at(due);
+        }
     }
 
     /// Selects the theme motion intensity, applies it immediately and persists it.
@@ -938,7 +950,17 @@ impl State {
     /// document clears its active URI and closes its independent session instead.
     pub fn back_to_library(&mut self, tx: &mut Tx) {
         self.commit_block_editor_state(tx);
-        if self.active_provider_flush().is_err() {
+        if !self.settings.autosave && self.session.doc().is_some() && self.session.is_dirty() {
+            self.surface.open_unsaved_prompt();
+            return;
+        }
+        self.leave_document(tx, true);
+    }
+
+    /// Leaves the document for the library (or clears an external document), optionally flushing
+    /// first. Shared by normal back, prompt-save and prompt-discard paths.
+    fn leave_document(&mut self, _tx: &mut Tx, flush: bool) {
+        if flush && self.active_provider_flush().is_err() {
             if !self.external_active {
                 let _ = self.apply_library_failure();
             }
@@ -954,6 +976,22 @@ impl State {
         self.instant.reset();
         self.surface.show_library();
         self.library.dismiss_open_error();
+    }
+
+    /// Unsaved prompt 「保存」: save the dirty draft, then leave on success; on failure stay on the
+    /// document with the existing save-failure/retry state.
+    pub fn save_unsaved_and_leave(&mut self, tx: &mut Tx) {
+        self.surface.close_unsaved_prompt();
+        if self.save_document(tx) {
+            self.leave_document(tx, false);
+        }
+    }
+
+    /// Unsaved prompt 「不保存」: restore the on-disk source and leave without writing.
+    pub fn discard_unsaved_and_leave(&mut self, tx: &mut Tx) {
+        self.surface.close_unsaved_prompt();
+        self.session.discard_unsaved();
+        self.leave_document(tx, false);
     }
 
     /// Flushes the open document through whichever provider owns it: the library root for a
@@ -984,6 +1022,9 @@ impl State {
     /// Lifecycle flush: a library write failure re-syncs folder authorization and shows the gate;
     /// an external write failure keeps the external document visible with 「保存失败」 + retry.
     fn flush_on_lifecycle(&mut self) {
+        if !self.settings.autosave {
+            return;
+        }
         if self.active_provider_flush().is_ok() || self.external_active {
             return;
         }
@@ -2216,6 +2257,7 @@ fn on_back_gesture(s: &mut State, event: BackGestureEvent, tx: &mut Tx) -> bool 
 /// or an open surface overlay). The bare library lets Android handle Back itself.
 fn system_back_available(s: &State) -> bool {
     matches!(s.surface.screen(), Screen::Preview | Screen::Edit)
+        || s.surface.unsaved_prompt_open()
         || s.surface.settings_open()
         || s.surface.directory_manager_open()
         || s.surface.theme_selector_open()
@@ -2228,6 +2270,10 @@ fn system_back_available(s: &State) -> bool {
 /// System back first dismisses reading mode or the topmost overlay; otherwise a document screen
 /// behaves like its in-app back button (flush draft, then return to the library).
 fn system_back_committed(s: &mut State, tx: &mut Tx) -> bool {
+    if s.surface.unsaved_prompt_open() {
+        s.surface.close_unsaved_prompt();
+        return true;
+    }
     if s.surface.is_reading() {
         s.surface.exit_reading();
         return true;

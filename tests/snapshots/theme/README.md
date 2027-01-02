@@ -333,7 +333,7 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   upstream 2.23:1。测试静态计数由 509 增至 518（工单 13 初始新增 9 项
   `tests/headless_instant_find.rs`，§48），两轴评审修复再新增 7 项 `headless_instant_find`
   回归与 1 项 `headless_theme` 52 主题查找面板矩阵至 526，工单 15 最终整合再新增 3 项
-  `tests/headless_theme_instant_integration.rs` + 1 项 `tests/headless_directories.rs` 整合回归至 530，工单 01–06 的文档派生索引切片与两轴评审修复累计新增 39 项至 **575 项**（§50–§56），未改动任何 golden PNG，208 张仍与上述基线逐字节一致；
+  `tests/headless_theme_instant_integration.rs` + 1 项 `tests/headless_directories.rs` 整合回归至 530，工单 01–06 的文档派生索引切片与两轴评审修复累计新增 39 项至 **579 项**（§50–§56），未改动任何 golden PNG，208 张仍与上述基线逐字节一致；
   `tests/headless_theme.rs::theme_controls_exist_only_in_the_settings_dialog`
   同步预览顶栏 7 按钮断言；详见 `docs/amarkdown-audit.md` §48–§49。
 
@@ -347,3 +347,11 @@ CARGO_TARGET_DIR=/tmp/opencode/amarkdown-target \
   208 张与工单 13 评审修复基线逐字节一致；`git diff --name-only 4cf6d61..HEAD -- tests/snapshots/theme`
   仅含本 README（无 PNG 变更）。静态测试 530 项（+3 `headless_theme_instant_integration` +
   1 `headless_directories`），完整门禁记录见 `docs/amarkdown-audit.md` §49。
+
+- **自动保存默认关闭与退出提醒（2027-01-02）**有意重新生成 **156 张基线**：全部 52 主题的
+  `preview.png`、`blocks.png`、`edit-palette.png`，原因是保存状态文案由「已自动保存」改为
+  「已保存」并新增自动保存开关/未保存状态；其余 **52 张 `library.png`** 逐字节不变。
+  精确 208 张目录树、208 张 SHA-256 互异、尺寸与场景数量不变；总大小 **18,073,448 字节
+  （约 17.2 MiB）**，单张 **43,660–138,056 字节**；联合审计保持 **6,136 文字区域 / 3,432 边框
+  区域**（书房子集 236/132），最差渲染字形对比度 Study 3.63:1、upstream 2.23:1；新增 4 项
+  `headless_autosave` 验收测试至 **579 项**，详见 `docs/amarkdown-audit.md` §57。

@@ -16,7 +16,7 @@ use common::*;
 /// Launches the real app on the repository's fixtures directory and opens one fixture card.
 fn open_fixture(name: &str) -> Runtime<State> {
     let mut rt = launch_default();
-    rt.click_by_role("button", name);
+    open_card(&mut rt, name);
     pump(&mut rt);
     rt
 }

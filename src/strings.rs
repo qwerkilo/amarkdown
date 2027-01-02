@@ -341,8 +341,14 @@ pub const FOLDER_PERMISSION_ERROR: &str = "系统未授予文件夹读写授权�
 pub const PREVIEW: &str = "预览";
 /// Autosave status copy: a debounced write is pending.
 pub const SAVING: &str = "保存中…";
-/// Autosave status copy: the latest source is on disk.
-pub const SAVED: &str = "已自动保存";
+/// Save status copy: the latest source is on disk.
+pub const SAVED: &str = "已保存";
+/// Save status copy: autosave is off and the in-memory draft differs from disk.
+pub const UNSAVED: &str = "有未保存更改";
+/// Exit prompt shown when leaving a dirty document with autosave disabled.
+pub const UNSAVED_TITLE: &str = "未保存的修改";
+pub const UNSAVED_BODY: &str = "当前文档有未保存的修改，是否保存？";
+pub const DISCARD: &str = "不保存";
 /// Help text for the explicit manual-save action.
 pub const SAVE_HELP: &str = "立即保存当前文档";
 /// Non-blocking confirmation after an explicit manual save succeeds.
@@ -377,6 +383,9 @@ pub const FONT_LARGE: &str = "大";
 pub const FONT_EXTRA_LARGE: &str = "特大";
 pub const SETTINGS_WRAP: &str = "换行";
 pub const WRAP_CODE_LABEL: &str = "代码块自动换行";
+pub const SETTINGS_SAVE: &str = "保存";
+pub const AUTOSAVE_LABEL: &str = "自动保存";
+pub const AUTOSAVE_HELP: &str = "编辑停止后自动写入磁盘；关闭时请使用「保存」按钮或退出时确认";
 /// Theme motion settings section, intensity radios and the four protection switches.
 pub const SETTINGS_MOTION: &str = "主题动效";
 pub const SETTINGS_MOTION_NOTE: &str =

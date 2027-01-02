@@ -279,7 +279,7 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
     // Autosave is armed (debounced): status flips to 保存中…, file on disk still old.
     let elements = rt.elements();
     assert!(has_text(&elements, "保存中…"), "autosave status hovers");
-    assert!(!has_text(&elements, "已自动保存"));
+    assert!(!has_text(&elements, "已保存"));
     assert_eq!(root.bytes("note.md"), "开头结尾".as_bytes());
 
     // Caret sits at the end of the inserted image markdown, before 结尾.
@@ -294,7 +294,7 @@ fn selecting_embed_image_inserts_jpeg_data_url_at_caret_and_autosaves() {
         "debounced autosave writes the embedded image into the file bytes"
     );
     let elements = rt.elements();
-    assert!(has_text(&elements, "已自动保存"));
+    assert!(has_text(&elements, "已保存"));
     assert!(!has_text(&elements, "保存中…"));
 }
 
@@ -390,7 +390,7 @@ fn cancelled_picker_leaves_document_and_autosave_untouched() {
     );
     assert!(!rt.state.session.is_dirty(), "cancel schedules no autosave");
     let elements = rt.elements();
-    assert!(has_text(&elements, "已自动保存"));
+    assert!(has_text(&elements, "已保存"));
     assert!(!has_text(&elements, "保存中…"));
     assert!(
         elements
@@ -400,7 +400,7 @@ fn cancelled_picker_leaves_document_and_autosave_untouched() {
 
     advance(&mut rt, 1.0);
     assert_eq!(root.bytes("note.md"), "原文".as_bytes());
-    assert!(has_text(&rt.elements(), "已自动保存"));
+    assert!(has_text(&rt.elements(), "已保存"));
 
     type_text(&mut rt, "续");
     assert_eq!(rt.state.session.source(), "原文续");
@@ -457,7 +457,7 @@ fn corrupt_image_shows_nonblocking_error_and_keeps_document_untouched() {
             .contains(strings::IMAGE_ERROR_INVALID),
         "error announced in the accessibility tree"
     );
-    assert!(has_text(&elements, "已自动保存"));
+    assert!(has_text(&elements, "已保存"));
     assert!(!has_text(&elements, "保存中…"));
     assert!(!has_text(&elements, "保存失败"));
     assert!(
@@ -473,7 +473,7 @@ fn corrupt_image_shows_nonblocking_error_and_keeps_document_untouched() {
     assert_eq!(rt.state.session.source(), "原文续");
     advance(&mut rt, 0.7);
     assert_eq!(root.bytes("note.md"), "原文续".as_bytes());
-    assert!(has_text(&rt.elements(), "已自动保存"));
+    assert!(has_text(&rt.elements(), "已保存"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -531,7 +531,7 @@ fn pasting_clipboard_image_uses_image_pipeline_and_text_paste_still_works() {
         source.as_bytes(),
         "pasted image reaches the saved file through autosave"
     );
-    assert!(has_text(&rt.elements(), "已自动保存"));
+    assert!(has_text(&rt.elements(), "已保存"));
 
     // Normal text paste still falls through to the editor's default plain-text insertion.
     board.set_content(rune::ClipboardContent::new("文字"));
@@ -782,7 +782,7 @@ fn pending_platform_picker_result_is_embedded_when_polled() {
         source.as_bytes(),
         "polled pick result reaches autosave"
     );
-    assert!(has_text(&rt.elements(), "已自动保存"));
+    assert!(has_text(&rt.elements(), "已保存"));
 }
 
 // ---------------------------------------------------------------------------------------------

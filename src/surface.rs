@@ -71,6 +71,7 @@ pub struct AppSurface {
     directory_manager_open: bool,
     theme_selector_open: bool,
     share_sheet_open: bool,
+    unsaved_prompt: bool,
     document_notice: Option<DocumentNotice>,
     theme_editor: ThemeEditorSession,
     theme_notice: Option<ThemeNotice>,
@@ -116,6 +117,24 @@ impl AppSurface {
     /// Whether the document share sheet is showing over preview/edit.
     pub fn share_sheet_open(&self) -> bool {
         self.share_sheet_open
+    }
+
+    /// Whether the unsaved-changes exit prompt is showing over a document screen.
+    pub fn unsaved_prompt_open(&self) -> bool {
+        self.unsaved_prompt
+    }
+
+    /// Opens the unsaved-changes exit prompt on a document screen, closing other overlays.
+    pub fn open_unsaved_prompt(&mut self) {
+        if matches!(self.screen, Screen::Preview | Screen::Edit) {
+            self.close_all_overlays();
+            self.unsaved_prompt = true;
+        }
+    }
+
+    /// Closes the unsaved-changes exit prompt (cancel).
+    pub fn close_unsaved_prompt(&mut self) {
+        self.unsaved_prompt = false;
     }
 
     /// Transient copy/share toast currently showing, if any.
@@ -178,6 +197,7 @@ impl AppSurface {
         self.directory_manager_open = false;
         self.theme_selector_open = false;
         self.share_sheet_open = false;
+        self.unsaved_prompt = false;
         self.clear_theme_transients();
     }
 

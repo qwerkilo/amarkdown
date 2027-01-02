@@ -1,2 +1,6 @@
 [net]
 git-fetch-with-cli = true
+
+[env]
+# Rune font shaping sits near the default 2 MiB libtest thread stack; keep tests deterministic.
+RUST_MIN_STACK = "8388608"

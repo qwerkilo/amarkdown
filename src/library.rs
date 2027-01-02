@@ -1851,6 +1851,38 @@ fn settings_wrap_row(theme: &StudyTheme, on: bool) -> El {
         .on_press(|s: &mut State| s.set_wrap_code(!s.settings.wrap_code))
 }
 
+fn settings_autosave_row(theme: &StudyTheme, on: bool) -> El {
+    let p = theme.palette;
+    row()
+        .key("settings-autosave")
+        .role("switch")
+        .label(strings::AUTOSAVE_LABEL)
+        .help(strings::AUTOSAVE_HELP)
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(12.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(
+            text(strings::AUTOSAVE_LABEL)
+                .grow(1.0)
+                .min_w(0.0)
+                .font(TextStyle::new(13.0, 600.0).lh(18.0))
+                .color(p.ink),
+        )
+        .child(settings_switch_track(theme, on))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.set_autosave(!s.settings.autosave, tx);
+        })
+}
+
 fn settings_entry_button(
     theme: &StudyTheme,
     key: &'static str,
@@ -3026,6 +3058,8 @@ fn settings_dialog(s: &State, theme: &StudyTheme, cx: &mut Cx<State>, layer: &mu
         .child(fonts)
         .child(settings_section_heading(theme, strings::SETTINGS_WRAP))
         .child(settings_wrap_row(theme, s.settings.wrap_code))
+        .child(settings_section_heading(theme, strings::SETTINGS_SAVE))
+        .child(settings_autosave_row(theme, s.settings.autosave))
         .child(settings_section_heading(theme, strings::SETTINGS_MOTION))
         .child(
             text(strings::SETTINGS_MOTION_NOTE)

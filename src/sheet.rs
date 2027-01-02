@@ -217,5 +217,8 @@ pub(crate) fn app_root(
         layer.push(notice);
     }
     add_layers(&mut layer, cx);
+    if s.surface.unsaved_prompt_open() {
+        crate::view::unsaved_prompt(s, theme, cx, &mut layer);
+    }
     root(body, layer)
 }

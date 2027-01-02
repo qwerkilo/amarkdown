@@ -12,6 +12,7 @@ use crate::wire::settings as settings_wire;
 pub const KEY_APPEARANCE: &str = "appearance";
 pub const KEY_FONT_SIZE: &str = "font_size";
 pub const KEY_WRAP_CODE: &str = "wrap_code";
+pub const KEY_AUTOSAVE: &str = "autosave";
 pub const KEY_THEME_LIGHT: &str = "theme_light";
 pub const KEY_THEME_DARK: &str = "theme_dark";
 pub const KEY_CUSTOM_THEMES: &str = "custom_themes";
@@ -214,6 +215,8 @@ pub struct AppSettings {
     pub font_size: FontSize,
     /// Wrap long lines in preview code blocks (built-in and enhanced).
     pub wrap_code: bool,
+    /// Automatically write edits after the debounce; off by default, with explicit manual save.
+    pub autosave: bool,
     /// Theme preset ID stored in the light theme slot (default 书房浅色).
     pub light_theme: String,
     /// Theme preset ID stored in the dark theme slot (default 书房深色).
@@ -230,6 +233,7 @@ impl Default for AppSettings {
             appearance: AppearanceMode::System,
             font_size: FontSize::Standard,
             wrap_code: true,
+            autosave: false,
             light_theme: theme::STUDY_LIGHT_ID.to_owned(),
             dark_theme: theme::STUDY_DARK_ID.to_owned(),
             custom_themes: Vec::new(),
@@ -269,6 +273,11 @@ impl AppSettings {
             .as_deref()
             .and_then(parse_bool)
             .unwrap_or(default.wrap_code);
+        let autosave = store
+            .get(KEY_AUTOSAVE)
+            .as_deref()
+            .and_then(parse_bool)
+            .unwrap_or(default.autosave);
         let custom_themes = store
             .get(KEY_CUSTOM_THEMES)
             .as_deref()
@@ -289,6 +298,7 @@ impl AppSettings {
             appearance,
             font_size,
             wrap_code,
+            autosave,
             light_theme,
             dark_theme,
             custom_themes,
@@ -447,6 +457,17 @@ impl AppSettings {
     pub fn set_wrap_code(&mut self, wrap_code: bool, store: &dyn SettingsStore) {
         self.wrap_code = wrap_code;
         let _ = store.set(KEY_WRAP_CODE, self.wrap_code_value());
+    }
+
+    /// Serialized boolean value for [`Self::autosave`].
+    pub fn autosave_value(&self) -> &'static str {
+        bool_str(self.autosave)
+    }
+
+    /// Enables or disables debounced autosave in memory and persists it.
+    pub fn set_autosave(&mut self, autosave: bool, store: &dyn SettingsStore) {
+        self.autosave = autosave;
+        let _ = store.set(KEY_AUTOSAVE, self.autosave_value());
     }
 
     /// Selects the theme motion intensity in memory and persists it; store failures keep the

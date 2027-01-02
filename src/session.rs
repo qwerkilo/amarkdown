@@ -20,6 +20,7 @@ pub enum SaveStatus {
     Saved,
     Saving,
     Failed,
+    Unsaved,
 }
 
 impl SaveStatus {
@@ -29,6 +30,7 @@ impl SaveStatus {
             SaveStatus::Saved => strings::SAVED,
             SaveStatus::Saving => strings::SAVING,
             SaveStatus::Failed => strings::SAVE_FAILED,
+            SaveStatus::Unsaved => strings::UNSAVED,
         }
     }
 }
@@ -108,12 +110,26 @@ pub struct PollOutcome {
 }
 
 /// The open document together with its source buffer and autosave state.
-#[derive(Default)]
 pub struct EditingSession {
     doc: Option<Document>,
     /// App-owned editing model bound to the source `TextArea`.
     editor: TextEdit,
     autosave: Autosave,
+    /// Whether edits arm the debounced autosave; `State` applies the user setting.
+    autosave_enabled: bool,
+}
+
+impl Default for EditingSession {
+    fn default() -> Self {
+        Self {
+            doc: None,
+            editor: TextEdit::default(),
+            autosave: Autosave::default(),
+            // Direct session tests keep legacy debounce behavior; State applies the app setting
+            // (off by default) through `set_autosave_enabled`.
+            autosave_enabled: true,
+        }
+    }
 }
 
 impl EditingSession {
@@ -177,6 +193,7 @@ impl EditingSession {
         known_changes: Option<Vec<SourceChange>>,
     ) -> EditOutcome {
         let text = self.editor.text.clone();
+        let autosave_enabled = self.autosave_enabled;
         let Some(doc) = self.doc.as_mut() else {
             return EditOutcome::unchanged();
         };
@@ -192,6 +209,10 @@ impl EditingSession {
         let due = if doc.source == self.autosave.saved_source {
             // Reverted to exactly what is on disk: nothing to write.
             self.autosave.status = SaveStatus::Saved;
+            self.autosave.due = None;
+            None
+        } else if !autosave_enabled {
+            self.autosave.status = SaveStatus::Unsaved;
             self.autosave.due = None;
             None
         } else {
@@ -312,6 +333,47 @@ impl EditingSession {
         self.doc.as_ref().is_some_and(|doc| {
             doc.source != self.autosave.saved_source || self.autosave.due.is_some()
         })
+    }
+
+    /// Applies the user's autosave setting to this session. Disabling cancels any pending
+    /// debounce and marks a dirty draft `Unsaved`; enabling arms a fresh debounce for a dirty
+    /// draft and returns its deadline for the coordinator to wake at.
+    pub fn set_autosave_enabled(&mut self, enabled: bool, now: f64) -> Option<f64> {
+        if self.autosave_enabled == enabled {
+            return None;
+        }
+        self.autosave_enabled = enabled;
+        let dirty = self
+            .doc
+            .as_ref()
+            .is_some_and(|doc| doc.source != self.autosave.saved_source);
+        if !enabled {
+            self.autosave.due = None;
+            if dirty && self.autosave.status != SaveStatus::Failed {
+                self.autosave.status = SaveStatus::Unsaved;
+            } else if !dirty {
+                self.autosave.status = SaveStatus::Saved;
+            }
+            None
+        } else if dirty {
+            self.autosave.status = SaveStatus::Saving;
+            let due = now + AUTOSAVE_DEBOUNCE;
+            self.autosave.due = Some(due);
+            Some(due)
+        } else {
+            None
+        }
+    }
+
+    /// Discards in-memory edits and restores the last source known to be on disk.
+    pub fn discard_unsaved(&mut self) {
+        let saved = self.autosave.saved_source.clone();
+        if let Some(doc) = self.doc.as_mut() {
+            doc.source = saved.clone();
+        }
+        self.editor.replace_text(saved);
+        self.autosave.due = None;
+        self.autosave.status = SaveStatus::Saved;
     }
 
     /// Absolute app-clock time (seconds) when the pending debounced write is due, if any.

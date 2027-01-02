@@ -477,6 +477,7 @@ pub(crate) fn save_status(s: &State, theme: &StudyTheme) -> El {
         SaveStatus::Saved => p.accent,
         SaveStatus::Saving => p.muted,
         SaveStatus::Failed => p.ink,
+        SaveStatus::Unsaved => p.accent,
     };
     let mut widget = row()
         .key("save-status")
@@ -2240,6 +2241,71 @@ fn share_action_button(
         button = button.border(1.0, p.border);
     }
     button
+}
+
+/// Unsaved-changes exit prompt shown when autosave is off and the user leaves a dirty document.
+/// Offers 保存 / 不保存 / 取消; scrim, Escape and 取消 keep the user on the document.
+pub(crate) fn unsaved_prompt(
+    s: &State,
+    theme: &StudyTheme,
+    cx: &mut Cx<State>,
+    layer: &mut Vec<El>,
+) {
+    if !s.surface.unsaved_prompt_open() {
+        return;
+    }
+    let p = theme.palette;
+    let trigger = if s.surface.screen() == Screen::Edit {
+        "edit-back"
+    } else {
+        "nav-back"
+    };
+    let body = col()
+        .key("unsaved-prompt-body")
+        .w_full()
+        .gap(10.0)
+        .child(
+            text(strings::UNSAVED_TITLE)
+                .key("unsaved-prompt-title")
+                .role("heading")
+                .level(2)
+                .font(TextStyle::new(16.0, 700.0).lh(22.0))
+                .color(p.ink),
+        )
+        .child(
+            text(strings::UNSAVED_BODY)
+                .key("unsaved-prompt-copy")
+                .w_full()
+                .font(TextStyle::new(12.5, 500.0).lh(18.0))
+                .color(p.muted)
+                .wrap(),
+        )
+        .child(share_action_button(
+            theme,
+            "unsaved-save",
+            strings::SAVE,
+            true,
+            |s, tx| s.save_unsaved_and_leave(tx),
+        ))
+        .child(share_action_button(
+            theme,
+            "unsaved-discard",
+            strings::DISCARD,
+            false,
+            |s, tx| s.discard_unsaved_and_leave(tx),
+        ))
+        .child(share_action_button(
+            theme,
+            "unsaved-cancel",
+            strings::CANCEL,
+            false,
+            |s, _tx| s.surface.close_unsaved_prompt(),
+        ));
+    StudySheet::new("unsaved-prompt", strings::UNSAVED_TITLE, trigger)
+        .height(SheetHeight::Fit)
+        .body(body)
+        .on_close(|s: &mut State| s.surface.close_unsaved_prompt())
+        .show(theme, cx, layer);
 }
 
 /// The document share sheet: 书房 paper dialog with the file name and 复制 / 分享 / 取消 action
