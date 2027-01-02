@@ -18,8 +18,8 @@ use crate::strings;
 use crate::theme::{self, StudyTheme};
 use crate::view::{
     ICON_BACK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_EYE, ICON_OUTLINE,
-    ICON_SAVE, ICON_SEARCH, ICON_SHARE, ICON_THEME, fab_button, outline_sheet, round_button,
-    save_status, share_sheet,
+    ICON_SEARCH, ICON_SHARE, ICON_THEME, fab_button, outline_sheet, round_button, save_status,
+    save_text_button, share_sheet,
 };
 
 pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
@@ -84,18 +84,18 @@ pub fn edit(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
         .w_full()
         .items_center()
         .justify_between()
-        .gap(10.0)
+        .gap(6.0)
         .px(TOPBAR_PX)
         .pt(TOPBAR_PT)
         .pb(EDIT_TOPBAR_PB)
         .child(back)
         .child(info)
         .child(
-            round_button(theme, "edit-save", strings::SAVE, &ICON_SAVE, 18.0)
-                .help(strings::SAVE_HELP)
-                .on_press(|s: &mut State, tx: &mut Tx| {
+            save_text_button(theme, "edit-save", strings::SAVE).on_press(
+                |s: &mut State, tx: &mut Tx| {
                     s.save_document(tx);
-                }),
+                },
+            ),
         )
         .child(
             round_button(theme, "edit-find", strings::FIND, &ICON_SEARCH, 18.0)

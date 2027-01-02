@@ -402,11 +402,11 @@ fn preview_meta_row(s: &State, theme: &StudyTheme) -> El {
                 .truncate(),
         )
         .child(
-            round_button(theme, "preview-save", strings::SAVE, &ICON_SAVE, 18.0)
-                .help(strings::SAVE_HELP)
-                .on_press(|s: &mut State, tx: &mut Tx| {
+            save_action_button(theme, "preview-save", strings::SAVE).on_press(
+                |s: &mut State, tx: &mut Tx| {
                     s.save_document(tx);
-                }),
+                },
+            ),
         )
         .child(save_status(s, theme))
 }
@@ -2089,6 +2089,57 @@ pub(crate) fn round_button(
     size: f32,
 ) -> El {
     round_button_sized(theme, key, label, glyph, size, ROUND_BUTTON_SIZE)
+}
+
+/// Clearly labelled manual-save action shared by the preview meta row and the Source editor's
+/// bottom action row. Unlike an icon-only check, the visible 「保存」 label removes the ambiguity
+/// with the adjacent autosave status dot.
+pub(crate) fn save_action_button(theme: &StudyTheme, key: &'static str, label: &'static str) -> El {
+    let p = theme.palette;
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .help(strings::SAVE_HELP)
+        .focusable(true)
+        .press_on_return()
+        .h(44.0)
+        .px(12.0)
+        .gap(5.0)
+        .items_center()
+        .radius(999.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(icon(&ICON_SAVE, 14.0).color(p.accent))
+        .child(
+            text(label)
+                .font(TextStyle::new(12.0, 700.0).lh(16.0))
+                .color(p.accent),
+        )
+}
+
+/// Compact labelled 「保存」 control for the Source editor's crowded top bar; keeps visible text
+/// instead of an ambiguous icon while preserving the 38pt top-bar height.
+pub(crate) fn save_text_button(theme: &StudyTheme, key: &'static str, label: &'static str) -> El {
+    let p = theme.palette;
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .help(strings::SAVE_HELP)
+        .focusable(true)
+        .press_on_return()
+        .h(ROUND_BUTTON_SIZE)
+        .px(8.0)
+        .items_center()
+        .radius(999.0)
+        .fill(p.paper)
+        .border(1.0, p.border)
+        .child(
+            text(label)
+                .font(TextStyle::new(12.0, 700.0).lh(16.0))
+                .color(p.accent),
+        )
 }
 
 /// Round paper button with an explicit outer size, used where Android 48dp touch targets are

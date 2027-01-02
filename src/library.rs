@@ -692,9 +692,10 @@ pub(crate) fn library_search_field(s: &State, theme: &StudyTheme) -> El {
 }
 
 /// Header shared by the library and folder-gate surfaces: big title plus a path-pill row. The
-/// authorized library variant adds the primary 「新建」 button and search bar. Document autosave
-/// status belongs to document surfaces, not the library homepage.
-fn library_header(theme: &StudyTheme, show_new: bool) -> El {
+/// authorized library variant adds the primary 「新建」 button and search bar. Normal autosave
+/// status belongs to document surfaces, not the library homepage; only a failed dirty draft shows
+/// the failure status + retry affordance on the library so recovery is never hidden.
+fn library_header(s: &State, theme: &StudyTheme, show_new: bool) -> El {
     let p = theme.palette;
     let mut title_row = row()
         .w_full()
@@ -715,13 +716,19 @@ fn library_header(theme: &StudyTheme, show_new: bool) -> El {
                 .on_press(|s: &mut State| s.open_library_new_menu()),
         );
     }
-    let path_row = row()
+    let mut path_row = row()
         .key("library-path-row")
         .w_full()
         .h(LIB_PATH_ROW_HEIGHT)
         .items_center()
         .gap(10.0)
         .child(library_path_pill(theme));
+    if show_new && s.session.status() == crate::session::SaveStatus::Failed && s.session.is_dirty()
+    {
+        path_row = path_row
+            .justify_between()
+            .child(app_view::save_status(s, theme));
+    }
     let mut header = col()
         .key("library-header")
         .role("navigation")
@@ -833,7 +840,7 @@ pub(crate) fn folder_gate(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> 
         )
     };
 
-    let header = library_header(theme, false);
+    let header = library_header(s, theme, false);
 
     let action_button = row()
         .key("pick-folder")
@@ -917,7 +924,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, theme: &StudyTheme) -> El {
     let [top, right, _, left] = frame.safe_area;
     let bottom_inset = frame.bottom_inset;
 
-    let header = library_header(theme, true);
+    let header = library_header(s, theme, true);
 
     let mut scroller = col()
         .key("library-scroll")

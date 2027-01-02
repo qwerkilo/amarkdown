@@ -265,7 +265,7 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
         );
     }
 
-    // Keyboard Tab visits the pinned top bar first in visual order, then every rendered block.
+    // Keyboard Tab visits the pinned top bar, the preview meta save action, then every block.
     for expected in [
         strings::BACK,
         strings::SOURCE,
@@ -274,6 +274,7 @@ fn default_screen_is_instant_preview_with_clickable_standard_blocks() {
         strings::OUTLINE,
         strings::THEME,
         strings::SHARE,
+        strings::SAVE,
     ] {
         press_key(&mut rt, Key::Tab);
         advance(&mut rt, 0.05);
@@ -985,7 +986,10 @@ fn permission_revoked_during_instant_pending_autosave_preserves_draft_and_recove
     pump(&mut rt);
     assert_eq!(root.bytes("note.md"), edited.as_bytes());
     let elements = rt.elements();
-    assert!(has_text(&elements, strings::SAVED));
+    assert!(
+        !has_text(&elements, strings::SAVED),
+        "library homepage does not show normal autosave status"
+    );
     assert!(!has_text(&elements, strings::SAVE_FAILED));
     assert!(rt.find_by_role("button", strings::RETRY_SAVE).is_err());
 
